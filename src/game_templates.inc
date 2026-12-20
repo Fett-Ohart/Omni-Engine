@@ -3627,6 +3627,17 @@ inline std::vector<std::vector<ShadowSubBox>> g_shadowSubBoxes;
 // load (see loadModel); the rare consumers that want triangles get them
 // back from the strip here. Runs are `run` vertices long and independent;
 // joins and padding make zero-area triangles, which are skipped.
+// Modified by TyraX: two strip corners at one position (a join or padding
+// vertex) - the triangle they make has no area.
+// Modified by TyraX: vertices per square world unit above which a model is
+// dense enough to keep the flashlight's per-vertex cone instead of taking
+// the projected receiver pass (updateAndRenderLightPools).
+inline constexpr float FLASH_DENSE_RECEIVER = 200.0F;
+
+inline bool stripSame(const Vec4& a, const Vec4& b) {
+  return a.x == b.x && a.y == b.y && a.z == b.z;
+}
+
 inline void stripToList(const std::vector<float>& strip, unsigned run,
                         std::vector<float>& out) {
   out.clear();
@@ -19369,6 +19380,21 @@ void TerrainGame::updateAndRenderLightPools() {
         if (pb.h[2] < hthin) hthin = pb.h[2];
         if (hthin < 0.25F) continue;
         if (t < -br || t > FLASHLIGHT_RANGE) continue;
+        // Modified by TyraX: a DENSE mesh keeps its per-vertex cone too. The
+        // projected pass exists because a coarse mesh shows the cone as
+        // its own big triangles; on a mesh with a vertex every few
+        // centimetres the cone is already smooth, and walking its thousands
+        // of triangles on the EE every frame cost 6 ms for three props.
+        // Density = vertices over the box's surface area (world units^2).
+        if (pb.obj >= 0 && pb.obj < (int)objectGeometry.size()) {
+          size_t nv = 0;
+          for (const GeoPart& gp : objectGeometry[pb.obj].parts)
+            nv += gp.vertices.size();
+          const float area = 8.0F * (pb.h[0] * pb.h[1] + pb.h[1] * pb.h[2] +
+                                     pb.h[0] * pb.h[2]);
+          if (area > 0.0F && (float)nv > FLASH_DENSE_RECEIVER * area)
+            continue;
+        }
         const float px2 = ex2 - dx * t, py2 = ey2 - dy * t,
                     pz2 = ez2 - dz * t;
         const float perp = sqrtf(px2 * px2 + py2 * py2 + pz2 * pz2);
@@ -19571,6 +19597,8 @@ void TerrainGame::updateAndRenderLightPools() {
                                   ? part.vertices.size()
                                   : part.vertices.size() / 3 * 3;
             const size_t vStep = part.stripRun ? 1 : 3;
+            Vec4 rollA, rollB;
+            size_t rollAt = (size_t)-1;
             for (size_t vi = 0; vi + 3 <= nvt; vi += vStep) {
               if (part.stripRun &&
                   vi % part.stripRun + 3 > part.stripRun)
@@ -19579,9 +19607,28 @@ void TerrainGame::updateAndRenderLightPools() {
               if ((int)b.wVerts.size() >= wLimit ||
                   b.wVerts.size() >= 3997)
                 break;  // fill-rate backstop
-              const Vec4 a3 = toWorld(part.vertices[vi]);
-              const Vec4 b3 = toWorld(part.vertices[vi + 1]);
-              const Vec4 c3 = toWorld(part.vertices[vi + 2]);
+              // Modified by TyraX: a strip's join and padding triangles are
+              // zero-area - drop them before any arithmetic - and a strip
+              // triangle shares two corners with the one before it, so only
+              // the new corner goes through toWorld.
+              const Vec4& pa = part.vertices[vi];
+              const Vec4& pb = part.vertices[vi + 1];
+              const Vec4& pc = part.vertices[vi + 2];
+              if (part.stripRun && (stripSame(pa, pb) || stripSame(pb, pc) ||
+                                    stripSame(pa, pc)))
+                continue;
+              Vec4 a3, b3;
+              if (part.stripRun && rollAt == vi) {
+                a3 = rollA;
+                b3 = rollB;
+              } else {
+                a3 = toWorld(pa);
+                b3 = toWorld(pb);
+              }
+              const Vec4 c3 = toWorld(pc);
+              rollA = b3;
+              rollB = c3;
+              rollAt = vi + 1;
               float nx2 = (b3.y - a3.y) * (c3.z - a3.z) -
                           (b3.z - a3.z) * (c3.y - a3.y);
               float ny2 = (b3.z - a3.z) * (c3.x - a3.x) -
@@ -20644,6 +20691,9 @@ void TerrainGame::updateAndRenderLightPools() {
               const Vec4& a3 = part.vertices[vi];
               const Vec4& b3 = part.vertices[vi + 1];
               const Vec4& c3 = part.vertices[vi + 2];
+              if (part.stripRun && (stripSame(a3, b3) || stripSame(b3, c3) ||
+                                    stripSame(a3, c3)))
+                continue;  // Modified by TyraX: strip join/padding, zero area
               float nx2 = (b3.y - a3.y) * (c3.z - a3.z) -
                           (b3.z - a3.z) * (c3.y - a3.y);
               float ny2 = (b3.z - a3.z) * (c3.x - a3.x) -
@@ -22551,6 +22601,9 @@ void TerrainGame::renderProjShadows() {
         const Vec4& a3 = part.vertices[vi];
         const Vec4& b3 = part.vertices[vi + 1];
         const Vec4& c3 = part.vertices[vi + 2];
+        if (part.stripRun && (stripSame(a3, b3) || stripSame(b3, c3) ||
+                              stripSame(a3, c3)))
+          continue;  // Modified by TyraX: strip join/padding, zero area
         // The same facing cull as the light pass, against the same torch: a
         // face the light cannot reach must not take its shadow either - this
         // is what keeps the silhouette off the wall's INNER face.

@@ -473,6 +473,15 @@ Three things worth knowing about how the receivers are found and drawn:
   carved out of; and a shed with the beam at its *feet* took no projected light
   at all and fell back to the per-vertex cone — the old hard triangles, on the
   very surface this pass exists for. All receivers draw from one bag.
+- **Dense models keep the per-vertex cone** (Modified by TyraX). A model
+  with more than 200 vertices per square unit of its box surface is not a
+  receiver: on a mesh that fine the cone is already smooth, and walking its
+  thousands of triangles on the EE every frame was the expensive part. In a
+  test room of eight 8,000-triangle props, the frame with the torch on went
+  from 36 ms to 12.6 ms (beam on the floor). With the beam ON several dense
+  props it is still about 34 ms - the per-vertex cone on that many vertices
+  is the next thing to make cheaper. The constant is
+  `FLASH_DENSE_RECEIVER` in the generated runtime header.
 - The second pass draws at **equal depth** with no bias — same world-space
   floats, same identity matrix — so it never paints over anything standing in
   front of the receiver, and never z-fights it.
