@@ -1991,6 +1991,8 @@ static void writeSettingsSection(std::ostream& json, const Project& p) {
          << (p.settings.disableVsync ? "true" : "false") << ",\n"
          << "    \"worldDetailMips\": "
          << (p.settings.worldDetailMips ? "true" : "false") << ",\n"
+         << "    \"smoothModelNormals\": "
+         << (p.settings.smoothModelNormals ? "true" : "false") << ",\n"
          << "    \"clipping\": \"" << p.settings.clipping << "\",\n"
          << "    \"animLodDistance\": " << fmtFloat(p.settings.animLodDistance)
          << ",\n"
@@ -6870,6 +6872,8 @@ static void readSettingsSection(const json::Value& root, Project& out) {
             st.disableVsync = v->boolOr(false);
         if (const auto* v = s->find("worldDetailMips"))
             st.worldDetailMips = v->boolOr(false);
+        if (const auto* v = s->find("smoothModelNormals"))
+            st.smoothModelNormals = v->boolOr(false);
         if (const auto* v = s->find("clipping")) {
             // "vu1" (default) = precise per-package classification +
             // clipping on VU1; "precise" = the older EE clipper.

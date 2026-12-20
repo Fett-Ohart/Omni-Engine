@@ -174,6 +174,7 @@ bool load(const std::string& path, Model& out, const std::string& overrideMtl,
 
     std::vector<float> positions;  // x,y,z triples
     std::vector<float> texcoords;  // u,v pairs
+    std::vector<float> normals;    // Modified by TyraX: vn triples (useFileNormals)
     std::map<std::string, Material> materials;
 
     // A material override replaces the model's own libraries entirely -
@@ -273,6 +274,12 @@ bool load(const std::string& path, Model& out, const std::string& overrideMtl,
             positions.push_back(x);
             positions.push_back(y);
             positions.push_back(z);
+        } else if (tag == "vn") {
+            float x = 0, y = 0, z = 0;
+            ss >> x >> y >> z;
+            normals.push_back(x);
+            normals.push_back(y);
+            normals.push_back(z);
         } else if (tag == "vt") {
             float u = 0, v = 0;
             ss >> u >> v;
@@ -298,7 +305,7 @@ bool load(const std::string& path, Model& out, const std::string& overrideMtl,
             current = -1;  // resolved at the next face, keeping the material
         } else if (tag == "f") {
             // face vertex tokens: "7", "7/1", "7//2", "7/1/2", negatives
-            std::vector<int> vIdx, tIdx;
+            std::vector<int> vIdx, tIdx, nIdx;
             std::string part;
             while (ss >> part) {
                 vIdx.push_back(std::atoi(part.c_str()));
@@ -308,6 +315,14 @@ bool load(const std::string& path, Model& out, const std::string& overrideMtl,
                     part[slash + 1] != '/')
                     t = std::atoi(part.c_str() + slash + 1);
                 tIdx.push_back(t);
+                // "v/t/n" or "v//n": the normal index after the second slash
+                int n = 0;
+                if (slash != std::string::npos) {
+                    const size_t slash2 = part.find('/', slash + 1);
+                    if (slash2 != std::string::npos && slash2 + 1 < part.size())
+                        n = std::atoi(part.c_str() + slash2 + 1);
+                }
+                nIdx.push_back(n);
             }
 
             if (current < 0) current = submeshFor(currentMat);
@@ -335,6 +350,21 @@ bool load(const std::string& path, Model& out, const std::string& overrideMtl,
                 if (len > 1e-8f) nx /= len, ny /= len, nz /= len;
                 else nx = 0, ny = 1, nz = 0;
 
+                // Modified by TyraX: the file's own normals when asked for
+                // and every corner names one (useFileNormals).
+                float cn[3][3];
+                bool fileN = useFileNormals;
+                const size_t corner[3] = {0, k - 1, k};
+                for (int i = 0; i < 3 && fileN; ++i) {
+                    const int ni = nIdx[corner[i]];
+                    const int count = (int)normals.size() / 3;
+                    const int j = ni > 0 ? ni - 1 : count + ni;
+                    if (ni == 0 || j < 0 || j >= count) { fileN = false; break; }
+                    float x = normals[j * 3], y = normals[j * 3 + 1], z = normals[j * 3 + 2];
+                    const float l = std::sqrt(x * x + y * y + z * z);
+                    if (l < 1e-8f) { fileN = false; break; }
+                    cn[i][0] = x / l; cn[i][1] = y / l; cn[i][2] = z / l;
+                }
                 const float* pts[3] = {a, b, c};
                 const float* uvs[3] = {uva, uvb, uvc};
                 const int ids[3] = {ia, ib, ic};
@@ -343,9 +373,9 @@ bool load(const std::string& path, Model& out, const std::string& overrideMtl,
                     outVerts.push_back(pts[i][0]);
                     outVerts.push_back(pts[i][1]);
                     outVerts.push_back(pts[i][2]);
-                    outVerts.push_back(nx);
-                    outVerts.push_back(ny);
-                    outVerts.push_back(nz);
+                    outVerts.push_back(fileN ? cn[i][0] : nx);
+                    outVerts.push_back(fileN ? cn[i][1] : ny);
+                    outVerts.push_back(fileN ? cn[i][2] : nz);
                     outVerts.push_back(uvs[i][0]);
                     outVerts.push_back(uvs[i][1]);
                     outPosIdx.push_back(ids[i]);

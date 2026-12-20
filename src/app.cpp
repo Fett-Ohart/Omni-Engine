@@ -19345,6 +19345,7 @@ static const PrefIndexEntry kPrefIndex[] = {
     {"Animation LOD distance", "Graphics", "Detail at a distance", "animLodDistance", true, ""},
     {"Mesh LOD distance", "Graphics", "Detail at a distance", "meshLodDistance", true, ""},
     {"World detail mipmaps", "Graphics", "Detail at a distance", "worldDetailMips", true, "mipmap texture resolution sanity"},
+    {"Smooth model normals", "Graphics", "Detail at a distance", "smoothModelNormals", true, "normals smooth shading strips"},
     {"Projected shadow distance", "Graphics", "Detail at a distance", "projShadowDistance", true, "shadows"},
     {"Animation frame rate", "Graphics", "Detail at a distance", "animSourceFps,animPlayFps", true, "fps clips"},
     {"Reflection aim", "Graphics", "Reflections", "envProbeReflected", true, "probe reflected ray"},
@@ -20928,6 +20929,13 @@ void App::drawPreferencesWindow() {
         "node then picks which copy all static meshes show - a whole-world\n"
         "resolution dial; characters stay sharp (docs/world-detail.md).");
     prefRow("World detail mipmaps");
+    ui::Switch("Smooth model normals", &prefSettings_.smoothModelNormals);
+    prefHelp(
+        "Static .obj models keep the smooth normals their file carries\n"
+        "instead of one flat normal per face. Lit models shade smoothly, and\n"
+        "their corners weld, so the build can turn them into triangle strips\n"
+        "(fewer vertices for VU1, less RAM). Models without normals stay flat.");
+    prefRow("Smooth model normals");
     ui::DragFloat("Projected shadow distance", &prefSettings_.projShadowDistance,
                      0.5f, 10.0f, 500.0f, "%.0f u");
     if (ImGui::IsItemHovered())

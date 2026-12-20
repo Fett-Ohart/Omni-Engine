@@ -41386,6 +41386,13 @@ std::vector<File> bakeStaticModels(const Project& p,
     // the UV rects folded in here are exactly the pages that shipped.
     const texatlas::Plan atlas = texatlas::plan(p);
 
+    // Modified by TyraX: Project Settings > Smooth model normals.
+    struct NormalsScope {
+        bool saved = objparser::useFileNormals;
+        ~NormalsScope() { objparser::useFileNormals = saved; }
+    } normalsScope;
+    objparser::useFileNormals = p.settings.smoothModelNormals;
+
     for (const auto& key : collectModelKeys(p)) {
         // Distance LOD tiers ride in the .tmdl only when something uses them -
         // every tier is more RAM per instance in the PS2's 32 MB, so an unused
@@ -41555,7 +41562,8 @@ std::vector<File> bakeStaticModels(const Project& p,
             } else if (lodWanted) {
                 // Decimated AFTER the fold, so a tier's surviving corners keep
                 // the atlas rect they were baked with.
-                for (std::vector<float>& tier : meshlod::generateTiers(part.verts))
+                for (std::vector<float>& tier :
+                     meshlod::generateTiers(part.verts, objparser::useFileNormals))
                     part.lods.push_back({std::move(tier), {}});
             }
 
@@ -41597,6 +41605,13 @@ std::vector<File> bakeStaticModels(const Project& p,
             if (meshstrip::build(part.verts, part.ao, meshstrip::kRun,
                                  part.stripVerts, part.stripAo))
                 part.stripRun = meshstrip::kRun;
+            // Modified by TyraX: with smooth normals a decimated tier welds
+            // too, so it gets its strip twin (the runtime already draws a
+            // tier's strip when one is there - GeoPart::Lod, tierStrip).
+            if (part.stripRun != 0 && objparser::useFileNormals)
+                for (tmdl::Lod& lod : part.lods)
+                    meshstrip::build(lod.verts, lod.ao, meshstrip::kRun,
+                                     lod.stripVerts, lod.stripAo);
         }
 
         // Shadow proxy: with the flashlight's shadow volumes on, a model
