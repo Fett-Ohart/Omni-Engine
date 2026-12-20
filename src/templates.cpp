@@ -6777,6 +6777,12 @@ constexpr short PHYS_ASLEEP = 0x7FFF;
 struct RuntimeObject {
   SceneObjectData data;
   bool visible = true;
+  // Feed-only ("truth only"): left out of the main view but still drawn in
+  // camera feeds and mirror reflections, so only a mirror or a monitor shows
+  // it (docs/texture-feeds.md). Set with ObjectRef::setFeedOnly, which also
+  // clears `visible` so every main-pass system (shadows, picking, lights)
+  // treats it as hidden.
+  bool feedOnly = false;
   // Runtime gate for an object's AUTHORED Foot IK capability. Scripts may
   // write it directly; the Set Foot IK flow node exposes the same switch.
   // Turning it back on starts from a fresh contact history because the game

@@ -41,6 +41,32 @@ skinned pose (skinning runs later in the frame, like mirrors and portals).
 Mirrors and portals never render inside a feed — their surfaces are main-pass
 tricks.
 
+### Feed-only objects ("only the mirror sees it")
+
+A script can make an object **feed-only**: `object(ctx, Objects::Main::Ghost)
+.setFeedOnly(true)`. It leaves the main view (its `visible` flag drops, so
+shadows, picking and lights treat it as hidden) but keeps drawing in every
+camera feed and planar-mirror reflection that lists it. That is the hand-mirror
+mechanic in one call: a ghost standing behind the player shows only in the
+glass, and a "mimic" can draw as a normal person in the main view while its
+true-form twin is feed-only. `setFeedOnly(false)` makes it a normal object
+again. A static-batched object is demoted to a solo object on the first call
+(one rebuild), because the batch would otherwise be the only thing holding its
+geometry. Costs nothing beyond the feed's own re-draw. For now it is a script
+call only (no Properties checkbox yet), and a skinned feed-only model shows
+its last skinned pose, like any animated model in a feed.
+
+**A hand mirror** (tested in PCSX2): a small box with
+`"textureFeed": "camera:<cam>"`, moved every frame to the player's eye +
+look·1.0 (a little right, a little down) and turned to face the eye; the feed
+camera sits at the same point and looks back past the head. The box face the
+player sees carries the feed upside down: roll it 180° (rotation z) and give
+it a negative X scale once, which nets out to the vertical flip a real mirror
+needs (left stays left). Cost in the test room: ~0.2 ms with empty space behind
+the player, ~4-5 ms with the bed, wheelchair and cabinet in the reflection (they
+draw at full detail into a 128² image: a coarser model tier for feeds is the
+obvious next saving).
+
 ## How it works
 
 The engine carries a second instance of the env-map redirect bracket
