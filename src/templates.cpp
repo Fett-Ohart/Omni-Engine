@@ -21,6 +21,7 @@
 #include <map>
 
 #include "animedit.hpp"
+#include "cloth.hpp"
 #include "chargen.hpp"  // creator option labels
 #include "aobake.hpp"
 #include "gibake.hpp"
@@ -3010,6 +3011,59 @@ class TerrainGame : public Tyra::Game {
     int layer = -1;
   };
   std::vector<ParticleSystem> particles;
+  // Cloth / soft bodies (type 23, docs/cloth.md). The one SURFACE in this
+  // engine that moves: a grid of particles integrated every frame (Verlet,
+  // four independent constraint batches) with the player's own body as a
+  // collider, so walking into a curtain lifts it. Positions live in world
+  // space and the bag draws under the shared identity model matrix, like a
+  // projected decal's baked mesh - there is nothing to transform, the
+  // simulation already put every vertex where it belongs.
+  //
+  // Everything here is a numeric TWIN of src/cloth.cpp in the editor, which
+  // is what the viewport preview runs: same fixed step, same batch order,
+  // same gust. Change one and change the other, or what an author lays out
+  // stops being what the console swings.
+  //
+  // The arithmetic is Tyra::Vec4, i.e. COP2 macro mode - VU0. One particle is
+  // one quadword and every line below is one vector operation on it.
+  struct ClothSystem {
+    int objectIndex = -1;
+    int cols = 0, rows = 0, iterations = 2, pin = 1;
+    float restX = 0.25F, restY = 0.25F;
+    float damping = 0.03F, gravity = 9.8F, pushRadius = 0.9F;
+    // The sheet's OWN draught, baked. The wind it actually feels is this plus
+    // every Wind entity in reach, resolved into windAccel once per frame.
+    Tyra::Vec4 ownWind, windAccel;
+    float time = 0.0F, carry = 0.0F;
+    std::vector<Tyra::Vec4> pos, prev, nrm;
+    std::vector<unsigned char> pinned;
+    std::vector<float> rowSin, rowCos;  // baked gust phase, one per row
+    std::vector<Tyra::Vec4> verts, sts;
+    std::vector<Tyra::Color> cols3;     // one per emitted vertex
+    // Shade per PARTICLE, not per emitted vertex. Every vertex a particle
+    // appears in shares its normal, and a particle appears in up to six of
+    // them, so shading per vertex did the same arithmetic six times over. The
+    // result is identical by construction - which is what makes this free
+    // rather than a trade-off - and it is worth 25 %: measured on the CLOTH
+    // profiler phase over two sheets / 242 particles in PCSX2, 1.51 -> 1.13 ms
+    // (three samples each, +-0.02). Note what that also says: shading was a
+    // quarter of the bill and not most of it, so what is left IS the solver's
+    // arithmetic - which is the half a VU0 microprogram would fuse
+    // (docs/backlog.md).
+    std::vector<Tyra::Color> pcols;
+    std::unique_ptr<Tyra::StaPipBag> bag;
+    std::unique_ptr<Tyra::StaPipInfoBag> infoBag;
+    std::unique_ptr<Tyra::StaPipColorBag> colorBag;
+    std::unique_ptr<Tyra::StaPipTextureBag> texBag;
+  };
+  std::vector<ClothSystem> cloths;
+  void buildCloths();
+  void updateCloths();
+  // Wind sources (type 24): the acceleration a point feels, summed over every
+  // active source. Reads their LIVE transforms, so a carried fan blows where
+  // it points now.
+  Tyra::Vec4 clothWindAt(const Tyra::Vec4& point) const;
+
   void buildParticles();
   void buildParticleSystem(int objectIndex, int layer);  // layer -1 = own
   void updateParticles();
@@ -5335,6 +5389,59 @@ class TerrainGame : public Tyra::Game {
     int layer = -1;
   };
   std::vector<ParticleSystem> particles;
+  // Cloth / soft bodies (type 23, docs/cloth.md). The one SURFACE in this
+  // engine that moves: a grid of particles integrated every frame (Verlet,
+  // four independent constraint batches) with the player's own body as a
+  // collider, so walking into a curtain lifts it. Positions live in world
+  // space and the bag draws under the shared identity model matrix, like a
+  // projected decal's baked mesh - there is nothing to transform, the
+  // simulation already put every vertex where it belongs.
+  //
+  // Everything here is a numeric TWIN of src/cloth.cpp in the editor, which
+  // is what the viewport preview runs: same fixed step, same batch order,
+  // same gust. Change one and change the other, or what an author lays out
+  // stops being what the console swings.
+  //
+  // The arithmetic is Tyra::Vec4, i.e. COP2 macro mode - VU0. One particle is
+  // one quadword and every line below is one vector operation on it.
+  struct ClothSystem {
+    int objectIndex = -1;
+    int cols = 0, rows = 0, iterations = 2, pin = 1;
+    float restX = 0.25F, restY = 0.25F;
+    float damping = 0.03F, gravity = 9.8F, pushRadius = 0.9F;
+    // The sheet's OWN draught, baked. The wind it actually feels is this plus
+    // every Wind entity in reach, resolved into windAccel once per frame.
+    Tyra::Vec4 ownWind, windAccel;
+    float time = 0.0F, carry = 0.0F;
+    std::vector<Tyra::Vec4> pos, prev, nrm;
+    std::vector<unsigned char> pinned;
+    std::vector<float> rowSin, rowCos;  // baked gust phase, one per row
+    std::vector<Tyra::Vec4> verts, sts;
+    std::vector<Tyra::Color> cols3;     // one per emitted vertex
+    // Shade per PARTICLE, not per emitted vertex. Every vertex a particle
+    // appears in shares its normal, and a particle appears in up to six of
+    // them, so shading per vertex did the same arithmetic six times over. The
+    // result is identical by construction - which is what makes this free
+    // rather than a trade-off - and it is worth 25 %: measured on the CLOTH
+    // profiler phase over two sheets / 242 particles in PCSX2, 1.51 -> 1.13 ms
+    // (three samples each, +-0.02). Note what that also says: shading was a
+    // quarter of the bill and not most of it, so what is left IS the solver's
+    // arithmetic - which is the half a VU0 microprogram would fuse
+    // (docs/backlog.md).
+    std::vector<Tyra::Color> pcols;
+    std::unique_ptr<Tyra::StaPipBag> bag;
+    std::unique_ptr<Tyra::StaPipInfoBag> infoBag;
+    std::unique_ptr<Tyra::StaPipColorBag> colorBag;
+    std::unique_ptr<Tyra::StaPipTextureBag> texBag;
+  };
+  std::vector<ClothSystem> cloths;
+  void buildCloths();
+  void updateCloths();
+  // Wind sources (type 24): the acceleration a point feels, summed over every
+  // active source. Reads their LIVE transforms, so a carried fan blows where
+  // it points now.
+  Tyra::Vec4 clothWindAt(const Tyra::Vec4& point) const;
+
   void buildParticles();
   void buildParticleSystem(int objectIndex, int layer);  // layer -1 = own
   void updateParticles();
@@ -9776,6 +9883,10 @@ static std::string sceneDataContent(const Project& p, const std::string& ns,
            "             //    baked clone objects via SCROLLERS/SCROLLER_CLONES)\n"
            "             // 20=comment (an editor-only note: no geometry, no\n"
            "             //    collision, and its text never leaves the editor)\n"
+           "             // 23=cloth (a simulated sheet: its mesh is rebuilt\n"
+           "             //    every frame by updateCloths - see CLOTHS below)\n"
+           "             // 24=wind (a source that blows cloth along its own\n"
+           "             //    +Z; invisible, no geometry - see WINDS below)\n"
            "  float position[3];\n"
            "  float rotation[3];  // degrees\n"
            "  float scale[3];\n"
@@ -11553,6 +11664,97 @@ static std::string sceneDataContent(const Project& p, const std::string& ns,
             << "constexpr ReverbZoneData REVERB_ZONES["
             << (zoneCount ? zoneCount : 1) << "] = {\n"
             << (zoneCount ? rows.str() : "    {0, -1, 0, 0, 0, 0, 0}")
+            << "\n};\n\n";
+    }
+
+    // Cloth / soft bodies (docs/cloth.md). A side table keyed by (scene,
+    // object) rather than fields on SceneObjectData, the MIRRORS/SCROLLERS/
+    // REVERB_ZONES pattern: only a cloth needs these nine numbers and every
+    // object in every scene would otherwise carry them. The sheet's EXTENT is
+    // not here at all - it is the object's own transform, read live, so a
+    // curtain carried by a moving object moves with it.
+    {
+        std::ostringstream rows;
+        int clothCount = 0;
+        for (int si = 0; si < sceneCount; ++si) {
+            const auto& objs = p.scenes[si].objects;
+            for (size_t oi = 0; oi < objs.size(); ++oi) {
+                const SceneObject& o = objs[oi];
+                if (o.type != PrimitiveType::Cloth) continue;
+                rows << (clothCount ? ",\n" : "") << "    {" << si << ", "
+                     << (int)oi << ", " << cloth::clampSide(o.clothCols) << ", "
+                     << cloth::clampSide(o.clothRows) << ", "
+                     << (o.clothPin >= 0 && o.clothPin <= 5 ? o.clothPin : 1)
+                     << ", "
+                     << (o.clothIterations < 1
+                             ? 1
+                             : (o.clothIterations > 4 ? 4 : o.clothIterations))
+                     << ", " << floatLit(o.clothDamping) << ", "
+                     << floatLit(o.clothGravity) << ", " << floatLit(o.clothWind)
+                     << ", " << floatLit(o.clothWindDir) << ", "
+                     << floatLit(o.clothPushRadius) << "}";
+                ++clothCount;
+            }
+        }
+        out << "// A simulated sheet (type 23). The grid is integrated every\n"
+               "// frame on VU0 (COP2 macro mode) and the player is a collider,\n"
+               "// so walking into a curtain lifts it. What is NOT here is the\n"
+               "// sheet's size or place: that is the object's own transform,\n"
+               "// read live every step.\n"
+               "struct ClothData {\n"
+               "  int scene;       // scene index\n"
+               "  int object;      // the cloth's index in its scene table\n"
+               "  int cols, rows;  // particles across and down\n"
+               "  int pin;         // 0 none, 1 top edge, 2 top corners,\n"
+               "                   // 3 top+bottom, 4 left edge, 5 four corners\n"
+               "  int iterations;  // relaxation sweeps per step (stiffness)\n"
+               "  float damping;   // velocity lost per step, 0..1\n"
+               "  float gravity;   // units/s^2 down\n"
+               "  float wind;      // gust acceleration amplitude\n"
+               "  float windDir;   // gust bearing, degrees around world Y\n"
+               "  float push;      // the player's radius to this cloth\n"
+               "};\n"
+            << "constexpr int CLOTH_COUNT = " << clothCount << ";\n"
+            << "constexpr ClothData CLOTHS[" << (clothCount ? clothCount : 1)
+            << "] = {\n"
+            << (clothCount ? rows.str()
+                           : "    {0, -1, 2, 2, 1, 2, 0.03F, 9.8F, 0.0F, 0.0F, 0.9F}")
+            << "\n};\n\n";
+    }
+
+    // Wind sources (docs/cloth.md, "Wind entities"). Same (scene, object) side
+    // table as CLOTHS: only a wind source needs these two numbers. Its
+    // DIRECTION and POSITION are deliberately not here - they are the object's
+    // own transform, read live every step, so a fan carried by a moving object
+    // blows where it is pointing now rather than where it was at build.
+    {
+        std::ostringstream rows;
+        int windCount = 0;
+        for (int si = 0; si < sceneCount; ++si) {
+            const auto& objs = p.scenes[si].objects;
+            for (size_t oi = 0; oi < objs.size(); ++oi) {
+                const SceneObject& o = objs[oi];
+                if (o.type != PrimitiveType::Wind) continue;
+                rows << (windCount ? ",\n" : "") << "    {" << si << ", "
+                     << (int)oi << ", " << floatLit(o.windStrength) << ", "
+                     << floatLit(o.windRadius < 0.0f ? 0.0f : o.windRadius)
+                     << "}";
+                ++windCount;
+            }
+        }
+        out << "// A placed source of wind. It blows every Cloth within reach\n"
+               "// along its own local +Z, and sources ADD UP on each sheet.\n"
+               "// Hiding the object switches it off.\n"
+               "struct WindData {\n"
+               "  int scene;       // scene index\n"
+               "  int object;      // the source's index in its scene table\n"
+               "  float strength;  // acceleration at the source, units/s^2\n"
+               "  float radius;    // reach; 0 = the whole scene, no falloff\n"
+               "};\n"
+            << "constexpr int WIND_COUNT = " << windCount << ";\n"
+            << "constexpr WindData WINDS[" << (windCount ? windCount : 1)
+            << "] = {\n"
+            << (windCount ? rows.str() : "    {0, -1, 0.0F, 0.0F}")
             << "\n};\n\n";
     }
 
@@ -24793,8 +24995,8 @@ static void flowRaycast(ScriptContext& ctx, float maxDist, int* hitObj,
     if (!o.active || !o.visible || i == player) continue;
     const int ty = o.data.type;
     if (ty == 4 || ty == 6 || ty == 7 || ty == 8 || ty == 9 || ty == 11 ||
-        ty == 14 || ty == 17 || ty == 18 || ty == 20)
-      continue;  // markers/emitters/areas/notes, not geometry
+        ty == 14 || ty == 17 || ty == 18 || ty == 20 || ty == 23 || ty == 24)
+      continue;  // markers/emitters/areas/notes/cloth/wind, not geometry
     // bounding sphere: half the largest scale axis (matches the USE picker)
     float half = o.data.scale[0];
     if (o.data.scale[1] > half) half = o.data.scale[1];
