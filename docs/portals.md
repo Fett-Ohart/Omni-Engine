@@ -160,6 +160,49 @@ in-place render).
   crate standing in front of the surface still blocks too. Physics objects
   never collide with objects, so they need no equivalent.
 
+## Changing where a portal leads
+
+A portal's target is set in the editor, but a flow graph can change it while
+the game runs with **Set Portal Target** (category *Scene*). It is how a level
+built from separate sections gets reconnected: the same door opens onto a
+different room after a death, a story beat, or simply after the player closed
+it behind them.
+
+- **Portal** (the object picker, or a linked object id): the portal to rewire.
+  Empty means the graph's own object, so the usual setup is a graph on the
+  door's portal itself.
+- **Leads to** (typed name): the portal it should lead to from now on. It must
+  be another Portal in the same scene. An unknown name compiles to a comment,
+  like every other unresolved node.
+- Two inputs: **set** points it at *Leads to*; **restore** puts back the
+  target it was authored with.
+
+The change takes effect from the next frame: the view through the opening and
+the teleport both read the live table (`PORTALS` in `scene_data.hpp` is
+writable; `PORTALS_AUTHORED` keeps the editor's answer). It is one write to a
+table entry, so it costs nothing per frame.
+
+Things to know:
+
+- **Use *All objects in view* (or a live catch area) on rewirable portals.** A
+  portal's fixed *objects visible through* list is resolved for the target it
+  was authored with; after a rewire that list still names the old room.
+- **Pair it with streaming layers for a swap with no loading screen.** While
+  the door is shut: *Set Layer Loaded* (load) on the new section, *Set Portal
+  Target*, and open the door only once *Is Layer Loaded* is true; unload the
+  old section after the player has passed. See
+  [streaming-layers.md](streaming-layers.md).
+- **The way back.** Links are one-way. To make the new pair two-way, rewire the
+  far portal too (a second *Set Portal Target* on it).
+- A scene reload keeps the current wiring for that run; it is not written to
+  the save file yet, so a game that saves mid-reshuffle stores its own record
+  of the layout (save values) and re-applies it with this node on load.
+
+Verified in PCSX2 (2026-12-20) on a copy of `examples/portals` with a third
+portal: before the switch the opening shows the far tower; after it, the open
+field around the new portal; walking through lands the player (and a carried
+physics ball) at the new portal, 60 FPS throughout.
+
 ## Limits (era-honest by design)
 
 - **Up to four live views per frame** (nearest first; each is its own

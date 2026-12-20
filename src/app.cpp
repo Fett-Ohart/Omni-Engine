@@ -1181,6 +1181,7 @@ void App::drawUI() {
     drawTerrainWindow();
     drawUiEditorWindow();
     drawFontManagerWindow();
+    drawWeaponEditorWindow();
     drawInputMapWindow();
     drawAssetBrowserWindow();
     drawAiChatWindow();
@@ -2133,6 +2134,7 @@ void App::drawMainMenus() {
                 "Ambient / drone music generator: audition a patch live,\n"
                 "render it into res/audio as a looping background track.");
         if (menuact::MenuItem("Font Manager...")) showFontManager_ = true;
+        if (menuact::MenuItem("Weapon Editor...")) showWeaponEditor_ = true;
         if (menuact::MenuItem("Material Editor...")) showMaterialEditor_ = true;
         if (menuact::MenuItem("Particle Editor...")) showParticles_ = true;
         if (ImGui::IsItemHovered())
@@ -6377,6 +6379,7 @@ bool* App::showFlagForKey(const std::string& key) {
     if (key == "disc") return &showDiscLayout_;
     if (key == "anim") return &showAnimEditor_;
     if (key == "tree") return &showTreeGenerator_;
+    if (key == "weapons") return &showWeaponEditor_;
     if (key == "proc") return &showProcedural_;
     if (key == "prefabs") return &showPrefabs_;
     if (key == "particles") return &showParticles_;
@@ -6420,6 +6423,7 @@ static const char* const kLayoutWindowKeys[] = {
     // leak the note above describes (the Credits Editor stayed open across
     // every layout switch while every other window reset).
     "credits",  "vu",       "chat",     "atlas",    "batches",
+    "weapons",
     // Project Preferences stopped being a modal in 1.20.0 and became an
     // ordinary window, so it needs the same deterministic open/close every
     // other optional window has.
@@ -9703,6 +9707,9 @@ void App::renameObjectRefs(SceneData& sc, const SceneObject& renamed,
         if (m.textureFeed == "camera:" + from) m.textureFeed = "camera:" + to;
         else if (m.textureFeed == "mirror:" + from) m.textureFeed = "mirror:" + to;
     }
+    // A weapon's viewmodel is a scene object by name (docs/weapons.md).
+    for (WeaponDef& w : project_.weapons)
+        if (w.viewModel == from) w.viewModel = to;
     // Area references (docs/areas.md): catch areas, streaming-layer zones and
     // In Area nodes all point at an area by name.
     if (renamed.type == PrimitiveType::Area) {
@@ -19337,6 +19344,8 @@ static const PrefIndexEntry kPrefIndex[] = {
     {"Triangle clipping", "Graphics", "Performance", "clipping", true, "triangles VU1 EE culling"},
     {"Animation LOD distance", "Graphics", "Detail at a distance", "animLodDistance", true, ""},
     {"Mesh LOD distance", "Graphics", "Detail at a distance", "meshLodDistance", true, ""},
+    {"World detail mipmaps", "Graphics", "Detail at a distance", "worldDetailMips", true, "mipmap texture resolution sanity"},
+    {"Smooth model normals", "Graphics", "Detail at a distance", "smoothModelNormals", true, "normals smooth shading strips"},
     {"Projected shadow distance", "Graphics", "Detail at a distance", "projShadowDistance", true, "shadows"},
     {"Animation frame rate", "Graphics", "Detail at a distance", "animSourceFps,animPlayFps", true, "fps clips"},
     {"Reflection aim", "Graphics", "Reflections", "envProbeReflected", true, "probe reflected ray"},
@@ -20913,6 +20922,20 @@ void App::drawPreferencesWindow() {
         "Costs RAM and file size; the editor viewport shows the full mesh.");
 
     prefRow("Mesh LOD distance");
+    ui::Switch("World detail mipmaps", &prefSettings_.worldDetailMips);
+    prefHelp(
+        "Builds half, quarter and eighth size copies of every world\n"
+        "texture (about a third more VRAM each). The Set World Detail flow\n"
+        "node then picks which copy all static meshes show - a whole-world\n"
+        "resolution dial; characters stay sharp (docs/world-detail.md).");
+    prefRow("World detail mipmaps");
+    ui::Switch("Smooth model normals", &prefSettings_.smoothModelNormals);
+    prefHelp(
+        "Static .obj models keep the smooth normals their file carries\n"
+        "instead of one flat normal per face. Lit models shade smoothly, and\n"
+        "their corners weld, so the build can turn them into triangle strips\n"
+        "(fewer vertices for VU1, less RAM). Models without normals stay flat.");
+    prefRow("Smooth model normals");
     ui::DragFloat("Projected shadow distance", &prefSettings_.projShadowDistance,
                      0.5f, 10.0f, 500.0f, "%.0f u");
     if (ImGui::IsItemHovered())

@@ -83,6 +83,12 @@ struct MtlMaterial {
 // Keep the parsing semantics in sync with the PS2 runtime loader in
 // vendor/tyra/engine/src/loaders/3d/obj_loader/lean_obj_loader.cpp - the
 // editor viewport and the game must see the same geometry and shading.
+// Modified by TyraX: take each corner's normal from the file's own `vn`
+// lines (smooth shading, and corners that weld into triangle strips) instead
+// of the flat face normal. Off by default - the shipped look is flat. The
+// build sets it from Project Settings > Smooth model normals while baking.
+inline bool useFileNormals = false;
+
 bool load(const std::string& path, Model& out,
           const std::string& overrideMtl = "", bool splitObjects = false);
 

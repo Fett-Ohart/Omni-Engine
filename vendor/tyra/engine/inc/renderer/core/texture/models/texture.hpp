@@ -87,6 +87,30 @@ class Texture {
    * moved since only costs the scan it replaced. */
   mutable u32 residentHint = 0;
 
+  /**
+   * Modified by TyraX: the world detail mip chain (world_detail.hpp,
+   * docs/world-detail.md). Levels 1..mipLevels, each half the size of the
+   * one before, in this texture's own pixel format (palettized levels use
+   * the same CLUT). Built once by buildMipChain(); a texture whose chain is
+   * built before its first upload is allocated and uploaded with it.
+   */
+  struct MipLevel {
+    int width = 0, height = 0;
+    unsigned char* data = nullptr;
+  };
+  mutable MipLevel mipChain[3];
+  mutable u8 mipLevels = 0;
+  mutable bool mipTried = false;
+
+  /** Build up to `maxLevels` (1..3) mip levels; returns how many were built
+   * (0 when the format or size can't take a GS automatic mip chain: width
+   * below 32, height above width, palette variants, VRAM-resident images). */
+  int buildMipChain(int maxLevels = 3) const;
+
+  /** Where GS automatic mip addressing (TEX1.MTBA) puts levels 1..3: each
+   * level's block offset from TBP0 and its buffer width in pixels. */
+  void mipLayout(int offsetsBlocks[3], int widths[3]) const;
+
   inline const int& getWidth() const { return core->width; }
 
   inline const int& getHeight() const { return core->height; }
