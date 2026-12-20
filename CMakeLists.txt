@@ -308,6 +308,7 @@ add_executable(tyrax-editor
     src/isoexport.cpp
     src/udf.cpp
     src/esrudf.cpp
+    src/cloth.cpp
     src/menubake.cpp
     src/menulayout.cpp
     src/menustyle.cpp

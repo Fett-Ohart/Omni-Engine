@@ -171,11 +171,26 @@ enum class PrimitiveType {
     // road costs a handful of floats in the .tyra and ONE tiled texture in
     // VRAM. The editor can also flatten the terrain to the road's line.
     Road = 22,
+    // Cloth / soft body: a simulated sheet (docs/cloth.md). The object's quad
+    // - the unit XY square facing +Z, like a Decal - is the sheet AT REST; in
+    // the game a grid of particles hanging in it is integrated every frame
+    // (Verlet, four independent constraint batches, run through VU0's macro
+    // mode) and the player's own body is a collider, so walking into a curtain
+    // lifts it and leaves it swinging. It never collides with anything itself
+    // and casts no baked light or shadow: it is a surface that moves, which is
+    // the one thing this engine's static bakes cannot describe.
+    Cloth = 23,
+    // Wind source (docs/cloth.md, "Wind entities"): an arrow marker in the
+    // editor, nothing at all in the game, that blows every Cloth within its
+    // reach along its local +Z. It exists so wind is a thing you PLACE - a
+    // draught down a corridor, a fan, a storm front - instead of a number
+    // every sheet carries privately and nothing can move or switch off.
+    Wind = 24,
 };
 
 // One past the last PrimitiveType value - loops over "every object type" (the
 // multi-select tally) bound on this instead of a hardcoded member.
-constexpr int kPrimitiveTypeCount = (int)PrimitiveType::Road + 1;
+constexpr int kPrimitiveTypeCount = (int)PrimitiveType::Wind + 1;
 
 // Tessellation detail for the geometry primitives, stored per object in
 // SceneObject::primDetail. Its meaning depends on the shape: for the curved
@@ -290,6 +305,41 @@ struct ScrollSegment {
     float length = 0.0f;  // belt units; <= 0 = auto from member extent
     std::vector<ScrollMember> objects;
 };
+
+// Per-object terrain-aware post-animation leg placement. Bone names are kept
+// instead of node indices so re-exporting a model may reorder its hierarchy
+// without silently retargeting the solver to unrelated joints. The .tskl bake
+// carries node names and the generated game resolves these once when the
+// skeletal instance is created.
+struct FootIkConfig {
+    bool enabled = false;
+    bool neuralAssist = false;       // learned VU0 landing-point residual
+    float neuralStrength = 0.65f;    // 0 = observe only, 1 = full safe residual
+    std::string leftHip, leftKnee, leftAnkle;
+    std::string rightHip, rightKnee, rightAnkle;
+    float soleOffset = 0.08f;    // model-local ankle -> sole distance
+    float probeUp = 0.35f;       // world units above the previous sole
+    float probeDown = 0.75f;     // world units below the previous sole
+    float plantDistance = 0.12f; // distance at which a descending foot locks
+    float releaseDistance = 0.22f;
+    float maxPelvis = 0.35f;     // maximum world-space pelvis correction
+    float maxFootAngle = 35.0f;  // maximum sole-to-surface tilt, degrees
+    float toeClearance = 0.10f;  // swing lift above an upcoming obstacle
+};
+
+inline bool operator==(const FootIkConfig& a, const FootIkConfig& b) {
+    return a.enabled == b.enabled && a.neuralAssist == b.neuralAssist &&
+           a.neuralStrength == b.neuralStrength && a.leftHip == b.leftHip &&
+           a.leftKnee == b.leftKnee && a.leftAnkle == b.leftAnkle &&
+           a.rightHip == b.rightHip && a.rightKnee == b.rightKnee &&
+           a.rightAnkle == b.rightAnkle && a.soleOffset == b.soleOffset &&
+           a.probeUp == b.probeUp && a.probeDown == b.probeDown &&
+           a.plantDistance == b.plantDistance &&
+           a.releaseDistance == b.releaseDistance &&
+           a.maxPelvis == b.maxPelvis &&
+           a.maxFootAngle == b.maxFootAngle &&
+           a.toeClearance == b.toeClearance;
+}
 
 inline bool operator==(const ScrollSegment& a, const ScrollSegment& b) {
     return a.name == b.name && a.length == b.length && a.objects == b.objects;
@@ -680,6 +730,45 @@ struct SceneObject {
     int emitterFrames = 1;
     float emitterFps = 12.0f;
 
+    // Cloth / soft body parameters (used when type == Cloth, docs/cloth.md).
+    // The sheet's EXTENT is the object's transform - the unit XY quad under
+    // position/rotation/scale, exactly the rectangle the editor draws - so
+    // these are only about how it is discretized and how it behaves. The
+    // material (materialPath) supplies the texture and tint like any other
+    // primitive; `color` tints it.
+    int clothCols = 9;       // particles across the sheet (local +X)
+    int clothRows = 7;       // particles down the sheet (local -Y)
+    int clothPin = 1;        // cloth::Pin - 0 none, 1 top edge, 2 top corners,
+                             // 3 top+bottom, 4 left edge, 5 four corners
+    int clothIterations = 2; // relaxation sweeps per step: stiffness, 1..4
+    float clothDamping = 0.03f;  // fraction of the velocity lost per step
+    float clothGravity = 9.8f;   // units/s^2 down; 0 = a sheet in freefall
+    float clothWind = 0.0f;      // gust amplitude, units/s^2; 0 = still air
+    // Gust direction, degrees around world Y (0 = +Z). A compass bearing
+    // rather than a vector because a curtain is authored by eye and "which way
+    // does the draught come from" is the only question worth a control.
+    float clothWindDir = 0.0f;
+    // How fat the player is to this cloth, world units. The player is a
+    // CAPSULE - three spheres of this radius up their own height
+    // (docs/cloth.md, "What the player is") - so the whole body sweeps the
+    // sheet aside rather than a waist-high bulge pushing through it. Wide
+    // enough and a curtain billows off both shoulders; 0 and they walk
+    // straight through with the cloth unmoved.
+    float clothPushRadius = 0.9f;
+
+    // Wind source parameters (used when type == Wind, docs/cloth.md). The
+    // DIRECTION is the object's rotation - it blows along its local +Z, which
+    // is what the arrow gizmo in the viewport draws - and the reach is a
+    // sphere around its position. Everything else about a wind source is its
+    // transform, so a fan can be carried by a moving object and a draught can
+    // be aimed with the ordinary rotate gizmo.
+    float windStrength = 12.0f;  // acceleration at the source, units/s^2
+    // Reach, world units. 0 = the WHOLE SCENE with no falloff at all, which is
+    // what a prevailing wind is; a positive radius falls off as 1 - d^2/r^2,
+    // the same curve the engine's point lights use.
+    float windRadius = 0.0f;
+
+
     // Sound emitter parameters (used when type == SoundEmitter)
     std::string soundPath;      // one of Project::sounds ("res/sfx/x.wav")
     bool soundAuto = true;      // play automatically while the player is in range
@@ -915,6 +1004,7 @@ struct SceneObject {
     // +-90 and the runtime facing (walker faceYaw, NPC turn-to-face) stays
     // pure logic while the mesh renders turned. Applies to animated models.
     float modelYawOffset = 0.0f;
+    FootIkConfig footIk;
 
     // Per-object logic. Object-referencing nodes default to this object
     // ("self"), so a copied object brings a working copy of its behavior.
@@ -1684,6 +1774,15 @@ inline bool operator==(const SceneObject& a, const SceneObject& b) {
            a.emitterWeight == b.emitterWeight && a.emitterLife == b.emitterLife &&
            a.emitterGrow == b.emitterGrow && a.emitterOpacity == b.emitterOpacity &&
            a.emitterDieOnGround == b.emitterDieOnGround &&
+           a.clothCols == b.clothCols && a.clothRows == b.clothRows &&
+           a.clothPin == b.clothPin &&
+           a.clothIterations == b.clothIterations &&
+           a.clothDamping == b.clothDamping &&
+           a.clothGravity == b.clothGravity && a.clothWind == b.clothWind &&
+           a.clothWindDir == b.clothWindDir &&
+           a.clothPushRadius == b.clothPushRadius &&
+           a.windStrength == b.windStrength &&
+           a.windRadius == b.windRadius &&
            a.emitterAdditive == b.emitterAdditive &&
            a.particleEffect == b.particleEffect &&
            a.emitterFrames == b.emitterFrames && a.emitterFps == b.emitterFps &&
@@ -1733,6 +1832,7 @@ inline bool operator==(const SceneObject& a, const SceneObject& b) {
            a.animLodOverride == b.animLodOverride &&
            a.meshLodOverride == b.meshLodOverride &&
            a.modelYawOffset == b.modelYawOffset &&
+           a.footIk == b.footIk &&
            a.flowGraph == b.flowGraph && a.scripts == b.scripts &&
            a.scriptProps == b.scriptProps &&
            a.procGraph == b.procGraph && a.procSource == b.procSource &&

@@ -32,6 +32,7 @@
 
 #include "aisupport.hpp"
 #include "animedit.hpp"
+#include "cloth.hpp"
 #include "blobshadowbake.hpp"
 #include "decalproj.hpp"
 #include "devsession.hpp"
@@ -95,6 +96,8 @@ static const char* typeLabel(PrimitiveType t) {
         case PrimitiveType::Scatter: return "Procedural volume";
         case PrimitiveType::Scroller: return "Scroller";
         case PrimitiveType::Road: return "Road";
+        case PrimitiveType::Cloth: return "Cloth";
+        case PrimitiveType::Wind: return "Wind source";
         case PrimitiveType::Vehicle: return "Vehicle";
         case PrimitiveType::Comment: return "Comment";
     }
@@ -460,6 +463,14 @@ void App::drawPropertiesWindow() {
     // it is a NEGATIVE gate as much as a positive one: a comment is not a game
     // object, so the sections that describe behaviour are skipped for it.
     const bool isComment = o.type == PrimitiveType::Comment;
+    // Cloth (docs/cloth.md): geometry in the game, but simulated rather than
+    // placed - so it wants the transform and the material of a shape and none
+    // of the collision, physics, baked-lighting or batching questions.
+    const bool isCloth = o.type == PrimitiveType::Cloth;
+    // A wind source (docs/cloth.md): a marker that blows cloth. It wants a
+    // position, a rotation (that IS the direction) and its own two numbers -
+    // and none of the questions a piece of geometry answers.
+    const bool isWind = o.type == PrimitiveType::Wind;
     // Solid objects (models, primitives, save points) carry dozens of fields,
     // so they come in collapsible sections; every other type keeps its short
     // flat panel and this answers "shown" without drawing anything. The open
@@ -1188,13 +1199,13 @@ void App::drawPropertiesWindow() {
         committed |= ImGui::IsItemDeactivatedAfterEdit();
         // custom emitters rotate too - the rotation aims the emission direction
         if (isSolid || isEmpty || isDecal || isCamera || isMirror || isPortal || isArea ||
-            isScatter || isScroller ||
+            isScatter || isScroller || isCloth || isWind ||
             (o.type == PrimitiveType::Emitter && o.emitterKind == 5)) {
             ui::AxisDrag3("Rotation", o.rotation, 1.0f, -360.0f, 360.0f, "%.0f deg");
             committed |= ImGui::IsItemDeactivatedAfterEdit();
         }
         if (isSolid || isEmpty || isDecal || isMirror || isPortal || isArea ||
-            isScatter || o.type == PrimitiveType::Emitter) {
+            isScatter || isCloth || o.type == PrimitiveType::Emitter) {
             ui::AxisDrag3(isArea ? "Size" : "Scale", o.scale, 0.05f, 0.01f, 1000.0f);
             committed |= ImGui::IsItemDeactivatedAfterEdit();
             // How big that actually is. A primitive is a UNIT shape, so its scale
@@ -1229,7 +1240,7 @@ void App::drawPropertiesWindow() {
         // in fixed colors. A solid's colour tints its surface, so it sits on the
         // Material tab with the material it multiplies.
         if (isEmpty || isDecal || isCamera || isMirror || isPortal || isArea ||
-            isComment || o.type == PrimitiveType::Emitter ||
+            isComment || isCloth || isWind || o.type == PrimitiveType::Emitter ||
             o.type == PrimitiveType::PointLight) {
             ui::ColorHex("Color", o.color);
             committed |= ImGui::IsItemDeactivatedAfterEdit();
@@ -1596,8 +1607,10 @@ void App::drawPropertiesWindow() {
                     "a little past its own distance - never less.");
             // mesh / animation LOD overrides and a static model's distant
             // version (billboard or hull proxy)
-            if (o.type == PrimitiveType::Model)
+            if (o.type == PrimitiveType::Model) {
                 committed |= drawLodOverrides(o, animatedModel);
+                if (animatedModel) committed |= drawFootIk(o);
+            }
         }
         if (section("Performance", false)) {
             // The one per-object static-batching lever (docs/static-batching.md).
@@ -2349,6 +2362,101 @@ void App::drawPropertiesWindow() {
         }  // !portalViewAll
     }
 
+    if (isCloth) {
+        ImGui::SeparatorText("Cloth");
+        // The sheet's EXTENT is the transform above; these decide how finely
+        // it is discretized and how it behaves. Spacing is derived, never
+        // authored - a curtain is sized by dragging it, not by typing a pitch.
+        if (ImGui::DragInt("Columns", &o.clothCols, 0.2f, cloth::kMinSide,
+                           cloth::kMaxSide)) {}
+        committed |= ImGui::IsItemDeactivatedAfterEdit();
+        prefHelp("Particles across the sheet (its local +X). Cost is the\n"
+                 "particle count for integration and about twice that in\n"
+                 "constraints per stiffness sweep - all on the EE.");
+        if (ImGui::DragInt("Rows", &o.clothRows, 0.2f, cloth::kMinSide,
+                           cloth::kMaxSide)) {}
+        committed |= ImGui::IsItemDeactivatedAfterEdit();
+        o.clothCols = cloth::clampSide(o.clothCols);
+        o.clothRows = cloth::clampSide(o.clothRows);
+        {
+            cloth::Params cp;
+            cp.cols = o.clothCols;
+            cp.rows = o.clothRows;
+            const float sx = std::fabs(o.scale[0]) /
+                             (float)(cloth::clampSide(o.clothCols) - 1);
+            const float sy = std::fabs(o.scale[1]) /
+                             (float)(cloth::clampSide(o.clothRows) - 1);
+            ImGui::TextDisabled("%d particles, %d triangles, %.2f x %.2f u apart",
+                                cloth::particleCount(cp),
+                                cloth::triangleCount(cp), sx, sy);
+        }
+        const char* pins[] = {"Free (nothing pinned)", "Top edge (a rail)",
+                              "Top corners (two hooks)", "Top and bottom edges",
+                              "Left edge (a flagpole)", "Four corners"};
+        if (ImGui::Combo("Pinned", &o.clothPin, pins, 6)) committed = true;
+        prefHelp("Which particles are nailed to the object's own rest\n"
+                 "rectangle. Everything else hangs off them - so this is\n"
+                 "also what the sheet is ATTACHED to: a curtain is a rail,\n"
+                 "a banner is two hooks, a flag is a pole.");
+        if (ImGui::SliderInt("Stiffness", &o.clothIterations, 1, 4,
+                             "%d sweeps"))
+            committed = true;
+        prefHelp("Relaxation sweeps per simulated step. More = less stretch\n"
+                 "under load and a crisper sheet, at a linear cost. Two is\n"
+                 "a curtain; four is a tarpaulin.");
+        ImGui::DragFloat("Damping", &o.clothDamping, 0.005f, 0.0f, 1.0f, "%.3f");
+        committed |= ImGui::IsItemDeactivatedAfterEdit();
+        prefHelp("Fraction of the velocity lost per step. 0 swings forever,\n"
+                 "high values settle almost at once.");
+        ImGui::DragFloat("Gravity", &o.clothGravity, 0.1f, -30.0f, 50.0f,
+                         "%.2f u/s2");
+        committed |= ImGui::IsItemDeactivatedAfterEdit();
+        ImGui::DragFloat("Wind", &o.clothWind, 0.1f, 0.0f, 60.0f, "%.2f u/s2");
+        committed |= ImGui::IsItemDeactivatedAfterEdit();
+        prefHelp("Gust acceleration. The gust breathes but never reverses,\n"
+                 "and neighbouring rows ripple out of phase.");
+        if (o.clothWind > 0.0f) {
+            ImGui::DragFloat("Wind from", &o.clothWindDir, 1.0f, -360.0f, 360.0f,
+                             "%.0f deg");
+            committed |= ImGui::IsItemDeactivatedAfterEdit();
+            prefHelp("Compass bearing of the draught, degrees around world Y.\n"
+                     "0 blows along +Z.");
+        }
+        ImGui::DragFloat("Player radius", &o.clothPushRadius, 0.02f, 0.0f, 5.0f,
+                         "%.2f u");
+        committed |= ImGui::IsItemDeactivatedAfterEdit();
+        prefHelp("How fat the player is to this cloth. They are a capsule -\n"
+                 "three spheres of this radius up their own height - so the\n"
+                 "whole body sweeps the sheet aside. Wide enough and a\n"
+                 "curtain billows off both shoulders; 0 and they walk\n"
+                 "straight through it.");
+        if (drawMaterialCombo(o)) committed = true;
+        if (!o.materialPath.empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Edit...")) openMaterialEditor(o.materialPath);
+        }
+        ImGui::TextDisabled(
+            "Simulated every frame - never batched, baked or collided with.");
+    }
+
+    if (isWind) {
+        ImGui::SeparatorText("Wind source");
+        ImGui::TextDisabled("Blows along this object's +Z - aim it with Rotation.");
+        ImGui::DragFloat("Strength", &o.windStrength, 0.25f, 0.0f, 200.0f,
+                         "%.1f u/s2");
+        committed |= ImGui::IsItemDeactivatedAfterEdit();
+        prefHelp("Acceleration at the source. A curtain starts lifting off\n"
+                 "its rail somewhere around 10; a flag wants 15-30.");
+        ImGui::DragFloat("Reach", &o.windRadius, 0.25f, 0.0f, 500.0f,
+                         o.windRadius > 0.0f ? "%.2f u" : "whole scene");
+        committed |= ImGui::IsItemDeactivatedAfterEdit();
+        prefHelp("Radius of the sphere it blows inside, falling off as\n"
+                 "1 - d^2/r^2 - the same curve the point lights use.\n"
+                 "0 is a prevailing wind: the whole scene, no falloff.");
+        ImGui::TextDisabled(
+            "Hide Object switches it off; sources add up on each sheet.");
+    }
+
     if (o.type == PrimitiveType::Emitter) {
         ImGui::SeparatorText("Particle emitter");
         // The particle library (docs/particles.md): a linked emitter wears the
@@ -2892,6 +3000,7 @@ void App::drawPropertiesWindow() {
                     // two-player scene that gives P1 and P2 independent
                     // avatar LOD settings.
                     committed |= drawLodOverrides(o);
+                    committed |= drawFootIk(o);
                 }
             }
 
@@ -3503,6 +3612,165 @@ bool App::drawModelFacing(SceneObject& o) {
 // checkbox flips between "use the project preference" (-1, the default) and
 // an explicit per-object distance; dragging the value to 0 turns that LOD
 // off for this object entirely.
+bool App::drawFootIk(SceneObject& o) {
+    if (!isAnimatedModelPath(o.modelPath)) return false;
+    const GlbInfo& info = glbInfo(o.modelPath);
+    if (!info.ok) return false;
+
+    bool changed = false;
+    ImGui::SeparatorText("Foot placement");
+    changed |= ImGui::Checkbox("Foot IK", &o.footIk.enabled);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Post-process the sampled clip so both ankles stop on terrain and\n"
+            "solid geometry. The game probes the previous evaluated foot pose,\n"
+            "locks planted feet, offsets the pelvis and solves both leg chains.");
+    if (!o.footIk.enabled) return changed;
+
+    FootIkConfig& ik = o.footIk;
+    changed |= ImGui::Checkbox("Neural landing prediction (VU0)",
+                               &ik.neuralAssist);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Experimental learned 8-8-4 controller. It reads a short ankle\n"
+            "motion history and an ahead-of-foot ground probe, then predicts\n"
+            "a small landing-point residual. A real collision raycast and the\n"
+            "ordinary IK limits still approve every plant.");
+    if (ik.neuralAssist) {
+        ImGui::DragFloat("Neural influence", &ik.neuralStrength, 0.01f, 0.0f,
+                         1.0f, "%.2f");
+        changed |= ImGui::IsItemDeactivatedAfterEdit();
+    }
+    auto compact = [](const std::string& s) {
+        std::string out;
+        for (unsigned char c : s)
+            if (std::isalnum(c)) out.push_back((char)std::tolower(c));
+        return out;
+    };
+    auto findPattern = [&](std::initializer_list<const char*> patterns) {
+        for (const std::string& name : info.bones) {
+            const std::string n = compact(name);
+            for (const char* p : patterns) {
+                const std::string pat = p;
+                if (n == pat ||
+                    (n.size() > pat.size() &&
+                     n.compare(n.size() - pat.size(), pat.size(), pat) == 0))
+                    return name;
+            }
+        }
+        return std::string{};
+    };
+    if (ImGui::Button("Auto-detect leg bones")) {
+        ik.leftHip = findPattern(
+            {"leftupleg", "upperlegl", "thighl", "lthigh", "legleft1"});
+        ik.leftKnee = findPattern(
+            {"leftleg", "lowerlegl", "calfl", "shinl", "legleft2"});
+        ik.leftAnkle = findPattern(
+            {"leftfoot", "footl", "anklel", "lankle", "legleft3"});
+        ik.rightHip = findPattern(
+            {"rightupleg", "upperlegr", "thighr", "rthigh", "legright1"});
+        ik.rightKnee = findPattern(
+            {"rightleg", "lowerlegr", "calfr", "shinr", "legright2"});
+        ik.rightAnkle = findPattern(
+            {"rightfoot", "footr", "ankler", "rankle", "legright3"});
+        changed = true;
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("or map explicitly");
+
+    auto boneCombo = [&](const char* label, std::string& bone) {
+        const std::string current = bone.empty() ? "<none>" : bone;
+        if (!ImGui::BeginCombo(label, current.c_str())) return;
+        if (ImGui::Selectable("<none>", bone.empty()) && !bone.empty()) {
+            bone.clear();
+            changed = true;
+        }
+        for (const std::string& name : info.bones) {
+            if (name.empty()) continue;
+            if (ImGui::Selectable(name.c_str(), name == bone) && name != bone) {
+                bone = name;
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    };
+    ImGui::PushID("foot-ik-bones");
+    boneCombo("Left hip", ik.leftHip);
+    boneCombo("Left knee", ik.leftKnee);
+    boneCombo("Left ankle", ik.leftAnkle);
+    boneCombo("Right hip", ik.rightHip);
+    boneCombo("Right knee", ik.rightKnee);
+    boneCombo("Right ankle", ik.rightAnkle);
+    ImGui::PopID();
+
+    auto indexOf = [&](const std::string& name) {
+        int found = -1;
+        for (size_t i = 0; i < info.bones.size(); ++i)
+            if (info.bones[i] == name) {
+                if (found >= 0) return -2;
+                found = (int)i;
+            }
+        return found;
+    };
+    auto descendant = [&](int child, int parent) {
+        for (int i = child; i >= 0 && i < (int)info.boneParents.size();
+             i = info.boneParents[(size_t)i])
+            if (i == parent) return true;
+        return false;
+    };
+    const int lh = indexOf(ik.leftHip), lk = indexOf(ik.leftKnee),
+              la = indexOf(ik.leftAnkle), rh = indexOf(ik.rightHip),
+              rk = indexOf(ik.rightKnee), ra = indexOf(ik.rightAnkle);
+    const bool complete = lh >= 0 && lk >= 0 && la >= 0 && rh >= 0 && rk >= 0 &&
+                          ra >= 0;
+    const bool chains = complete && descendant(lk, lh) && descendant(la, lk) &&
+                        descendant(rk, rh) && descendant(ra, rk);
+    if (!complete)
+        ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f),
+                           "Map six uniquely named bones; incomplete or ambiguous rigs stay unchanged.");
+    else if (!chains)
+        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f),
+                           "Each chain must be hip > knee > ankle in the hierarchy.");
+
+    if (ImGui::TreeNode("Foot IK tuning")) {
+        ImGui::DragFloat("Sole below ankle", &ik.soleOffset, 0.005f, 0.0f, 2.0f,
+                         "%.3f model units");
+        changed |= ImGui::IsItemDeactivatedAfterEdit();
+        ImGui::DragFloat("Probe above", &ik.probeUp, 0.01f, 0.01f, 5.0f,
+                         "%.2f world units");
+        changed |= ImGui::IsItemDeactivatedAfterEdit();
+        ImGui::DragFloat("Probe below", &ik.probeDown, 0.01f, 0.01f, 5.0f,
+                         "%.2f world units");
+        changed |= ImGui::IsItemDeactivatedAfterEdit();
+        ImGui::DragFloat("Plant distance", &ik.plantDistance, 0.005f, 0.0f, 1.0f,
+                         "%.3f");
+        changed |= ImGui::IsItemDeactivatedAfterEdit();
+        ImGui::DragFloat("Release distance", &ik.releaseDistance, 0.005f,
+                         ik.plantDistance, 2.0f, "%.3f");
+        changed |= ImGui::IsItemDeactivatedAfterEdit();
+        if (ik.releaseDistance < ik.plantDistance)
+            ik.releaseDistance = ik.plantDistance;
+        ImGui::DragFloat("Max pelvis correction", &ik.maxPelvis, 0.01f, 0.0f,
+                         2.0f, "%.2f world units");
+        changed |= ImGui::IsItemDeactivatedAfterEdit();
+        ImGui::DragFloat("Max foot tilt", &ik.maxFootAngle, 1.0f, 0.0f, 80.0f,
+                         "%.0f deg");
+        changed |= ImGui::IsItemDeactivatedAfterEdit();
+        ImGui::DragFloat("Toe clearance", &ik.toeClearance, 0.005f, 0.0f,
+                         1.0f, "%.3f world units");
+        changed |= ImGui::IsItemDeactivatedAfterEdit();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "During swing, sample ahead in the foot's travel direction\n"
+                "and lift the ankle above an approaching curb or stair edge.");
+        ImGui::TextDisabled(
+            "The first visible frame establishes the pose; correction starts\n"
+            "on the next frame and is camera-independent after that.");
+        ImGui::TreePop();
+    }
+    return changed;
+}
+
 bool App::drawLodOverrides(SceneObject& o, bool animated) {
     bool committed = false;
     auto row = [&](const char* label, float& v, float projectDefault) {

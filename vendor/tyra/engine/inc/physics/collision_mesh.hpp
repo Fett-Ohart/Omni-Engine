@@ -60,6 +60,15 @@ class CollisionMesh {
    * facing is whatever the winding gave it, so orient it against the ray). */
   bool raycast(const Vec4& origin, const Vec4& dir, float maxDist,
                float* outDist, float* outNormal) const;
+  /** Same, with the normal as a Vec4 (w = 0); used by foot IK. */
+  bool raycast(const Vec4& origin, const Vec4& dir, float maxDist,
+               float* outDist, Vec4* outNormal) const {
+    float n[3];
+    const bool hit = raycast(origin, dir, maxDist, outDist,
+                             outNormal ? n : static_cast<float*>(nullptr));
+    if (hit && outNormal) outNormal->set(n[0], n[1], n[2], 0.0F);
+    return hit;
+  }
 
   /**
    * Pushes a sphere out of every triangle steeper than maxNormalY

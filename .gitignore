@@ -118,6 +118,11 @@ tools/chargen-kit/__pycache__/
 # cycle counts behind the inline Vec4/M4x4 operators; the console run is owed.
 !tools/vu0-bench/
 !tools/test-ee-exception.cpp
+# ...except the reproducible Foot IK trainer and its labelled PCSX2 samples.
+!tools/train-foot-neural.py
+!tools/data/
+tools/data/*
+!tools/data/foot-neural-real.csv
 !tools/ps2client/
 tools/ps2client/*
 !tools/ps2client/bin/

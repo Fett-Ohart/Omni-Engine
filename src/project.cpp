@@ -1,4 +1,5 @@
 #include "project.hpp"
+#include "cloth.hpp"  // cloth::clampSide - the grid caps the reader clamps to
 #include "hudanim.hpp"
 #include "vugen.hpp"  // vugen::classTitle - VU material-class labels
 
@@ -50,6 +51,8 @@ const char* primitiveTypeName(PrimitiveType t) {
         case PrimitiveType::Area: return "area";
         case PrimitiveType::Scatter: return "scatter";
         case PrimitiveType::Road: return "road";
+        case PrimitiveType::Cloth: return "cloth";
+        case PrimitiveType::Wind: return "wind";
         case PrimitiveType::Scroller: return "scroller";
         case PrimitiveType::Vehicle: return "vehicle";
         case PrimitiveType::Comment: return "comment";
@@ -76,6 +79,8 @@ static PrimitiveType primitiveTypeFromName(const std::string& s) {
     if (s == "portal") return PrimitiveType::Portal;
     if (s == "area") return PrimitiveType::Area;
     if (s == "road") return PrimitiveType::Road;
+    if (s == "cloth") return PrimitiveType::Cloth;
+    if (s == "wind") return PrimitiveType::Wind;
     if (s == "scatter") return PrimitiveType::Scatter;
     if (s == "scroller") return PrimitiveType::Scroller;
     if (s == "vehicle") return PrimitiveType::Vehicle;
@@ -949,6 +954,28 @@ std::string objectJson(const SceneObject& o) {
                     ", \"fps\": " + fmtFloat(o.emitterFps);
         json += " }";
     }
+    if (o.type == PrimitiveType::Cloth) {
+        static const char* pins[] = {"none",       "top",  "top-corners",
+                                     "top-bottom", "left", "corners"};
+        const int pi = (o.clothPin >= 0 && o.clothPin < 6) ? o.clothPin : 1;
+        json += ", \"cloth\": { \"cols\": " + std::to_string(o.clothCols) +
+                ", \"rows\": " + std::to_string(o.clothRows) +
+                ", \"pin\": \"" + std::string(pins[pi]) +
+                "\", \"iterations\": " + std::to_string(o.clothIterations) +
+                ", \"damping\": " + fmtFloat(o.clothDamping) +
+                ", \"gravity\": " + fmtFloat(o.clothGravity) +
+                ", \"push\": " + fmtFloat(o.clothPushRadius);
+        // Still air is the common case, so the two gust keys are written only
+        // when there IS a gust - a curtain in a corridor resaves without them.
+        if (o.clothWind != 0.0f)
+            json += ", \"wind\": " + fmtFloat(o.clothWind) +
+                    ", \"windDir\": " + fmtFloat(o.clothWindDir);
+        json += " }";
+    }
+    if (o.type == PrimitiveType::Wind) {
+        json += ", \"wind\": { \"strength\": " + fmtFloat(o.windStrength) +
+                ", \"radius\": " + fmtFloat(o.windRadius) + " }";
+    }
     if (o.type == PrimitiveType::SoundEmitter) {
         json += ", \"sound\": { \"path\": \"" + jsonEscape(o.soundPath) +
                 "\", \"autoplay\": " + (o.soundAuto ? "true" : "false") +
@@ -1098,6 +1125,30 @@ std::string objectJson(const SceneObject& o) {
     }
     if (o.modelYawOffset != 0.0f)
         json += ", \"modelYaw\": " + fmtFloat(o.modelYawOffset);
+    const FootIkConfig& ik = o.footIk;
+    if (ik.enabled || !ik.leftHip.empty() || !ik.leftKnee.empty() ||
+        !ik.leftAnkle.empty() || !ik.rightHip.empty() ||
+        !ik.rightKnee.empty() || !ik.rightAnkle.empty()) {
+        json += ", \"footIk\": { \"enabled\": " +
+                std::string(ik.enabled ? "true" : "false") +
+                ", \"neural\": " +
+                std::string(ik.neuralAssist ? "true" : "false") +
+                ", \"neuralStrength\": " + fmtFloat(ik.neuralStrength) +
+                ", \"leftHip\": \"" + jsonEscape(ik.leftHip) +
+                "\", \"leftKnee\": \"" + jsonEscape(ik.leftKnee) +
+                "\", \"leftAnkle\": \"" + jsonEscape(ik.leftAnkle) +
+                "\", \"rightHip\": \"" + jsonEscape(ik.rightHip) +
+                "\", \"rightKnee\": \"" + jsonEscape(ik.rightKnee) +
+                "\", \"rightAnkle\": \"" + jsonEscape(ik.rightAnkle) +
+                "\", \"sole\": " + fmtFloat(ik.soleOffset) +
+                ", \"probeUp\": " + fmtFloat(ik.probeUp) +
+                ", \"probeDown\": " + fmtFloat(ik.probeDown) +
+                ", \"plant\": " + fmtFloat(ik.plantDistance) +
+                ", \"release\": " + fmtFloat(ik.releaseDistance) +
+                ", \"pelvis\": " + fmtFloat(ik.maxPelvis) +
+                ", \"maxFootAngle\": " + fmtFloat(ik.maxFootAngle) +
+                ", \"toeClearance\": " + fmtFloat(ik.toeClearance) + " }";
+    }
     if (!o.scripts.empty()) {
         json += ", \"scripts\": [";
         for (size_t i = 0; i < o.scripts.size(); ++i)
@@ -6136,6 +6187,45 @@ static void readObjectsArray(const json::Value& arr, std::vector<SceneObject>& o
                 o.emitterFrames = 1;
             if (const auto* v = em->find("fps")) o.emitterFps = (float)v->numberOr(12);
         }
+        if (const auto* cl = jo.find("cloth")) {
+            if (const auto* v = cl->find("cols")) o.clothCols = (int)v->numberOr(9);
+            if (const auto* v = cl->find("rows")) o.clothRows = (int)v->numberOr(7);
+            o.clothCols = cloth::clampSide(o.clothCols);
+            o.clothRows = cloth::clampSide(o.clothRows);
+            if (const auto* v = cl->find("pin")) {
+                const std::string k = v->stringOr("top");
+                o.clothPin = k == "none"          ? 0
+                             : k == "top-corners" ? 2
+                             : k == "top-bottom"  ? 3
+                             : k == "left"        ? 4
+                             : k == "corners"     ? 5
+                                                  : 1;
+            }
+            if (const auto* v = cl->find("iterations"))
+                o.clothIterations = (int)v->numberOr(2);
+            if (o.clothIterations < 1) o.clothIterations = 1;
+            if (o.clothIterations > 4) o.clothIterations = 4;
+            if (const auto* v = cl->find("damping"))
+                o.clothDamping = (float)v->numberOr(0.03);
+            if (o.clothDamping < 0.0f) o.clothDamping = 0.0f;
+            if (o.clothDamping > 1.0f) o.clothDamping = 1.0f;
+            if (const auto* v = cl->find("gravity"))
+                o.clothGravity = (float)v->numberOr(9.8);
+            if (const auto* v = cl->find("wind")) o.clothWind = (float)v->numberOr(0.0);
+            if (o.clothWind < 0.0f) o.clothWind = 0.0f;
+            if (const auto* v = cl->find("windDir"))
+                o.clothWindDir = (float)v->numberOr(0.0);
+            if (const auto* v = cl->find("push"))
+                o.clothPushRadius = (float)v->numberOr(0.9);
+            if (o.clothPushRadius < 0.0f) o.clothPushRadius = 0.0f;
+        }
+        if (const auto* wd = jo.find("wind")) {
+            if (const auto* v = wd->find("strength"))
+                o.windStrength = (float)v->numberOr(12.0);
+            if (const auto* v = wd->find("radius"))
+                o.windRadius = (float)v->numberOr(0.0);
+            if (o.windRadius < 0.0f) o.windRadius = 0.0f;
+        }
         if (const auto* sn = jo.find("sound")) {
             if (const auto* v = sn->find("path")) o.soundPath = v->stringOr("");
             if (const auto* v = sn->find("autoplay"))
@@ -6346,6 +6436,54 @@ static void readObjectsArray(const json::Value& arr, std::vector<SceneObject>& o
         }
         if (const auto* v = jo.find("modelYaw")) {
             o.modelYawOffset = (float)v->numberOr(0.0);
+        }
+        if (const auto* ik = jo.find("footIk")) {
+            if (const auto* v = ik->find("enabled"))
+                o.footIk.enabled = v->boolOr(false);
+            if (const auto* v = ik->find("neural"))
+                o.footIk.neuralAssist = v->boolOr(false);
+            if (const auto* v = ik->find("neuralStrength"))
+                o.footIk.neuralStrength = (float)v->numberOr(0.65);
+            if (const auto* v = ik->find("leftHip"))
+                o.footIk.leftHip = v->stringOr("");
+            if (const auto* v = ik->find("leftKnee"))
+                o.footIk.leftKnee = v->stringOr("");
+            if (const auto* v = ik->find("leftAnkle"))
+                o.footIk.leftAnkle = v->stringOr("");
+            if (const auto* v = ik->find("rightHip"))
+                o.footIk.rightHip = v->stringOr("");
+            if (const auto* v = ik->find("rightKnee"))
+                o.footIk.rightKnee = v->stringOr("");
+            if (const auto* v = ik->find("rightAnkle"))
+                o.footIk.rightAnkle = v->stringOr("");
+            if (const auto* v = ik->find("sole"))
+                o.footIk.soleOffset = (float)v->numberOr(0.08);
+            if (const auto* v = ik->find("probeUp"))
+                o.footIk.probeUp = (float)v->numberOr(0.35);
+            if (const auto* v = ik->find("probeDown"))
+                o.footIk.probeDown = (float)v->numberOr(0.75);
+            if (const auto* v = ik->find("plant"))
+                o.footIk.plantDistance = (float)v->numberOr(0.12);
+            if (const auto* v = ik->find("release"))
+                o.footIk.releaseDistance = (float)v->numberOr(0.22);
+            if (const auto* v = ik->find("pelvis"))
+                o.footIk.maxPelvis = (float)v->numberOr(0.35);
+            if (const auto* v = ik->find("maxFootAngle"))
+                o.footIk.maxFootAngle = (float)v->numberOr(35.0);
+            if (const auto* v = ik->find("toeClearance"))
+                o.footIk.toeClearance = (float)v->numberOr(0.10);
+            if (o.footIk.soleOffset < 0.0f) o.footIk.soleOffset = 0.0f;
+            if (o.footIk.probeUp < 0.01f) o.footIk.probeUp = 0.01f;
+            if (o.footIk.probeDown < 0.01f) o.footIk.probeDown = 0.01f;
+            if (o.footIk.plantDistance < 0.0f) o.footIk.plantDistance = 0.0f;
+            if (o.footIk.releaseDistance < o.footIk.plantDistance)
+                o.footIk.releaseDistance = o.footIk.plantDistance;
+            if (o.footIk.maxPelvis < 0.0f) o.footIk.maxPelvis = 0.0f;
+            if (o.footIk.maxFootAngle < 0.0f) o.footIk.maxFootAngle = 0.0f;
+            if (o.footIk.maxFootAngle > 80.0f) o.footIk.maxFootAngle = 80.0f;
+            if (o.footIk.toeClearance < 0.0f) o.footIk.toeClearance = 0.0f;
+            if (o.footIk.neuralStrength < 0.0f) o.footIk.neuralStrength = 0.0f;
+            if (o.footIk.neuralStrength > 1.0f) o.footIk.neuralStrength = 1.0f;
         }
         if (const auto* sc = jo.find("scripts");
             sc && sc->type == json::Value::Type::Array) {
@@ -8828,6 +8966,20 @@ uint64_t liveLinkRecipeHash(const SceneObject& o) {
     fnvMixF(h, o.emitterGravity), fnvMixF(h, o.emitterWeight);
     fnvMixF(h, o.emitterLife), fnvMixF(h, o.emitterGrow);
     fnvMixF(h, o.emitterOpacity);
+    // Cloth: the whole set is baked into the scene table, and the GRID shape
+    // decides how many vertices the runtime allocates - so every one of these
+    // is a rebuild, not a Live Link edit.
+    fnvMix(h, (uint64_t)o.clothCols);
+    fnvMix(h, (uint64_t)o.clothRows);
+    fnvMix(h, (uint64_t)o.clothPin);
+    fnvMix(h, (uint64_t)o.clothIterations);
+    fnvMixF(h, o.clothDamping), fnvMixF(h, o.clothGravity);
+    fnvMixF(h, o.clothWind), fnvMixF(h, o.clothWindDir);
+    fnvMixF(h, o.clothPushRadius);
+    // A wind source is baked into the WINDS table, so its strength and reach
+    // are a rebuild. Its transform is NOT - the runtime reads that live, which
+    // is what lets a fan be carried by a moving object.
+    fnvMixF(h, o.windStrength), fnvMixF(h, o.windRadius);
     fnvMixS(h, o.soundPath);
     fnvMix(h, (o.soundAuto ? 1 : 0) | (o.soundOnPlayer ? 2 : 0) |
                   (o.soundReverb ? 4 : 0));
@@ -8857,6 +9009,16 @@ uint64_t liveLinkRecipeHash(const SceneObject& o) {
     fnvMixF(h, o.animSpeed);
     fnvMixF(h, o.animLodOverride), fnvMixF(h, o.meshLodOverride);
     fnvMixF(h, o.modelYawOffset);
+    fnvMix(h, o.footIk.enabled ? 1 : 0);
+    fnvMix(h, o.footIk.neuralAssist ? 1 : 0);
+    fnvMixF(h, o.footIk.neuralStrength);
+    fnvMixS(h, o.footIk.leftHip), fnvMixS(h, o.footIk.leftKnee);
+    fnvMixS(h, o.footIk.leftAnkle), fnvMixS(h, o.footIk.rightHip);
+    fnvMixS(h, o.footIk.rightKnee), fnvMixS(h, o.footIk.rightAnkle);
+    fnvMixF(h, o.footIk.soleOffset), fnvMixF(h, o.footIk.probeUp);
+    fnvMixF(h, o.footIk.probeDown), fnvMixF(h, o.footIk.plantDistance);
+    fnvMixF(h, o.footIk.releaseDistance), fnvMixF(h, o.footIk.maxPelvis);
+    fnvMixF(h, o.footIk.maxFootAngle), fnvMixF(h, o.footIk.toeClearance);
     // Mirror parameters live in a baked side table (MIRRORS/MIRROR_TARGETS).
     for (const auto& n : o.mirrorObjects) fnvMixS(h, n);
     fnvMix(h, (o.mirrorReflectPlayer ? 1 : 0) | (o.mirrorRaytraced ? 2 : 0));
@@ -8938,6 +9100,13 @@ bool liveLinkCanSpawnLive(const SceneObject& o) {
     if (o.type == PrimitiveType::Decal && o.decalProject) return false;
     if (o.type == PrimitiveType::Mirror) return false;
     if (o.type == PrimitiveType::Portal) return false;  // baked PORTALS side table
+    // Cloth: its particle pool and vertex arrays are sized from the baked
+    // CLOTHS row at scene load, so an instance that never had a row simulates
+    // nothing and draws nothing.
+    if (o.type == PrimitiveType::Cloth) return false;
+    // A wind source is addressed by its row in the baked WINDS table, so a
+    // live-spawned one would blow nothing.
+    if (o.type == PrimitiveType::Wind) return false;
     // Areas are referenced BY NAME from baked tables (layer zones, catch-area
     // expansions) that only exist for authored objects - a spawned clone would
     // be a volume nothing points at.
