@@ -133,6 +133,7 @@ where PCSX2 shows stone, and is on the list.
 | Shadow volumes (the counted shadow mask and the lights it gates) | Works, on the stencil buffer |
 | The dynamic pipeline (DynPip), billboards, packed (quantized) meshes | Not yet (generated games do not use DynPip) |
 | Post effects, BLSS, mirrors and camera feeds, particles | Not yet |
+| Soak runs (`TYRAX_SOAK`, `soak.log`, crash and hang reports) | Works on Linux ([soak-runs.md](soak-runs.md)); the Windows half is written but not built |
 | Windows and macOS | Written for (the hardware shadow uses `VirtualAlloc` on Windows) but only Linux is tested |
 
 Linux is the main PC target: the game is a native Linux program using OpenGL,

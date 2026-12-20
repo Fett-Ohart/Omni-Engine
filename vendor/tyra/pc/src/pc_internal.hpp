@@ -14,6 +14,15 @@ namespace Pc {
 /** The game window, or nullptr before RendererCore::init opened it. */
 GLFWwindow* window();
 
+/** Soak runs (pc_soak.cpp, docs/soak-runs.md): called once per presented
+ * frame from endFrame - the watchdog's tick and the per-minute summary. */
+void soakFrame();
+
+/** Soak runs: bracket glfwInit .. the GL context, so the PS2-equivalent
+ * memory figure leaves GLFW's and the driver's own allocations out. */
+void soakMarkGlBegin();
+void soakMarkGlEnd();
+
 }  // namespace Pc
 }  // namespace Platform
 }  // namespace Tyra
