@@ -6,6 +6,7 @@
 # Copyright 2022, tyra - https://github.com/h4570/tyra
 # Licensed under Apache License 2.0
 # Sandro Sobczyński <sandro.sobczynski@gmail.com>
+# Modified by TyraX: render(mesh) draws its stack bags before freeing them.
 */
 
 #include "renderer/3d/pipeline/static/static_pipeline.hpp"
@@ -99,6 +100,12 @@ void StaticPipeline::render(const StaticMesh* mesh,
         getLightingBag(materialFrame, dirLightsBag.get(), &model, options);
 
     core.render(&bag);
+    // Modified by TyraX: frame recording keeps a POINTER to the bag and draws
+    // it later; this bag lives on the stack and its info and colour bags are
+    // freed below, so the draw has to happen now. Without this the classic
+    // render(mesh) drew nothing on PS2 (and crashed the PC build, which
+    // found it - docs/pc-target.md, "PC and PS2 side by side").
+    core.flushDeferred();
 
     deallocDrawBags(&bag, material);
   }

@@ -53,10 +53,8 @@ int SifIopReset(const char *arg, int mode) { return 1; }
 // Modules the game asks the IOP for (the memory card's MCMAN/MCSERV): there is
 // no IOP, and pc_memcard.cpp needs none, so every load "succeeds".
 int SifLoadModule(const char *path, int arg_len, const char *args) { return 0; }
-// The devkit's VRAM readback: no GS memory to read on PC.
-int ps2_screenshot(void *pTemp, unsigned int VramAdress, unsigned int x,
-                   unsigned int y, unsigned int Width, unsigned int Height,
-                   unsigned int Psm) { return 0; }
+// ps2_screenshot (the devkit's VRAM readback) is in pc_platform.cpp: it reads
+// the last shown frame out of OpenGL.
 int SifIopSync(void) { return 1; }
 void sceSifInitRpc(int mode) {}
 void sceSifAddCmdHandler(int cid, SifCmdHandler_t handler, void *harg) {}

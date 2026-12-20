@@ -104,13 +104,17 @@ add_custom_command(TARGET tyra-pc-hello POST_BUILD
 # --- a game the editor generated ---
 # -DTYRA_PC_GAME=<project dir> builds that project's src/ (minus the host-only
 # src/vu*/ folders, as vendor/tyra/Makefile.base skips them) into tyra-pc-game.
-# Run it from the project's .res-baked/ folder, where the PS2 build's assets are.
+# Run it from the project's bin/ folder, where the PS2 build's assets are.
+# TYRA_PC_GAME_DEFINES adds preprocessor definitions (a ;-list), e.g.
+# TYRAX_PARITY_FRAME=600 for tools/pc-parity.sh.
 set(TYRA_PC_GAME "" CACHE PATH "A TyraX project to build for PC")
+set(TYRA_PC_GAME_DEFINES "" CACHE STRING "Extra definitions for tyra-pc-game")
 if(TYRA_PC_GAME)
   file(GLOB_RECURSE GAME_SOURCES ${TYRA_PC_GAME}/src/*.cpp)
   list(FILTER GAME_SOURCES EXCLUDE REGEX "/src/vu0?/")
   add_executable(tyra-pc-game ${GAME_SOURCES})
   target_include_directories(tyra-pc-game PRIVATE ${TYRA_PC_GAME}/inc ${TYRA_PC_GAME}/src)
   target_compile_options(tyra-pc-game PRIVATE -Wno-attributes)
+  target_compile_definitions(tyra-pc-game PRIVATE ${TYRA_PC_GAME_DEFINES})
   target_link_libraries(tyra-pc-game PRIVATE tyra_pc)
 endif()

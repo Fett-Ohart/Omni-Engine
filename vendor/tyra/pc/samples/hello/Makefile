@@ -3,8 +3,6 @@
 #   make -C vendor/tyra/pc/samples/hello ENGINEDIR=$PWD/vendor/tyra/engine \
 #        TYRA_MAKEFILE=$PWD/vendor/tyra/Makefile.base
 # then run bin/hello.elf in PCSX2 with host: file access on.
-# Known issue: it boots and clears there but the meshes do not show yet
-# (docs/backlog.md, "PC target: what is left").
 TARGET      := hello.elf
 ENGINEDIR	?= ../../../engine
 TYRA_MAKEFILE ?= ../../../Makefile.base

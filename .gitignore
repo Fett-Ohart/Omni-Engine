@@ -19,6 +19,9 @@ tools/*
 # Source-only investigation tools travel with their evidence and readers.
 # Downloaded runtimes, compiled host tests and tool caches remain ignored.
 !tools/tyrax2-*.py
+# PC and PS2 side by side (docs/pc-target.md).
+!tools/pc-parity.sh
+!tools/pc-parity-compare.py
 # The PS2 timing rig (tools/ps2rig/README.md).
 !tools/ps2rig/
 !tools/tyrax2-*.hpp

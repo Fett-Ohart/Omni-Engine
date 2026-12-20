@@ -26,9 +26,11 @@
 #include <utility>
 #include <vector>
 
+#include <screenshot.h>
 #include "pc_gl.hpp"
 #include "pc_internal.hpp"
 #include "renderer/core/renderer_core.hpp"
+#include "renderer/core/paths/path1/vif1_queue.hpp"
 #include "renderer/core/2d/sprite/sprite.hpp"
 #include "renderer/3d/pipeline/static/core/bag/stapip_bag.hpp"
 #include "renderer/3d/pipeline/static/core/bag/stapip_info_bag.hpp"
@@ -82,9 +84,16 @@ namespace {
 
 GLFWwindow* gWindow = nullptr;
 GLuint program = 0, vao = 0, vbo[4] = {0, 0, 0, 0};
+GLuint resolveProgram = 0;  // alphaMask's count resolve
+int rasterW = 640, rasterH = 448;  // the PS2 frame buffer (ps2_screenshot)
+// A copy of the last finished frame, for ps2_screenshot (the back buffer is
+// gone after the swap). A GPU-side copy, a frame.
+GLuint shownTex = 0;
+int shownTexW = 0, shownTexH = 0;
 GLint uModel = -1, uViewProj = -1, uScale = -1, uLit = -1, uTextured = -1,
       uLightDirs = -1, uLightCols = -1, uSingleColor = -1, uUseSingle = -1,
-      uTex = -1, uEnv = -1, uEnvRight = -1, uEnvUp = -1;
+      uTex = -1, uEnv = -1, uEnvRight = -1, uEnvUp = -1, uLightCount = -1,
+      uSpot = -1, uFog = -1, uFogColor = -1;
 int frameNo = 0;
 int screenshotFrame = -1;
 std::string screenshotPath;
@@ -107,8 +116,14 @@ uniform vec4 uLightCols[4];
 uniform int uEnv;
 uniform vec4 uEnvRight;
 uniform vec4 uEnvUp;
+// Dynamic lights (CalculateTyraSpotLight, world space): per light
+// [0] position + invSoft, [1] direction + cosCut2, [2] colour + invRange2.
+uniform int uLightCount;
+uniform vec4 uSpot[15];
+uniform vec2 uFog;  // scale, offset; offset < 0 = no fog for this bag
 out vec4 vColor;
 out vec2 vUV;
+out float vFog;
 void main() {
   vec4 c = uViewProj * (uModel * vec4(aPos.xyz, 1.0));
   // Tyra's projection is in raster units with y down and depth falling
@@ -125,8 +140,24 @@ void main() {
     vec3 lit = uLightCols[3].rgb + uLightCols[0].rgb * i.x +
                uLightCols[1].rgb * i.y + uLightCols[2].rgb * i.z;
     color = vec4(clamp(lit, 0.0, 255.0), 128.0);
+  } else if (uEnv == 0) {
+    // The colour programs' one light slot plus the extra additive passes:
+    // cone and distance falloff, no N.L, added to the vertex colour.
+    vec3 w = (uModel * vec4(aPos.xyz, 1.0)).xyz;
+    for (int k = 0; k < uLightCount; k++) {
+      vec3 d = w - uSpot[k * 3].xyz;
+      float dist2 = dot(d, d);
+      float t = max(dot(d, uSpot[k * 3 + 1].xyz), 0.0);
+      float cone = clamp((t * t - uSpot[k * 3 + 1].w * dist2) * uSpot[k * 3].w,
+                         0.0, 1.0);
+      float axial = clamp(1.0 - dist2 * uSpot[k * 3 + 2].w, 0.0, 1.0);
+      color.rgb += uSpot[k * 3 + 2].rgb * (cone * axial);
+    }
+    color.rgb = min(color.rgb, vec3(255.0));
   }
   vColor = color;
+  // GS fog: F = clamp(w * scale + offset, 0, 255), 255 = no fog.
+  vFog = uFog.y < 0.0 ? 1.0 : clamp(c.w * uFog.x + uFog.y, 0.0, 255.0) / 255.0;
   // Env (matcap) bags carry object-space normals where the UVs would be; the
   // VU1 env program maps them through the camera basis the game supplies.
   vUV = uEnv == 1 ? vec2(0.5 + 0.5 * dot(aUV.xyz, uEnvRight.xyz),
@@ -138,8 +169,10 @@ void main() {
 const char* kFragment = R"(#version 330 core
 in vec4 vColor;
 in vec2 vUV;
+in float vFog;
 uniform int uTextured;
 uniform sampler2D uTex;
+uniform vec3 uFogColor;
 out vec4 outColor;
 void main() {
   // The GS: untextured writes the colour as it is (0..255); textured
@@ -151,7 +184,20 @@ void main() {
   } else {
     outColor = vec4(vColor.rgb / 255.0, clamp(vColor.a / 128.0, 0.0, 1.0));
   }
+  outColor.rgb = mix(uFogColor, outColor.rgb, vFog);
 }
+)";
+
+// A whole-screen triangle with no inputs (alphaMask's count resolve).
+const char* kResolveVertex = R"(#version 330 core
+void main() {
+  vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+  gl_Position = vec4(p, 0.0, 1.0);
+}
+)";
+const char* kResolveFragment = R"(#version 330 core
+out vec4 outColor;
+void main() { outColor = vec4(0.0); }
 )";
 
 GLuint compile(GLenum type, const char* src) {
@@ -182,6 +228,10 @@ void buildProgram() {
     std::fprintf(stderr, "TyraX PC: link error:\n%s\n", log);
     std::exit(1);
   }
+  resolveProgram = glCreateProgram();
+  glAttachShader(resolveProgram, compile(GL_VERTEX_SHADER, kResolveVertex));
+  glAttachShader(resolveProgram, compile(GL_FRAGMENT_SHADER, kResolveFragment));
+  glLinkProgram(resolveProgram);
   uModel = glGetUniformLocation(program, "uModel");
   uViewProj = glGetUniformLocation(program, "uViewProj");
   uScale = glGetUniformLocation(program, "uScale");
@@ -195,8 +245,28 @@ void buildProgram() {
   uEnv = glGetUniformLocation(program, "uEnv");
   uEnvRight = glGetUniformLocation(program, "uEnvRight");
   uEnvUp = glGetUniformLocation(program, "uEnvUp");
+  uLightCount = glGetUniformLocation(program, "uLightCount");
+  uSpot = glGetUniformLocation(program, "uSpot");
+  uFog = glGetUniformLocation(program, "uFog");
+  uFogColor = glGetUniformLocation(program, "uFogColor");
   glGenVertexArrays(1, &vao);
   glGenBuffers(4, vbo);
+}
+
+void keepShownFrame() {
+  int w = 0, h = 0;
+  glfwGetFramebufferSize(gWindow, &w, &h);
+  if (w <= 0 || h <= 0) return;
+  glActiveTexture(GL_TEXTURE0);
+  if (!shownTex) glGenTextures(1, &shownTex);
+  glBindTexture(GL_TEXTURE_2D, shownTex);
+  if (w != shownTexW || h != shownTexH) {
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, nullptr);
+    shownTexW = w;
+    shownTexH = h;
+  }
+  glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
 }
 
 void writeScreenshot() {
@@ -226,8 +296,10 @@ int envInt(const char* name, int fallback) {
 
 GLFWwindow* window() { return gWindow; }
 
-float initWindow(RendererCore*) {
+float initWindow(RendererCore* core) {
   if (!tyraPcHardwareShadow) return 1.0F;
+  rasterW = static_cast<int>(core->getSettings().getWidth());
+  rasterH = static_cast<int>(core->getSettings().getHeight());
   if (gWindow) return windowAspect();
   if (!glfwInit()) {
     std::fprintf(stderr, "TyraX PC: glfwInit failed\n");
@@ -238,6 +310,7 @@ float initWindow(RendererCore*) {
   glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
   glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
   glfwWindowHint(GLFW_DEPTH_BITS, 24);
+  glfwWindowHint(GLFW_STENCIL_BITS, 8);  // the shadow mask (alphaMask)
   const int w = envInt("TYRA_PC_WIDTH", 1280);
   const int h = envInt("TYRA_PC_HEIGHT", 720);
   gWindow = glfwCreateWindow(w, h, "TyraX (PC)", nullptr, nullptr);
@@ -272,10 +345,16 @@ void beginFrame(RendererCore*, const Color& clear) {
   glViewport(0, 0, w, h);
   glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F, 1.0F);
   glDepthMask(1);
-  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+  glStencilMask(0xFF);
+  glClearStencil(0);
+  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 }
 
 void endFrame(RendererCore*) {
+  Vif1Queue::beforeForeignWork();  // as alphaMask: nothing recorded is lost
+  keepShownFrame();
+  if (const char* dump = std::getenv("TYRA_PC_BAGDUMP"))
+    if (frameNo == std::atoi(dump)) std::printf("ENDFRAME %d\n", frameNo);
   frameNo++;
   if (frameNo == screenshotFrame) {
     writeScreenshot();
@@ -346,6 +425,49 @@ std::vector<unsigned char> toRgba(const Texture* tex) {
   return out;
 }
 
+// The shadow mask on the stencil buffer (RendererCoreAlphaMask on the GS):
+// bit 7 = the framebuffer alpha's mask bit (1 = shadow), bits 0-6 = the
+// count target. See alphaMask() below.
+enum class MaskMode { Colour, Convex, Count };
+MaskMode maskMode = MaskMode::Colour;
+
+void applyMaskState(const StaPipBag* bag) {
+  const PipelineInfoBag* info = bag->info;
+  if (maskMode == MaskMode::Convex) {
+    // Camera-front faces carry alpha 0x80 (set the bit), back faces 0
+    // (clear it), where they pass the depth test.
+    float a = 128.0F;
+    if (bag->color && bag->color->single) a = bag->color->single->a;
+    else if (bag->color && bag->color->many) a = bag->color->many[0].a;
+    glColorMask(0, 0, 0, 0);
+    glEnable(GL_STENCIL_TEST);
+    glStencilMask(0x80);
+    glStencilFunc(GL_ALWAYS, a >= 64.0F ? 0x80 : 0, 0xFF);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+    return;
+  }
+  if (maskMode == MaskMode::Count) {
+    // Front faces add (additiveBlendFix), back faces subtract.
+    const bool down = info && info->subtractiveBlendFix != 0;
+    glColorMask(0, 0, 0, 0);
+    glEnable(GL_STENCIL_TEST);
+    glStencilMask(0x7F);
+    glStencilFunc(GL_ALWAYS, 0, 0xFF);
+    glStencilOp(GL_KEEP, GL_KEEP, down ? GL_DECR_WRAP : GL_INCR_WRAP);
+    return;
+  }
+  glColorMask(1, 1, 1, 1);
+  if (info && info->dateLit) {
+    // TEST.DATE: draw only where the mask bit is 0 (no shadow).
+    glEnable(GL_STENCIL_TEST);
+    glStencilMask(0);
+    glStencilFunc(GL_EQUAL, 0, 0x80);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+  } else {
+    glDisable(GL_STENCIL_TEST);
+  }
+}
+
 GLuint textureFor(Texture* tex) {
   auto it = textures.find(tex);
   if (it != textures.end()) return it->second;
@@ -370,6 +492,17 @@ GLuint textureFor(Texture* tex) {
   return id;
 }
 
+// The GS's CLAMP register, per texture: repeat or clamp to the edge. Region
+// modes (a texel window) are rare; they map to the nearest GL mode.
+void applyWrap(const Texture* tex) {
+  const texwrap_t* w = tex->getWrapSettings();
+  auto mode = [](unsigned char m) {
+    return (m == Clamp || m == RegionClamp) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
+  };
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, mode(w->horizontal));
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, mode(w->vertical));
+}
+
 void upload(GLuint index, const void* data, u32 count) {
   glBindBuffer(GL_ARRAY_BUFFER, vbo[index]);
   glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(count) * 16, data,
@@ -380,7 +513,54 @@ void upload(GLuint index, const void* data, u32 count) {
 
 }  // namespace
 
-void drawStaticBag(RendererCore* core, const StaPipBag* bag) {
+void alphaMask(AlphaMaskStep step) {
+  // Foreign GS work on the PS2 submits StaPip's recorded draws first
+  // (Vif1Queue::beforeForeignWork, called by frameSendPacket): the same here,
+  // so the scene is drawn before the mask brackets, not inside them.
+  Vif1Queue::beforeForeignWork();
+  switch (step) {
+    case AlphaMaskStep::Begin:
+    case AlphaMaskStep::MaskClear:
+      glStencilMask(0x80);
+      glClearStencil(0);
+      glClear(GL_STENCIL_BUFFER_BIT);
+      maskMode = step == AlphaMaskStep::Begin ? MaskMode::Convex : maskMode;
+      break;
+    case AlphaMaskStep::BeginKeep:
+      maskMode = MaskMode::Convex;
+      break;
+    case AlphaMaskStep::CountBegin:
+      glStencilMask(0x7F);
+      glClearStencil(0);
+      glClear(GL_STENCIL_BUFFER_BIT);
+      maskMode = MaskMode::Count;
+      break;
+    case AlphaMaskStep::CountResolve: {
+      // count != 0 -> set the mask bit (an OR, like the GS resolve sprite).
+      glUseProgram(resolveProgram);
+      glBindVertexArray(vao);
+      glColorMask(0, 0, 0, 0);
+      glDisable(GL_DEPTH_TEST);
+      glEnable(GL_STENCIL_TEST);
+      glStencilMask(0x80);
+      glStencilFunc(GL_NOTEQUAL, 0x80, 0x7F);
+      glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+      glDrawArrays(GL_TRIANGLES, 0, 3);
+      maskMode = MaskMode::Colour;
+      break;
+    }
+    case AlphaMaskStep::End:
+    case AlphaMaskStep::CountAbort:
+      maskMode = MaskMode::Colour;
+      break;
+  }
+  glColorMask(1, 1, 1, 1);
+  glDisable(GL_STENCIL_TEST);
+}
+
+void drawStaticBag(RendererCore* core, const StaPipBag* bag,
+                   const RendererCoreSpotLight* const* lights,
+                   unsigned int lightCount) {
   if (!bag || bag->count == 0 || !bag->vertices) return;
   if (std::getenv("TYRA_PC_DEBUG")) {
     static int shown = 0;
@@ -411,16 +591,29 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag) {
         bag->info ? bag->info->additiveBlendFix : 0, bag->info ? bag->info->subtractiveBlendFix : 0,
         bag->billboard ? 1 : 0, bag->packedMesh ? 1 : 0,
         bag->info ? (int)bag->info->blendingEnabled : -1, bag->info ? (int)bag->info->zTestType : -1);
+      if (bag->info)
+        std::printf("    date=%d skip=%d pick=%d spotLit=%d recv=%d\n",
+                    (int)bag->info->dateLit, bag->info->dynLightSkipSlot,
+                    (int)bag->info->dynLightPick, (int)bag->info->spotLit,
+                    (int)bag->info->dynamicLightReceive);
+      for (unsigned int i = 0; i < lightCount; i++)
+        std::printf("    light %u: %s at (%g %g %g) range %g colour (%g %g %g)%s\n", i,
+                    lights[i]->point ? "point" : "spot", lights[i]->position.x,
+                    lights[i]->position.y, lights[i]->position.z, lights[i]->range,
+                    lights[i]->color.r, lights[i]->color.g, lights[i]->color.b,
+                    lights[i]->enabled ? "" : " (off)");
     }
   }
   glUseProgram(program);
   glBindVertexArray(vao);
 
   const auto& settings = core->getSettings();
-  // Tyra's x is scaled for the TV's aspect over a 512-wide raster; the PC
-  // window has square pixels, so re-aim x at the window's own aspect.
+  // The raster fills the TV's width, and the TV is getWindowAspect() wide
+  // (4:3, or 16:9 in widescreen). A PC window of the same shape shows the
+  // raster exactly; a wider one shows more scene at the sides, unstretched
+  // (tools/pc-parity.sh measured the PS2 picture this way).
   const float sx = settings.getProjectionScale() / settings.getRasterWidthF() *
-                   settings.getAspectRatio() / windowAspect();
+                   settings.getWindowAspect() / windowAspect();
   const float sy = -settings.getProjectionScale() / settings.getRasterHeightF();
   const float scale[4] = {sx, sy, 1.0F, 1.0F};
   glUniform4fv(uScale, 1, scale);
@@ -450,6 +643,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag) {
     upload(2, bag->texture->coordinates, bag->count);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, textureFor(bag->texture->texture));
+    applyWrap(bag->texture->texture);
     glUniform1i(uTex, 0);
     glUniform1i(uTextured, 1);
     const bool env = bag->texture->coordinatesAreNormals;
@@ -479,6 +673,46 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag) {
     glDisableVertexAttribArray(3);
     glUniform1i(uLit, 0);
   }
+
+  // Dynamic lights, in world space: the constants buildSpotForBag makes in
+  // object space (stapip_qbuffer_renderer.cpp), before the object transform
+  // - with uniform scale the cone and falloff come out the same.
+  float spotData[15 * 4];
+  unsigned int n = 0;
+  for (unsigned int i = 0; i < lightCount && n < 5; i++) {
+    const RendererCoreSpotLight& l = *lights[i];
+    if (!l.enabled || l.range <= 0.0F) continue;
+    const float range2 = l.range * l.range;
+    float* o = spotData + n * 12;
+    o[0] = l.position.x; o[1] = l.position.y; o[2] = l.position.z;
+    if (l.point) {
+      o[3] = 1.0e4F / range2;
+      o[4] = o[5] = o[6] = 0.0F;
+      o[7] = -1.0F;
+    } else {
+      const float cos2 = l.cosCutoff * l.cosCutoff;
+      constexpr float kFullBrightAt = 0.18F;
+      const float coneBase = range2 * kFullBrightAt * kFullBrightAt * (1.0F - cos2);
+      o[3] = coneBase > 1e-10F ? l.softness / coneBase : 0.0F;
+      o[4] = l.direction.x; o[5] = l.direction.y; o[6] = l.direction.z;
+      o[7] = cos2;
+    }
+    o[8] = l.color.r; o[9] = l.color.g; o[10] = l.color.b;
+    o[11] = 1.0F / range2;
+    n++;
+  }
+  glUniform1i(uLightCount, static_cast<GLint>(n));
+  if (n) glUniform4fv(uSpot, static_cast<GLsizei>(n * 3), spotData);
+
+  const auto& fog = core->fog;
+  const bool fogged = fog.enabled && !(bag->info && bag->info->fogDisabled);
+  const float fogv[2] = {fogged ? fog.scale : 0.0F, fogged ? fog.offset : -1.0F};
+  glUniform2fv(uFog, 1, fogv);
+  const float fogc[3] = {fog.color.r / 255.0F, fog.color.g / 255.0F,
+                         fog.color.b / 255.0F};
+  glUniform3fv(uFogColor, 1, fogc);
+
+  applyMaskState(bag);
 
   const auto zType = bag->info ? bag->info->zTestType : PipelineZTest_Standard;
   if (zType == PipelineZTest_AllPass) {
@@ -555,6 +789,7 @@ void buildSpriteProgram() {
 }  // namespace
 
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
+  Vif1Queue::beforeForeignWork();  // the 3D recorded before it goes first
   if (!spriteProgram) buildSpriteProgram();
   const auto& settings = core->getSettings();
   const float texW = static_cast<float>(texture->getWidth());
@@ -591,6 +826,9 @@ void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
   glUniform4fv(uSpriteColor, 1, color);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, textureFor(texture));
+  applyWrap(texture);
+  glDisable(GL_STENCIL_TEST);
+  glColorMask(1, 1, 1, 1);
   glUniform1i(uSpriteTex, 0);
   glDisable(GL_DEPTH_TEST);
   glEnable(GL_BLEND);
@@ -605,3 +843,52 @@ void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
 }  // namespace Pc
 }  // namespace Platform
 }  // namespace Tyra
+
+// The devkit's VRAM readback (libdebug ps2_screenshot), which the game's own
+// screenshot (live debugger "Capture frame", --capture-frame) reads its frame
+// with, band by band. On PC the "frame buffer" is the last frame shown: the
+// copy endFrame keeps of it, sampled down to the PS2 frame buffer's size and
+// written in the asked-for PSM, so the same capture code makes the same file
+// on both targets (docs/pc-target.md, "PC and PS2 side by side").
+int ps2_screenshot(void* pTemp, unsigned int, unsigned int x, unsigned int y,
+                   unsigned int width, unsigned int height, unsigned int psm) {
+  using namespace Tyra::Platform::Pc;
+  static std::vector<unsigned char> shown;
+  static int shownFrame = -1, shownW = 0, shownH = 0;
+  if (!gWindow || !pTemp) return 0;
+  if (!shownTex) return 0;
+  if (shownFrame != frameNo) {
+    shownW = shownTexW;
+    shownH = shownTexH;
+    shown.resize(static_cast<size_t>(shownW) * shownH * 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glBindTexture(GL_TEXTURE_2D, shownTex);
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, shown.data());
+    shownFrame = frameNo;
+  }
+  unsigned char* out = static_cast<unsigned char*>(pTemp);
+  for (unsigned int r = 0; r < height; ++r) {
+    const int ry = static_cast<int>(y + r);
+    int wy = shownH - 1 - (ry * shownH) / (rasterH > 0 ? rasterH : 1);
+    if (wy < 0) wy = 0;
+    for (unsigned int c = 0; c < width; ++c) {
+      const int rx = static_cast<int>(x + c);
+      int wx = (rx * shownW) / (rasterW > 0 ? rasterW : 1);
+      if (wx >= shownW) wx = shownW - 1;
+      const unsigned char* p = &shown[(static_cast<size_t>(wy) * shownW + wx) * 4];
+      if (psm == 2) {  // PSMCT16
+        const unsigned short v = static_cast<unsigned short>(
+            (p[0] >> 3) | ((p[1] >> 3) << 5) | ((p[2] >> 3) << 10) | 0x8000);
+        std::memcpy(out, &v, 2);
+        out += 2;
+      } else if (psm == 1) {  // PSMCT24
+        out[0] = p[0]; out[1] = p[1]; out[2] = p[2];
+        out += 3;
+      } else {  // PSMCT32, alpha 0x80 = the scene's neutral alpha
+        out[0] = p[0]; out[1] = p[1]; out[2] = p[2]; out[3] = 0x80;
+        out += 4;
+      }
+    }
+  }
+  return 1;
+}

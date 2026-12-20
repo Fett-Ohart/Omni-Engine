@@ -61,6 +61,14 @@ enum : GLenum {
   GL_LINK_STATUS = 0x8B82,
   GL_PACK_ALIGNMENT = 0x0D05,
   GL_UNPACK_ALIGNMENT = 0x0CF5,
+  GL_STENCIL_BUFFER_BIT = 0x0400,
+  GL_STENCIL_TEST = 0x0B90,
+  GL_EQUAL = 0x0202,
+  GL_NOTEQUAL = 0x0205,
+  GL_KEEP = 0x1E00,
+  GL_REPLACE = 0x1E01,
+  GL_INCR_WRAP = 0x8507,
+  GL_DECR_WRAP = 0x8508,
 };
 
 #define TYRA_PC_GL_FUNCS(X)                                                  \
@@ -73,6 +81,14 @@ enum : GLenum {
   X(void, DepthMask, (GLboolean))                                            \
   X(void, BlendFunc, (GLenum, GLenum))                                       \
   X(void, BlendColor, (GLfloat, GLfloat, GLfloat, GLfloat))                  \
+  X(void, ColorMask, (GLboolean, GLboolean, GLboolean, GLboolean))          \
+  X(void, StencilFunc, (GLenum, GLint, GLuint))                              \
+  X(void, StencilOp, (GLenum, GLenum, GLenum))                               \
+  X(void, StencilMask, (GLuint))                                             \
+  X(void, ClearStencil, (GLint))                                             \
+  X(void, CopyTexSubImage2D,                                                 \
+    (GLenum, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei))           \
+  X(void, GetTexImage, (GLenum, GLint, GLenum, GLenum, void*))               \
   X(void, BlendEquation, (GLenum))                                           \
   X(void, GenVertexArrays, (GLsizei, GLuint*))                               \
   X(void, BindVertexArray, (GLuint))                                         \
@@ -100,6 +116,8 @@ enum : GLenum {
   X(void, UniformMatrix4fv, (GLint, GLsizei, GLboolean, const GLfloat*))     \
   X(void, Uniform4fv, (GLint, GLsizei, const GLfloat*))                      \
   X(void, Uniform1i, (GLint, GLint))                                         \
+  X(void, Uniform2fv, (GLint, GLsizei, const GLfloat*))                      \
+  X(void, Uniform3fv, (GLint, GLsizei, const GLfloat*))                      \
   X(void, DrawArrays, (GLenum, GLint, GLsizei))                              \
   X(void, GenTextures, (GLsizei, GLuint*))                                   \
   X(void, BindTexture, (GLenum, GLuint))                                     \

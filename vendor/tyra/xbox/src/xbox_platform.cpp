@@ -185,7 +185,13 @@ void setModulate2x(bool on) {
 
 }  // namespace
 
-void drawStaticBag(RendererCore* core, const StaPipBag* bag) {
+// The dynamic lights (StaPipCore::pcRender) are not drawn on Xbox yet: the
+// PC adds them in its vertex shader (pc_platform.cpp).
+void drawStaticBag(RendererCore* core, const StaPipBag* bag,
+                   const RendererCoreSpotLight* const* lights,
+                   unsigned int lightCount) {
+  (void)lights;
+  (void)lightCount;
   if (!bag || bag->count == 0 || !bag->vertices) return;
   const u32 n = bag->count;
   const auto& settings = core->getSettings();
@@ -383,6 +389,17 @@ void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
   glEnd();
 }
 
+// The shadow mask: not on Xbox yet (the PC runs it on the stencil buffer).
+// Light passes gated by it draw ungated.
+void alphaMask(AlphaMaskStep) {}
+
 }  // namespace Pc
 }  // namespace Platform
 }  // namespace Tyra
+
+// The game's own screenshot reads GS memory through this; the Xbox has no
+// copy of the frame to give it yet (the PC's is in pc_platform.cpp).
+extern "C" int ps2_screenshot(void*, unsigned int, unsigned int, unsigned int,
+                              unsigned int, unsigned int, unsigned int) {
+  return 0;
+}

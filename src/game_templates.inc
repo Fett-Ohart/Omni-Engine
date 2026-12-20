@@ -379,6 +379,11 @@ inline void updateFrameClock() {
   if (dt > nominal * 0.9F && dt < nominal * 1.1F) dt = nominal;
   if (dt < nominal * 0.25F) dt = nominal * 0.25F;
   if (dt > nominal * 4.0F) dt = nominal * 4.0F;
+#if defined(TYRAX_PARITY_FRAME)
+  // Side by side (docs/pc-target.md): every frame is exactly one nominal
+  // step, so a PC run and a PCSX2 run reach the same state at the same frame.
+  dt = nominal;
+#endif
   g_frameDt = dt;
   g_frameScale = dt * 50.0F;
 }
