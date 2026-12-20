@@ -25,6 +25,7 @@
 #include <stddef.h>  // Modified by TyraX: offsetof (stamp pass list view)
 #include "debug/hardware_trace.hpp"
 #include "renderer/3d/pipeline/static/core/stapip_core.hpp"
+#include "renderer/core/texture/world_detail.hpp"  // Modified by TyraX
 #include "renderer/core/renderer_core.hpp"
 #include "thread/threading.hpp"
 #include "debug/frame_profile.hpp"
@@ -1658,8 +1659,10 @@ void StaPipCore::renderNow(StaPipBag* bag, StaPipLightReception reception) {
   // Modified by TyraX: billboard bags may carry a texture bag with no image
   // (params channel only) - nothing to bind then.
   if (bag->texture && bag->texture->texture) {
+    WorldDetail::prepare(bag->texture->texture);  // Modified by TyraX
     auto temp = rendererCore->texture.useTexture(bag->texture->texture);
     texBuffersStorage = {temp.id, temp.core, temp.clut};
+    texBuffersStorage.mipLevels = temp.mipLevels;  // Modified by TyraX
     texBuffers = &texBuffersStorage;
   }
 

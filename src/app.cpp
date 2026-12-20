@@ -19344,6 +19344,7 @@ static const PrefIndexEntry kPrefIndex[] = {
     {"Triangle clipping", "Graphics", "Performance", "clipping", true, "triangles VU1 EE culling"},
     {"Animation LOD distance", "Graphics", "Detail at a distance", "animLodDistance", true, ""},
     {"Mesh LOD distance", "Graphics", "Detail at a distance", "meshLodDistance", true, ""},
+    {"World detail mipmaps", "Graphics", "Detail at a distance", "worldDetailMips", true, "mipmap texture resolution sanity"},
     {"Projected shadow distance", "Graphics", "Detail at a distance", "projShadowDistance", true, "shadows"},
     {"Animation frame rate", "Graphics", "Detail at a distance", "animSourceFps,animPlayFps", true, "fps clips"},
     {"Reflection aim", "Graphics", "Reflections", "envProbeReflected", true, "probe reflected ray"},
@@ -20920,6 +20921,13 @@ void App::drawPreferencesWindow() {
         "Costs RAM and file size; the editor viewport shows the full mesh.");
 
     prefRow("Mesh LOD distance");
+    ui::Switch("World detail mipmaps", &prefSettings_.worldDetailMips);
+    prefHelp(
+        "Builds half, quarter and eighth size copies of every world\n"
+        "texture (about a third more VRAM each). The Set World Detail flow\n"
+        "node then picks which copy all static meshes show - a whole-world\n"
+        "resolution dial; characters stay sharp (docs/world-detail.md).");
+    prefRow("World detail mipmaps");
     ui::DragFloat("Projected shadow distance", &prefSettings_.projShadowDistance,
                      0.5f, 10.0f, 500.0f, "%.0f u");
     if (ImGui::IsItemHovered())

@@ -2167,6 +2167,11 @@ struct ProjectSettings {
     // generated game measures real frame time (see updateFrameClock).
     bool disableVsync = false;
 
+    // Build a mip chain for every static (world) texture so the Set World
+    // Detail flow node can lower the world's texture resolution at runtime
+    // (docs/world-detail.md). Costs about a third more VRAM per texture.
+    bool worldDetailMips = false;
+
     // "precise": real per-triangle clipping - no holes at screen edges, but
     // costs EE time. "fast": VU1 cull only - fastest, may drop triangles
     // that extend far beyond the screen.
@@ -2792,6 +2797,7 @@ inline bool operator==(const ProjectSettings& a, const ProjectSettings& b) {
            a.keyboardMouse == b.keyboardMouse &&
            a.keyboardMousePs2Link == b.keyboardMousePs2Link &&
            a.disableVsync == b.disableVsync &&
+           a.worldDetailMips == b.worldDetailMips &&
            a.clipping == b.clipping && a.animLodDistance == b.animLodDistance &&
            a.meshLodDistance == b.meshLodDistance &&
            a.animSourceFps == b.animSourceFps &&
