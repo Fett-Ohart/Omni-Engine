@@ -166,13 +166,25 @@ TYRA_PC_NO_IRX(ps2kbd)
 TYRA_PC_NO_IRX(ps2mouse)
 
 // VU microprograms: the PC draws with OpenGL, so each is an empty range.
+#if defined(NXDK)
+// The Xbox's (MSVC-style) C++ ABI spells a variable's type into its symbol,
+// so there the stand-ins match the engine's own declarations exactly:
+// scalars, and the one C array (stapip_vu1_program.cpp).
+#define TYRA_PC_NO_VU(name) u32 name##_CodeStart, name##_CodeEnd;
+extern "C" {
+u32 StaPipQuantizedDecode_CodeStart[1], StaPipQuantizedDecode_CodeEnd[1];
+}
+#else
 #define TYRA_PC_NO_VU(name) u32 name##_CodeStart[1], name##_CodeEnd[1];
+#endif
 
 TYRA_PC_NO_VU(DynPipVU1_C)
 TYRA_PC_NO_VU(DynPipVU1_D)
 TYRA_PC_NO_VU(DynPipVU1_TC)
 TYRA_PC_NO_VU(DynPipVU1_TD)
+#if !defined(NXDK)
 TYRA_PC_NO_VU(StaPipQuantizedDecode)
+#endif
 TYRA_PC_NO_VU(StaPipVU1AsIs_TCE)
 TYRA_PC_NO_VU(StaPipVU1As_Is_C)
 TYRA_PC_NO_VU(StaPipVU1As_Is_D_FOLD)

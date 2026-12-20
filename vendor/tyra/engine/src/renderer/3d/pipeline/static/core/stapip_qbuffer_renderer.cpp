@@ -4365,7 +4365,7 @@ int StaPipQBufferRenderer::replayRecord(StampEntry* s, StaPipBag* bag,
       StampVerify::frameBug(2);
     }
     ident = (r.flags & kRecIdent) != 0 && !moved;
-    alignas(16) M4x4 mvpLocal;
+    TYRA_M4X4_ALIGN16 M4x4 mvpLocal;
     const float* m;
     if (ident) {
       m = stampFrame.mvpIdent.data;
@@ -6504,7 +6504,7 @@ void StaPipQBufferRenderer::appendBakedInstance(const M4x4& mvp,
     packetWrapSet = false;
     objectDataPending = true;
   }
-  alignas(16) M4x4 m = mvp;  // emitUnpack copies whole qwords
+  TYRA_M4X4_ALIGN16 M4x4 m = mvp;  // emitUnpack copies whole qwords
   emitQword(packet, flusheHeader());
   emitUnpack(packet, VU1_MVP_MATRIX_ADDR, m.data, 4);
   emitRef(packet, wholeArena, wholeArenaQw);

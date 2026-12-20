@@ -2537,7 +2537,7 @@ u32 StaPipCore::renderInstances(StaPipBag* bag, const M4x4* models,
                 -r;
     if (outside) continue;
     ++drawn;
-    alignas(16) M4x4 mvp = vp * m;
+    TYRA_M4X4_ALIGN16 M4x4 mvp = vp * m;
     bool inside = false;
     if (canAppend) {
       // The guard-band rule renderNow uses for a whole bag: inside all six VU1

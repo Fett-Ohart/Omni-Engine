@@ -8,12 +8,23 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
+#if defined(__SIZEOF_INT128__)
 typedef unsigned __int128 u128;
+#else
+// 32-bit hosts (the original Xbox) have no __int128: clang's 128-bit
+// _BitInt is the same size, takes the same casts, and is aligned like the
+// EE's quadwords.
+typedef unsigned _BitInt(128) u128 __attribute__((aligned(16)));
+#endif
 typedef int8_t s8;
 typedef int16_t s16;
 typedef int32_t s32;
 typedef int64_t s64;
+#if defined(__SIZEOF_INT128__)
 typedef __int128 s128;
+#else
+typedef signed _BitInt(128) s128 __attribute__((aligned(16)));
+#endif
 
 typedef volatile u8 vu8;
 typedef volatile u16 vu16;

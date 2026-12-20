@@ -15,8 +15,8 @@
 
 namespace Tyra {
 
-VECTOR M4x4::upVec = {0.0F, 1.0F, 0.0F, 1.0F};
-VECTOR M4x4::viewVec = {0.0F, 0.0F, 0.0F, 1.0F};
+alignas(sizeof(float) * 4) VECTOR M4x4::upVec = {0.0F, 1.0F, 0.0F, 1.0F};
+alignas(sizeof(float) * 4) VECTOR M4x4::viewVec = {0.0F, 0.0F, 0.0F, 1.0F};
 
 const M4x4 M4x4::Identity =
     M4x4(1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F,
@@ -198,13 +198,13 @@ M4x4 M4x4::lookAt(const Vec4& position, const Vec4& target) {
 // stores $vf6, the untouched world up).
 void M4x4::lookAt(M4x4* res, const Vec4& position, const Vec4& target,
                   const Vec4& up) {
-  float eye[4] alignas(sizeof(float) * 4) = {position.x, position.y, position.z,
+  alignas(sizeof(float) * 4) float eye[4] = {position.x, position.y, position.z,
                                              1.0F};
 
-  float viewVec[4] alignas(sizeof(float) * 4) = {
+  alignas(sizeof(float) * 4) float viewVec[4] = {
       position.x - target.x, position.y - target.y, position.z - target.z, 1.0F};
 
-  float upVec[4] alignas(sizeof(float) * 4) = {up.x, up.y, up.z, 1.0F};
+  alignas(sizeof(float) * 4) float upVec[4] = {up.x, up.y, up.z, 1.0F};
 
   M4x4 temp = setCamera(eye, viewVec, upVec);
   res->identity();
@@ -213,10 +213,10 @@ void M4x4::lookAt(M4x4* res, const Vec4& position, const Vec4& target,
 }
 
 void M4x4::lookAt(M4x4* res, const Vec4& position, const Vec4& target) {
-  float eye[4] alignas(sizeof(float) * 4) = {position.x, position.y, position.z,
+  alignas(sizeof(float) * 4) float eye[4] = {position.x, position.y, position.z,
                                              1.0F};
 
-  float obj[4] alignas(sizeof(float) * 4) = {target.x, target.y, target.z,
+  alignas(sizeof(float) * 4) float obj[4] = {target.x, target.y, target.z,
                                              1.0F};
 
 #if defined(_EE)

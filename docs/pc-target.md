@@ -138,11 +138,12 @@ where PCSX2 shows stone, and is on the list.
 Linux is the main PC target: the game is a native Linux program using OpenGL,
 which every Linux graphics driver supports, the Steam Deck included.
 
-Known PS2 note found along the way: the hello sample's plain
-`StaticPipeline::render(mesh, options)` call draws on PC but shows only the
-clear colour in PCSX2. That happens with or without the PC changes (the PS2
-machine code is identical), and the editor's generated games use a different
-route, so it is a separate engine issue to look at.
+A PS2 bug the PC found: the classic `StaticPipeline::render(mesh, options)`
+built its bag on the stack and freed its info right after handing it over,
+but frame recording keeps a pointer and draws later - so on PS2 the hello
+sample showed only the clear colour, and on PC (once the PC draws at the
+PS2's moment) it crashed. `render(mesh)` now flushes each bag's draw before
+freeing it, and the hello sample draws in PCSX2.
 
 ## PC and PS2 side by side
 
@@ -210,6 +211,12 @@ can answer:
   frame-locked.
 
 ## Design rules
+
+- **The Xbox target reuses this layer.** `vendor/tyra/xbox`
+  ([docs/xbox-target.md](xbox-target.md)) compiles every file here except
+  `pc_platform.cpp` and `pc_pad.cpp`, with `NXDK` defined: keep anything
+  GLFW- or OpenGL-3.3-specific in those two files, and the rest portable to a
+  32-bit, exception-free nxdk build.
 
 - **The PS2 build does not change.** Every engine edit for the PC is either
   behind `TYRA_PC` or an `#if defined(_EE)` split whose PS2 half is the

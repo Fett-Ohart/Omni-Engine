@@ -27,7 +27,7 @@ class Vec2 {
       float x;
       float y;
     };
-    float xy[2] alignas(sizeof(float) * 2);
+    alignas(sizeof(float) * 2) float xy[2];
   };
 
   Vec2(const float& t_x, const float& t_y);
