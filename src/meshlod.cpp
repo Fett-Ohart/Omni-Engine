@@ -1,3 +1,4 @@
+#include "meshoptimizer.h"
 #include "meshlod.hpp"
 
 #include <algorithm>
@@ -281,11 +282,85 @@ void decimate(Mesh& w, size_t targetVerts, bool lockBorders) {
     w.tris.swap(tris);
 }
 
+// Modified by TyraX: seam-aware tiers for meshes that keep their authored
+// normals (smoothModelNormals). The half-edge collapse below locks every UV
+// seam, and a scanned or AI-generated prop is mostly seams: measured on the
+// GoBox safe-room props, its first tier kept 63% of the strip vertices and
+// the second never shrank enough to keep. meshoptimizer's simplifier moves
+// seam vertices in pairs along the seam instead (MIT, vendor/meshoptimizer),
+// and reaches 50% / 25% of the triangles at ~0.5% / ~1.5-4% of the object's
+// size in error. Like the collapse below it only ever REMOVES vertices:
+// every surviving corner keeps its own position, normal and uv.
+static std::vector<std::vector<float>> generateTiersSeamAware(
+    const std::vector<float>& verts) {
+    std::vector<std::vector<float>> tiers;
+    const size_t corners = verts.size() / 8 / 3 * 3;
+    std::vector<unsigned int> remap(corners);
+    const size_t vc = meshopt_generateVertexRemap(
+        remap.data(), nullptr, corners, verts.data(), corners, 8 * sizeof(float));
+    std::vector<float> uv(vc * 8);
+    std::vector<unsigned int> idx(corners);
+    meshopt_remapVertexBuffer(uv.data(), verts.data(), corners, 8 * sizeof(float),
+                              remap.data());
+    meshopt_remapIndexBuffer(idx.data(), nullptr, corners, remap.data());
+    // normals (3) and uv (2) as attributes; a uv unit is a whole texture, so
+    // it weighs more than a normal component
+    const float weights[5] = {0.5f, 0.5f, 0.5f, 1.0f, 1.0f};
+    for (float ratio : kRatios) {
+        std::vector<unsigned int> out(corners);
+        float err = 0.0f;
+        size_t oc = meshopt_simplifyWithAttributes(
+            out.data(), idx.data(), corners, uv.data(), vc, 8 * sizeof(float),
+            uv.data() + 3, 8 * sizeof(float), weights, 5, nullptr,
+            (size_t)((float)corners * ratio) / 3 * 3, kSeamAwareMaxError,
+            meshopt_SimplifyPermissive, &err);
+        if (oc == 0 || (float)oc > (float)corners * (ratio + kShrinkSlack)) break;
+        out.resize(oc);
+        // cache order first: the strip builder walks neighbours, and a
+        // simplified index list comes out in collapse order
+        meshopt_optimizeVertexCache(out.data(), out.data(), oc, vc);
+        std::vector<float> tier;
+        tier.reserve(oc * 8);
+        for (unsigned int i : out)
+            tier.insert(tier.end(), &uv[i * 8], &uv[i * 8] + 8);
+        tiers.push_back(std::move(tier));
+    }
+    return tiers;
+}
+
+std::vector<float> trim(const std::vector<float>& verts, float maxError) {
+    const size_t corners = verts.size() / 8 / 3 * 3;
+    if (corners < kMinCorners || maxError <= 0.0f) return verts;
+    std::vector<unsigned int> remap(corners);
+    const size_t vc = meshopt_generateVertexRemap(
+        remap.data(), nullptr, corners, verts.data(), corners, 8 * sizeof(float));
+    std::vector<float> uv(vc * 8);
+    std::vector<unsigned int> idx(corners);
+    meshopt_remapVertexBuffer(uv.data(), verts.data(), corners, 8 * sizeof(float),
+                              remap.data());
+    meshopt_remapIndexBuffer(idx.data(), nullptr, corners, remap.data());
+    const float weights[5] = {0.5f, 0.5f, 0.5f, 1.0f, 1.0f};
+    std::vector<unsigned int> out(corners);
+    // target 0: error-driven - collapse until the next one would exceed maxError
+    size_t oc = meshopt_simplifyWithAttributes(
+        out.data(), idx.data(), corners, uv.data(), vc, 8 * sizeof(float),
+        uv.data() + 3, 8 * sizeof(float), weights, 5, nullptr, 0, maxError,
+        meshopt_SimplifyPermissive, nullptr);
+    if (oc == 0 || oc >= corners) return verts;
+    out.resize(oc);
+    meshopt_optimizeVertexCache(out.data(), out.data(), oc, vc);
+    std::vector<float> res;
+    res.reserve(oc * 8);
+    for (unsigned int i : out) res.insert(res.end(), &uv[i * 8], &uv[i * 8] + 8);
+    return res;
+}
+
 std::vector<std::vector<float>> generateTiers(const std::vector<float>& verts,
                                               bool keepNormals) {
     std::vector<std::vector<float>> tiers;
     const size_t corners = verts.size() / 8;
     if (corners < kMinCorners) return tiers;
+    if (keepNormals) return generateTiersSeamAware(verts);
     for (float ratio : kRatios) {
         // Weld by position+uv, not by normal: these normals are derived per
         // face, so keying on them would lock every vertex as a seam twin (see

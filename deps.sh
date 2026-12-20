@@ -37,6 +37,7 @@ VENDOR_DEPS=(
     "https://github.com/Nelarius/imnodes.git|https://github.com/doctorspider42/tyrax-vendor-imnodes.git|eb36902c892548ef94f88f51ad7e7c9c7058a71c|master|vendor/imnodes|vendor/imnodes/imnodes.cpp|1"
     "https://github.com/nothings/stb.git|https://github.com/doctorspider42/tyrax-vendor-stb.git|31c1ad37456438565541f4919958214b6e762fb4|master|vendor/stb|vendor/stb/stb_image.h|1"
     "https://github.com/ufbx/ufbx.git|https://github.com/doctorspider42/tyrax-vendor-ufbx.git|fcc5d6ba444cfd3eb80677dba5e37e493941abe5|master|vendor/ufbx|vendor/ufbx/ufbx.c|1"
+    "https://github.com/zeux/meshoptimizer.git|https://github.com/zeux/meshoptimizer.git|67a14bf4845963b35b67f857234ab3baf62260d9|master|vendor/meshoptimizer|vendor/meshoptimizer/src/simplifier.cpp|1"
     "https://github.com/mackron/miniaudio.git|https://github.com/doctorspider42/tyrax-vendor-miniaudio.git|9634bedb5b5a2ca38c1ee7108a9358a4e233f14d|master|vendor/miniaudio|vendor/miniaudio/miniaudio.h|1"
     "https://github.com/h4570/tyra.git|https://github.com/doctorspider42/tyrax-vendor-tyra.git|92734168a21f8071643a49b9573eeb7b4aba2110|master|vendor/tyra|vendor/tyra/Makefile.base|0"
 )

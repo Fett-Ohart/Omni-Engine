@@ -805,6 +805,45 @@ its full mesh whenever you are on or near it. It goes to a reduced level only
 when all of it is past the distance, where a lighting change is far smaller
 on screen.
 
+## Model trim and seam-aware tiers
+
+Two settings work together for dense models such as scanned props or props
+made with an AI 3D generator, which tend to carry far more triangles than a
+PS2 scene can draw. Both need **Smooth model normals** on (see below), and
+both only ever *remove* vertices: every corner that survives keeps its own
+position, normal and UV, so textures and baked light do not shift.
+
+- **Model trim** (`settings.modelTrimPercent`, *Preferences > Graphics*)
+  simplifies every static `.obj` model when the game is built, until the next
+  step would move the surface by more than that percent of the model's size.
+  `0` is off. `0.5` is the recommended value: on a set of eight ~7,800-triangle
+  AI-made props it removed roughly half of every model with no change you can
+  see side by side. A model with its own LOD meshes is not trimmed.
+- **Distance tiers** (Mesh LOD below) for smooth-normal models are now built by
+  [meshoptimizer](https://github.com/zeux/meshoptimizer)'s simplifier instead
+  of the half-edge collapse. The collapse locks every UV seam, and these props
+  are mostly seams: their first tier kept 63% of the strip vertices and the
+  second was never kept at all. The seam-aware simplifier moves seam vertices
+  in pairs along the seam and reaches 50% / 25% of the triangles at about
+  0.5% / 1.5-4% of the model's size in error (capped at 4%,
+  `meshlod::kSeamAwareMaxError`). Models with flat normals still use the
+  collapse, unchanged.
+
+Measured in PCSX2 on a fixed camera (a corner with a wheelchair, a cabinet
+and a record player in view, three of the props close):
+
+| setup | frame |
+| --- | ---: |
+| full props, no LOD | 38.8 ms |
+| LOD 1.5 with the old collapse tiers | 39.9 ms |
+| LOD 1.5 with seam-aware tiers | 29.8 ms |
+| + model trim 0.5% | **8.3 ms** |
+
+Memory fell from 25.3 to 22.4 MB, and the built `.tmdl` files to about half
+their size. The step from 29.8 to 8.3 ms is bigger than the triangle count
+alone explains: the trimmed scene fits back inside the retained command cache
+(see "Triangle strips"), so most packages are replayed instead of rebuilt.
+
 ## Your own LOD meshes
 
 Automatic decimation is a quadric-error collapse: it protects UV seams and

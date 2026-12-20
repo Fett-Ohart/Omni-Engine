@@ -82,6 +82,15 @@ std::vector<float> unweldInterleaved(const Mesh& m);
 constexpr float kRatios[] = {0.5f, 0.25f};
 constexpr size_t kMinCorners = 192;
 constexpr float kShrinkSlack = 0.15f;
+// Seam-aware tiers (keepNormals): the simplifier stops at this error,
+// relative to the mesh's extent, even when the ratio was not reached.
+constexpr float kSeamAwareMaxError = 0.04f;
+// Build-time trim of a full mesh (an interleaved 8-float triangle list with
+// authored normals): seam-aware simplification until the surface would move
+// by more than maxError (a fraction of the mesh's extent). Returns the input
+// unchanged when it is too small or nothing could be removed. Only removes
+// vertices; every surviving corner keeps its own attributes.
+std::vector<float> trim(const std::vector<float>& verts, float maxError);
 
 // Runs the policy over one interleaved 8-float triangle list and returns the
 // tiers, coarsest last (empty when the mesh is too small or would not shrink).

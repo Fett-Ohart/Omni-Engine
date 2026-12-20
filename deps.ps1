@@ -63,6 +63,11 @@ $VendorDeps = @(
        Commit = 'fcc5d6ba444cfd3eb80677dba5e37e493941abe5'; Ref = 'master'
        Dir = 'vendor/ufbx'
        Probe = 'vendor/ufbx/ufbx.c'; Build = $true },
+    @{ Url = 'https://github.com/zeux/meshoptimizer.git'
+       Mirror = 'https://github.com/zeux/meshoptimizer.git'
+       Commit = '67a14bf4845963b35b67f857234ab3baf62260d9'; Ref = 'master'
+       Dir = 'vendor/meshoptimizer'
+       Probe = 'vendor/meshoptimizer/src/simplifier.cpp'; Build = $true },
     @{ Url = 'https://github.com/mackron/miniaudio.git'
        Mirror = 'https://github.com/doctorspider42/tyrax-vendor-miniaudio.git'
        Commit = '9634bedb5b5a2ca38c1ee7108a9358a4e233f14d'; Ref = 'master'

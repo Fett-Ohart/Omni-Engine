@@ -2177,6 +2177,12 @@ struct ProjectSettings {
     // normals. Models without `vn` lines stay flat either way.
     bool smoothModelNormals = false;
 
+    // Trims every static .obj model at build time until its surface would
+    // move by more than this percent of the model's size (0 = off). Only
+    // models with smoothModelNormals; seams are kept. 0.5 removes about half
+    // the triangles of a scanned or AI-made prop with no visible change.
+    float modelTrimPercent = 0.0F;
+
     // "precise": real per-triangle clipping - no holes at screen edges, but
     // costs EE time. "fast": VU1 cull only - fastest, may drop triangles
     // that extend far beyond the screen.
@@ -2804,6 +2810,7 @@ inline bool operator==(const ProjectSettings& a, const ProjectSettings& b) {
            a.disableVsync == b.disableVsync &&
            a.worldDetailMips == b.worldDetailMips &&
            a.smoothModelNormals == b.smoothModelNormals &&
+           a.modelTrimPercent == b.modelTrimPercent &&
            a.clipping == b.clipping && a.animLodDistance == b.animLodDistance &&
            a.meshLodDistance == b.meshLodDistance &&
            a.animSourceFps == b.animSourceFps &&
