@@ -8,6 +8,7 @@
 # Sandro Sobczyński <sandro.sobczynski@gmail.com>
 */
 
+#include "platform/cycles.hpp"
 #include "info/banner.hpp"
 #include "info/version.hpp"
 #include <iostream>
@@ -77,13 +78,13 @@ void Banner::show(Renderer* renderer) {
   // A rendering loop is vsync/frame-limited, so real time tracks wall time (a
   // no-draw busy-wait would race ahead of the display and finish early).
   unsigned int start;
-  asm volatile("mfc0 %0, $9" : "=r"(start));
+  start = Tyra::Platform::cycles();
   for (;;) {
     renderer->beginFrame();
     renderer->renderer2D.render(&sprite);
     renderer->endFrame();
     unsigned int now;
-    asm volatile("mfc0 %0, $9" : "=r"(now));
+    now = Tyra::Platform::cycles();
     if ((unsigned int)(now - start) >= 589824000u) break;  // ~2.0 s
   }
 

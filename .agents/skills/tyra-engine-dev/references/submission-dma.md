@@ -102,23 +102,3 @@ docs/record-renderer.md "Draws that stay on the general path". `TYRA_STAPIP_REPE
 
 ## Generated-game submission notes
 - Light beams (1.127.4): coronas in one bag, cones in another, brightness in vertex colours at FIX 128, one slot per call per frame (the chain REFs the arrays), EE frustum test per lamp so offscreen lamps don't turn the batch into clip work.
-
-The baked arena payload budget counts both live streams and the retirement queue.
-Retiring an arena makes it unavailable for lookup. Only actual collection of
-the DMA lease returns its budget. Under low EE headroom the cache can retire
-its streams while the ordered frame pipeline keeps running (docs/baked-vif-stream.md).
-
-### Compact procedural VIF streams
-
-Packed meshes normally decode into the existing qbuffer pool before submission.
-This includes 16-bit position and UV offsets with 8-bit RGB. The optional
-32-bit native VIF path passed PCSX2 but a physical cube run stopped advancing
-after switching to it, so only explicit test builds enable it.
-
-Native packed chunks borrow a single DMA-aligned span per mesh. Masked
-`V3_32` and `V2_32` restore the stock quadword input layout through STROW.
-Slices start on a quadword boundary and the tail padding must be zero so it
-decodes as VIF NOPs. Packed bags skip stamp and baked command capture.
-Before releasing a used span, drain VIF1 even if registration failed and
-the frame writer used a copy. EE clipping and custom VU programs use the
-bounded qbuffer decode path. See docs/procedural-runtime.md.

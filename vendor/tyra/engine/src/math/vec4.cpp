@@ -63,6 +63,7 @@ bool Vec4::isOnBox(const Vec4& min, const Vec4& max) const {
              : 0;
 }
 
+#if defined(_EE)
 u8 Vec4::shouldBeBackfaceCulled(const Vec4* cameraPos, const Vec4* v0,
                                 const Vec4* v1, const Vec4* v2) {
   float dot;
@@ -85,6 +86,14 @@ u8 Vec4::shouldBeBackfaceCulled(const Vec4* cameraPos, const Vec4* v0,
       : "m"(cameraPos->xyzw), "m"(v0->xyzw), "m"(v1->xyzw), "m"(v2->xyzw));
   return dot <= 0.0F;
 }
+#else
+// Portable (Modified by TyraX, PC target): the VU0 block's math, in C++.
+u8 Vec4::shouldBeBackfaceCulled(const Vec4* cameraPos, const Vec4* v0,
+                                const Vec4* v1, const Vec4* v2) {
+  const Vec4 n = (*v2 - *v0).cross(*v1 - *v0);
+  return (*v0 - *cameraPos).innerProduct(n) <= 0.0F;
+}
+#endif
 
 void Vec4::print() const {
   auto text = getPrint(nullptr);

@@ -203,6 +203,11 @@ vendor/tyra/*
 # sources, build scripts and the built module. Its .work/ is scratch.
 !vendor/tyra/devlink/
 vendor/tyra/devlink/.work/
+# ...and the PC target (TyraX original - docs/pc-target.md): the hardware
+# layer that runs the same engine on Windows/Linux/macOS, and its sample.
+!vendor/tyra/pc/
+vendor/tyra/pc/samples/*/obj/
+vendor/tyra/pc/samples/*/bin/
 
 # ...but not its build work tree: a pinned ps2sdk clone the build script
 # overlays our sources onto. The sources and the built module are committed;

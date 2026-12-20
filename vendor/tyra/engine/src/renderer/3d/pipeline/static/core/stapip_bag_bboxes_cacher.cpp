@@ -10,6 +10,7 @@
 
 // Modified by TyraX: bounded count variants prevent a full body and its
 // reflective prefix from rebuilding one shared cache entry every frame.
+#include "platform/cycles.hpp"
 #include "renderer/3d/pipeline/static/core/stapip_bag_bboxes_cacher.hpp"
 #include <algorithm>
 
@@ -20,7 +21,7 @@ namespace Tyra {
 // StaPipCore uses. Compiled out with the counters it feeds.
 static inline u32 readCacherAttribTicks() {
   u32 ticks;
-  asm volatile("mfc0 %0, $9" : "=r"(ticks));
+  ticks = Tyra::Platform::cycles();
   return ticks;
 }
 #define TYRA_CACHER_INC(field) (++stats.field)

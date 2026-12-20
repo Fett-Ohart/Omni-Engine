@@ -1,0 +1,46 @@
+// PC shim of ps2sdk's tamtypes.h: the fixed-width integer names the engine
+// uses everywhere. Types only - nothing here talks to hardware.
+#pragma once
+#include <stdint.h>
+#include <stddef.h>
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+typedef unsigned __int128 u128;
+typedef int8_t s8;
+typedef int16_t s16;
+typedef int32_t s32;
+typedef int64_t s64;
+typedef __int128 s128;
+
+typedef volatile u8 vu8;
+typedef volatile u16 vu16;
+typedef volatile u32 vu32;
+typedef volatile u64 vu64;
+typedef volatile u128 vu128;
+typedef volatile s8 vs8;
+typedef volatile s16 vs16;
+typedef volatile s32 vs32;
+typedef volatile s64 vs64;
+
+typedef union {
+  u128 qw;
+  u8 b[16];
+  u16 hw[8];
+  u32 sw[4];
+  u64 dw[2];
+} __attribute__((aligned(16))) qword_t;
+
+typedef union {
+  u64 dw;
+  u32 sw[2];
+} lword_t;
+
+#ifndef TRUE
+#define TRUE 1
+#endif
+#ifndef FALSE
+#define FALSE 0
+#endif

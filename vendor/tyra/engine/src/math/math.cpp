@@ -8,12 +8,16 @@
 # Sandro Sobczyński <sandro.sobczynski@gmail.com>
 */
 
+// Modified by TyraX: the VU0 asm bodies sit behind `#if defined(_EE)`, with
+// plain libm versions for the PC target (docs/pc-target.md).
+
 #ifdef __INTELLISENSE__
 #pragma diag_suppress 1118
 #endif
 
 #include "math/math.hpp"
 #include <stdlib.h>
+#include <math.h>
 
 extern volatile const u32 TYRA_MATH_ATAN_TABLE[9] alignas(sizeof(float)) = {
     0x3f7ffff5, 0xbeaaa61c, 0x3e4c40a6, 0xbe0e6c63, 0x3dc577df,
@@ -33,6 +37,7 @@ extern volatile const float TYRA_MATH_ATAN_TABLE2[8] = {
 
 namespace Tyra {
 
+#if defined(_EE)
 float Math::cos(float x) {
   float r;
   asm volatile(
@@ -91,9 +96,14 @@ float Math::cos(float x) {
         "$9", "$10");
   return r;
 }
+#else
+// Portable (Modified by TyraX, PC target).
+float Math::cos(float x) { return cosf(x); }
+#endif
 
 float Math::invSqrt(const float& x) { return 1.0F / sqrt(x); }
 
+#if defined(_EE)
 float Math::atan2(float y, float x) {
   float r;
   asm volatile(
@@ -188,6 +198,9 @@ float Math::atan2(float y, float x) {
 
   return r;
 }
+#else
+float Math::atan2(float y, float x) { return atan2f(y, x); }
+#endif
 
 float Math::randomf(const float& min, const float& max) {
   float random = ((float)rand()) / (float)RAND_MAX;
@@ -200,6 +213,7 @@ int Math::randomi(const int& min, const int& max) {
   return rand() % (max - min + 1) + min;
 }
 
+#if defined(_EE)
 float Math::asin(float x) {
   float r;
   asm volatile(
@@ -258,6 +272,9 @@ float Math::asin(float x) {
         "$9", "$10");
   return r;
 }
+#else
+float Math::asin(float x) { return asinf(x); }
+#endif
 
 bool Math::equalf(const float& a, const float& b, const float& epsilon) {
   return fabs(a - b) < epsilon;

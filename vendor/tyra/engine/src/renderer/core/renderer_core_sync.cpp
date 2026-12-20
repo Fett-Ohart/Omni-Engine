@@ -9,6 +9,7 @@
 # Modified by TyraX: align3D feeds the TYRA_VIF1_QUEUE_HOLD probe.
 */
 
+#include "platform/cycles.hpp"
 #include "debug/hardware_trace.hpp"
 #include "renderer/core/renderer_core_sync.hpp"
 #include "renderer/core/paths/path1/vif1_queue.hpp"
@@ -43,7 +44,7 @@ void RendererCoreSync::align3D() {
 #if TYRA_VIF1_QUEUE_HOLD
   if (Vif1Queue::holdLastClose != closedBefore) {
     u32 now;
-    __asm__ volatile("mfc0 %0, $9" : "=r"(now));
+    now = Tyra::Platform::cycles();
     Vif1Queue::holdBusyTicks += now - Vif1Queue::holdLastClose;
     Vif1Queue::holdLastClose = now;
   }

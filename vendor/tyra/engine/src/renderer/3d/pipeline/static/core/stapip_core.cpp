@@ -13,6 +13,8 @@
 # flush's crossing pre-pass and the crossing record capture.
 */
 
+#include "platform/cycles.hpp"
+#include "platform/pc.hpp"
 #include "renderer/core/paths/path1/vif1_queue.hpp"
 #include <stdio.h>  // Modified by TyraX: TYRA_STAPIP_LEAN_CLASSIFY_VERIFY
 #include "math/math.hpp"
@@ -55,7 +57,7 @@ namespace Tyra {
 // Modified by TyraX: diagnostic COP0 reads are entirely opt-in.
 static inline u32 readCoreTelemetryTicks() {
   u32 ticks;
-  asm volatile("mfc0 %0, $9" : "=r"(ticks));
+  ticks = Tyra::Platform::cycles();
   return ticks;
 }
 
@@ -607,6 +609,13 @@ bool StaPipCore::canPackGeometry(const StaPipBag& bag) {
 
 void StaPipCore::render(StaPipBag* bag, StaPipLightReception reception,
                         u8 recordVis) {
+#if defined(TYRA_PC)
+  // docs/pc-target.md: the PC draws the bag with OpenGL instead of VU1.
+  (void)reception;
+  (void)recordVis;
+  Platform::Pc::drawStaticBag(rendererCore, bag);
+  return;
+#endif
   if (bag->packedMesh) {
     // Recording and stamps take float pointers. Finish their queued draws,
     // then build the packed packet in order, in the same submission scope.

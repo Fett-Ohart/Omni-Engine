@@ -1,0 +1,468 @@
+/*
+# TyraX PC target - window, frame and static-pipeline drawing on OpenGL 3.3
+# (docs/pc-target.md).
+# Licensed under Apache License 2.0
+#
+# What runs here is the PC's version of the work the PS2 hands to its chips:
+# the GS clear/flip (beginFrame/endFrame) and the VU1 static-pipeline
+# programs (drawStaticBag). The lighting below is the VU1 macro
+# CalculateTyraDirectionalLights (src/renderer/3d/pipeline/shared/
+# tyra_macros.i) written as GLSL, so a lit mesh comes out in the same colours.
+*/
+
+#include "platform/pc.hpp"
+#include "platform/cycles.hpp"
+
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+#include "pc_gl.hpp"
+#include "pc_internal.hpp"
+#include "renderer/core/renderer_core.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_bag.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_info_bag.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_color_bag.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_lighting_bag.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_texture_bag.hpp"
+#include "renderer/core/texture/models/texture.hpp"
+#include "renderer/core/texture/texture_data.hpp"
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+
+using namespace TyraPcGl;
+
+extern int tyraPcHardwareShadow;  // pc_hw_shadow.cpp
+
+namespace TyraPcGl {
+#define TYRA_PC_GL_DEFINE(ret, name, args) ret(*gl##name) args = nullptr;
+TYRA_PC_GL_FUNCS(TYRA_PC_GL_DEFINE)
+#undef TYRA_PC_GL_DEFINE
+
+bool load(void* (*getProc)(const char*)) {
+  bool ok = true;
+#define TYRA_PC_GL_LOAD(ret, name, args)                                   \
+  gl##name = reinterpret_cast<ret(*) args>(getProc("gl" #name));           \
+  if (!gl##name) {                                                         \
+    std::fprintf(stderr, "TyraX PC: missing GL entry point gl%s\n", #name); \
+    ok = false;                                                            \
+  }
+  TYRA_PC_GL_FUNCS(TYRA_PC_GL_LOAD)
+#undef TYRA_PC_GL_LOAD
+  return ok;
+}
+}  // namespace TyraPcGl
+
+namespace Tyra {
+namespace Platform {
+
+u32 cycles() {
+  using namespace std::chrono;
+  static const auto start = steady_clock::now();
+  const auto ns =
+      duration_cast<nanoseconds>(steady_clock::now() - start).count();
+  // The EE's COP0 Count runs at 294.912 MHz: 0.294912 ticks a nanosecond.
+  return static_cast<u32>(static_cast<unsigned long long>(ns) * 294912ULL /
+                          1000000ULL);
+}
+
+namespace Pc {
+namespace {
+
+GLFWwindow* gWindow = nullptr;
+GLuint program = 0, vao = 0, vbo[4] = {0, 0, 0, 0};
+GLint uModel = -1, uViewProj = -1, uScale = -1, uLit = -1, uTextured = -1,
+      uLightDirs = -1, uLightCols = -1, uSingleColor = -1, uUseSingle = -1,
+      uTex = -1;
+int frameNo = 0;
+int screenshotFrame = -1;
+std::string screenshotPath;
+std::chrono::steady_clock::time_point nextFrame;
+std::unordered_map<const Texture*, GLuint> textures;
+
+const char* kVertex = R"(#version 330 core
+layout(location = 0) in vec4 aPos;
+layout(location = 1) in vec4 aColor;
+layout(location = 2) in vec4 aUV;
+layout(location = 3) in vec4 aNormal;
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+uniform vec4 uScale;
+uniform int uLit;
+uniform int uUseSingle;
+uniform vec4 uSingleColor;
+uniform vec4 uLightDirs[3];
+uniform vec4 uLightCols[4];
+out vec4 vColor;
+out vec2 vUV;
+void main() {
+  vec4 c = uViewProj * (uModel * vec4(aPos.xyz, 1.0));
+  // Tyra's projection is in raster units with y down and depth falling
+  // away from the eye; GL wants -1..1, y up, depth rising.
+  gl_Position = vec4(c.x * uScale.x, c.y * uScale.y, -c.z, c.w);
+  vec4 color = uUseSingle == 1 ? uSingleColor : aColor;
+  if (uLit == 1) {
+    // CalculateTyraDirectionalLights: n_w = M * n, i = D^T n clamped to
+    // [ambient.w, 1], c = ambient + sum(colour_j * i_j), clamped to 0..255.
+    vec3 n = mat3(uModel) * aNormal.xyz;
+    vec3 i = uLightDirs[0].xyz * n.x + uLightDirs[1].xyz * n.y +
+             uLightDirs[2].xyz * n.z;
+    i = clamp(i, vec3(uLightCols[3].w), vec3(1.0));
+    vec3 lit = uLightCols[3].rgb + uLightCols[0].rgb * i.x +
+               uLightCols[1].rgb * i.y + uLightCols[2].rgb * i.z;
+    color = vec4(clamp(lit, 0.0, 255.0), 128.0);
+  }
+  vColor = color;
+  vUV = aUV.xy;
+}
+)";
+
+const char* kFragment = R"(#version 330 core
+in vec4 vColor;
+in vec2 vUV;
+uniform int uTextured;
+uniform sampler2D uTex;
+out vec4 outColor;
+void main() {
+  // The GS: untextured writes the colour as it is (0..255); textured
+  // modulates, with 128 meaning "the texel unchanged". Alpha 128 = opaque.
+  if (uTextured == 1) {
+    vec4 t = texture(uTex, vUV);
+    outColor = vec4(clamp(t.rgb * vColor.rgb / 128.0, 0.0, 1.0),
+                    clamp(t.a * vColor.a / 128.0, 0.0, 1.0));
+  } else {
+    outColor = vec4(vColor.rgb / 255.0, clamp(vColor.a / 128.0, 0.0, 1.0));
+  }
+}
+)";
+
+GLuint compile(GLenum type, const char* src) {
+  GLuint s = glCreateShader(type);
+  glShaderSource(s, 1, &src, nullptr);
+  glCompileShader(s);
+  GLint ok = 0;
+  glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+  if (!ok) {
+    char log[2048];
+    glGetShaderInfoLog(s, sizeof(log), nullptr, log);
+    std::fprintf(stderr, "TyraX PC: shader error:\n%s\n", log);
+    std::exit(1);
+  }
+  return s;
+}
+
+void buildProgram() {
+  program = glCreateProgram();
+  glAttachShader(program, compile(GL_VERTEX_SHADER, kVertex));
+  glAttachShader(program, compile(GL_FRAGMENT_SHADER, kFragment));
+  glLinkProgram(program);
+  GLint ok = 0;
+  glGetProgramiv(program, GL_LINK_STATUS, &ok);
+  if (!ok) {
+    char log[2048];
+    glGetProgramInfoLog(program, sizeof(log), nullptr, log);
+    std::fprintf(stderr, "TyraX PC: link error:\n%s\n", log);
+    std::exit(1);
+  }
+  uModel = glGetUniformLocation(program, "uModel");
+  uViewProj = glGetUniformLocation(program, "uViewProj");
+  uScale = glGetUniformLocation(program, "uScale");
+  uLit = glGetUniformLocation(program, "uLit");
+  uTextured = glGetUniformLocation(program, "uTextured");
+  uLightDirs = glGetUniformLocation(program, "uLightDirs");
+  uLightCols = glGetUniformLocation(program, "uLightCols");
+  uSingleColor = glGetUniformLocation(program, "uSingleColor");
+  uUseSingle = glGetUniformLocation(program, "uUseSingle");
+  uTex = glGetUniformLocation(program, "uTex");
+  glGenVertexArrays(1, &vao);
+  glGenBuffers(4, vbo);
+}
+
+void writeScreenshot() {
+  int w = 0, h = 0;
+  glfwGetFramebufferSize(gWindow, &w, &h);
+  std::vector<unsigned char> px(static_cast<size_t>(w) * h * 4);
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+  stbi_flip_vertically_on_write(1);
+  stbi_write_png(screenshotPath.c_str(), w, h, 4, px.data(), w * 4);
+  std::printf("TyraX PC: screenshot %s (%dx%d, frame %d)\n",
+              screenshotPath.c_str(), w, h, frameNo);
+}
+
+float windowAspect() {
+  int w = 1, h = 1;
+  glfwGetFramebufferSize(gWindow, &w, &h);
+  return h > 0 ? static_cast<float>(w) / static_cast<float>(h) : 1.0F;
+}
+
+int envInt(const char* name, int fallback) {
+  const char* v = std::getenv(name);
+  return v ? std::atoi(v) : fallback;
+}
+
+}  // namespace
+
+GLFWwindow* window() { return gWindow; }
+
+float initWindow(RendererCore*) {
+  if (!tyraPcHardwareShadow) return 1.0F;
+  if (gWindow) return windowAspect();
+  if (!glfwInit()) {
+    std::fprintf(stderr, "TyraX PC: glfwInit failed\n");
+    std::exit(1);
+  }
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+  glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+  glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+  glfwWindowHint(GLFW_DEPTH_BITS, 24);
+  const int w = envInt("TYRA_PC_WIDTH", 1280);
+  const int h = envInt("TYRA_PC_HEIGHT", 720);
+  gWindow = glfwCreateWindow(w, h, "TyraX (PC)", nullptr, nullptr);
+  if (!gWindow) {
+    std::fprintf(stderr, "TyraX PC: could not open a GL 3.3 window\n");
+    std::exit(1);
+  }
+  glfwMakeContextCurrent(gWindow);
+  glfwSwapInterval(1);
+  if (!TyraPcGl::load(reinterpret_cast<void* (*)(const char*)>(
+          glfwGetProcAddress))) {
+    std::exit(1);
+  }
+  buildProgram();
+  if (const char* s = std::getenv("TYRA_PC_SCREENSHOT")) {
+    // "path.png" or "path.png@frame"
+    screenshotPath = s;
+    screenshotFrame = 120;
+    const auto at = screenshotPath.rfind('@');
+    if (at != std::string::npos) {
+      screenshotFrame = std::atoi(screenshotPath.c_str() + at + 1);
+      screenshotPath.resize(at);
+    }
+  }
+  nextFrame = std::chrono::steady_clock::now();
+  return windowAspect();
+}
+
+void beginFrame(RendererCore*, const Color& clear) {
+  int w = 0, h = 0;
+  glfwGetFramebufferSize(gWindow, &w, &h);
+  glViewport(0, 0, w, h);
+  glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F, 1.0F);
+  glDepthMask(1);
+  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+}
+
+void endFrame(RendererCore*) {
+  frameNo++;
+  if (frameNo == screenshotFrame) {
+    writeScreenshot();
+    std::exit(0);
+  }
+  glfwSwapBuffers(gWindow);
+  glfwPollEvents();
+  if (glfwWindowShouldClose(gWindow)) std::exit(0);
+  // 60 Hz like an NTSC PS2, even where the driver ignores the swap interval
+  // (headless Mesa, some laptops). A game's own timing assumes this rate.
+  nextFrame += std::chrono::microseconds(16667);
+  const auto now = std::chrono::steady_clock::now();
+  if (nextFrame > now)
+    std::this_thread::sleep_until(nextFrame);
+  else
+    nextFrame = now;
+}
+
+namespace {
+
+// The PS2 pixel formats the engine's loaders produce, as plain RGBA8 (the
+// GS's alpha 128 = opaque becomes 255).
+std::vector<unsigned char> toRgba(const Texture* tex) {
+  const TextureData* d = tex->core;
+  const int w = d->width, h = d->height;
+  std::vector<unsigned char> out(static_cast<size_t>(w) * h * 4, 255);
+  auto alpha = [](unsigned char a) -> unsigned char {
+    return a >= 128 ? 255 : static_cast<unsigned char>(a * 2);
+  };
+  const unsigned char* src = d->data;
+  const unsigned char* clut = tex->clut ? tex->clut->data : nullptr;
+  for (int i = 0; i < w * h; i++) {
+    unsigned char* o = &out[static_cast<size_t>(i) * 4];
+    switch (d->bpp) {
+      case bpp32:
+        o[0] = src[i * 4];
+        o[1] = src[i * 4 + 1];
+        o[2] = src[i * 4 + 2];
+        o[3] = alpha(src[i * 4 + 3]);
+        break;
+      case bpp24:
+        o[0] = src[i * 3];
+        o[1] = src[i * 3 + 1];
+        o[2] = src[i * 3 + 2];
+        break;
+      case bpp8:
+      case bpp4: {
+        int index = d->bpp == bpp8 ? src[i]
+                                   : ((i & 1) ? src[i / 2] >> 4 : src[i / 2] & 15);
+        // 8-bit CLUTs are stored in the GS's CSM1 order: within every 32
+        // entries, the second and third groups of 8 are swapped.
+        if (d->bpp == bpp8 && (index & 0x18) == 0x08)
+          index += 8;
+        else if (d->bpp == bpp8 && (index & 0x18) == 0x10)
+          index -= 8;
+        if (clut) {
+          o[0] = clut[index * 4];
+          o[1] = clut[index * 4 + 1];
+          o[2] = clut[index * 4 + 2];
+          o[3] = alpha(clut[index * 4 + 3]);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return out;
+}
+
+GLuint textureFor(Texture* tex) {
+  auto it = textures.find(tex);
+  if (it != textures.end()) return it->second;
+  GLuint id = 0;
+  glGenTextures(1, &id);
+  glBindTexture(GL_TEXTURE_2D, id);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  if (tex->core && tex->core->data) {
+    const auto rgba = toRgba(tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tex->core->width,
+                 tex->core->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+  } else {
+    const unsigned char white[4] = {255, 255, 255, 255};
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, white);
+  }
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+  textures[tex] = id;
+  return id;
+}
+
+void upload(GLuint index, const void* data, u32 count) {
+  glBindBuffer(GL_ARRAY_BUFFER, vbo[index]);
+  glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(count) * 16, data,
+               GL_STREAM_DRAW);
+  glVertexAttribPointer(index, 4, GL_FLOAT, 0, 16, nullptr);
+  glEnableVertexAttribArray(index);
+}
+
+}  // namespace
+
+void drawStaticBag(RendererCore* core, const StaPipBag* bag) {
+  if (!bag || bag->count == 0 || !bag->vertices) return;
+  if (std::getenv("TYRA_PC_DEBUG")) {
+    static int shown = 0;
+    if (shown++ < 3) {
+      const M4x4& vp = core->renderer3D.getViewProj();
+      const M4x4* m = bag->info ? bag->info->model : nullptr;
+      Vec4 p = bag->vertices[0];
+      p.w = 1.0F;
+      Vec4 c = m ? (vp * (*m * p)) : (vp * p);
+      std::printf("TyraX PC debug: bag %u verts, v0 (%g %g %g) -> clip (%g %g %g %g), raster %gx%g scale %g\n",
+                  bag->count, p.x, p.y, p.z, c.x, c.y, c.z, c.w,
+                  core->getSettings().getRasterWidthF(),
+                  core->getSettings().getRasterHeightF(),
+                  core->getSettings().getProjectionScale());
+    }
+  }
+  glUseProgram(program);
+  glBindVertexArray(vao);
+
+  const auto& settings = core->getSettings();
+  // Tyra's x is scaled for the TV's aspect over a 512-wide raster; the PC
+  // window has square pixels, so re-aim x at the window's own aspect.
+  const float sx = settings.getProjectionScale() / settings.getRasterWidthF() *
+                   settings.getAspectRatio() / windowAspect();
+  const float sy = -settings.getProjectionScale() / settings.getRasterHeightF();
+  const float scale[4] = {sx, sy, 1.0F, 1.0F};
+  glUniform4fv(uScale, 1, scale);
+  glUniformMatrix4fv(uViewProj, 1, 0, core->renderer3D.getViewProj().data);
+  static const M4x4 identity = M4x4::Identity;
+  const M4x4* model = bag->info && bag->info->model ? bag->info->model
+                                                    : &identity;
+  glUniformMatrix4fv(uModel, 1, 0, model->data);
+
+  upload(0, bag->vertices, bag->count);
+
+  // Colour: one for the whole bag, or one a vertex.
+  if (bag->color && bag->color->many) {
+    upload(1, bag->color->many, bag->count);
+    glUniform1i(uUseSingle, 0);
+  } else {
+    glDisableVertexAttribArray(1);
+    const Color c = bag->color && bag->color->single
+                        ? *bag->color->single
+                        : Color(128.0F, 128.0F, 128.0F, 128.0F);
+    const float v[4] = {c.r, c.g, c.b, c.a};
+    glUniform4fv(uSingleColor, 1, v);
+    glUniform1i(uUseSingle, 1);
+  }
+
+  if (bag->texture && bag->texture->coordinates && bag->texture->texture) {
+    upload(2, bag->texture->coordinates, bag->count);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, textureFor(bag->texture->texture));
+    glUniform1i(uTex, 0);
+    glUniform1i(uTextured, 1);
+  } else {
+    glDisableVertexAttribArray(2);
+    glUniform1i(uTextured, 0);
+  }
+
+  if (bag->lighting && bag->lighting->normals && bag->lighting->dirLights) {
+    upload(3, bag->lighting->normals, bag->count);
+    Vec4* dirs = bag->lighting->dirLights->getLightDirections();
+    Vec4* cols = bag->lighting->dirLights->getLightColors();
+    float d[12], c[16];
+    for (int i = 0; i < 3; i++) std::memcpy(d + i * 4, dirs[i].xyzw, 16);
+    for (int i = 0; i < 4; i++) std::memcpy(c + i * 4, cols[i].xyzw, 16);
+    c[15] = bag->lighting->dirLights->signedSH ? -1.0F : 0.0F;
+    glUniform4fv(uLightDirs, 3, d);
+    glUniform4fv(uLightCols, 4, c);
+    glUniform1i(uLit, 1);
+  } else {
+    glDisableVertexAttribArray(3);
+    glUniform1i(uLit, 0);
+  }
+
+  const bool zTest = !bag->info ||
+                     bag->info->zTestType != PipelineZTest_AllPass;
+  if (zTest) {
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+  } else {
+    glDisable(GL_DEPTH_TEST);
+  }
+  if (!bag->info || bag->info->blendingEnabled) {
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  } else {
+    glDisable(GL_BLEND);
+  }
+  glDrawArrays(bag->stripped ? GL_TRIANGLE_STRIP : GL_TRIANGLES, 0,
+               static_cast<GLsizei>(bag->count));
+}
+
+}  // namespace Pc
+}  // namespace Platform
+}  // namespace Tyra

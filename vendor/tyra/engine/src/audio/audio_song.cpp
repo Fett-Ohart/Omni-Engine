@@ -32,6 +32,7 @@
 # because of it. It polls audsrv_available() instead; see the comment there.
 */
 
+#include "platform/cycles.hpp"
 #include "audio/audio_song.hpp"
 #include "debug/debug.hpp"
 #include "thread/threading.hpp"
@@ -429,7 +430,7 @@ void AudioSong::work() {
     if (songRingBytes != 0 && (u32)avail * 10U >= songRingBytes * 7U) {
       ++dryCount;
       u32 now;
-      __asm__ volatile("mfc0 %0, $9" : "=r"(now));
+      now = Tyra::Platform::cycles();
       if (now - dryWindow > 5U * 294912000U) {
         TYRA_WARN("Music ring ran low ", dryCount,
                   " time(s) in 5 s - the song is starving. Over ps2link that is the "

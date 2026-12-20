@@ -242,6 +242,10 @@ a Mac) finds any command, object or window by name.
   `.menustyle` file, baked to sprites on the host.
 - [Save Editor](save-editor.md) — memory card saves in one window: browser
   title, real 3D icon, slot sizes, save values, RAM checkpoints.
+- [The PC target (prototype)](pc-target.md) — the same engine built for
+  Windows/Linux/macOS with OpenGL and GLFW under it: what runs on PC today,
+  how to build the hello sample, the keyboard map, and the rule that the PS2
+  build's machine code does not change.
 
 **Iterating on a running game**
 

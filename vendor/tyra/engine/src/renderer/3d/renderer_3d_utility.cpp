@@ -266,6 +266,7 @@ color_t Renderer3DUtility::getGSColor(const Color& color) {
   return gsColor;
 }
 
+#if defined(_EE)
 Vec4 Renderer3DUtility::convertVertices(const Vec4& v, const Vec4& scale) {
   Vec4 output;
 
@@ -284,6 +285,17 @@ Vec4 Renderer3DUtility::convertVertices(const Vec4& v, const Vec4& scale) {
 
   return output;
 }
+#else
+// Portable (Modified by TyraX, PC target): xyz / w, then + scale.
+Vec4 Renderer3DUtility::convertVertices(const Vec4& v, const Vec4& scale) {
+  Vec4 output = v;
+  const float q = 1.0F / v.w;
+  output.x = v.x * q + scale.x;
+  output.y = v.y * q + scale.y;
+  output.z = v.z * q + scale.z;
+  return output;
+}
+#endif
 
 bool Renderer3DUtility::calcLineVertices(xyz_t* outputArray, const Vec4& a,
                                          const Vec4& b, const Vec4& scale) {

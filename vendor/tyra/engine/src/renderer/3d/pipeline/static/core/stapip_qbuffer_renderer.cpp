@@ -1,3 +1,4 @@
+#include "platform/cycles.hpp"
 #include "renderer/core/paths/path1/frame_submission.hpp"
 #include "renderer/3d/pipeline/static/core/stapip_spot_bounds.hpp"
 /*
@@ -56,7 +57,7 @@ namespace Tyra {
 
 static inline u32 readTelemetryTicks() {
   u32 result;
-  asm volatile("mfc0 %0, $9" : "=r"(result));
+  result = Tyra::Platform::cycles();
   return result;
 }
 
@@ -4166,9 +4167,11 @@ constexpr bool kStampVerify = TYRA_STAPIP_STAMP_VERIFY != 0;
 }  // namespace
 
 void StaPipQBufferRenderer::allocateStampRecords() {
+#if defined(_EE)  // 32-bit pointers; the PC target lays these out wider.
   static_assert(sizeof(StampRecord) == 64, "a stamp record is one cache line");
   static_assert(sizeof(StampRevision) == 64, "a stamp revision is one cache line");
   static_assert(sizeof(StampPlan) == 32, "two plan entries per line");
+#endif
   stampRecs = static_cast<StampRecord*>(memalign(64, sizeof(StampRecord) * kStampSlots));
   stampRevs =
       static_cast<StampRevision*>(memalign(64, sizeof(StampRevision) * kStampSlots));

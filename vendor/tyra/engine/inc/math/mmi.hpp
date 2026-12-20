@@ -29,6 +29,7 @@ typedef float Floats16[16];
  * aligned, the same contract as M4x4::copy's lqc2: `lq` ignores the low four
  * address bits, so a misaligned pointer reads the wrong quadword.
  */
+#if defined(_EE)
 inline bool equal64(const float* a, const float* b) {
   u64 acc;
   asm volatile(
@@ -55,6 +56,13 @@ inline bool equal64(const float* a, const float* b) {
       : "$8", "$9", "$10", "$11", "$12", "$13", "$14", "$15");
   return acc == 0;
 }
+
+#else
+// Portable body (Modified by TyraX, PC target).
+inline bool equal64(const float* a, const float* b) {
+  return __builtin_memcmp(a, b, 64) == 0;
+}
+#endif
 
 }  // namespace mmi
 }  // namespace Tyra
