@@ -205,6 +205,835 @@ does not reproduce the console threshold.
 ### 3. A feature touches the whole chain
 
 | Change | Touch (in order) | Ref |
+### 3. A feature usually touches the whole chain
+Before coding, list which of these your change needs — most features need most:
+
+**New scene-object property** → `SceneObject` in project.hpp **including its
+`operator==`** (History::push() short-circuits on equality — miss this and undo
+silently drops your field) → `objectJson` + `readObjectsArray` in project.cpp
+(save AND load; default the read for backward compatibility, and match the
+emission style of a similar field — some bools are always emitted, some omitted
+at their default) → properties UI in app.cpp (+ `commitChange()`) →
+`sceneDataContent()` in templates.cpp so the game sees it → game runtime in the
+`terrain_game.cpp` template (`TPL_*` strings in templates.cpp) → viewport
+rendering if it's visual.
+
+**An asset path the GAME will open must be `lexically_normal()`.** The PS2
+cannot walk `..`, and a Wavefront reference is resolved relative to the file
+that named it — so joining a `.mtl`'s folder with its `map_Kd` yields
+`materials/../textures/x.png` unless you normalize. PCSX2's `host:` fs resolves
+that through the OS, so the bug is **invisible in the emulator and black on
+hardware** (PROGRESS 199, `project::resolveTerrainMaterial`). The bake copies
+files to their normalized location, so normalizing is also what keeps codegen
+and `bin/` agreeing.
+
+**Any new field that stores an asset path** (a `res/...` file: a model, a
+material, a texture, a WAV, a TTF) must join **`App::retargetAssetPath`**
+(assetbrowser.cpp), or the Asset Browser's move/rename breaks it silently -
+including a map KEYED by an asset path (`textureQuality`, `modelLods`,
+`modelUnitMeters`, `musicBuild`) and even the editor's own staged paths. If the
+field is a real *reference* (something uses the file) it also joins
+**`App::rebuildAssetUsage`**; a per-asset *setting* (quality, recorded
+real-world size, clip edits) deliberately does NOT, or no imported asset would
+ever read as unused. Both are single flat walks over the model - one line each.
+The "asset path" test is whether a *file* is named; a name-keyed reference (a
+font entry, a menu, a sequence) is not one.
+
+**Runtime-generated geometry** (`TerrainGame::ProcChunk`, docs/prefabs.md +
+docs/procedural-runtime.md) is the third geometry path, next to solo objects
+and static batches: world-space vertex bags the GAME built, from a runtime
+procedural volume or a prefab instance. Three things to respect. (1) The merge
+is not an optimization, it IS the feature - a PS2 submit costs ~1 ms flat, so
+neither "500 scattered cubes" nor "27 prefab rooms" can exist as objects; a
+prefab spawned BY A VOLUME merges into that volume's chunk grid (owner >= 0)
+while a flow-node spawn keeps its own bags, because Despawn Prefab must be able
+to remove one instance. (2) Merged geometry has no objects behind it, so
+collision comes from `procColliders` - one conservative world AABB per merged
+member with collision, tested in `collidePlayer` with a cheap distance reject
+(without it the cube example measured 47 FPS instead of 50). (3) Generated
+geometry gets NO lightmap region, no static-batch membership and no scene-table
+entry - it is lit from the probe grid and nothing can address it. A new
+per-object visual feature therefore has to be staged explicitly in
+`procAddMergedObject`, which states the `g_*` globals rather than inheriting
+whatever the last rebuild left set.
+
+**Static batching invariants** (the generated game merges non-moving
+primitives into combined bags — `staticBatchEligible`/`batchBlockedNames` in
+templates.cpp, `buildStaticBatchList`/`rebuildStaticBatch` in the game
+template): (1) any runtime code path that mutates a rendered object property
+must set `RuntimeObject::dirty` — that flag is what demotes a batched member
+back to its own bag, and a mutation without it silently doesn't render
+(visibility flips are the one exception, caught by a snapshot); (2) a new
+*reference kind* that can move/hide/re-submit objects at runtime (the way
+sequences and mirror target lists do) must be added to `batchBlockedNames()`
+— flow nodes are covered generically via `strKind == ObjectName`; (3) a new
+exclusion-worthy per-object property (a new special draw path, a new
+streaming mechanism) must be added to `staticBatchEligible()`.
+
+**`dirty` is a re-bake, so per-frame motion must not go through a graph.**
+Setting `RuntimeObject::dirty` makes `renderScene` rebuild that object's whole
+**world-space** vertex array on the EE. That is correct for a one-shot (Move /
+Rotate / Set Object Position, a recolor) and ruinous per frame per object — so
+a feature that moves something *continuously* belongs in a game-loop pass with
+the **matrix fast path**, not in a flow node fired every frame:
+`rebuildObjectGeometry(i, /*localSpace=*/true)` ONCE (gated on
+`physFastPathEligible`) bakes local-space vertices, and from then on
+`updateObjMat` refreshes `objectGeometry[i].objMat` and VU1 applies the motion —
+the object's entire per-frame render cost. Built for physics bodies (PROGRESS
+116), now also `updateSpinners()` (the Spin Object node, PROGRESS 222): the
+node writes only a RATE onto the RuntimeObject and the loop integrates it.
+Ineligible objects (usable, reflective, animated models) must fall back to
+`dirty`. The inherited trade-off: baked shading freezes at the pose the object
+was promoted in — fine for something permanently in motion, wrong for a prop
+that moves once.
+**A generated SCRIPT asks for the same path through the RuntimeObject**, because
+a script has no access to `objectGeometry`: it sets `wantsMatrixPath` and reads
+`onMatrixPath` (the Script-visible mirror of `ObjectGeometry::matrixMode`, kept
+in sync by `rebuildObjectGeometry`), and `renderScene` does the promotion — the
+endless scroller's clones are the users. Two things that arrangement got wrong
+first: the promotion must be checked BEFORE `dirty` (such an object dirties
+itself on the frame it asks, and a world-space rebuild would clear the flag and
+leave it asking forever), and the only thing that still needs a `dirty` re-bake
+is a SCALE change, because scale is baked into the local vertices. Worth 16 →
+50 FPS on examples/endless-runner.
+
+**New object type** → `PrimitiveType` enum (0–19 used so far, `kPrimitiveTypeCount`
+bounds "every type" loops; keep values stable, they're serialized) →
+mesh/marker in viewport.cpp → insert menu in app.cpp →
+codegen + runtime as above. If the type needs per-object variable-length data
+(like Mirror's reflected-object list), don't grow the fixed `SceneObjectData`
+POD — emit a flat side table into scene_data.hpp keyed by (scene, object), the
+`OBJECT_SCRIPT_ATTACHES` / `MIRRORS` / `SCROLLERS` pattern. **A type with no geometry must be
+added to every marker skip list**, and they are scattered by *number*, not by
+enum: `collidePlayer`, the USE-target scan, the carry/throw sweep,
+`physObstacle` and the geometry `switch` in templates.cpp (all `o.data.type ==
+N` lists), `flowRaycast` in `flowGraphScript`, plus `blocksNavigation`
+(navmesh.cpp) and `objectShape`/`regionCountFor` (aobake.cpp, whose `default`
+already excludes unknown types). Miss one and an invisible marker blocks the
+player or eats a raycast.
+
+**Areas (`PrimitiveType::Area`, docs/areas.md)** are the reference point for
+"replace a hand-typed distance with a placed volume". The pattern: the volume
+is an ordinary `SceneObject` (transform = the box), references to it are BY
+NAME (`SceneObject::catchArea`, `SceneLayer::streamArea`, a flow node's `str`
+with `FlowParamKind::AreaName`), and the point test lives in exactly two
+places — `project::areaContainsPoint` (host: editor previews AND codegen) and
+`pointInArea` emitted into `scene_data.hpp` (both generated TUs: the game cpp's
+layer zones and flow_graph.gen.cpp's In Area trigger). Putting the runtime
+twin in the generated DATA header instead of a game-cpp template is what keeps
+it a single definition; `project::areaCaughtObjects` is likewise the ONE
+expansion used by the Properties preview, the viewport mirror preview, the
+baked target tables and `batchBlockedNames`. If you add a consumer, call those
+— do not re-derive the box math.
+
+A catch area can also be **live** (`SceneObject::catchAreaLive`): the volume is
+re-tested every frame instead of only at build. The rule that makes it cheap
+and safe is worth reusing if you add another "re-submit these objects" feature:
+only `project::areaLiveCandidates` — objects that can move — is re-tested, and
+that predicate (`project::objectRuntimeMovable`, over
+`project::runtimeRefNames`) is the exact complement of the immovability
+`staticBatchEligible` relies on, so a live candidate always has the solo bag a
+second submission needs. The immovable rest stays baked in the fixed list, and
+movable objects are dropped FROM that list so nothing is submitted twice. The
+candidates bake into a shared `CATCH_CANDIDATES` table sliced per owner
+(`liveArea`/`firstCand`/`candCount` on `MirrorData`/`PortalData`/`CamFeedData`);
+`TerrainGame::collectLiveCaught` walks a slice plus the spawn pool.
+**A type whose data drives OTHER baked objects** is the heaviest kind of new
+type. `Scroller` (19) is the reference: codegen APPENDS clone objects to the
+scene table (authored indices must never shift, or every flow graph / mirror /
+player reference silently retargets) and emits a generated director script that
+repositions them each frame. Mirror the `scrollsim.cpp` shared-host /
+`scroller.gen.cpp` per-frame-twin split so the editor preview and the PS2
+runtime compute the same layout from one source of truth — and keep any formula
+duplicated in the generated twin flagged as such in both files.
+
+**Object identity: `SceneObject::id`.** Every object carries an opaque, stable
+`id` (first JSON key; part of `operator==`) — the merge/persistence key for the
+multi-user file format. It is *not* a user field and never reaches codegen
+(references still resolve by name). `project::ensureObjectIds()` stamps a fresh
+unique id on any object that lacks one and reissues duplicates; it runs in
+`create`, at the end of `load`, and in `commitChange()`. **When you add a code
+path that clones an existing object** (like `pasteObject`), clear the copy's
+`id` so it gets its own identity — otherwise two objects share one id. Freshly
+default-constructed objects need nothing (empty id → `ensureObjectIds` fills
+it). Migrate/round-trip `.tyra`-format changes headlessly with `--resave` (see
+tyra-testing).
+
+**New procedural node** (docs/procedural-generation.md) → an entry in
+`procNodeTypes()` (procgraph.cpp: pins, params with UI ranges, `.rows` kind,
+mandatory `.desc`, **and a `.tip` on every parameter** - the node's tooltip is
+`.desc` followed by one line per control, so a knob without a tip is the half of
+the documentation the reader is actually looking at) → a branch in `evalNode`
+(procgen.cpp) → **decide whether it
+can run at RUNTIME too** (docs/procedural-runtime.md): if it can, add it to
+`kRuntimeNodes` AND write its `emit*` in procrt.cpp - the table is what the
+capability check reads, so a node listed without an emitter is a promise the
+compiler cannot keep; if it cannot, leave it out and it is reported honestly.
+Otherwise nothing else: the window renders params from the registry, and the
+bake only sees the Output.
+Keep the three properties above intact - in particular derive randomness from
+the point key, and make a generator's count a PREFIX of its sequence rather
+than a reseed. A runtime emitter must reproduce those numbers EXACTLY (same
+hash, same channel indices): the editor preview is the only way to author a
+runtime volume, and it is only useful while it predicts the console. A node that reads the scene (objects, terrain) must have its
+inputs covered by `bakeHash`, or a stale bake will not be noticed.
+
+**New flow-graph node** → node kind in flowgraph.hpp (designated-initializer
+entry; **`.category` is the add-menu submenu and the list is derived from the
+registry by `flowNodeCategories()`, so a new category costs nothing but a
+string** - `Procedural` is the home of the nodes that CREATE content while the
+game runs (Spawn/Despawn Prefab, Generate Volume), pulled out of `Object`
+because that one is the most crowded menu there is; **`.desc` is mandatory by
+convention — and so, in spirit, is a tip on every parameter the node declares**
+(`.numTips[i]`, `.strTip`, `.str2Tip`, and `.execInTips[i]` on a node with
+several exec pins). All five are the node's documentation, read by the same
+three consumers — add-menu tooltip, node-hover tooltip AND the AI generator's
+catalog line (`nodeCatalogLine` in aigen.cpp) — so a node that fills them in is
+documented everywhere at once, including for the AI. The split is what makes
+the tooltips usable: **`.desc` says what the NODE does and why you would reach
+for it; a tip says what that ONE knob does.** Parameter prose written into
+`.desc` instead means hovering the node buries the answer in a paragraph and
+hovering the parameter gives nothing, which is the state PROGRESS (247) fixed
+across all 186 entries. A trap about one parameter belongs in that parameter's
+tip; a trap about the node as a whole stays in `.desc`. Never restate a raw slot
+name (`num[0]`, `str`) in prose — address a parameter by the label its widget
+carries, which `flowStrLabel`/`numLabels` are the single source of) → node UI (pins, params)
+in the flow-graph editor in app.cpp → codegen in `flowGraphScript()`
+(templates.cpp), which compiles graphs to `src/gen/flow_graph.gen.cpp` — one
+script class per object graph; object references resolve to indices at codegen;
+bool logic folds into inline C++ expressions.
+
+**A value a graph computes** rides the **number plane** (`FlowLinkNum`,
+`numIn`/`numOut`): a wired number REPLACES the target's `num[0]`, one
+convention for every consumer, mirroring `posIn` over X/Y/Z. Codegen resolves
+it to a self-contained float C++ expression (`numExprImpl` / `numOperand` in
+`flowGraphScript`, the bool-plane shape) so a value needs no runtime slot;
+`flowNumFolds()` is the single predicate deciding whether an input folds over
+every link or takes only the first, read by the editor's link pruning AND by
+codegen — and it reads two **declared** flags rather than inferring anything:
+`numFold` (n-ary: Add, Min, Modulo) and `numInExtra` ("the wire is an operand of
+its own, num[0] is a separate param" — Clamp's value between its Min/Max, Number
+At Least's value against its Threshold). Both exist because inference was wrong:
+`pure && numIn && numOut` is true of a unary Sine too, and the editor's "num[0]
+came from the link" notice was a lie on every At-Least node. Two things a new
+number consumer must do: read `numOperand(n)` instead of `n.num[0]`, and accept
+that **Live Logic cannot patch it** (`capability()` rejects any graph with a
+number link — the IR carries num[] as compile-time constants).
+
+**A value plane and the position plane can feed each other** (Get X reads a
+position, With X writes one from a number), so `posExprImpl` and `numExprImpl`
+are mutually recursive through the forward-declared `numInputVis`/`numOperandVis`
+— and those take the **visited path**, not a fresh one. A cycle that hops planes
+is invisible to either guard alone, and starting a fresh path at the boundary
+recurses until the stack goes; conversely `numExprImpl` must drop **its own id**
+from the path before calling `posExprImpl`, or the position walk reads the node
+as visited and silently skips its own input link. Both bugs were hit building the
+Vector nodes; `--refresh-gen` on a deliberate pos→num→pos cycle is the check.
+One cost to know: a position is three independent C++ **expressions**, so a long
+Vector chain is re-emitted once per component per consumer. Constant chains fold
+away in the compiler; a chain with a wired angle really does pay its trig per
+component (`PosRotateY` folds `sinf`/`cosf` at codegen time when the angle is a
+typed-in constant for exactly this reason). Two things a new
+*int* consumer must do: round (the plane is float, `flowInt` is not) and, if it
+names variables, join BOTH copies of the collect list (`collectFlowVars` in
+templates.cpp and the identical walk in livelogic.cpp) — a variable named only
+by a getter still takes its index slot, and a missing entry shifts every index
+after it.
+
+**A node that decides where exec goes next** (the `Flow` category: Branch,
+Sequence, Gate, Switch Number, Timer, Tween, For Loop): set `execOutCount` +
+`execOutLabels` and emit each branch yourself. The branch a link LEAVES is
+`FlowLink::fromPin` (serialized `"fpin": N`, omitted at 0); output 0 keeps the
+original pin slot 1, outputs 1..7 take slots 18..24 (`kFlowMaxExecOut` = 8), and
+**`flowExecOutCount(t)` is the one answer** to "how many outputs does this type
+have" - read by the editor's pin submission, both link-validity checks (editor
+AND `aigen.cpp`) and codegen. Inside `actionCode` the local `branch(outPin, pad)`
+returns that output's whole chain as inline C++, so a Branch costs one `if`; each
+branch walks with its OWN COPY of the visited path, because two outputs of one
+Sequence may legitimately reach the same action (it then runs twice, which is
+what the wiring says) while a link back into the path is still a cycle. Nodes
+needing per-frame state (Timer, Tween, Cooldown) declare it through `addMember`
+in the per-node state pass and tick in the `update()` prologue like Delay - never
+straight into `members`, or the time machine cannot see it. **Live Logic cannot
+patch a branching node**: a block is a straight instruction list, so
+`capability()` rejects any graph where `flowExecOutCount > 1`, and
+`livelogic.cpp`'s own exec walk filters `fromPin != 0` to stay honest with
+codegen's.
+
+**Several triggers on one node** (show/hide/toggle/add): set `execInCount` +
+`execInLabels` on the `FlowNodeType` and switch on the `pin` argument in
+`actionCode(n, pad, pin, visited)`. The pin a link fires is `FlowLink::toPin`
+(serialized `"pin": N`, omitted at 0); pin ids come from `flowExecInPin` (slot 2
+for the first, spare slots 10..15 for the rest — `kFlowMaxExecIn` = 7). Do NOT
+add a Show*/Hide* *pair* of node types: that was the old convention and the five
+surviving pairs were merged away (Set Object Visible / Set HUD Visible / Set
+Text Visible / Set Layer Loaded / Animation). **Retiring a node type means
+adding it to `flowLegacyNodes()`** — `readFlowGraph` drops unknown types
+silently, so without an entry every existing project loses those nodes. Note the
+merge only fits when both branches share the node's param: `Play/Stop Music` and
+`Play/Stop Sequence` stayed separate because their Stop is global and would make
+the field next to a "stop" pin a lie.
+
+(If the node is project-specific
+rather than a general editor feature, prefer a **custom node**: a
+`flow-nodes/*.flownode` file, no C++ change — see `flownode.cpp` and
+`docs/custom-flow-nodes.md`. Custom nodes plug into the same `flowNodeType()`
+lookup, the add-menu via `flowAllNodeTypes()`, and a `flowCustomNode()` branch
+in `actionCode()`. A `call = fn` custom node runs a user function in
+`inc/scripts/flow_nodes.hpp` via the `FlowNodeIO` struct and can have any pins;
+its **object output is a runtime value**, which is why `resolveTarget()` returns
+a C++ int-*expression* (a literal index for built-in sources, `objOut<id>` for a
+custom node's runtime output) — built-in object actions fed such a ref are
+bounds-guarded by the wrapper `actionCode()` emits around the body
+(`if (<dyn> >= 0 && <dyn> < ctx.objectCount) { ... }`). The built-in **Raycast** node uses the same
+runtime-latch machinery: every `flowCustomNode(...)` check on that path also
+accepts `type == "Raycast"` — a new built-in node with runtime outputs should
+extend those same spots. The **AI nodes** (Patrol Waypoints / Chase Player /
+Flee / Stop AI / On Player Seen) compile to calls into the generated
+`navigation.gen.cpp` runtime — a new AI-family node usually only needs a new
+`nav*` entry point there plus an `actionCode` branch; the shared per-object
+agent state, movement and A* already exist. Anything that changes what blocks
+walkability must update `navmesh::bake` (host) — there is no game-side twin,
+the game only reads the baked bitmap.)
+
+**Player / two-player work** (docs/multiplayer.md): the generated game's
+walker state is a per-player `PlayerCtl` struct (`players[2]` in the game hpp
+templates) and the walker is `updatePlayerWalker(PlayerCtl&, pi, Tyra::Pad&)`
+in `TPL_GAME_CPP_SCENE` — NOT the old loose `entX/entYaw/...` members. The
+scene tables come in pairs (`PLAYER_*` / `PLAYER2_*`, first/second Player
+object per scene) selected via the `PP_*(pi)` macros in scene_data.hpp; a new
+per-player Player-object property must be added to the paired table emitter
+(one loop emits both prefixes) and read through a new `PP_` macro.
+`ProjectSettings::multiplayer` ("off"/"shared"/"split") + `p2JoinOnStart`
+gate everything; menu bind 7 = Player count (edge-triggered +
+`syncPlayerCountMenuValue` write-back).
+
+**Anything that reads a button.** Never emit `pad.getClicked().<Button>` for
+gameplay: the generated game reads inputs through **named actions**
+(docs/input-bindings.md) — `inputPressed(pad, IA_ROLE_JUMP)` /
+`inputClicked(...)` from `inc/input_map.gen.hpp`, defined in
+`src/gen/input_map.gen.cpp` (`inputMapHeader`/`inputMapSource` in
+templates.cpp). A new built-in behavior that needs its own button adds an
+`InputAction::Role` (input.hpp) → a `kSeeds` entry in
+`project::ensureInputActions` (so existing projects get a default binding) →
+a role slot in the `kRoles` table of `inputMapHeader` (emits `IA_ROLE_*`, -1
+when the project has no such action) → the read site. The three layers the
+runtime folds are preset → player override (an `inputCodes()` index persisted
+in a save value by a `MenuEntry::RebindKey` row, applied by
+`TerrainGame::applyInputBindings`) → a **user-owned** `controls.hpp`'s
+`BTN_*`/`KEY_*` (which only wins when it disagrees with the default preset —
+the generated copy is derived from that preset, so they normally agree).
+`Pad::injectVirtual` folding of the USB keyboard/mouse is table-driven in the
+same generated TU (`inputApplyKeyboardMouse`), so keys rebind too. The raw
+`OnButton` flow node stays raw on purpose; `OnAction` is the configurable one.
+
+**New project preference** (travels with the `.tyra`, part of the game) →
+`ProjectSettings` → save/load in project.cpp → the *Project* Preferences dialog
+(`drawPreferencesModal`) in app.cpp → usually a constant baked into
+`inc/terrain_config.hpp` or `scene_data.hpp` by templates.cpp.
+
+**IOP co-processor compute** (`ProjectSettings::iopCompute`, docs/iop-compute.md)
+is the reference point for two things a future feature will want to copy, and one
+trap it must not re-discover.
+
+- **A generated file whose mere EXISTENCE does something.** `Makefile.base` finds
+  every `src/**/*.irx-em` and runs `bin2s` on it, so `src/gen/txiop.irx-em`
+  cannot be emitted-but-empty the way an off `live_pad.gen.cpp` is: an off
+  project would still invoke the IOP toolchain. It is therefore the one part of
+  a project emitted **conditionally** — `templates::generate` pushes the `iop/`
+  files only while the preference is on — and `project::refreshGenerated`
+  **deletes** a stale one when it goes off. `iop/user_jobs.c` is deliberately
+  left on disk: it is the author's code, and a preference toggle must not delete
+  work. So: a new generated file that is *discovered* rather than *referenced*
+  needs both halves (conditional emit AND explicit removal), and everything else
+  keeps the always-emitted on/off-seam shape.
+- **The build integration lives in the generated Makefile, not in the engine.**
+  The project Makefile is thin and `include`s `/tyra/Makefile.base`; a
+  `{{IOP_RULES}}` block before that include builds the IRX with
+  `mipsel-ps2-irx-gcc`, so `vendor/tyra` needed no change at all. Two details
+  that took a debugging pass each: the built `.irx` goes in `$(BUILDDIR)`, never
+  in the source tree (the Runner rsyncs sources in and only `bin/` back, so an
+  artefact in `iop/` is one the next sync wipes — and then the module rebuilds
+  every single build), and the embedding object needs an explicit
+  `obj/gen/txiop.o: obj/iop/txiop.irx` prerequisite because IOP objects are not
+  in `$(OBJECTS)` and get no `.d` files.
+- **`sbv_patch_enable_lmb()` is load-bearing and fails silently.** The BIOS
+  loadfile RPC refuses `LoadModuleBuffer` until it is applied; without it
+  `SifExecModuleBuffer` allocates the IOP buffer, returns something that looks
+  exactly like a module id, writes 0 into `mod_res` — and loads NOTHING. No
+  error, no log line, and the only symptom is an RPC that never binds. The
+  engine's `IrxLoader::applyRpcPatches` already applies it (which is why no
+  engine change was needed) and the generated runtime applies it again to be
+  self-contained. If IOP compute ever silently stops working, check this first.
+
+The gate is worth copying too: **there is no console-identity check**, because
+there is no honest one (`rom0:ROMVER` reports the loaded BIOS, which says nothing
+about the IOP under an emulator). `txiop::init()` loads, binds, and makes the IOP
+compute a hash the EE also computes; `available()` is true only when they match.
+Any future "is this hardware capable" question should be answered by measuring
+the capability, not by identifying the machine.
+
+**The starting preset (`Project::gameTemplate`) is create-only.** The three
+presets the *New Project* dialog offers — `fpp`, `thirdperson`, `orbit` (Empty)
+— live in ONE table, `kNewPresets` in app.cpp, read by both the dialog and the
+(disabled) Preferences row that displays the choice; `project::create` is the
+only writer. It is deliberately not editable afterwards, because it picks which
+**user-ownable** game-template sources are generated (`src/terrain_game.cpp`,
+`inc/terrain_game.hpp`) — flipping it would either overwrite the user's work or
+leave an owned file no longer matching what the project builds. The two player
+presets generate the SAME sources (`Project::hasPlayerTemplate()` is the one
+place they are treated as one thing) and differ only in the seeded Player
+object's `playerMode`, which stays editable per object like any other property.
+A new preset is a row in that table plus a branch in `project::create`; a new
+*game template* (a genuine source fork) is that plus a `hasPlayerTemplate`-style
+predicate at the `templates::generate` fork.
+
+**A member initializer is NOT the new-project default.** Every `read*Section`
+guards on `find("key")`, so the struct initializer is what a project saved
+*before that key existed* loads as — changing it silently changes those
+projects' behavior. When a fresh project should start somewhere else, the
+struct keeps the legacy answer and **`project::create` assigns the new one**
+(the AmbiencePreset `aoEnabled` precedent; `buildProfile = "debug"`,
+`keyboardMouse = false` and the Empty preset's `orbitSpeed = 0` are there for
+the same reason). Two corollaries:
+`create`'s block is also the only place that may scale metric-by-definition
+defaults by `ProjectSettings::unitsPerMeter` — the *New Project* dialog picks
+the world scale, so the FPP preset is a 1.8 m player at any scale, while an
+existing project's numbers are never touched — and the *New Project* modal's
+per-field prose belongs in a `prefHelp("...")` `(?)` tooltip, not in
+`TextDisabled` paragraphs that push the buttons off the screen.
+
+**The terrain is optional** (`TerrainConfig::enabled`, docs/terrain.md) and it
+is the reference point for "a subsystem a scene can be built without". The flag
+lives in `TerrainConfig`, so it travels through `project::create`'s existing
+`terrain` argument, the scene table's `"terrain"` object and `SceneData`'s
+`operator==` (undo) with no new plumbing — but *reading* it is spread by design,
+and the split is the thing to copy:
+- **One decision, made once, in the height sampler.** `terrainHeightAtScene`
+  returns `TERRAIN_VOID_Y` (a deep but FINITE -1e6) when the scene has no
+  terrain, and ~30 call sites in the generated game — the walkers, the physics
+  contact, the spring arm, the raycasts, `aoShadeMul`'s ground term, the blob
+  shadows' fade — become correct with no branch of their own: "there is no
+  floor" IS "the floor is unreachably low". Finite matters: every one of those
+  sites subtracts or compares heights, and an infinity would produce NaN
+  geometry rather than a skipped effect.
+- **Explicit `TERRAIN_ENABLED` only where a site BUILDS something** rather than
+  answering a question: `resetTerrainChunks` (no chunks at all, which is what
+  makes `renderTerrain` and the streaming pass no-ops), `setupLightPools` (a
+  ground pool needs a ground), the projected-shadow patch (skipped over the
+  void, or it draws geometry a million units down), the rain particle's fall
+  length, and the player spawn Y (the void would drop the player before the
+  first collision could catch them — the spawn point's own Y is used instead).
+- **The host bakes each read `sc.terrain.enabled` themselves** (`navmesh::bake`
+  returns an empty grid, `decalproj` drops the terrain receiver, `gibake` skips
+  the ground soup + the terrain lightmap and mixes the flag into its cache
+  signature, `aobake`'s atlas leaves the ground-contact term out, texbake skips
+  the ground textures/stochastic supertiles) — they already take
+  `(Project, SceneData)`, so gating inside is what keeps codegen and the
+  viewport agreeing for free. `collectTexturePaths` skipping a terrain-less
+  scene is what makes `TERRAIN_TEXTURES` -1 and the ground textures not ship.
+- **The editor's twin is `Viewport::terrain_.enabled`**: `buildTerrainMesh`
+  builds nothing (world axes still do), `terrainRaycast` misses, and the AO
+  ground-contact uniform is forced off — the shader's fallback is the y = 0
+  plane, which would darken every object against a floor that isn't there.
+  `App::placementHeight()` returns an EMPTY `placement::HeightFn` (placement.cpp
+  already reads that as "no terrain under the footprint") instead of the
+  viewport's 0.0 fallback.
+So: a new consumer of the terrain asks `sc.terrain.enabled` on the host and
+`TERRAIN_ENABLED` in a generated builder — but a new consumer of the terrain
+*height* needs nothing at all.
+
+**Inline text icons** (`{{cross}}` / `{{action:jump}}`, docs/text-icons.md).
+`Project::textIcons` (`TextIcon`: name + PNG + scale, seeded per pad button by
+`project::ensureTextIcons`, edited in *UI Editor > Button icons*). The parser is
+**shared, header-only** — `parseTextIcons` in project.hpp returns `TextRun`s —
+but the two renderers are TWINS and must stay in step: `textWidth`/`drawText` in
+menubake.cpp composite icons into baked sprites (so menus, HUD texts, loading
+screens and value strips all gained it at once through those two functions),
+while the generated game blits them from `res/hud/icons.png` via
+`resolveIconToken`/`drawFontText` with rects from `inc/icon_data.gen.hpp`. Both
+sides take their geometry from `menubake::iconAtlasLayout`, and the advance
+formulas (`iconAdvance` / `iconAdvanceFor`) are the pair to change together, or
+the same string measures differently baked vs runtime. Icons are NOT tinted with
+the text color (the face buttons carry the DualShock palette) and are skipped in
+shadow passes. A `{{token}}` naming nothing stays literal on purpose.
+
+**Anything that draws text.** `Project::fonts` (`GameFont`) is the single font
+registry — *Tools > Font Manager* (`drawFontManagerWindow`). Text carries a font
+**name**, never a path (`HudText::font`, `GameMenu::font`); only `GameFont::fontPath`
+names a real file, resolved in one place (`menubake::resolveFontPath`, with a
+Consolas Bold fallback chain). `fonts[0]` is the fallback for an empty/stale
+name (`Project::findFont`) and the Font Manager refuses to delete the last
+entry, so a reference always resolves. Pick a font with `App::fontCombo`;
+`fontSourceCombo` (the TTF picker) belongs to the Font Manager alone. Renames
+must follow into texts, menus AND `FontName` node params (`App::renameFont`).
+
+Two very different paths hang off one entry:
+- **Static text** (HUD texts, menus, loading screens) rasterizes from the TTF
+  into a sprite at build (`menubake::bakeText*`). The font never reaches the PS2.
+- **Runtime text** (the Display Text node) can't be pre-baked, so its font bakes
+  a **glyph atlas** (`atlasLayout`/`bakeAtlasPNG` → `res/fonts/atlas-<name>.png`,
+  metrics into `inc/font_data.gen.hpp` via `fontDataHeader`, both from the same
+  `atlasLayout()` call — change the layout math and BOTH move together or every
+  glyph misplaces). Only fonts `Project::atlasFontIndices()` returns get one.
+  Atlases bake white and are tinted at runtime, so never bake a color in.
+  One runtime slot per node: `dynTextSlots()` is walked identically by
+  `fontDataHeader` and `flowGraphScript` — keep them in sync or slots misalign.
+
+**VRAM rule for any new texture the game loads.** The engine uploads to GS VRAM
+on a texture's FIRST RENDER (`RendererCoreTexture::useTexture`) and then pins it
+forever — there is no LRU, only an all-or-nothing flush when the next texture
+doesn't fit, on a ~1.33 MB budget (+8 KB per allocation). So: add lazily, never
+call `useTexture()` eagerly unless you *want* it resident (the streamed model
+textures do), and prefer 4-bit for anything the runtime tints. Do NOT "fix"
+residency by freeing on hide: `RendererCoreGSVRam::free` is `pointer = address`
+(a bump-pointer stack pop), so freeing anything but the newest allocation
+rewinds past live textures.
+
+**Menus & option blocks** (`GameMenu`/`MenuEntry` in project.hpp; project-wide,
+not per scene). A menu is baked to a panel sprite at build (menubake.cpp — the
+PS2 has no font), edited in the *Menu Editor* (`drawMenusWindow` in app.cpp),
+and driven at runtime by `updateGameMenu`/`renderGameMenu` (generated in
+`TPL_GAME_CPP_SCENE`, data in `menu_data.gen.hpp` via the `MenuEntryData`/
+`MenuData` codegen). Stateful **Toggle/Choice** rows store an option index in a
+named save value (cycled by the pad, label drawn from a baked value strip).
+**Option blocks** build on that: `MenuEntry::settingBind` (a `Setting` enum,
+0=none) marks a stateful row as driving a built-in engine setting; codegen emits
+it as the `bind` column and `TerrainGame::applyMenuBindings()` (called each
+frame in both loops before `applyVideoRequests`) maps the row's option index
+onto the setting - music/sfx volume, deadzone (`g_deadzoneL/R`), stick curve
+(`g_stickCurve`), display mode / widescreen (via `scriptCtx` video requests).
+The **display-mode row** (bind 5) is special twice: each option carries an
+explicit engine mode (`MenuEntry::optionModes` → `MenuEntryData::optModes`;
+null/empty = the option index, the legacy positional map — the Menu Editor
+edits these as a dropdown of the five `Tyra::DisplayMode`s + a "Default
+(project)" sentinel (-1, resolved at runtime to `g_defaultDispMode`, the
+boot mode latched at init — which main.cpp may have promoted from
+Interlaced to Pal576i on a PAL region via `ProjectSettings::palFullHeight`,
+the "PAL picture" preference) + free label; a new engine mode must bump
+the -1..4 clamps in project.cpp load, the
+templates.cpp emitter and the app.cpp lists/seeds), and with an **Apply video
+mode** row (`MenuEntry::ApplyVideo`, action 9) anywhere in the project
+(codegen'd `MENU_HAS_APPLY_VIDEO`) the row defers: cycling only stages the
+save value, the APPLY row commits the switch (`updateGameMenu` case 9), and
+outside a menu the row snaps back to the live mode each frame (also covers a
+reverted keep-or-revert confirm). Without the APPLY row bind 5 keeps the
+classic switch-on-change path.
+A **`MenuEntry::RebindKey`** row (action 10) is the in-game key-assignment row
+(docs/input-bindings.md): `bindAction` names the Input Map action, `param` the
+save value holding the player's override as an `inputCodes()` index (0 = the
+preset's binding). It is deliberately **pad-only** — `inputCapture` ignores
+keyboard/mouse and `inputBindLabel` omits them (that path is experimental and
+gets its own menu later), so an override replaces the action's `pad` slot alone
+and the preset's key/mouse survive. Lifting that restriction means touching all
+three of those spots together. It is the one row whose value cannot be baked into the
+option strip — the binding name is only known at runtime — so it draws as
+**runtime text** from the menu font's glyph atlas, which is why
+`Project::atlasFontIndices()` bakes an atlas for any menu carrying such a row
+(`MenuData::font` is that FONTS slot) and `updateGameMenu` grows a capture mode
+(`menuRebindRow`, cleared on every menu transition). `bind` 8 =
+`BindInputPreset` cycles the Input Map presets from a Choice row.
+The *Menu Editor* "+ Option block" popup and "+ Options menu" scaffolder
+(`addOptionBlock`/`addOptionsMenuPages`/`addRebindRows`, app.cpp) create
+pre-configured rows + their backing save values (the scaffolded DISPLAY page
+includes the APPLY row, CONTROLS the rebind rows). So a menu change can touch:
+`MenuEntry` (+ `==`) →
+menu JSON in project.cpp → `MenuEntryData` codegen + `applyMenuBindings` in
+templates.cpp → the runtime setting site (audio call, `axis`/`axisValue`,
+`applyVideoRequests`) → the Menu Editor UI.
+
+**Project lifetime: `attachProject()` and `closeProject()` are a pair.** A
+project reaches the editor through `openProjectAt`/`openRemoteProject`/the New
+Project modal, all of which end in `attachProject()`; it leaves through
+`closeProject()` (File > Close Project), which returns the editor to the state
+it boots in — `hasProject_ = false`, an empty `Project`, and the Viewport
+drawing `drawWelcomeScreen()` again. Most subsystems need nothing from either:
+the per-frame channels (`liveLinkTick`/`livedbgTick`/`livetimeTick`/
+`liveLogicTick`/`remotePadTick`/`pollGameError`) and every tool window already
+open with `if (!hasProject_)` and stand down on their own — **that guard is what
+a new window or channel owes the close path**, and it costs one line. What
+`closeProject` handles explicitly is only the state that would otherwise
+OUTLIVE the project: worker threads still writing into it (the phone camera
+link, the GI baker, a running build, the Drone Generator's offline render) and
+the disk-derived caches keyed by project-relative paths
+(`viewport_.invalidateAssets()`, the layer-RAM / WAV / model-info / GLB-info
+caches), which a *different* project must not inherit. So a new
+subsystem with a worker thread or such a cache joins `closeProject`; one that
+only reads `project_` per frame does not. The unsaved-edit guard is NOT in
+there — `requestCloseProject()` owns it, like `requestOpen/New/Exit`, via
+`PendingAction` + the discard modal.
+
+Two traps that guard alone does NOT cover, both real bugs found on this path:
+- **A tick called BEFORE its own `!hasProject_` return still runs after a
+  close.** `droneTickRender()` sits above that guard in
+  `drawDroneGeneratorWindow()` on purpose (a render must survive closing the
+  window), and its completion path appends the track to `project_.music` and
+  calls `saveAll()` — after a close that writes into an empty `Project`, or into
+  whichever project is opened next. Such a worker must be cancelled+joined in
+  `closeProject`, in the same order the shutdown path in `App::run` uses: audio
+  device first (its callback holds the `LiveSynth`), then the render thread.
+- **Audio does not stop by itself.** An audition whose Stop button lives in a
+  window that hides on `!hasProject_` keeps playing over the welcome screen with
+  no control left. `closeProject` calls `droneStop()` for exactly that reason.
+Caches that are always invalidated together must be cleared together:
+`modelInfoCache_` and `glbInfoCache_` are siblings at every other eviction site.
+
+**Credits rolls** (`CreditsRoll`/`CreditsBlock` in project.hpp, docs/credits.md)
+are the reference point for **"a whole screen the game hands over to"**, and the
+three decisions worth reusing:
+- **The roll owns the frame.** The loop hook (in BOTH game-cpp loop templates,
+  right after the boot-splash block) ticks `credits::tick` and `return`s while
+  `credits::playing()` — no walker, no scripts, no scene render behind it. That
+  is why `playing()` is `inline` over one extern int rather than a function
+  call: the loop asks it every frame, roll or no roll. Anything that owns the
+  screen this way must ALSO own the pad, or the frame it ends the same press
+  reaches gameplay.
+- **A finish action, not a caller contract.** The roll carries where to go
+  afterwards (`CreditsRoll::Finish`, resolved to indices in
+  `credits_data.gen.hpp`), the player REPORTS it (`credits::Result`) and the
+  loop turns it into requests the loop already serves — `scriptCtx.requestScene`
+  / `openMenu` / `pendingEvent`. `pendingEvent` is the one addition:
+  `updateGameMenu` is the single place that clears `menuEvent`, so an event
+  queued earlier in the loop must be promoted there or it is wiped before any
+  script sees it. A SKIP runs the same finish action - a skip that only stops
+  the roll strands the player.
+- **`On Credits Finished` cannot be a falling edge.** A roll freezes every
+  graph, so between the frame that started it and the frame it ended, no node
+  ran to latch "it was playing" (the trick `OnSequenceEnd` uses). The runtime
+  counts finished rolls (`credits::endCount()`) and the node fires when its own
+  copy falls behind; a scene reload re-syncs that copy to the LIVE count instead
+  of zero. Any future "the world was frozen while it happened" trigger needs the
+  same shape.
+The look is baked, not drawn: see the `credits_ui.cpp` row above for why the
+page strip is the single source of truth and where the VRAM cap comes from.
+
+**New machine-global editor setting** (per-installation, NOT in the `.tyra` —
+e.g. UI scale, viewport navigation, emulator path, dev-PS2 IP) → a field on
+`EditorConfig` (app.cpp) with load/save lines in `loadEditorConfig`/
+`saveEditorConfig` (key=value in `editor.ini` under `%LOCALAPPDATA%`) → an App
+member seeded from it at startup → edited in the *Edit* Preferences dialog
+(`drawEditorPreferencesModal`). Every save funnels through `App::saveGlobalConfig()`
+so no field is dropped. If the Runner needs it, feed it into `project_` in
+`attachProject` (as `emulatorPath`/`ps2LinkIp` do — those live on `Project` only
+as the Runner's runtime transport, not as serialized game data). A machine-wide
+setting doesn't have to live in that modal — the `errorPopup` toggle (below) is
+edited from the *Debug* window and the error dialog instead, but it still goes
+through `EditorConfig` / `saveGlobalConfig()` the same way.
+
+**Game error catcher** (`App::pollGameError`, called each frame from `drawUI`):
+the running game's fatal errors reach the editor through its log, not a return
+code — a failed `TYRA_ASSERT` in the engine prints a dump (bracketed by the
+stable `======= TYRA =======` … `================` delimiters) to
+`bin/log.txt` (PCSX2, host: fs) or the `[ps2]` runner-log stream (network
+deploy) and halts quietly (see tyra-engine-dev — the engine no longer takes over
+the screen). `pollGameError` tails both (throttled), `extractLastTyraAssert`
+pulls the last block, and a new one raises the copyable `drawErrorModal` (and
+flashes/focuses the window via `glfwRequestWindowAttention`/`glfwFocusWindow` —
+PCSX2 has the foreground when the game dies). The same block format covers both
+a fatal assertion (game stopped) and a `TYRA_SOFT_ERROR` (recovered asset load,
+game running — see tyra-engine-dev); `drawErrorModal` switches its wording on the
+`Non-fatal` header marker. Dedupe is by block text
+(`errorSeenSig_`), but the signature is **forgotten when a log source shrinks**
+(tracked via `errorGameLogSize_`/`errorRunnerLogSize_`): the Runner deletes
+`bin/log.txt` before each launch, so a new run drops the size and an *identical*
+re-run error pops again instead of being deduped away. Both size and signature
+are baselined in `attachProject` so a stale dump present at open neither pops nor
+reads as a shrink. (Don't revert to text-only dedup re-baselined per build/run —
+it silently misses the second identical run's error.) `EditorConfig::errorPopup`
+(default on) gates the dialog; off = errors go only to the Debug window / console.
+
+**The time machine** (`App::livetimeTick`, docs/time-machine.md) is the third
+direction of the same host: channel and carries one invariant of its own: the
+capture walk in `liveTimeSource` (templates.cpp) is the list of everything a
+rewind puts back. **A new field that the RUNNING game mutates - on
+`RuntimeObject`, on the flow-variable storage, on the save values - must join
+that walk**, or rewinding silently loses it while the panel claims the world
+came back. Capture and restore are twins in one function pair, in one file, in
+that order; never two lists. Anything the walk cannot reach through
+`ScriptContext` (the walker's fall speed, a graph class's own timers) is
+deliberately out and is *named* in the panel and the doc rather than quietly
+missing. Bumping the walk's shape means bumping the layout-hash mix in
+`liveTimeSource` too, or an old capture will be accepted into a world that no
+longer matches it.
+
+**Live Link** (`App::liveLinkTick`, called each frame from `drawUI`; docs in
+`docs/live-link.md`): with the **debug** build profile and the
+`ProjectSettings::liveLink` preference on (default; toggled by the toolbar
+LIVE chip, *Build > Live Link* and *Preferences > Build*), the editor streams
+scene edits into the running game by rewriting `bin/livelink.bin` (atomic
+tmp→rename; `TXLL` v2 header + one 64-byte record per object + seq-echo
+footer), which the generated `src/gen/live_link.gen.cpp`
+(`templates::liveLinkScript`; empty TU in release or with the preference off)
+polls over host: — the same file channel both PCSX2 and ps2link already serve
+assets through. Records address objects by `project::liveLinkIdHash` (baked
+as `SCENE_*_OBJECT_ID_HASHES` in scene_data.hpp), so renames/reorders are
+safe, newly added objects are **live-spawned** from an equal-recipe template
+via the runtime spawn pool, and deleted ones are hidden. Consistency is
+guarded by the as-built record `bin/livelink.sig`
+(`project::liveLinkSigFile`: per-object id + `liveLinkRecipeHash` + a context
+hash, stamped by the Runner at build start, which also deletes stale
+`livelink.bin`); recipe drift / unspawnable new objects
+(`liveLinkCanSpawnLive`: baked lights, projecting decals, mirrors, objects
+with graphs/scripts) flip the chip from green LIVE to amber LIVE (rebuild)
+and stop writes. **If you add an object property**, decide where it belongs:
+build-time-baked or clone-relevant fields go into `liveLinkRecipeHash` (and
+new unspawnable categories into `liveLinkCanSpawnLive`), or Live Link will
+silently not show that edit while claiming LIVE. The snapshot seq is seeded
+from the clock at attach — a restarted editor must never reuse a seq the
+still-running game already applied.
+
+**Live Logic** (`App::liveLogicTick` each frame from `drawUI`; docs in
+`docs/live-logic.md`) - the third live channel, and the one that changes
+BEHAVIOR: debug profile + `ProjectSettings::liveLogic`. Codegen emits
+`src/gen/livelogic.built` (per graph: scene + object id + `livelogic::graphHash`)
+at build start; the editor compares every live graph against it and compiles
+only the ones that differ, so untouched graphs keep running their native C++.
+The seam in the generated game is one line per script - `if
+(livelogic::patched(scene, ownerIdx)) return;` - so a graph is EITHER
+interpreted or compiled, never both. **Adding a node type to the interpreter is
+adding a twin**: the opcode goes in `livelogic.hpp`, the runtime body in
+`liveLogicOpBodies()` (templates.cpp) and the mapping in livelogic.cpp's
+`actionMap`/`triggerMap`; the body must behave exactly like the C++ `actionCode`
+emits for that node, and the capability check derives from the same tables so
+the editor can never promise a node the interpreter lacks. Patched graphs share
+EVERYTHING with compiled ones (the `flowInt/flowBool/flowPos` statics via
+generated accessors, save values, RuntimeObject state, and the Live Debugger
+node keys carried in each instruction) - that sharing is why a hot patch is
+usable rather than a sandbox.
+
+**The devkit's zero-cost rule** (docs/devkit.md) - the constraint every future
+debugging feature must satisfy: a release build carries NOTHING. In practice that
+means (1) the generated runtime becomes an empty TU, (2) the generated header
+keeps the API as `inline` no-ops with predicates that are compile-time `false` so
+call sites fold away, (3) the instrumentation in `flow_graph.gen.cpp` is not
+emitted at all, and (4) no static arrays exist. Do not add a runtime `if
+(debugEnabled)` - that is a branch and a table in a shipped game. The rule is
+CHECKED: `elfsym::auditRelease` scans the built ELF for the `TXDEVKIT-` markers
+and channel file names, `--audit-release` exits non-zero, and every release build
+runs it. **A new devkit layer must plant its own marker** or the audit cannot see
+it; a new instrumentation call must go through a generated header that no-ops.
+Two more steps that are easy to miss and both silently break the promise: the
+layer's file name goes in `kStringNeedles` (elfsym.cpp) next to the other
+channels, and its generated `.cpp`/`.hpp` must join `refreshGenerated`'s
+overwrite list (see rule 2) - the Remote Pad's runtime reached a RELEASE ELF
+because it was generated once at project creation and never refreshed. So run the
+audit in BOTH directions before believing it: `--audit-release` against the DEBUG
+ELF must FAIL and name your layer, and against a release build must come back
+clean. A layer the audit cannot see is indistinguishable from a layer that is
+not there. And a new channel file must be **deleted before launch** in BOTH of
+the Runner's clean-up blocks (`runner.cpp` has one for the PCSX2 path and one
+for the ps2link deploy): a leftover from the last session is applied on the first
+poll of the fresh boot, which for the Remote Pad meant a game that starts walking
+before anyone touches anything.
+
+**Live Debugger** (`App::livedbgTick` each frame from `drawUI`; docs in
+`docs/live-debugger.md`) - Live Link's reverse channel, on the same host: files.
+Debug profile + `ProjectSettings::liveDebug`. Codegen (`debugSymbols` in
+templates.cpp) assigns ONE KEY per instrumented flow-graph node by walking
+scenes -> objects -> nodes, and that enumeration is the single source of truth
+for four consumers: the `livedbg::hit(key)` calls emitted into
+`flow_graph.gen.cpp`, the runtime tables in `src/gen/live_debug.gen.cpp`, the
+`src/gen/livedbg.sym` map the editor reads, and the hash baked into the ELF that
+flips the chip to amber when the two disagree. So **a change that alters which
+nodes exist changes the keys** - never hand-roll a second enumeration, call
+`debugSymbols()`. Instrumented = triggers + actions (`!t->pure`); pure data
+nodes are expressions with no moment to report. The generated header
+(`inc/scripts/live_debug.gen.hpp`) is ALWAYS emitted and is the on/off seam:
+with the debugger off every entry point is an inline no-op and `halted()` a
+compile-time `false`, so the game loop's `|| livedbg::halted()` folds away -
+that is why the loop hook needs no `{{...}}` gating. The halt itself is the
+existing menu pause (`menuActive`/`menuOwnsPad`/`g_gameplayPaused`), so a
+project that took ownership of `terrain_game.cpp` loses the world freeze but
+keeps the reporting (a fallback global Script pumps it - `tickFromLoop` sets a
+flag that permanently disables `tickFromScript`). Breakpoints live in
+`Project::debugBreakpoints` as `"<objectId>:<nodeId>"` - editor state in the
+`.tyra`, deliberately NOT a collaboration section. Anything new the Debugger
+should watch goes into the ONE watch array: flow variables via
+`flowDbgReadVar` (emitted next to the `flowInt/flowBool/flowPos` statics,
+because that is the TU that owns them), then save values read straight off
+`ScriptContext` - the sym file's per-entry `kind` is what tells the editor which
+is which.
+
+**Remote Pad** (`App::remotePadTick` each frame from `drawUI`, docs in
+docs/remote-pad.md) - the fourth direction, and the only one carrying INPUT:
+debug profile + `ProjectSettings::remotePad`. `bin/livepad.bin` is absolute pad
+STATE, so both writers (the panel and `--pad`) must **keep rewriting it** - the
+game expires an overlay whose `seq` stopped moving, which is what stops a killed
+driver leaving a direction held. Two invariants if you touch it: the generated
+`livepad::tick` must stay at the TOP of both game loops but **after** each
+`Pad::update()` (update rebuilds the state from hardware and would discard an
+earlier overlay), and it uses `injectVirtual` **slot 1** because the USB
+keyboard/mouse fold owns slot 0 - the slot is what keeps the two sources' click
+edges apart, and sharing one makes every held button re-click every frame. The
+panel is deliberately the same encoder as the CLI (`livepad::write`), so a
+scripted test and a human clicking buttons cannot drift apart.
+### 4. Never hand pixels straight to `glTexImage2D`
+Every RGBA texture upload in the editor goes through **`glUploadTexRgba(w, h,
+pixels)`** (`gl_loader.h`), which allocates the level empty and then fills it
+with `glTexSubImage2D`. The one-call form — `glTexImage2D(..., pixels)` — takes
+an access violation **inside the AMD GL driver** (`atio6axx.dll`, `0xc0000005`,
+same fault offset every time) with entirely valid arguments; the allocate-then-
+fill path does not. This bit a user as an instant crash on opening a tool whose
+preview uploads two textures, so it is not theoretical. A new upload site that
+calls `glTexImage2D` with data re-arms that crash for whatever feature owns it
+(PROGRESS 101). Framebuffer attachments allocate with `nullptr` and are fine;
+non-RGBA formats (the R32F heightmap) do the same two steps inline.
+
+### 4b. Paths and shell command lines are cross-platform hazards
+The editor builds for Windows AND Linux, and four habits that were harmless
+while it was Windows-only now break silently:
+
+- **Never hand-join a path with `"\\"`.** Outside Windows a backslash is an
+  ordinary FILENAME character, so `p.dir + "\\" + rel` names a file that does
+  not exist and the asset simply fails to load - no error, no crash. Use
+  **`Project::filePath(rel)`** for a project-relative asset path
+  ("res/models/x.obj"), and **`templates::nativePath(rel)`** for a
+  `templates::File::relativePath` (those stay `'\'`-separated because hundreds
+  of literals compare against them; only the four places they meet the file
+  system convert). This bit the first Linux run twice - a fresh project came
+  out as ~30 files literally named `src\gen\flow_graph.gen.cpp`, and PCSX2
+  was handed `.../name\bin\name.elf`.
+- **Never hand-roll the join either, and never assume a path is normalized.**
+  `std::filesystem::path(dir) / rel` CONCATENATES - it does not normalize - so
+  on Windows a forward-slashed `rel` leaves a MIXED path
+  (`C:\proj\bin/proj.elf`). The C++/CRT file APIs accept that, which is what
+  makes it dangerous: every `fs::exists()` and every asset load passes, so the
+  editor believes the path is good, while an **external program** may reject it.
+  PCSX2 v2.6.3 does exactly that (`Requested boot ELF ... does not exist` for
+  an ELF it boots under the all-backslash spelling), and `explorer.exe
+  /select,"<mixed>"` silently opens the default folder instead. `filePath()`
+  therefore ends in `make_preferred()`, `App::assetAbs` delegates to it instead
+  of repeating the join, and `platform::revealInFileManager` normalizes at the
+  OS boundary. So: join through `filePath()`, and normalize anything you build
+  by hand before it leaves the process (PROGRESS 193).
+- **Anything nested inside a command line goes through `platform::shellArg()`.**
+  `cmd.exe` expands nothing inside double quotes, so the Runner's
+  `docker ... sh -c "<script>"` used to reach the container verbatim. `/bin/sh`
+  expands `$(...)`/`${...}` inside double quotes on the HOST, which emptied
+  every variable in the in-container sfx loop and ran `$(nproc)` against the
+  wrong machine. The same applies to any path argument that could contain `$`
+  or a backtick.
+- **The build container runs as root.** On a plain Linux Docker that means
+  everything it writes into the bind-mounted project is root-owned and the user
+  cannot delete their own `bin/`. The copy-back rsync passes
+  `--chown=` + `platform::containerFileOwner()` (empty on Windows, where Docker
+  Desktop maps ownership itself); a new container→host copy needs the same.
+
+One PS2-side limit belongs here too: **PCSX2's `host:` loader silently refuses
+an ELF path over ~145 characters** - it logs `ELF Loading: ...`, the EE never
+reaches `is executing`, and you get a black window with no diagnostic.
+`Runner::launchPCSX2` warns about it. A Linux home directory plus a deep
+project tree passes that far sooner than a Windows `TyraProjects` path does.
+
+### 4c. Platform parity: the files that exist twice
+Some things in this repo cannot be written once, because a `.ps1` cannot run on
+Linux and a `.sh` is not what a fresh Windows shell reaches for. Every such
+file therefore has a **twin**, and the failure mode is always the same: someone
+edits one side, the other side keeps working on their machine, and the bug
+surfaces weeks later on the platform they don't use. **Editing one member of a
+pair without its twin, in the same commit, is a bug — not a follow-up.**
+
+| Windows | Linux/macOS | Must stay in step on |
 |---|---|---|
 | Scene-object property | `SceneObject` + **`operator==`** (History short-circuits on equality) -> `objectJson` + reader (default the read) -> `props_ui.cpp` + commit -> `sceneDataContent()` -> game templates -> viewport -> `liveLinkRecipeHash`? time-machine walk? asset-path lists? -> `kFormatVersion++` | project-model-and-serialization |
 | Anything `save()` writes | `version::kFormatVersion++` (+ migration step only for transformations) + editor semver bump (feature MINOR, fix PATCH); prefer additive, written-only-when-set | project-model-and-serialization |

@@ -19300,6 +19300,7 @@ static const PrefIndexEntry kPrefIndex[] = {
     {"Time machine", "Build & debug", "Live tools in debug builds", "timeMachine", false, "devkit rewind"},
     {"Remote Pad", "Build & debug", "Live tools in debug builds", "remotePad", false, "devkit controller"},
     {"Input recorder", "Build & debug", "Live tools in debug builds", "inputRecorder", false, "devkit replay"},
+    {"IOP compute", "Build & debug", "IOP compute", "iopCompute", false, "iop co-processor r3000 second cpu"},
     {"AI support", "Build & debug", "AI support", "", false, "Claude Code Codex Copilot"},
     {"Keyboard & mouse over ps2link", "Build & debug", "Keyboard & mouse", "keyboardMousePs2Link", true, ""},
     {"Re-bake stale global illumination", "Build & debug", "Bakes before a build", "giAutoBake", true, "GI"},
@@ -21227,6 +21228,18 @@ void App::drawPreferencesWindow() {
     prefHint("Record and replay a play session");
     prefRow("Input recorder");
     if (profile == 0) ImGui::TextDisabled("Release builds carry none of these.");
+    prefGroup("IOP compute");
+    // A game feature that ships, so not disabled for release builds
+    // (docs/iop-compute.md).
+    ui::Switch("IOP compute", &prefSettings_.iopCompute);
+    prefHelp("Builds this project its own IOP module and lets game code hand\n"
+                        "integer work to the IOP - the PS2's second CPU. Your code goes in\n"
+                        "iop/user_jobs.c; the EE calls it from a script (txiop::submit /\n"
+                        "txiop::poll) or from the Run IOP Job flow node. Always gated:\n"
+                        "txiop::available() is false unless the module loaded and returned\n"
+                        "the right answer to a calibration sum. See docs/iop-compute.md.");
+    prefHint("Run game code on the IOP");
+    prefRow("IOP compute");
     prefGroup("AI support");
     {
         const bool haveClaude = aisupport::installed(project_.dir, "claude");

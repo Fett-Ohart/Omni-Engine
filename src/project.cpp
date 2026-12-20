@@ -1914,6 +1914,8 @@ static void writeSettingsSection(std::ostream& json, const Project& p) {
          << "    \"inputRecorder\": "
          << (p.settings.inputRecorder ? "true" : "false") << ",\n"
          << (p.settings.scriptDebugger ? "    \"scriptDebugger\": true,\n" : "")
+         << "    \"iopCompute\": " << (p.settings.iopCompute ? "true" : "false")
+         << ",\n"
          << "    \"keyboardMouse\": "
          << (p.settings.keyboardMouse ? "true" : "false") << ",\n"
          << "    \"keyboardMousePs2Link\": "
@@ -6590,6 +6592,8 @@ static void readSettingsSection(const json::Value& root, Project& out) {
         // silently switches on for everybody.
         if (const auto* v = s->find("inputRecorder"))
             st.inputRecorder = v->boolOr(false);
+        if (const auto* v = s->find("iopCompute"))
+            st.iopCompute = v->boolOr(false);
         if (const auto* v = s->find("eeCrashHandler"))
             st.eeCrashHandler = v->boolOr(false);
         if (const auto* v = s->find("scriptDebugger"))
@@ -9391,11 +9395,26 @@ std::string refreshGenerated(const Project& p) {
             // is why the sweep below deletes the ones a rebuild did not
             // produce (docs/vu-authoring.md).
             isVuGenerated(f.relativePath)) {
+            // IOP co-processor compute (docs/iop-compute.md). The EE pair is
+            // always emitted (the header is the on/off seam, and src/main.cpp
+            // includes it unconditionally - so a project scaffolded before this
+            // feature existed regenerates that include and MUST get the header
+            // with it, the same trap the scroller pair above documents). The
+            // iop/ sources only appear while the preference is on; iop/
+            // user_jobs.c is deliberately absent from this list - it is the
+            // user's own code and lives in the ownable group below.
+            f.relativePath == "inc\\txiop.gen.hpp" ||
+            f.relativePath == "src\\gen\\txiop.gen.cpp" ||
+            f.relativePath == "iop\\txiop.h" ||
+            f.relativePath == "iop\\txiop.c" ||
+            f.relativePath == "iop\\imports.lst" ||
+            f.relativePath == "src\\gen\\txiop.irx-em") {
             write = true;  // editor-owned, always in sync with project data
         } else if (f.relativePath == "src\\terrain_game.cpp" ||
                    f.relativePath == "inc\\terrain_game.hpp" ||
                    f.relativePath == "inc\\controls.hpp" ||
                    f.relativePath == "inc\\scripts\\script.hpp" ||
+                   f.relativePath == "iop\\user_jobs.c" ||
                    f.relativePath == "inc\\scripts\\flow_nodes.hpp") {
             // Regenerate only while the ownership marker is present: the user
             // deletes that line to take the file over.
@@ -9569,6 +9588,15 @@ std::string refreshGenerated(const Project& p) {
                 if (auto err = writeFile(ignore, text); !err.empty()) return err;
             }
         }
+    // IOP compute turned OFF: remove the embed stub. It is the one generated
+    // file whose mere EXISTENCE does something - Makefile.base finds every
+    // src/**/*.irx-em and runs bin2s on it - so leaving a stale one behind
+    // would keep building (and embedding) an IRX for a project that no longer
+    // wants one. iop/ itself is left in place on purpose: user_jobs.c is the
+    // author's code and turning the preference off must not delete it.
+    if (!p.settings.iopCompute) {
+        std::error_code ec;
+        fs::remove(fs::path(p.dir) / "src" / "gen" / "txiop.irx-em", ec);
     }
 
     // Migration: res/.gitignore is written at project creation only (the user

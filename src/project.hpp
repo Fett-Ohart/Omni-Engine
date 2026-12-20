@@ -1981,6 +1981,15 @@ struct ProjectSettings {
     // unlike the other four: a recording is a file that GROWS while the game
     // runs, so it is opt-in rather than something a build quietly starts doing.
     bool inputRecorder = false;
+    // IOP co-processor compute (docs/iop-compute.md): build the project's own
+    // IRX module and let game code hand integer work to the IOP - the R3000A
+    // that is a physical PS1 CPU in a fat PS2 and an emulation on a Deckard
+    // slim. NOT a devkit layer: it ships in release builds like any other game
+    // feature. Off by default because it is opt-in per project and the
+    // throughput it buys is hardware-dependent - the runtime measures the IOP
+    // it actually landed on and reports `available() == false` rather than
+    // guessing (a wrong guess would run gameplay work on the wrong CPU).
+    bool iopCompute = false;
 
     // Debug profile only, EXPERIMENTAL and off by default: install the engine's
     // EE crash handler, which turns a real CPU exception (bad pointer, address
@@ -2647,6 +2656,7 @@ inline bool operator==(const ProjectSettings& a, const ProjectSettings& b) {
            a.timeMachineFrames == b.timeMachineFrames &&
            a.remotePad == b.remotePad &&
            a.inputRecorder == b.inputRecorder &&
+           a.remotePad == b.remotePad && a.iopCompute == b.iopCompute &&
            a.eeCrashHandler == b.eeCrashHandler &&
            a.scriptDebugger == b.scriptDebugger &&
            a.keyboardMouse == b.keyboardMouse &&
