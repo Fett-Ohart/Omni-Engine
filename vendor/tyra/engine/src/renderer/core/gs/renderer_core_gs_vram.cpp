@@ -14,6 +14,7 @@
 #include <gs_psm.h>
 #include "debug/debug.hpp"
 #include "renderer/core/gs/renderer_core_gs_vram.hpp"
+#include "renderer/core/texture/models/texture.hpp"  // Modified by TyraX
 
 #define GS_VRAM_TEXTURE_ALIGNMENT GRAPH_ALIGN_BLOCK
 #define GS_VRAM_BUFFER_ALIGNMENT GRAPH_ALIGN_PAGE
@@ -134,6 +135,31 @@ float RendererCoreGSVRam::getSizeInMB(int width, const int& height,
 int RendererCoreGSVRam::getSizeWords(const TextureData& texData) {
   return getSize(texData.width, texData.height, texData.psm,
                  GS_VRAM_TEXTURE_ALIGNMENT);
+}
+
+// Modified by TyraX: the world detail mip chain footprint - the allocation
+// must reach the highest block any level touches (Texture::mipLayout).
+int RendererCoreGSVRam::getMipChainWords(const Texture& texture,
+                                         int* offsetsBlocks, int* widths) {
+  const TextureData& c = *texture.core;
+  int words = getSizeWords(c);
+  if (texture.mipLevels == 0) return words;
+  int off[3], wid[3];
+  texture.mipLayout(off, wid);
+  for (int n = 0; n < texture.mipLevels; n++) {
+    const auto& m = texture.mipChain[n];
+    const int end = off[n] * 64 + getSize(m.width, m.height, c.psm,
+                                          GS_VRAM_TEXTURE_ALIGNMENT);
+    if (end > words) words = end;
+    if (offsetsBlocks) offsetsBlocks[n] = off[n];
+    if (widths) widths[n] = wid[n];
+  }
+  return (words + 63) & ~63;
+}
+
+int RendererCoreGSVRam::allocateWords(int words) {
+  if (words <= 0) return -1;
+  return allocateFromHeap((words + 63) & ~63);
 }
 
 int RendererCoreGSVRam::allocate(const TextureData& texData) {

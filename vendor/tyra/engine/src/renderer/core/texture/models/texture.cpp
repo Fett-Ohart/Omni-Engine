@@ -109,6 +109,8 @@ Texture::~Texture() {
   ++linkGeneration;  // a cached pointer to this texture must not survive it
   if (core && !paletteBase) delete core;
   if (clut) delete clut;
+  for (auto& m : mipChain)  // Modified by TyraX: world detail mip chain
+    if (m.data) free(m.data);
 }
 
 const s32 Texture::getIndexOfLink(const u32& t_id) const {
@@ -278,6 +280,189 @@ std::string Texture::getPrint(const char* objectName) const {
   }
   res << "wrap: " << wrapString << ")";
   return res.str();
+}
+
+}  // namespace Tyra
+
+// ===== Modified by TyraX: the world detail mip chain (docs/world-detail.md)
+
+namespace Tyra {
+
+namespace {
+
+int mipBitsPerTexel(u32 psm) {
+  switch (psm) {
+    case GS_PSM_32:
+      return 32;
+    case GS_PSM_24:
+      return 24;
+    case GS_PSM_8:
+      return 8;
+    case GS_PSM_4:
+      return 4;
+    default:
+      return 0;
+  }
+}
+
+inline u32 mipGetIndex(const unsigned char* d, int w, int x, int y, int bits) {
+  if (bits == 8) return d[y * w + x];
+  const u8 b = d[(y * w + x) >> 1];
+  return (x & 1) ? (b >> 4) : (b & 0xF);
+}
+
+inline void mipSetIndex(unsigned char* d, int w, int x, int y, int bits,
+                        u32 v) {
+  if (bits == 8) {
+    d[y * w + x] = static_cast<u8>(v);
+    return;
+  }
+  u8& b = d[(y * w + x) >> 1];
+  if (x & 1)
+    b = static_cast<u8>((b & 0x0F) | (v << 4));
+  else
+    b = static_cast<u8>((b & 0xF0) | (v & 0xF));
+}
+
+// A 256-entry CLUT is stored CSM1-swizzled (PngLoader swaps index bits 3
+// and 4); a 16-entry one is linear.
+inline const u8* mipClutEntry(const unsigned char* clut, int entries, u32 i) {
+  if (entries == 256) {
+    const u32 sw = i & 0x18;
+    if (sw == 0x08)
+      i += 8;
+    else if (sw == 0x10)
+      i -= 8;
+  }
+  return clut + i * 4;
+}
+
+}  // namespace
+
+// GS manual, TEX1.MTBA; PCSX2 GSState::GIFRegHandlerTEX0 mirrors it: level
+// 1 starts width*width*bpp/2048 blocks after TBP0 (24-bit stored as 32),
+// each next level a quarter of that (at least one block) further, the
+// buffer width halving from width/64 (at least 1). Height plays no part.
+void Texture::mipLayout(int offsetsBlocks[3], int widths[3]) const {
+  int bits = mipBitsPerTexel(core->psm);
+  if (bits == 24) bits = 32;
+  int bp = 0;
+  int bw = core->width >> 6;
+  if (bw < 1) bw = 1;
+  int texSize = (core->width * core->width * (bits >> 2)) >> 9;
+  for (int n = 0; n < 3; n++) {
+    bp += texSize;
+    bw >>= 1;
+    if (bw < 1) bw = 1;
+    texSize >>= 2;
+    if (texSize < 1) texSize = 1;
+    offsetsBlocks[n] = bp;
+    widths[n] = bw * 64;
+  }
+}
+
+int Texture::buildMipChain(int maxLevels) const {
+  if (mipTried) return mipLevels;
+  mipTried = true;
+  if (paletteBase != nullptr || vramResident != nullptr || core == nullptr ||
+      core->data == nullptr)
+    return 0;
+  const int bits = mipBitsPerTexel(core->psm);
+  const int w0 = core->width, h0 = core->height;
+  // GS automatic mip addressing (TEX1.MTBA) needs TW >= 5 and lays levels
+  // out by WIDTH squared, so a texture taller than wide would overlap its
+  // own level 1. Power-of-two sides only (TW/TH are log2).
+  if (bits == 0 || w0 < 32 || h0 > w0 || (w0 & (w0 - 1)) != 0 ||
+      (h0 & (h0 - 1)) != 0)
+    return 0;
+  if (maxLevels > 3) maxLevels = 3;
+
+  const bool indexed = bits <= 8;
+  const int entries = bits == 8 ? 256 : 16;
+  const unsigned char* clutData =
+      indexed && clut != nullptr ? clut->data : nullptr;
+  if (indexed && clutData == nullptr) return 0;
+
+  const unsigned char* src = core->data;
+  int sw = w0, sh = h0;
+  int built = 0;
+  for (int level = 0; level < maxLevels; level++) {
+    const int dw = sw >> 1, dh = sh > 1 ? sh >> 1 : 1;
+    if (dw < 4) break;
+    const int bytes = (dw * dh * bits + 7) / 8;
+    // An IMAGE transfer moves whole quadwords, and the GS wants palettized
+    // transfer widths of 8 texels or more.
+    if ((bytes & 15) != 0 || (indexed && dw < 8)) break;
+    auto* dst = static_cast<unsigned char*>(memalign(128, (bytes + 127) & ~127));
+    if (dst == nullptr) break;
+    memset(dst, 0, bytes);
+    for (int y = 0; y < dh; y++) {
+      const int y0 = y * 2, y1 = sh > 1 ? y * 2 + 1 : y * 2;
+      for (int x = 0; x < dw; x++) {
+        const int x0 = x * 2, x1 = x * 2 + 1;
+        if (indexed) {
+          const u32 idx[4] = {mipGetIndex(src, sw, x0, y0, bits),
+                              mipGetIndex(src, sw, x1, y0, bits),
+                              mipGetIndex(src, sw, x0, y1, bits),
+                              mipGetIndex(src, sw, x1, y1, bits)};
+          // Pixel art keeps its palette: the index seen most (2+ of 4)
+          // wins outright; only a 4-way tie averages and re-quantizes.
+          int best = -1, bestCount = 1;
+          for (int a = 0; a < 4; a++) {
+            int c = 0;
+            for (int b = 0; b < 4; b++) c += idx[a] == idx[b];
+            if (c > bestCount) {
+              bestCount = c;
+              best = a;
+            }
+          }
+          u32 out;
+          if (best >= 0) {
+            out = idx[best];
+          } else {
+            int acc[4] = {0, 0, 0, 0};
+            for (int a = 0; a < 4; a++) {
+              const u8* e = mipClutEntry(clutData, entries, idx[a]);
+              for (int c = 0; c < 4; c++) acc[c] += e[c];
+            }
+            for (int c = 0; c < 4; c++) acc[c] = (acc[c] + 2) >> 2;
+            int bestDist = 0x7FFFFFFF;
+            out = idx[0];
+            for (int i = 0; i < entries; i++) {
+              const u8* e = mipClutEntry(clutData, entries, i);
+              int d = 0;
+              for (int c = 0; c < 4; c++) {
+                const int t = e[c] - acc[c];
+                d += t * t;
+              }
+              if (d < bestDist) {
+                bestDist = d;
+                out = static_cast<u32>(i);
+                if (d == 0) break;
+              }
+            }
+          }
+          mipSetIndex(dst, dw, x, y, bits, out);
+        } else {
+          const int bpp = bits / 8;
+          const u8* p[4] = {src + (y0 * sw + x0) * bpp, src + (y0 * sw + x1) * bpp,
+                            src + (y1 * sw + x0) * bpp, src + (y1 * sw + x1) * bpp};
+          u8* o = dst + (y * dw + x) * bpp;
+          for (int c = 0; c < bpp; c++)
+            o[c] = static_cast<u8>((p[0][c] + p[1][c] + p[2][c] + p[3][c] + 2) >> 2);
+        }
+      }
+    }
+    mipChain[level].width = dw;
+    mipChain[level].height = dh;
+    mipChain[level].data = dst;
+    built++;
+    src = dst;
+    sw = dw;
+    sh = dh;
+  }
+  mipLevels = static_cast<u8>(built);
+  return built;
 }
 
 }  // namespace Tyra

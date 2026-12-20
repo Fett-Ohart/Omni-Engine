@@ -38,6 +38,31 @@ ordinary; a smooth-shaded sphere would be near 1.0x.
 
 Animated `.glb` models report their own vertex count in the same place.
 
+## Smooth model normals (and what they do for speed)
+
+By default the build gives every triangle its own flat normal, whatever the
+`.obj` says. *Project Settings > Graphics > Smooth model normals*
+(`"smoothModelNormals": true`) keeps the normals the file carries instead
+(`vn` lines; a face without them stays flat). Three things follow:
+
+- **Smooth shading.** A lit model made in a modern tool (sculpted, scanned,
+  AI-generated) no longer shows every facet under a light.
+- **Triangle strips.** Corners only weld when position, normal and UV all
+  match, and flat normals stop almost every corner from welding, so dense
+  models were shipping as plain triangle lists. With the file's normals the
+  same models strip to about 0.6x the vertices, and LOD tiers keep the
+  surviving vertices' normals and get strips too.
+- **Less RAM.** A part that draws from its strip drops its triangle-list copy
+  after load (procedural volumes and baked instances still need lists, so a
+  project with either keeps them). The rare consumers that want triangles
+  (shadow volumes, shadow boxes) rebuild them from the strip.
+
+Measured on a test room of eight ~8,000-triangle props (57,000 triangles,
+PCSX2, accurate timing): **33.8 ms to 8.5 ms** a frame and **29.5 to 24.4 MB**
+of RAM, with the flashlight off. The big drop is more than the vertex cut: the
+room went from 1,912 VU1 packages to 1,263, which brings it back inside the
+retained command cache, so most of the frame replays instead of being rebuilt.
+
 ## Why the game stopped reading .obj
 
 An `.obj` is text. Reading one on the PS2 meant parsing ASCII on a 300 MHz

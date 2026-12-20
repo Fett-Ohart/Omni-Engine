@@ -40,6 +40,10 @@ struct RendererCoreTextureBuffers {
    * this frame?".
    */
   u32 lastUsedSeq;
+
+  /** Modified by TyraX: world detail mip levels resident with `core`
+   * (0 = none) - what the static pipeline may set TEX1.MXL to. */
+  u8 mipLevels = 0;
 };
 
 }  // namespace Tyra
