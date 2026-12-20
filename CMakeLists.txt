@@ -314,6 +314,11 @@ add_executable(tyrax-editor
     src/menustyle.cpp
     src/menustyle_ui.cpp
     src/meshlod.cpp
+    vendor/meshoptimizer/src/allocator.cpp
+    vendor/meshoptimizer/src/simplifier.cpp
+    vendor/meshoptimizer/src/indexgenerator.cpp
+    vendor/meshoptimizer/src/vcacheoptimizer.cpp
+    vendor/meshoptimizer/src/stripifier.cpp
     src/meshstrip.cpp
     src/migrations.cpp
     src/pcsx2_config.cpp
@@ -390,7 +395,7 @@ add_executable(tyrax-editor
     ${TYRAX_EDITOR_RC}
     ${TYRAX_EDITOR_MAC_SOURCES}
 )
-target_include_directories(tyrax-editor PRIVATE src vendor/imguizmo/src vendor/imnodes vendor/stb vendor/ufbx vendor/miniaudio ${CMAKE_BINARY_DIR}/generated)
+target_include_directories(tyrax-editor PRIVATE src vendor/imguizmo/src vendor/imnodes vendor/stb vendor/ufbx vendor/miniaudio vendor/meshoptimizer/src ${CMAKE_BINARY_DIR}/generated)
 target_compile_definitions(tyrax-editor PRIVATE GLFW_INCLUDE_NONE)
 
 # The Character Generator's kit (docs/character-generator.md), linked in with

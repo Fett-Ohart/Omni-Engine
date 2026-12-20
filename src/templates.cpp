@@ -41550,6 +41550,13 @@ std::vector<File> bakeStaticModels(const Project& p,
 
             foldUv(part.verts, u0, v0, du, dv);
 
+            // Modified by TyraX: model trim (settings.modelTrimPercent) -
+            // simplify the full mesh before its tiers and strips are made.
+            if (p.settings.modelTrimPercent > 0.0F && objparser::useFileNormals &&
+                customTiers.empty())
+                part.verts = meshlod::trim(part.verts,
+                                           p.settings.modelTrimPercent / 100.0F);
+
             // Distance tiers: the artist's own meshes when the model has them,
             // otherwise decimated here. Either way the UV fold is applied to
             // every tier, so all of them sample the same atlas page rect.

@@ -30,6 +30,7 @@ as the engine — is in [`LICENSE`](LICENSE), with the summary notice in
 | [imnodes](https://github.com/Nelarius/imnodes) | `eb36902c` | MIT | No — fetched |
 | [stb](https://github.com/nothings/stb) | `31c1ad37` | MIT **or** public domain | No — fetched |
 | [ufbx](https://github.com/ufbx/ufbx) | `fcc5d6ba` | MIT **or** public domain | No — fetched |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer) | `67a14bf4` | MIT | No — fetched (editor only: build-time mesh simplification) |
 | [miniaudio](https://github.com/mackron/miniaudio) | `9634bedb` | Public domain **or** MIT-0 | No — fetched |
 | [ps2client](https://github.com/ps2dev/ps2client) | v1.3.0 | no explicit license — see below | **Yes** (Windows binary only) |
 | [PS2SDK](https://github.com/ps2dev/ps2sdk) `audsrv` | `e78a9cb2`, forked in `vendor/tyra/audsrv` | **GNU Library GPL v2** (not AFL - see below) | **Yes** (source + built module) |
@@ -389,6 +390,35 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
 ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## meshoptimizer — MIT
+
+Used by the editor only, at build time (model trim and distance tiers,
+`src/meshlod.cpp`); nothing from it runs on the PS2.
+
+```
+MIT License
+
+Copyright (c) 2016-2026 Arseny Kapoulkine
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ## miniaudio — public domain or MIT-0 (dual)

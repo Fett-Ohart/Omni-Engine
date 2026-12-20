@@ -19346,6 +19346,7 @@ static const PrefIndexEntry kPrefIndex[] = {
     {"Mesh LOD distance", "Graphics", "Detail at a distance", "meshLodDistance", true, ""},
     {"World detail mipmaps", "Graphics", "Detail at a distance", "worldDetailMips", true, "mipmap texture resolution sanity"},
     {"Smooth model normals", "Graphics", "Detail at a distance", "smoothModelNormals", true, "normals smooth shading strips"},
+    {"Model trim", "Graphics", "Detail at a distance", "modelTrimPercent", true, "simplify decimate triangles polycount trim"},
     {"Projected shadow distance", "Graphics", "Detail at a distance", "projShadowDistance", true, "shadows"},
     {"Animation frame rate", "Graphics", "Detail at a distance", "animSourceFps,animPlayFps", true, "fps clips"},
     {"Reflection aim", "Graphics", "Reflections", "envProbeReflected", true, "probe reflected ray"},
@@ -20936,6 +20937,14 @@ void App::drawPreferencesWindow() {
         "their corners weld, so the build can turn them into triangle strips\n"
         "(fewer vertices for VU1, less RAM). Models without normals stay flat.");
     prefRow("Smooth model normals");
+    ui::DragFloat("Model trim", &prefSettings_.modelTrimPercent, 0.05f, 0.0f,
+                  5.0f, "%.2f %%");
+    prefHelp(
+        "Simplifies every smooth-normal .obj model at build time, until its\n"
+        "surface would move by more than this percent of the model's size.\n"
+        "0 = off. 0.5 halves a typical AI-made or scanned prop with no\n"
+        "visible change; UV seams and outlines are kept (docs/model-pipeline.md).");
+    prefRow("Model trim");
     ui::DragFloat("Projected shadow distance", &prefSettings_.projShadowDistance,
                      0.5f, 10.0f, 500.0f, "%.0f u");
     if (ImGui::IsItemHovered())
