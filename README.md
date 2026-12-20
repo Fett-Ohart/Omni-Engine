@@ -936,7 +936,8 @@ Deep-dive guides for the bigger features live in [docs/](docs) (indexed in
 the [VS Code extension](docs/vscode-extension.md) for `.flownode`/`.screenfx`
 files, and the [profiling](docs/profiling.md) / [VU1 clipping](docs/vu1-clipping-plan.md)
 / [GS VRAM residency](docs/gs-vram.md) developer notes, and the
-[PC target](docs/pc-target.md) prototype (the same engine in a PC window). Per-feature example projects are listed above; the developer
+[PC target](docs/pc-target.md) prototype (the same engine in a PC window), the
+[Xbox target](docs/xbox-target.md) proof of concept (the same engine on an original Xbox, via nxdk). Per-feature example projects are listed above; the developer
 architecture guides live under [.claude/skills/](.claude/skills).
 
 ## Structure
@@ -945,6 +946,9 @@ architecture guides live under [.claude/skills/](.claude/skills).
   against (versioned in this repo, Apache-2.0).
 - `vendor/tyra/pc` — the [PC target](docs/pc-target.md) prototype: the
   hardware layer that runs the same engine in a PC window.
+- `vendor/tyra/xbox` — the [Xbox target](docs/xbox-target.md) proof of concept:
+  the original-Xbox layer (nxdk, pbGL) on top of the PC one; `tools/xbox/setup.sh`
+  fetches its toolchain.
 - `src/` — editor code: the UI shell (`app`) with the big panels in sibling TUs
   (`props_ui`, `flowgraph_ui`, `hud_ui`, `cutscene_ui`, `mateditor_ui`,
   `devkit_ui`, `chat_ui`), `assetbrowser`, `viewport` (GL preview),

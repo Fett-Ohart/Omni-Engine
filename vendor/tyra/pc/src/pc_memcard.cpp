@@ -19,7 +19,7 @@
 
 #include <string>
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(NXDK)
 #include <direct.h>
 #include <io.h>
 #define TYRA_PC_MKDIR(p) _mkdir(p)
@@ -42,7 +42,13 @@ int lastResult = 0;
 
 std::string root(int port) {
   const char* env = getenv("TYRA_PC_SAVE_DIR");
+#if defined(NXDK)
+  // The Xbox's disc is read-only: saves live on its hard disk, under the
+  // title's folder in E:\UDATA (mounted by xbox_system.cpp).
+  std::string r = env && *env ? env : "E:\\UDATA\\54595258";
+#else
   std::string r = env && *env ? env : "pc-memcard";
+#endif
   TYRA_PC_MKDIR(r.c_str());
   r += "/port" + std::to_string(port);
   TYRA_PC_MKDIR(r.c_str());

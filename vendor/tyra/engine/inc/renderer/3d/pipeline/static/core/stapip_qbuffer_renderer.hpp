@@ -1454,7 +1454,7 @@ class StaPipQBufferRenderer {
     alignas(16) Vec4 worldCenter;
     float worldRadius = 0.0F;
     float inv[9] = {}, invT[3] = {};
-    alignas(16) M4x4 model;
+    TYRA_M4X4_ALIGN16 M4x4 model;
     // The info bag feeds TEST/ALPHA/TEX1/fog/prim words of the head; scripts
     // (star twinkle, the probe's AllPass sky) change it in place.
     alignas(16) u8 infoBytes[sizeof(StaPipInfoBag)];

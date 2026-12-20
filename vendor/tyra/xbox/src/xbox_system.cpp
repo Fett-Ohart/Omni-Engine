@@ -1,0 +1,180 @@
+/*
+# TyraX Xbox target - the console itself: the cycle counter, sleeping, the
+# POSIX calls nxdk's libc lacks (declared in xbox/shim/xbox_compat.h), drive
+# mounting and thread exit (docs/xbox-target.md).
+# Licensed under Apache License 2.0
+#
+# This file includes <windows.h> (nxdk's Win32 subset) and nothing from the
+# engine: ps2sdk's kernel.h declares CreateThread / ExitThread with PS2
+# signatures, so the two cannot meet in one translation unit.
+*/
+
+#include <windows.h>
+#include <xboxkrnl/xboxkrnl.h>
+#include <nxdk/mount.h>
+#include <direct.h>
+#include <sys/stat.h>
+
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <string>
+
+#include <tamtypes.h>
+#include "platform/cycles.hpp"
+
+namespace Tyra {
+namespace Platform {
+
+u32 cycles() {
+  // The EE's COP0 Count runs at 294.912 MHz; the Xbox's performance counter
+  // is scaled to the same rate, so the engine's timers read the same numbers.
+  static LARGE_INTEGER freq = {};
+  static LARGE_INTEGER start = {};
+  if (!freq.QuadPart) {
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&start);
+  }
+  LARGE_INTEGER now;
+  QueryPerformanceCounter(&now);
+  const unsigned long long ticks =
+      static_cast<unsigned long long>(now.QuadPart - start.QuadPart);
+  const unsigned long long hz = static_cast<unsigned long long>(freq.QuadPart);
+  // Split to stay inside 64 bits for hours of uptime.
+  return static_cast<u32>((ticks / hz) * 294912000ULL +
+                          (ticks % hz) * 294912000ULL / hz);
+}
+
+}  // namespace Platform
+}  // namespace Tyra
+
+namespace {
+
+// E: (the hard disk's data partition) holds saves; D: (the disc, or the
+// XBE's own folder) is mounted by nxdk's automount_d before main().
+struct MountDrives {
+  MountDrives() {
+    if (!nxIsDriveMounted('E'))
+      nxMountDrive('E', "\\Device\\Harddisk0\\Partition1\\");
+  }
+} mountDrives;
+
+std::string winPath(const char* path) {
+  std::string p = path;
+  for (char& c : p)
+    if (c == '/') c = '\\';
+  return p;
+}
+
+constexpr int kMaxFiles = 32;
+HANDLE files[kMaxFiles] = {};
+
+}  // namespace
+
+extern "C" {
+
+void tyraXboxExitThread(void) { ExitThread(0); }
+
+int nanosleep(const struct timespec* req, struct timespec* rem) {
+  if (rem) rem->tv_sec = rem->tv_nsec = 0;
+  if (!req) return -1;
+  const DWORD ms = static_cast<DWORD>(req->tv_sec * 1000 +
+                                      (req->tv_nsec + 999999) / 1000000);
+  if (ms == 0)
+    SwitchToThread();
+  else
+    Sleep(ms);
+  return 0;
+}
+
+void* memalign(size_t alignment, size_t size) {
+  // aligned_alloc wants the size to be a multiple of the alignment.
+  return aligned_alloc(alignment, (size + alignment - 1) / alignment * alignment);
+}
+
+char* getcwd(char* buffer, size_t size) {
+  // A game's files sit next to default.xbe, on D:.
+  if (!buffer || size < 4) return nullptr;
+  std::strcpy(buffer, "D:\\");
+  return buffer;
+}
+
+size_t strnlen(const char* s, size_t max) {
+  size_t n = 0;
+  while (n < max && s[n]) n++;
+  return n;
+}
+
+size_t tyraXboxFreeRamBytes(void) {
+  MM_STATISTICS st;
+  st.Length = sizeof(st);
+  MmQueryStatistics(&st);
+  return static_cast<size_t>(st.AvailablePages) * 4096u;
+}
+
+int stat(const char* path, struct stat* out) {
+  const DWORD a = GetFileAttributesA(winPath(path).c_str());
+  if (a == INVALID_FILE_ATTRIBUTES) return -1;
+  if (out) {
+    out->st_mode = (a & FILE_ATTRIBUTE_DIRECTORY) ? S_IFDIR : S_IFREG;
+    out->st_size = 0;
+  }
+  return 0;
+}
+
+int mkdir(const char* path, int) {
+  return CreateDirectoryA(winPath(path).c_str(), nullptr) ? 0 : -1;
+}
+
+int open(const char* path, int flags, ...) {
+  int fd = 0;
+  while (fd < kMaxFiles && files[fd]) fd++;
+  if (fd == kMaxFiles) return -1;
+  const int access = flags & 3;
+  const DWORD rw = access == 0   ? GENERIC_READ
+                   : access == 1 ? GENERIC_WRITE
+                                 : GENERIC_READ | GENERIC_WRITE;
+  const bool create = flags & 0x0100, trunc = flags & 0x0200;
+  const DWORD how = create ? (trunc ? CREATE_ALWAYS : OPEN_ALWAYS)
+                           : (trunc ? TRUNCATE_EXISTING : OPEN_EXISTING);
+  HANDLE h = CreateFileA(winPath(path).c_str(), rw, FILE_SHARE_READ, nullptr,
+                         how, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return -1;
+  files[fd] = h;
+  return fd + 3;  // keep clear of 0/1/2
+}
+
+int close(int fd) {
+  fd -= 3;
+  if (fd < 0 || fd >= kMaxFiles || !files[fd]) return -1;
+  CloseHandle(files[fd]);
+  files[fd] = nullptr;
+  return 0;
+}
+
+long lseek(int fd, long offset, int origin) {
+  fd -= 3;
+  if (fd < 0 || fd >= kMaxFiles || !files[fd]) return -1;
+  const DWORD r = SetFilePointer(files[fd], offset, nullptr, origin);
+  return r == INVALID_SET_FILE_POINTER ? -1 : static_cast<long>(r);
+}
+
+long read(int fd, void* buffer, unsigned long size) {
+  fd -= 3;
+  if (fd < 0 || fd >= kMaxFiles || !files[fd]) return -1;
+  DWORD n = 0;
+  return ReadFile(files[fd], buffer, size, &n, nullptr) ? static_cast<long>(n)
+                                                        : -1;
+}
+
+long write(int fd, const void* buffer, unsigned long size) {
+  fd -= 3;
+  if (fd < 0 || fd >= kMaxFiles || !files[fd]) return -1;
+  DWORD n = 0;
+  return WriteFile(files[fd], buffer, size, &n, nullptr) ? static_cast<long>(n)
+                                                         : -1;
+}
+
+}  // extern "C"

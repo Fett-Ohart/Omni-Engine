@@ -11,7 +11,9 @@
 #include "platform/cycles.hpp"
 #include "info/banner.hpp"
 #include "info/version.hpp"
+#if !defined(NXDK)
 #include <iostream>
+#endif
 #include <cstring>
 // Modified by TyraX: for RendererCore2D::SPRITE_SPACE_HEIGHT - the logo is
 // centred in the sprite space, not in the framebuffer (see show()).
@@ -92,6 +94,7 @@ void Banner::show(Renderer* renderer) {
   texture.core->data = nullptr;
   delete[] bannerData;
 
+#if !defined(NXDK)  // nxdk's libc++ has no iostreams
   std::cout << "\n";
   std::cout << "-----------------------------------------\n";
   std::cout << "        _____        ____   ___\n";
@@ -106,6 +109,7 @@ void Banner::show(Renderer* renderer) {
   std::cout << "\n";
   std::cout << "-----------------------------------------\n";
   std::cout << "\n";
+#endif
 }
 
 }  // Namespace Tyra

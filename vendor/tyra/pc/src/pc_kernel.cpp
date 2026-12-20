@@ -80,10 +80,16 @@ s32 StartThread(s32 id, void* args) {
   if (!th->func) return -1;
   std::thread([id, th, args] {
     currentThread = id;
+#if defined(NXDK)
+    // nxdk builds without C++ exceptions: ExitThread ends the host thread
+    // directly (tyraXboxExitThread, xbox/src/xbox_system.cpp).
+    th->func(args);
+#else
     try {
       th->func(args);
     } catch (const ThreadExit&) {
     }
+#endif
   }).detach();
   return id;
 }
@@ -95,8 +101,14 @@ s32 DeleteThread(s32 id) {
 }
 
 s32 TerminateThread(s32 id) { return id; }  // nothing in TyraX kills a thread
+#if defined(NXDK)
+extern "C" void tyraXboxExitThread(void);
+void ExitThread(void) { tyraXboxExitThread(); }
+void ExitDeleteThread(void) { tyraXboxExitThread(); }
+#else
 void ExitThread(void) { throw ThreadExit{}; }
 void ExitDeleteThread(void) { throw ThreadExit{}; }
+#endif
 s32 GetThreadId(void) { return currentThread; }
 s32 ChangeThreadPriority(s32 id, s32) { return id; }
 s32 RotateThreadReadyQueue(s32) {

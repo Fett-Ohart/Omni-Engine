@@ -147,6 +147,11 @@ void* Info::allocateLargestFreeRAMBlock(size_t* Size) {
 // hand out (ps2sdk's crt0 sets the heap up to the stack, _heap_size = -1).
 // Neither allocates. The two differ from the probe only by chunk headers and
 // alignment - the probe counts payload - which is noise at the HUD's 0.1 MB.
+#if defined(NXDK)
+// The Xbox target asks its kernel (xbox/src/xbox_system.cpp).
+extern "C" size_t tyraXboxFreeRamBytes(void);
+size_t Info::getFreeRAMBytes() { return tyraXboxFreeRamBytes(); }
+#else
 size_t Info::getFreeRAMBytes() {
   const struct mallinfo mi = mallinfo();
   const uintptr_t brk = reinterpret_cast<uintptr_t>(sbrk(0));
@@ -157,6 +162,7 @@ size_t Info::getFreeRAMBytes() {
   if (total > kEeRamFast) total = kEeRamFast;
   return total;
 }
+#endif
 
 size_t Info::getFreeRAMSize() {
   const size_t total = getFreeRAMBytes();

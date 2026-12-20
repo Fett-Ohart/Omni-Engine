@@ -24,6 +24,21 @@ in order, each step checked by the same PS2 machine-code diff:
   `StaticPipeline::render(mesh, options)` (the same on main, not caused by the
   PC work; generated games do not use that call).
 
+## Xbox target: what is left (2026-12-20)
+
+Done: the engine and the hello sample build with nxdk into a bootable Xbox
+ISO (docs/xbox-target.md). Left, each step checked by the PS2 machine-code
+diff:
+
+- First boot in xemu (needs a BIOS dump from a real console) and a
+  screenshot next to the PC one; then the showcase example.
+- Sound through SDL2 under the shared miniaudio mixer.
+- Analog face-button pressure from the controller's own report (XID).
+- A vertex-program path on the NV2A instead of CPU lighting, and the PC
+  target's later pipeline features as they land.
+- Shared with PS2/PC: per-platform button prompts, and an optional hard-drive
+  install/cache file layer (the disc must always work on its own).
+
 ## devlink: what is left (2026-11-08)
 
 All five phases are in and verified on a PS2 (docs/devlink.md). Left:

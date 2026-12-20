@@ -1,0 +1,388 @@
+/*
+# TyraX Xbox target - video mode, frame and static-pipeline drawing on the
+# NV2A through pbGL (docs/xbox-target.md).
+# Licensed under Apache License 2.0
+#
+# The Xbox side of the seam in platform/pc.hpp. The PC draws with OpenGL 3.3
+# shaders; the Xbox's pbGL is OpenGL 1.x fixed function, so the work the PC's
+# vertex shader does is split: the projection and model matrices go to the
+# GPU's transform unit as GL matrices, and the VU1 lighting macro
+# (CalculateTyraDirectionalLights, tyra_macros.i) runs on the CPU into a
+# per-vertex colour array, giving the same colours as the PS2 and the PC.
+*/
+
+#include "platform/pc.hpp"
+
+#include <hal/video.h>
+#include <hal/debug.h>
+#include <pbkit/pbkit.h>
+#define GL_GLEXT_PROTOTYPES
+#include <pbgl.h>
+#include <GL/gl.h>
+#include <GL/glext.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "renderer/core/renderer_core.hpp"
+#include "renderer/core/2d/sprite/sprite.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_bag.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_info_bag.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_color_bag.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_lighting_bag.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_texture_bag.hpp"
+#include "renderer/core/texture/models/texture.hpp"
+#include "renderer/core/texture/texture_data.hpp"
+
+extern int tyraPcHardwareShadow;  // pc_hw_shadow.cpp
+
+namespace Tyra {
+namespace Platform {
+
+namespace Pc {
+namespace {
+
+constexpr int kWidth = 640;
+constexpr int kHeight = 480;
+bool started = false;
+int frameNo = 0;
+std::unordered_map<const Texture*, GLuint> textures;
+
+// Per-draw scratch arrays: pbGL's gl*Pointer calls keep the pointer (they do
+// not copy), so the data must live until the draw is pushed.
+std::vector<float> positions;
+std::vector<unsigned char> colors;
+std::vector<float> uvs;
+
+}  // namespace
+
+float initWindow(RendererCore*) {
+  if (!tyraPcHardwareShadow) return 1.0F;
+  if (started) return static_cast<float>(kWidth) / kHeight;
+  XVideoSetMode(kWidth, kHeight, 32, REFRESH_DEFAULT);
+  if (!pbgl_init(GL_TRUE)) {
+    debugPrint("TyraX Xbox: pbgl_init failed\n");
+    std::exit(1);
+  }
+  pbgl_set_swap_interval(1);  // 60 Hz like an NTSC PS2
+  glViewport(0, 0, kWidth, kHeight);
+  started = true;
+  return static_cast<float>(kWidth) / kHeight;
+}
+
+void beginFrame(RendererCore*, const Color& clear) {
+  glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F, 1.0F);
+  glDepthMask(GL_TRUE);
+  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+}
+
+void endFrame(RendererCore*) {
+  frameNo++;
+  pbgl_swap_buffers();
+}
+
+namespace {
+
+// The PS2 pixel formats the engine's loaders produce, as RGBA8 (alpha 128 =
+// opaque becomes 255). The same conversion as the PC's.
+std::vector<unsigned char> toRgba(const Texture* tex) {
+  const TextureData* d = tex->core;
+  const int w = d->width, h = d->height;
+  std::vector<unsigned char> out(static_cast<size_t>(w) * h * 4, 255);
+  auto alpha = [](unsigned char a) -> unsigned char {
+    return a >= 128 ? 255 : static_cast<unsigned char>(a * 2);
+  };
+  const unsigned char* src = d->data;
+  const unsigned char* clut = tex->clut ? tex->clut->data : nullptr;
+  for (int i = 0; i < w * h; i++) {
+    unsigned char* o = &out[static_cast<size_t>(i) * 4];
+    switch (d->bpp) {
+      case bpp32:
+        o[0] = src[i * 4];
+        o[1] = src[i * 4 + 1];
+        o[2] = src[i * 4 + 2];
+        o[3] = alpha(src[i * 4 + 3]);
+        break;
+      case bpp24:
+        o[0] = src[i * 3];
+        o[1] = src[i * 3 + 1];
+        o[2] = src[i * 3 + 2];
+        break;
+      case bpp8:
+      case bpp4: {
+        int index = d->bpp == bpp8 ? src[i]
+                                   : ((i & 1) ? src[i / 2] >> 4 : src[i / 2] & 15);
+        if (d->bpp == bpp8 && (index & 0x18) == 0x08)
+          index += 8;
+        else if (d->bpp == bpp8 && (index & 0x18) == 0x10)
+          index -= 8;
+        if (clut) {
+          o[0] = clut[index * 4];
+          o[1] = clut[index * 4 + 1];
+          o[2] = clut[index * 4 + 2];
+          o[3] = alpha(clut[index * 4 + 3]);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return out;
+}
+
+GLuint textureFor(Texture* tex) {
+  auto it = textures.find(tex);
+  if (it != textures.end()) return it->second;
+  GLuint id = 0;
+  glGenTextures(1, &id);
+  glBindTexture(GL_TEXTURE_2D, id);
+  if (tex->core && tex->core->data) {
+    const auto rgba = toRgba(tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex->core->width,
+                 tex->core->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+  } else {
+    const unsigned char white[4 * 4] = {255, 255, 255, 255, 255, 255, 255, 255,
+                                        255, 255, 255, 255, 255, 255, 255, 255};
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, white);
+  }
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+  textures[tex] = id;
+  return id;
+}
+
+unsigned char toByte(float v) {
+  return static_cast<unsigned char>(std::clamp(v, 0.0F, 255.0F));
+}
+
+// Texturing as the GS does it: texel * colour / 128. GL 1.x vertex colours
+// stop at 1.0, so the colour goes in at half (c / 256) and the combiner
+// doubles the result (RGB_SCALE / ALPHA_SCALE 2).
+void setModulate2x(bool on) {
+  if (on) {
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_RGB, GL_TEXTURE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE1_RGB, GL_PRIMARY_COLOR);
+    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE0_ALPHA, GL_TEXTURE);
+    glTexEnvi(GL_TEXTURE_ENV, GL_SOURCE1_ALPHA, GL_PRIMARY_COLOR);
+    glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, 2.0F);
+    glTexEnvf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 2.0F);
+  } else {
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+  }
+}
+
+}  // namespace
+
+void drawStaticBag(RendererCore* core, const StaPipBag* bag) {
+  if (!bag || bag->count == 0 || !bag->vertices) return;
+  const u32 n = bag->count;
+  const auto& settings = core->getSettings();
+
+  // Projection: Tyra's view-projection in raster units, re-aimed at GL clip
+  // space exactly as the PC vertex shader does (x/y scale, depth flipped).
+  const float sx = settings.getProjectionScale() / settings.getRasterWidthF() *
+                   settings.getAspectRatio() /
+                   (static_cast<float>(kWidth) / kHeight);
+  const float sy = -settings.getProjectionScale() / settings.getRasterHeightF();
+  const float* vp = core->renderer3D.getViewProj().data;
+  float proj[16];
+  for (int c = 0; c < 4; c++) {
+    proj[c * 4 + 0] = vp[c * 4 + 0] * sx;
+    proj[c * 4 + 1] = vp[c * 4 + 1] * sy;
+    proj[c * 4 + 2] = -vp[c * 4 + 2];
+    proj[c * 4 + 3] = vp[c * 4 + 3];
+  }
+  static const M4x4 identity = M4x4::Identity;
+  const M4x4* model = bag->info && bag->info->model ? bag->info->model
+                                                    : &identity;
+  glMatrixMode(GL_PROJECTION);
+  glLoadMatrixf(proj);
+  glMatrixMode(GL_MODELVIEW);
+  glLoadMatrixf(model->data);
+
+  positions.resize(static_cast<size_t>(n) * 3);
+  for (u32 i = 0; i < n; i++) {
+    positions[i * 3 + 0] = bag->vertices[i].x;
+    positions[i * 3 + 1] = bag->vertices[i].y;
+    positions[i * 3 + 2] = bag->vertices[i].z;
+  }
+
+  const bool textured =
+      bag->texture && bag->texture->coordinates && bag->texture->texture;
+  // Colour in 0..255 GS units, per vertex: single, many, then lighting.
+  const Color single = bag->color && bag->color->single
+                           ? *bag->color->single
+                           : Color(128.0F, 128.0F, 128.0F, 128.0F);
+  const bool lit =
+      bag->lighting && bag->lighting->normals && bag->lighting->dirLights;
+  Vec4 dirs[3], cols[4];
+  float ambientFloor = 0.0F;
+  if (lit) {
+    Vec4* d = bag->lighting->dirLights->getLightDirections();
+    Vec4* c = bag->lighting->dirLights->getLightColors();
+    for (int i = 0; i < 3; i++) dirs[i] = d[i];
+    for (int i = 0; i < 4; i++) cols[i] = c[i];
+    ambientFloor = bag->lighting->dirLights->signedSH ? -1.0F : 0.0F;
+  }
+  const float* m = model->data;  // column-major
+  colors.resize(static_cast<size_t>(n) * 4);
+  for (u32 i = 0; i < n; i++) {
+    float r, g, b, a;
+    if (bag->color && bag->color->many) {
+      const Color& c = bag->color->many[i];
+      r = c.r; g = c.g; b = c.b; a = c.a;
+    } else {
+      r = single.r; g = single.g; b = single.b; a = single.a;
+    }
+    if (lit) {
+      // CalculateTyraDirectionalLights: n_w = M * n, i = D^T n clamped to
+      // [ambient floor, 1], colour = ambient + sum(colour_j * i_j).
+      const Vec4& nm = bag->lighting->normals[i];
+      const float nx = m[0] * nm.x + m[4] * nm.y + m[8] * nm.z;
+      const float ny = m[1] * nm.x + m[5] * nm.y + m[9] * nm.z;
+      const float nz = m[2] * nm.x + m[6] * nm.y + m[10] * nm.z;
+      float in[3];
+      for (int j = 0; j < 3; j++) {
+        const float v = dirs[0].xyzw[j] * nx + dirs[1].xyzw[j] * ny +
+                        dirs[2].xyzw[j] * nz;
+        in[j] = std::clamp(v, ambientFloor, 1.0F);
+      }
+      r = cols[3].x + cols[0].x * in[0] + cols[1].x * in[1] + cols[2].x * in[2];
+      g = cols[3].y + cols[0].y * in[0] + cols[1].y * in[1] + cols[2].y * in[2];
+      b = cols[3].z + cols[0].z * in[0] + cols[1].z * in[1] + cols[2].z * in[2];
+      a = 128.0F;
+    }
+    unsigned char* o = &colors[static_cast<size_t>(i) * 4];
+    if (textured) {
+      // Half scale; the combiner doubles it (setModulate2x).
+      o[0] = toByte(r * 255.0F / 256.0F);
+      o[1] = toByte(g * 255.0F / 256.0F);
+      o[2] = toByte(b * 255.0F / 256.0F);
+      o[3] = toByte(a * 255.0F / 256.0F);
+    } else {
+      o[0] = toByte(r);
+      o[1] = toByte(g);
+      o[2] = toByte(b);
+      o[3] = toByte(a * 2.0F);
+    }
+  }
+
+  glEnableClientState(GL_VERTEX_ARRAY);
+  glVertexPointer(3, GL_FLOAT, 0, positions.data());
+  glEnableClientState(GL_COLOR_ARRAY);
+  glColorPointer(4, GL_UNSIGNED_BYTE, 0, colors.data());
+
+  if (textured) {
+    uvs.resize(static_cast<size_t>(n) * 2);
+    const bool env = bag->texture->coordinatesAreNormals;
+    const Vec4& er = bag->texture->envRight;
+    const Vec4& eu = bag->texture->envUp;
+    for (u32 i = 0; i < n; i++) {
+      const Vec4& t = bag->texture->coordinates[i];
+      if (env) {
+        uvs[i * 2] = 0.5F + 0.5F * (t.x * er.x + t.y * er.y + t.z * er.z);
+        uvs[i * 2 + 1] = 0.5F - 0.5F * (t.x * eu.x + t.y * eu.y + t.z * eu.z);
+      } else {
+        uvs[i * 2] = t.x;
+        uvs[i * 2 + 1] = t.y;
+      }
+    }
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, textureFor(bag->texture->texture));
+    setModulate2x(true);
+    glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    glTexCoordPointer(2, GL_FLOAT, 0, uvs.data());
+  } else {
+    glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    glDisable(GL_TEXTURE_2D);
+  }
+
+  const auto zType = bag->info ? bag->info->zTestType : PipelineZTest_Standard;
+  if (zType == PipelineZTest_AllPass) {
+    glDisable(GL_DEPTH_TEST);
+  } else {
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+  }
+  glDepthMask(zType == PipelineZTest_TestOnly ? GL_FALSE : GL_TRUE);
+
+  const u8 addFix = bag->info ? bag->info->additiveBlendFix : 0;
+  const u8 subFix = bag->info ? bag->info->subtractiveBlendFix : 0;
+  if (addFix || subFix) {
+    glEnable(GL_BLEND);
+    glBlendColor(0.0F, 0.0F, 0.0F, (addFix ? addFix : subFix) / 128.0F);
+    glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE);
+    glBlendEquation(addFix ? GL_FUNC_ADD : GL_FUNC_REVERSE_SUBTRACT);
+  } else if (!bag->info || bag->info->blendingEnabled) {
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  } else {
+    glDisable(GL_BLEND);
+  }
+  glDrawArrays(bag->stripped ? GL_TRIANGLE_STRIP : GL_TRIANGLES, 0,
+               static_cast<GLsizei>(n));
+}
+
+void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
+  const auto& settings = core->getSettings();
+  const float texW = static_cast<float>(texture->getWidth());
+  const float texH = static_cast<float>(texture->getHeight());
+  const float sizeX = sprite.mode == MODE_REPEAT ? sprite.size.x : texW;
+  const float sizeY = sprite.mode == MODE_REPEAT ? sprite.size.y : texH;
+  float s0 = sprite.offset.x, s1 = sizeX + sprite.offset.x;
+  float t0 = sprite.offset.y, t1 = sizeY + sprite.offset.y;
+  if (sprite.flipHorizontal) std::swap(s0, s1);
+  if (sprite.flipVertical) std::swap(t0, t1);
+  s0 /= texW; s1 /= texW; t0 /= texH; t1 /= texH;
+  const float x0 = sprite.position.x, y0 = sprite.position.y;
+  const float x1 = x0 + (sprite.drawSize.x > 0.0F ? sprite.drawSize.x
+                                                  : sprite.size.x * sprite.scale);
+  const float y1 = y0 + (sprite.drawSize.y > 0.0F ? sprite.drawSize.y
+                                                  : sprite.size.y * sprite.scale);
+
+  // A rectangle in the engine's framebuffer pixels, y down.
+  glMatrixMode(GL_PROJECTION);
+  glLoadIdentity();
+  glOrtho(0.0, settings.getWidth(), settings.getHeight(), 0.0, -1.0, 1.0);
+  glMatrixMode(GL_MODELVIEW);
+  glLoadIdentity();
+  glDisableClientState(GL_VERTEX_ARRAY);
+  glDisableClientState(GL_COLOR_ARRAY);
+  glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+  glEnable(GL_TEXTURE_2D);
+  glBindTexture(GL_TEXTURE_2D, textureFor(texture));
+  setModulate2x(true);
+  glDisable(GL_DEPTH_TEST);
+  glEnable(GL_BLEND);
+  glBlendEquation(GL_FUNC_ADD);
+  glBlendFunc(GL_SRC_ALPHA, sprite.additive ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+  // GS modulate: sprite colours are 0..255 with 128 = unchanged; half scale
+  // and the combiner's x2, as in drawStaticBag.
+  glColor4ub(toByte(sprite.color.r * 255.0F / 256.0F),
+             toByte(sprite.color.g * 255.0F / 256.0F),
+             toByte(sprite.color.b * 255.0F / 256.0F),
+             toByte(sprite.color.a * 255.0F / 256.0F));
+  glBegin(GL_QUADS);
+  glTexCoord2f(s0, t0); glVertex2f(x0, y0);
+  glTexCoord2f(s1, t0); glVertex2f(x1, y0);
+  glTexCoord2f(s1, t1); glVertex2f(x1, y1);
+  glTexCoord2f(s0, t1); glVertex2f(x0, y1);
+  glEnd();
+}
+
+}  // namespace Pc
+}  // namespace Platform
+}  // namespace Tyra
