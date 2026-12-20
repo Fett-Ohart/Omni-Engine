@@ -110,14 +110,14 @@ void IrxLoader::loadAll(const bool& withUsb, const bool& withKbdMouse,
 int IrxLoader::applyRpcPatches() {
   int ret;
 
+  // These patches target Sony's boot ROM modules. A replacement BIOS such
+  // as OpenPS2BIOS already loads modules from EE memory natively and has no
+  // Sony module layout to patch, so a failed patch is logged, not fatal.
   ret = sbv_patch_enable_lmb();
-  TYRA_ASSERT(ret >= 0,
-              "Failed to load Applying SBV Patches sbv_patch_enable_lmb");
+  if (ret < 0) TYRA_LOG("SBV: enable_lmb not applied (non-Sony BIOS?)");
 
   ret = sbv_patch_disable_prefix_check();
-  TYRA_ASSERT(
-      ret >= 0,
-      "Failed to load Applying SBV Patches sbv_patch_disable_prefix_check");
+  if (ret < 0) TYRA_LOG("SBV: disable_prefix_check not applied (non-Sony BIOS?)");
 
   // sbv_patch_fileio pokes jumps at fixed offsets valid for Sony's ROM
   // FILEIO module. ps2link's environment runs PS2SDK's own FILEIO_service,
@@ -129,8 +129,7 @@ int IrxLoader::applyRpcPatches() {
   // irrelevant for a dev run, so skip it when ps2link stays resident.
   if (!keepIopResident) {
     ret = sbv_patch_fileio();
-    TYRA_ASSERT(ret >= 0,
-                "Failed to load Applying SBV Patches sbv_patch_fileio");
+    if (ret < 0) TYRA_LOG("SBV: fileio not applied (non-Sony BIOS?)");
   }
 
   return ret;
