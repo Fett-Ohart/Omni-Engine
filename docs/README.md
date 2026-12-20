@@ -652,6 +652,9 @@ Developer design docs (internals, not user guides):
   hazard that makes a parked benchmark flatter any skip-when-unchanged change.
   Since 2026-10-13 each batch owns its bag (stamps), and a MOVING car's wheels
   ride a matrix over an immutable local array (-0.8 ms on the PS2 night drive).
+- [Physical PS2 test farm](physical-ps2-test-farm.md) — lease several real
+  consoles behind one host, multiplex ps2client safely, recover a wedged slot
+  through its real Power/Reset button and expose only an authenticated API.
 - [Profiling the generated game](profiling.md) — the built-in frame profiler,
   the COP0 deep-dive technique, and the frame-timing rig.
 - [Emulator captures](emulator-captures.md) — unattended PCSX2 savestates and
