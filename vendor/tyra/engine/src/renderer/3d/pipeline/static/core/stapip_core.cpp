@@ -1304,7 +1304,142 @@ void StaPipCore::flushDeferredRun() {
 #endif
 }
 
+// Modified by TyraX: several live lights adding up on one surface
+// (maxExtraLights, docs/multi-light.md). The colour programs light a mesh with
+// ONE dynamic light (pickDynLight); every further light that reaches it is one
+// more draw of the same geometry with a black base colour and the additive
+// blend, so the frame buffer sums base + light 1 + light 2 + ... No VU1
+// program changes (micro memory is full), and the extra draws reuse the
+// retained/baked command caches like any other bag (keyed on content).
 void StaPipCore::renderNow(StaPipBag* bag, StaPipLightReception reception) {
+  renderNowPass(bag, reception);
+  if (maxExtraLights != 0 && !inExtraPass && !instancing)
+    renderExtraLights(bag, reception);
+}
+
+namespace {
+// Does light l reach the sphere (c, r) with a visible amount? The same reach
+// and cone tests pickDynLight scores with, but strict about the cone (a pass
+// for a light aimed elsewhere draws the whole mesh for nothing).
+bool extraLightReaches(const RendererCoreSpotLight& l, const Vec4& c, float r) {
+  if (!l.enabled) return false;
+  if (l.color.r + l.color.g + l.color.b < 3.0F) return false;  // ~black
+  const float dx = l.position.x - c.x, dy = l.position.y - c.y,
+              dz = l.position.z - c.z;
+  const float d2 = dx * dx + dy * dy + dz * dz;
+  const float reach = l.range + r;
+  if (d2 >= reach * reach) return false;
+  if (l.point) return true;
+  const float dist = Math::sqrtNonNegative(d2);
+  if (dist <= r || dist <= 1e-4F) return true;
+  const float cosAng =
+      -(dx * l.direction.x + dy * l.direction.y + dz * l.direction.z) / dist;
+  return cosAng + r / dist >= l.cosCutoff;
+}
+}  // namespace
+
+void StaPipCore::renderExtraLights(StaPipBag* bag,
+                                   StaPipLightReception reception) {
+  StaPipInfoBag* info = bag->info;
+  // Only the bags whose light slot lights them, drawn the plain way: unlit
+  // colour bags, opaque blend, no packed / billboard / env geometry.
+  if (bag->count <= 0 || bag->packedMesh != nullptr || bag->lighting != nullptr ||
+      bag->billboard != nullptr || bag->vertices == nullptr || info == nullptr ||
+      !info->dynamicLightReceive || reception == StaPipLightReception::Suppress ||
+      !info->dynLightPick || info->additiveBlendFix != 0 ||
+      info->subtractiveBlendFix != 0 || info->transformationType != TyraMVP ||
+      info->frustumCulling != PipelineInfoBagFrustumCulling_Precise ||
+      (bag->texture && bag->texture->coordinatesAreNormals))
+    return;
+  // Nothing beyond the one slot to add: the cheap common case.
+  if (rendererCore->dynLightCount == 0 ||
+      (rendererCore->dynLightCount == 1 && !rendererCore->spot.enabled))
+    return;
+
+  // The bag's world sphere, exactly as renderNowPass derives it for its pick
+  // (the cacher hands back the box the main draw just used).
+  StaPipBagPackagesBBox* bbox =
+      cacher.getBBoxes(bag->vertices, bag->count,
+                       reinterpret_cast<u32>(bag->vertices), bag->bboxVersion,
+                       getMaxVertCountByBag(bag));
+  if (bbox == nullptr) return;
+  const CoreBBox* mb = bbox->getMainBBox();
+  const M4x4& m = *info->model;
+  const Vec4& lo = (*mb)[0];
+  const Vec4& hi = (*mb)[7];
+  const Vec4 mid((lo.x + hi.x) * 0.5F, (lo.y + hi.y) * 0.5F,
+                 (lo.z + hi.z) * 0.5F, 1.0F);
+  const Vec4 center = m * mid;
+  const float scale = Math::sqrtNonNegative(
+      m.data[0] * m.data[0] + m.data[1] * m.data[1] + m.data[2] * m.data[2]);
+  const float ex = hi.x - lo.x, ey = hi.y - lo.y, ez = hi.z - lo.z;
+  const float radius =
+      0.5F * Math::sqrtNonNegative(ex * ex + ey * ey + ez * ez) * scale;
+
+  const u32 baked = info->dynLightSkipBaked ? rendererCore->dynBakedMask : 0u;
+  const RendererCoreSpotLight* const spot = &rendererCore->spot;
+  const RendererCoreSpotLight* const lights = rendererCore->dynLights;
+  // Rank 1 = the main draw's own pick (same inputs, same answer).
+  u32 used = 0;
+  bool spotUsed = !info->spotLit;
+  const RendererCoreSpotLight* l = rendererCore->pickDynLight(
+      center, radius, info->dynLightSkipSlot, baked, info->spotLit,
+      info->torchPerPixel);
+  if (l == nullptr) return;
+  if (l == spot) spotUsed = true;
+  else used |= 1u << static_cast<u32>(l - lights);
+
+  const RendererCoreSpotLight* extra[4];
+  u32 extraCount = 0;
+  const u32 want = maxExtraLights < 4 ? maxExtraLights : 4;
+  while (extraCount < want) {
+    l = rendererCore->pickDynLight(center, radius, info->dynLightSkipSlot,
+                                   baked | used, !spotUsed, info->torchPerPixel);
+    if (l == nullptr) break;
+    if (l == spot) {
+      if (spotUsed) break;
+      spotUsed = true;
+    } else {
+      const u32 bit = 1u << static_cast<u32>(l - lights);
+      if (used & bit) break;
+      used |= bit;
+    }
+    // The pick falls back to the torch with nothing in reach: test reach.
+    if (!extraLightReaches(*l, center, radius)) {
+      if (l == spot) continue;  // scene lights may still follow
+      break;                    // scene lights come strongest first
+    }
+    extra[extraCount++] = l;
+  }
+  if (extraCount == 0) return;
+
+  // The pass: black base colour, additive blend (Cs*128/128 + Cd), no GS fog
+  // (the base draw already fogged the pixel; fogging the light would add the
+  // fog colour a second time).
+  static const Color kBlack(0.0F, 0.0F, 0.0F, 128.0F);
+  StaPipColorBag black;
+  black.single = &kBlack;
+  black.many = nullptr;
+  black.contentVersion = nullptr;
+  StaPipInfoBag passInfo = *info;
+  passInfo.additiveBlendFix = 128;
+  passInfo.fogDisabled = true;
+  StaPipColorBag* const savedColor = bag->color;
+  bag->color = &black;
+  bag->info = &passInfo;
+  inExtraPass = true;
+  for (u32 i = 0; i < extraCount; ++i) {
+    extraPassLight = extra[i];
+    renderNowPass(bag, reception);
+    ++extraLightDraws;
+  }
+  inExtraPass = false;
+  extraPassLight = nullptr;
+  bag->color = savedColor;
+  bag->info = info;
+}
+
+void StaPipCore::renderNowPass(StaPipBag* bag, StaPipLightReception reception) {
   HardwareTrace::Scope traceBag("Static_bag");
   TYRA_ATTRIB_MARK(attribRenderStart);
   TYRA_ATTRIB_INC(renderCalls);
@@ -1318,6 +1453,7 @@ void StaPipCore::renderNow(StaPipBag* bag, StaPipLightReception reception) {
   // Modified by TyraX: a valid stamp IS this bag's submission - see
   // StaPipQBufferRenderer::tryStamp (docs/stapip-stamps.md).
   if (!packed && qbufferRenderer.isStampEnabled() && !instancing &&
+      !inExtraPass &&
       bag->info->transformationType == TyraMVP && !telemetryEnabled) {
     const M4x4& vp = rendererCore->renderer3D.getViewProj();
     refreshStampClipPlanes(vp);  // Modified by TyraX: keyed by the camera epoch
@@ -1746,7 +1882,10 @@ void StaPipCore::renderNow(StaPipBag* bag, StaPipLightReception reception) {
   }
 
   const RendererCoreSpotLight* bagLight = nullptr;
-  if (wantsLightPick) {
+  if (inExtraPass) {
+    // Modified by TyraX: an extra light pass draws with its own light.
+    bagLight = extraPassLight;
+  } else if (wantsLightPick) {
     bagLight = rendererCore->pickDynLight(
         worldCenter, worldRadius, bag->info->dynLightSkipSlot,
         bag->info->dynLightSkipBaked ? rendererCore->dynBakedMask : 0u,
@@ -1759,8 +1898,9 @@ void StaPipCore::renderNow(StaPipBag* bag, StaPipLightReception reception) {
   // one below is off and black, which the programs compute with as a no-op.
   // A picking bag that opts out still takes the scene's lights: the pick
   // above left the torch out, and only "nothing in reach" lands here.
-  if (!dynamicLightReceive ||
-      (!bag->info->spotLit && (!wantsLightPick || bagLight == nullptr)))
+  if (!inExtraPass &&
+      (!dynamicLightReceive ||
+       (!bag->info->spotLit && (!wantsLightPick || bagLight == nullptr))))
     bagLight = &kNoSpotLight;
   // Modified by TyraX: test the selected light in the same local space as
   // its shader, using the existing versioned bounds. Particle descriptors
@@ -1795,6 +1935,7 @@ void StaPipCore::renderNow(StaPipBag* bag, StaPipLightReception reception) {
   // Modified by TyraX: arm a stamp capture for a bag the whole-baked route is
   // about to replay, when every input the stamp cannot re-derive is fixed.
   if (!packed && qbufferRenderer.isStampEnabled() && !instancing && frustumCull &&
+      !inExtraPass &&
       frustumCheck == IN_FRUSTUM && bbox != nullptr &&
       !telemetryEnabled &&
       bag->billboard == nullptr && bag->lighting == nullptr &&
@@ -1926,7 +2067,7 @@ void StaPipCore::renderNow(StaPipBag* bag, StaPipLightReception reception) {
     replayedWhole = directRoute && bakeBag && qbufferRenderer.replayWholeBakedBag();
 #if TYRA_STAPIP_STAMP
     // Modified by TyraX: the capture record (TYRA_STAPIP_CAPTURE_RECORD).
-    if (replayedWhole)
+    if (replayedWhole && !inExtraPass)
       qbufferRenderer.captureRecord(bag, texBuffers != nullptr ? texBuffers->core : nullptr,
                                     bagLight, dynamicLightReceive, &wantedWrap);
 #endif

@@ -5732,6 +5732,7 @@ void TerrainGame::init() {
   Tyra::WorldDetail::enabled = WORLD_DETAIL_MIPS;
 
   stapip.setRenderer(&engine->renderer.core);
+  stapip.core.maxExtraLights = static_cast<u8>(EXTRA_LIGHT_PASSES);
   // Hidden "clipping": "vu1" mode: frustum-crossing packages are clipped by
   // the VU1 clip programs instead of the EE clipper (must follow setRenderer).
   stapip.core.setVU1Clipping(CLIP_VU1);
@@ -8222,6 +8223,7 @@ void TerrainGame::init() {
   Tyra::WorldDetail::enabled = WORLD_DETAIL_MIPS;
 
   stapip.setRenderer(&engine->renderer.core);
+  stapip.core.maxExtraLights = static_cast<u8>(EXTRA_LIGHT_PASSES);
   // Hidden "clipping": "vu1" mode: frustum-crossing packages are clipped by
   // the VU1 clip programs instead of the EE clipper (must follow setRenderer).
   stapip.core.setVU1Clipping(CLIP_VU1);

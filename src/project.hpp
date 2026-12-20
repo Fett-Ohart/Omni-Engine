@@ -2183,6 +2183,11 @@ struct ProjectSettings {
     // the triangles of a scanned or AI-made prop with no visible change.
     float modelTrimPercent = 0.0F;
 
+    // Live lights that may add up on one surface beyond the first (0-3).
+    // Each extra light that reaches a mesh draws that mesh once more,
+    // additively, with only that light (docs/multi-light.md).
+    int extraLightPasses = 0;
+
     // "precise": real per-triangle clipping - no holes at screen edges, but
     // costs EE time. "fast": VU1 cull only - fastest, may drop triangles
     // that extend far beyond the screen.
@@ -2743,9 +2748,9 @@ struct ProjectSettings {
 // std::string against libstdc++'s 32, so both are listed - update BOTH when a
 // field lands (a Mac build prints the libc++ one in the same message).
 #if defined(_LIBCPP_VERSION)
-static_assert(sizeof(ProjectSettings) == 920,
+static_assert(sizeof(ProjectSettings) == 928,
 #else
-static_assert(sizeof(ProjectSettings) == 1048,
+static_assert(sizeof(ProjectSettings) == 1056,
 #endif
               "ProjectSettings changed size - a field was added or removed. "
               "Add it to operator== below as well, or its Preferences widget "
@@ -2811,6 +2816,7 @@ inline bool operator==(const ProjectSettings& a, const ProjectSettings& b) {
            a.worldDetailMips == b.worldDetailMips &&
            a.smoothModelNormals == b.smoothModelNormals &&
            a.modelTrimPercent == b.modelTrimPercent &&
+           a.extraLightPasses == b.extraLightPasses &&
            a.clipping == b.clipping && a.animLodDistance == b.animLodDistance &&
            a.meshLodDistance == b.meshLodDistance &&
            a.animSourceFps == b.animSourceFps &&

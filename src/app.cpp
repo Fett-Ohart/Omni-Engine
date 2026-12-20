@@ -19347,6 +19347,7 @@ static const PrefIndexEntry kPrefIndex[] = {
     {"World detail mipmaps", "Graphics", "Detail at a distance", "worldDetailMips", true, "mipmap texture resolution sanity"},
     {"Smooth model normals", "Graphics", "Detail at a distance", "smoothModelNormals", true, "normals smooth shading strips"},
     {"Model trim", "Graphics", "Detail at a distance", "modelTrimPercent", true, "simplify decimate triangles polycount trim"},
+    {"Extra lights per surface", "Graphics", "Detail at a distance", "extraLightPasses", true, "multi light lights additive passes lamps"},
     {"Projected shadow distance", "Graphics", "Detail at a distance", "projShadowDistance", true, "shadows"},
     {"Animation frame rate", "Graphics", "Detail at a distance", "animSourceFps,animPlayFps", true, "fps clips"},
     {"Reflection aim", "Graphics", "Reflections", "envProbeReflected", true, "probe reflected ray"},
@@ -20945,6 +20946,13 @@ void App::drawPreferencesWindow() {
         "0 = off. 0.5 halves a typical AI-made or scanned prop with no\n"
         "visible change; UV seams and outlines are kept (docs/model-pipeline.md).");
     prefRow("Model trim");
+    ui::SliderInt("Extra lights per surface", &prefSettings_.extraLightPasses, 0, 3);
+    prefHelp(
+        "How many more live lights may add up on one mesh, beyond the first.\n"
+        "Each extra light that reaches a mesh draws it once more with only\n"
+        "that light, added on top - so two lamps and the torch all light the\n"
+        "same wall. 0 = one light per mesh (docs/multi-light.md).");
+    prefRow("Extra lights per surface");
     ui::DragFloat("Projected shadow distance", &prefSettings_.projShadowDistance,
                      0.5f, 10.0f, 500.0f, "%.0f u");
     if (ImGui::IsItemHovered())

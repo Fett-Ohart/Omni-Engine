@@ -1115,6 +1115,8 @@ constexpr bool FRAME_LIMIT = {{FRAME_LIMIT}};
 // Project Settings > World detail mipmaps (docs/world-detail.md): build a
 // mip chain for every static texture so Set World Detail can blur the world.
 constexpr bool WORLD_DETAIL_MIPS = {{WORLD_DETAIL_MIPS}};
+// Project Settings > Extra lights per surface (docs/multi-light.md).
+constexpr int EXTRA_LIGHT_PASSES = {{EXTRA_LIGHT_PASSES}};
 
 // Experimental (Preferences > Display > Frame delivery,
 // docs/frame-extrapolation.md): present one SYNTHESISED frame after each
@@ -22628,6 +22630,8 @@ static std::string fillTemplate(const Project& p, const char* tpl) {
     s = replaceAll(s, "{{JUMP_SPEED}}", floatLit(st.jumpSpeed));
     s = replaceAll(s, "{{LOADING_SCREEN}}", st.loadingScreen ? "true" : "false");
     s = replaceAll(s, "{{FRAME_LIMIT}}", st.disableVsync ? "false" : "true");
+    s = replaceAll(s, "{{EXTRA_LIGHT_PASSES}}",
+                   std::to_string(std::clamp(st.extraLightPasses, 0, 3)));
     s = replaceAll(s, "{{WORLD_DETAIL_MIPS}}",
                    st.worldDetailMips ? "true" : "false");
     s = replaceAll(s, "{{FRAME_EXTRAPOLATION}}",

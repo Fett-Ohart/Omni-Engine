@@ -49,6 +49,20 @@ enum class StaPipLightReception : u8 { FromInfo, Suppress };
 
 class StaPipCore {
  public:
+  /**
+   * Modified by TyraX: several live lights adding up on one surface.
+   * The colour programs have ONE dynamic light slot per mesh, so a mesh
+   * reached by more lights is drawn again, once per further light (strongest
+   * first, at most this many extra draws), with black base colour and an
+   * additive blend: each pass adds only its light. Only unlit colour bags
+   * (baked vertex colours - the ones the light slot lights) take part.
+   * 0 = off (the stock one-light behaviour). docs/multi-light.md.
+   */
+  u8 maxExtraLights = 0;
+  /** Extra light draws submitted since the last call (profiling). */
+  u32 takeExtraLightDraws() { const u32 n = extraLightDraws; extraLightDraws = 0; return n; }
+  u32 extraLightDraws = 0;
+
   /** Compare native packed submission with and without batching and retention. */
   void setPackedSubmissionOptimizations(bool on) { packedSubmissionOptimizations = on; }
   /**
@@ -375,6 +389,13 @@ class StaPipCore {
   M4x4 deferredViewProj;
   void flushDeferredRun();
   void renderNow(StaPipBag* bag, StaPipLightReception reception);
+  // Modified by TyraX: one draw of a bag (renderNow = this + the extra light
+  // passes, see maxExtraLights).
+  void renderNowPass(StaPipBag* bag, StaPipLightReception reception);
+  void renderExtraLights(StaPipBag* bag, StaPipLightReception reception);
+  // Set while renderExtraLights redraws a bag: no stamps, forced light.
+  bool inExtraPass = false;
+  const RendererCoreSpotLight* extraPassLight = nullptr;
   // Modified by TyraX: renderInstances is driving renderNow - no stamps (a
   // stamp would hide the arena the copies REF) and no per-copy fog box.
   bool instancing = false;
