@@ -6642,7 +6642,12 @@ inline constexpr const char* kEditorVersion = TYRAX_EDITOR_VERSION;
 // is mapped), plus the Cloth (23) and Wind (24) object types with their
 // cloth*/wind* fields (ported from upstream PRs #215 and #272 in the GoBox
 // fork). Missing = no foot IK and no cloth, as before. Additive; no migration.
-inline constexpr int kFormatVersion = 131;
+// v132 (docs/weapons.md): Project::weapons (the "weapons" section) and the
+// per-object combat fields (damageable/health/death action/hit effect, the
+// weapons loadout and NPC auto-fire), ported from upstream PR #150 in the
+// GoBox fork. Missing = no weapons and no combat, as before. Additive; no
+// migration.
+inline constexpr int kFormatVersion = 132;
 
 // The OLDEST format this editor reads. v0 is "saved before versioning existed"
 // - a handful of shapes that were renamed or moved on their way to v1 (objects

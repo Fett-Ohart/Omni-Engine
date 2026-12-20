@@ -498,6 +498,12 @@ void App::rebuildAssetUsage() {
             note(img.path, 2, "menu \"" + m.name + "\"");
     for (const GameFont& f : project_.fonts)
         if (!f.fontPath.empty()) note(f.fontPath, 2, "font \"" + f.name + "\"");
+    for (const WeaponDef& w : project_.weapons) {
+        const std::string where = "weapon \"" + w.name + "\"";
+        for (const std::string* s :
+             {&w.fireSound, &w.reloadSound, &w.emptySound, &w.impactSound})
+            if (!s->empty()) note(*s, 2, where);
+    }
     for (const AmbiencePreset& a : project_.ambiencePresets)
         if (!a.cycle.moonTexture.empty())
             note(a.cycle.moonTexture, 2, "moon texture of ambience \"" + a.name + "\"");
@@ -811,6 +817,14 @@ int App::retargetAssetPath(const std::string& from, const std::string& to) {
     // Both ends of an animation import name an asset (docs/animation-import.md):
     // the character the clips land on and the file they come from.
     for (AnimImport& a : project_.animImports) swap(a.model), swap(a.source);
+    // Weapon sounds (docs/weapons.md). The viewmodel is an OBJECT name, not
+    // an asset path - object renames carry it, not this.
+    for (WeaponDef& w : project_.weapons) {
+        swap(w.fireSound);
+        swap(w.reloadSound);
+        swap(w.emptySound);
+        swap(w.impactSound);
+    }
 
     // Map keys have to be re-inserted rather than assigned.
     if (auto it = project_.textureQuality.find(from);
