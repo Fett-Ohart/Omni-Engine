@@ -222,6 +222,10 @@ Notes:
 - What remains during a room load is CPU work: PNG inflate (~24 ms per
   256 px texture) and each model's first geometry build. Those are spread over
   frames by the asset queue (worst frame ~48 ms for the library).
+- PNGs inside a pack are re-stored at zlib level 0: same chunks, same pixels,
+  so libpng copies instead of inflating. Worst load frames went 48 -> 40 ms
+  (library) and 78 -> 58 ms (safe room), and the packs grew 4%. The loose copies
+  keep their compression.
 - PC builds read loose files: `discPackOpen` returns -1 there.
 
 ## Not done yet

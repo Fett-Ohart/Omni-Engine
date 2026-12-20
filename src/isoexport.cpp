@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "iso9660.hpp"
+#include "stb_image.h"  // stbi_zlib_decode_malloc (the implementation lives in app.cpp)
 #include "menubake.hpp"
 #include "templates.hpp"  // bakedModelPath - bin/ holds artifacts, not sources
 #include "udf.hpp"
@@ -229,6 +230,96 @@ static void packMtlTextures(const fs::path& bin, const std::string& mtlRel,
     }
 }
 
+
+// A PNG with its image data re-stored at zlib level 0: the same IHDR, PLTE,
+// tRNS and pixels byte for byte, but the console's libpng no longer inflates
+// (measured in PCSX2: worst load frames 48 -> 40 ms in the library, 78 -> 58
+// in the safe room, for +4% pack size - palettized textures barely compress
+// anyway). Anything unexpected returns the file unchanged.
+static uint32_t pngCrc(const unsigned char* p, size_t n, uint32_t c = 0xFFFFFFFFu) {
+    static uint32_t table[256];
+    static bool init = false;
+    if (!init) {
+        for (uint32_t i = 0; i < 256; ++i) {
+            uint32_t v = i;
+            for (int k = 0; k < 8; ++k) v = (v & 1) ? 0xEDB88320u ^ (v >> 1) : v >> 1;
+            table[i] = v;
+        }
+        init = true;
+    }
+    for (size_t i = 0; i < n; ++i) c = table[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+    return c;
+}
+
+static std::string storedPng(const std::string& png) {
+    static const char sig[8] = {'\x89', 'P', 'N', 'G', '\r', '\n', '\x1a', '\n'};
+    if (png.size() < 8 || png.compare(0, 8, std::string(sig, 8)) != 0) return png;
+    auto rd = [&](size_t o) {
+        return ((uint32_t)(unsigned char)png[o] << 24) | ((uint32_t)(unsigned char)png[o + 1] << 16) |
+               ((uint32_t)(unsigned char)png[o + 2] << 8) | (uint32_t)(unsigned char)png[o + 3];
+    };
+    std::string idat;
+    std::vector<std::pair<size_t, size_t>> others;  // (start, total length) of non-IDAT chunks
+    size_t firstIdat = 0;
+    for (size_t o = 8; o + 12 <= png.size();) {
+        const uint32_t n = rd(o);
+        if (o + 12 + (size_t)n > png.size()) return png;
+        const std::string type = png.substr(o + 4, 4);
+        if (type == "IDAT") {
+            if (!firstIdat) firstIdat = others.size() + 1;
+            idat.append(png, o + 8, n);
+        } else {
+            others.push_back({o, 12 + (size_t)n});
+        }
+        o += 12 + n;
+    }
+    if (idat.empty() || !firstIdat) return png;
+    int rawLen = 0;
+    char* raw = stbi_zlib_decode_malloc(idat.data(), (int)idat.size(), &rawLen);
+    if (!raw) return png;
+    // zlib: header, stored blocks of <= 65535 bytes, adler32
+    std::string z = std::string("\x78\x01", 2);
+    uint32_t a = 1, b = 0;
+    for (int i = 0; i < rawLen; ++i) {
+        a = (a + (unsigned char)raw[i]) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    for (int off = 0; off < rawLen || (rawLen == 0 && off == 0);) {
+        const int n = std::min(65535, rawLen - off);
+        const bool last = off + n >= rawLen;
+        z.push_back(last ? 1 : 0);
+        z.push_back((char)(n & 0xFF));
+        z.push_back((char)(n >> 8));
+        z.push_back((char)(~n & 0xFF));
+        z.push_back((char)((~n >> 8) & 0xFF));
+        z.append(raw + off, (size_t)n);
+        off += n;
+        if (last) break;
+    }
+    std::free(raw);
+    const uint32_t adler = (b << 16) | a;
+    for (int k = 3; k >= 0; --k) z.push_back((char)((adler >> (8 * k)) & 0xFF));
+    auto chunk = [](const std::string& type, const std::string& data) {
+        std::string c;
+        const uint32_t n = (uint32_t)data.size();
+        for (int k = 3; k >= 0; --k) c.push_back((char)((n >> (8 * k)) & 0xFF));
+        c += type;
+        c += data;
+        const std::string td = type + data;
+        const uint32_t crc =
+            pngCrc(reinterpret_cast<const unsigned char*>(td.data()), td.size()) ^ 0xFFFFFFFFu;
+        for (int k = 3; k >= 0; --k) c.push_back((char)((crc >> (8 * k)) & 0xFF));
+        return c;
+    };
+    std::string out(sig, 8);
+    for (size_t i = 0; i < others.size(); ++i) {
+        if (i + 1 == firstIdat) out += chunk("IDAT", z);
+        out.append(png, others[i].first, others[i].second);
+    }
+    if (firstIdat > others.size()) out += chunk("IDAT", z);
+    return out;
+}
+
 struct RoomPack {
     std::string rel;   // "packs/s0_l2.pak"
     std::string data;  // the whole file
@@ -287,6 +378,8 @@ static std::vector<RoomPack> buildRoomPacks(const Project& p, const LogFn& log) 
                 std::ifstream in(bin / r, std::ios::binary);
                 std::string data((std::istreambuf_iterator<char>(in)),
                                  std::istreambuf_iterator<char>());
+                if (r.size() > 4 && r.compare(r.size() - 4, 4, ".png") == 0)
+                    data = storedPng(data);
                 std::string key = upper(r);
                 std::replace(key.begin(), key.end(), '/', '\\');
                 put32(index, off);
