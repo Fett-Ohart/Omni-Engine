@@ -609,13 +609,6 @@ bool StaPipCore::canPackGeometry(const StaPipBag& bag) {
 
 void StaPipCore::render(StaPipBag* bag, StaPipLightReception reception,
                         u8 recordVis) {
-#if defined(TYRA_PC)
-  // docs/pc-target.md: the PC draws the bag with OpenGL instead of VU1.
-  (void)reception;
-  (void)recordVis;
-  Platform::Pc::drawStaticBag(rendererCore, bag);
-  return;
-#endif
   if (bag->packedMesh) {
     // Recording and stamps take float pointers. Finish their queued draws,
     // then build the packed packet in order, in the same submission scope.
@@ -1153,8 +1146,12 @@ void StaPipCore::flushDeferredRun() {
     // stamps' records; a draw it cannot take goes down renderNow from
     // inside it (stampPassGeneral), in list order. Verify instead predicts
     // each draw dry and sends it down the list loop below to compare.
+#if defined(TYRA_PC)
+    const bool passOn = false;  // Modified by TyraX: PC draws via renderNow
+#else
     const bool passOn =
         qbufferRenderer.isStampEnabled() && !instancing && !telemetryEnabled;
+#endif
     StaPipQBufferRenderer::PassContext pass{};
     u32 planAt = 0;
     static_assert(sizeof(DeferredBag) == sizeof(StaPipQBufferRenderer::PassDraw),
@@ -1321,6 +1318,13 @@ void StaPipCore::flushDeferredRun() {
 // program changes (micro memory is full), and the extra draws reuse the
 // retained/baked command caches like any other bag (keyed on content).
 void StaPipCore::renderNow(StaPipBag* bag, StaPipLightReception reception) {
+#if defined(TYRA_PC)
+  // docs/pc-target.md: the PC draws the bag with OpenGL instead of VU1, at
+  // the moment the PS2 would build its packets - after the same recording
+  // and deferral, so it sees the bag's state as it is then.
+  pcRender(bag, reception);
+  return;
+#endif
   renderNowPass(bag, reception);
   if (maxExtraLights != 0 && !inExtraPass && !instancing)
     renderExtraLights(bag, reception);
@@ -1447,6 +1451,101 @@ void StaPipCore::renderExtraLights(StaPipBag* bag,
   bag->color = savedColor;
   bag->info = info;
 }
+
+#if defined(TYRA_PC)
+// Modified by TyraX: the PC target. The same choices renderNowPass and
+// renderExtraLights make for VU1 - which light takes the bag's one slot,
+// which further lights earn an additive pass - so the PC adds the same
+// lights. Keep in step with those two.
+void StaPipCore::pcRender(StaPipBag* bag, StaPipLightReception reception) {
+  const RendererCoreSpotLight* lights[1 + 4];
+  u32 count = 0;
+  StaPipInfoBag* info = bag->info;
+  if (bag->count == 0 || bag->vertices == nullptr || info == nullptr ||
+      info->model == nullptr) {
+    Platform::Pc::drawStaticBag(rendererCore, bag, lights, 0);
+    return;
+  }
+  const bool receive = info->dynamicLightReceive &&
+                       reception != StaPipLightReception::Suppress;
+  const bool pick = receive && !bag->lighting && info->dynLightPick;
+
+  const M4x4& m = *info->model;
+  Vec4 center(m.data[12], m.data[13], m.data[14], 1.0F);
+  float radius = 0.0F;
+  if (pick && info->frustumCulling == PipelineInfoBagFrustumCulling_Precise &&
+      !bag->packedMesh && !bag->billboard) {
+    StaPipBagPackagesBBox* bbox =
+        cacher.getBBoxes(bag->vertices, bag->count,
+                         reinterpret_cast<u32>(bag->vertices), bag->bboxVersion,
+                         getMaxVertCountByBag(bag));
+    if (bbox != nullptr) {
+      const CoreBBox* mb = bbox->getMainBBox();
+      const Vec4& lo = (*mb)[0];
+      const Vec4& hi = (*mb)[7];
+      const Vec4 mid((lo.x + hi.x) * 0.5F, (lo.y + hi.y) * 0.5F,
+                     (lo.z + hi.z) * 0.5F, 1.0F);
+      center = m * mid;
+      const float scale = Math::sqrtNonNegative(
+          m.data[0] * m.data[0] + m.data[1] * m.data[1] + m.data[2] * m.data[2]);
+      const float ex = hi.x - lo.x, ey = hi.y - lo.y, ez = hi.z - lo.z;
+      radius = 0.5F * Math::sqrtNonNegative(ex * ex + ey * ey + ez * ez) * scale;
+    }
+  }
+
+  const RendererCoreSpotLight* const spot = &rendererCore->spot;
+  const RendererCoreSpotLight* const scene = rendererCore->dynLights;
+  const u32 baked = info->dynLightSkipBaked ? rendererCore->dynBakedMask : 0u;
+  const RendererCoreSpotLight* main = nullptr;
+  if (pick)
+    main = rendererCore->pickDynLight(center, radius, info->dynLightSkipSlot,
+                                      baked, info->spotLit, info->torchPerPixel);
+  const RendererCoreSpotLight* const picked = main;
+  const bool noSlot = !receive ||
+                      (!info->spotLit && (!pick || main == nullptr));
+  if (!noSlot) {
+    if (main == nullptr) main = spot;  // null = the global flashlight
+    lights[count++] = main;
+  }
+
+  // renderExtraLights' gate and ranking.
+  if (maxExtraLights != 0 && picked != nullptr && !instancing &&
+      !bag->packedMesh && !bag->lighting && !bag->billboard && pick &&
+      info->additiveBlendFix == 0 && info->subtractiveBlendFix == 0 &&
+      info->transformationType == TyraMVP &&
+      info->frustumCulling == PipelineInfoBagFrustumCulling_Precise &&
+      !(bag->texture && bag->texture->coordinatesAreNormals) &&
+      !(rendererCore->dynLightCount == 0 ||
+        (rendererCore->dynLightCount == 1 && !spot->enabled))) {
+    u32 used = 0;
+    bool spotUsed = !info->spotLit || main == spot;
+    if (main != spot) used |= 1u << static_cast<u32>(main - scene);
+    const u32 want = maxExtraLights < 4 ? maxExtraLights : 4;
+    u32 extras = 0;
+    while (extras < want) {
+      const RendererCoreSpotLight* l = rendererCore->pickDynLight(
+          center, radius, info->dynLightSkipSlot, baked | used, !spotUsed,
+          info->torchPerPixel);
+      if (l == nullptr) break;
+      if (l == spot) {
+        if (spotUsed) break;
+        spotUsed = true;
+      } else {
+        const u32 bit = 1u << static_cast<u32>(l - scene);
+        if (used & bit) break;
+        used |= bit;
+      }
+      if (!extraLightReaches(*l, center, radius)) {
+        if (l == spot) continue;
+        break;
+      }
+      lights[count++] = l;
+      ++extras;
+    }
+  }
+  Platform::Pc::drawStaticBag(rendererCore, bag, lights, count);
+}
+#endif
 
 void StaPipCore::renderNowPass(StaPipBag* bag, StaPipLightReception reception) {
   HardwareTrace::Scope traceBag("Static_bag");

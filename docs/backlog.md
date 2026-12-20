@@ -11,10 +11,13 @@ building and running on PC with sprites, fonts, HUD, reflections, glows,
 audio (miniaudio), threads and memory-card saves (docs/pc-target.md). Left,
 in order, each step checked by the same PS2 machine-code diff:
 
-- The dynamic pipeline (skinned meshes) and the StaPip features still drawn
-  plainly on PC: spot light, fog, extra light passes, billboards, packed
-  meshes.
-- Post effects, shadows and particles; SPU2 reverb in the audio stand-in.
+- Done since: spot and point lights, extra light passes, fog, texture clamp,
+  shadow volumes (stencil), draws in the PS2's recorded order, and the
+  side-by-side check `tools/pc-parity.sh` (docs/pc-target.md).
+- Side-by-side differences to explain: the lighting room's lamp post (lit on
+  PC, dark in PCSX2) and the showcase's fountain statue (cyan on PC).
+- Billboards, packed meshes, DynPip; post effects, mirrors and camera feeds,
+  particles; SPU2 reverb in the audio stand-in.
 - A person playing it: pad and keyboard, a real save written and loaded,
   sound out of real speakers.
 - Replace `-fpermissive`: the pointer-in-`u32` spots need `uintptr_t`.

@@ -18,6 +18,7 @@
 #include <gs_gp.h>
 #include <gs_psm.h>
 #include "debug/debug.hpp"
+#include "platform/pc.hpp"  // Modified by TyraX: PC target
 
 namespace Tyra {
 
@@ -210,6 +211,10 @@ int RendererCoreAlphaMask::slidBase(int bandY0, int frameWidth) const {
 }
 
 void RendererCoreAlphaMask::maskClear() {
+#if defined(TYRA_PC)
+  Platform::Pc::alphaMask(Platform::Pc::AlphaMaskStep::MaskClear);
+  return;
+#endif
   // The mask lives in the framebuffer's alpha and must start the frame at 0
   // ("everything lit"): a pixel left at last frame's repainted 0x80 reads as
   // shadow to every DATE-gated pass. Once per frame, before the first band.
@@ -274,6 +279,12 @@ void RendererCoreAlphaMask::maskClear() {
 
 void RendererCoreAlphaMask::countBegin(int x0, int y0, int x1, int y1,
                                        int bandY0) {
+#if defined(TYRA_PC)
+  // The bands only bound VRAM on the GS; the PC counts the whole screen.
+  (void)x0; (void)y0; (void)x1; (void)y1; (void)bandY0;
+  Platform::Pc::alphaMask(Platform::Pc::AlphaMaskStep::CountBegin);
+  return;
+#endif
   TYRA_ASSERT(countAllocated, "countBegin() before allocateCount()!");
   // The FRAME redirect below is global GS state - drain first.
   if (path1->isVU1Configured()) sync->align3D();
@@ -393,6 +404,12 @@ void RendererCoreAlphaMask::countBegin(int x0, int y0, int x1, int y1,
 
 void RendererCoreAlphaMask::countResolve(int x0, int y0, int x1, int y1,
                                          int bandY0) {
+#if defined(TYRA_PC)
+  // The bands only bound VRAM on the GS; the PC counts the whole screen.
+  (void)x0; (void)y0; (void)x1; (void)y1; (void)bandY0;
+  Platform::Pc::alphaMask(Platform::Pc::AlphaMaskStep::CountResolve);
+  return;
+#endif
   TYRA_ASSERT(countAllocated, "countResolve() before allocateCount()!");
   TYRA_ASSERT(bandY0 / countH * countH < (int)settings->getRenderHeightF(),
               "countResolve: band starts past the raster");
@@ -557,6 +574,10 @@ void RendererCoreAlphaMask::countResolve(int x0, int y0, int x1, int y1,
 }
 
 void RendererCoreAlphaMask::countAbort() {
+#if defined(TYRA_PC)
+  Platform::Pc::alphaMask(Platform::Pc::AlphaMaskStep::CountAbort);
+  return;
+#endif
   if (path1->isVU1Configured()) sync->align3D();
   packet2_reset(endPacket, false);
   qword_t* q = endPacket->next;
@@ -574,6 +595,10 @@ void RendererCoreAlphaMask::countAbort() {
 }
 
 void RendererCoreAlphaMask::begin() {
+#if defined(TYRA_PC)
+  Platform::Pc::alphaMask(Platform::Pc::AlphaMaskStep::Begin);
+  return;
+#endif
   // The redirect below is global GS state - anything still in flight must
   // land in the unmasked frame first.
   if (path1->isVU1Configured()) sync->align3D();
@@ -647,6 +672,10 @@ void RendererCoreAlphaMask::begin() {
 }
 
 void RendererCoreAlphaMask::beginKeep() {
+#if defined(TYRA_PC)
+  Platform::Pc::alphaMask(Platform::Pc::AlphaMaskStep::BeginKeep);
+  return;
+#endif
   // Re-mask the color channels without touching the alpha already written -
   // the walk in the generated game brackets each caster's volume separately
   // so its own light can draw first, and brackets after the first must not
@@ -675,6 +704,9 @@ void RendererCoreAlphaMask::beginKeep() {
 }
 
 void RendererCoreAlphaMask::repaintAlpha() {
+#if defined(TYRA_PC)
+  return;  // the PC mask is the stencil buffer, never shown
+#endif
   // The mask LIVES in the framebuffer's alpha, and on the SDTV interlaced
   // modes that channel is live display state: presentFrameBuffer programs
   // ps2sdk's flicker filter (graph_set_framebuffer_filtered), whose PMODE
@@ -733,6 +765,10 @@ void RendererCoreAlphaMask::repaintAlpha() {
 }
 
 void RendererCoreAlphaMask::end() {
+#if defined(TYRA_PC)
+  Platform::Pc::alphaMask(Platform::Pc::AlphaMaskStep::End);
+  return;
+#endif
   // Drain the volume draws, then put the whole raster environment back -
   // emitRasterRestore rewrites FRAME with FBMSK 0, the scissor, the offset,
   // the tests and the scene ZBUF (the shadow-map bracket's lesson).

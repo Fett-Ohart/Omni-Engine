@@ -393,6 +393,12 @@ class StaPipCore {
   // passes, see maxExtraLights).
   void renderNowPass(StaPipBag* bag, StaPipLightReception reception);
   void renderExtraLights(StaPipBag* bag, StaPipLightReception reception);
+#if defined(TYRA_PC)
+  // Modified by TyraX: the PC target (docs/pc-target.md) - the lights VU1
+  // would add to this bag (its own slot, then the extra passes), handed to
+  // OpenGL in one draw.
+  void pcRender(StaPipBag* bag, StaPipLightReception reception);
+#endif
   // Set while renderExtraLights redraws a bag: no stamps, forced light.
   bool inExtraPass = false;
   const RendererCoreSpotLight* extraPassLight = nullptr;
