@@ -1172,6 +1172,7 @@ bool App::assignModel(SceneObject& o, const std::string& relIn, bool animated) {
                                        : modelimport::siblingMaterialPath(o.modelPath);
     o.modelPath = rel;
     o.animClip.clear();  // clip names belong to the old file
+    o.footIk = FootIkConfig{};  // bone names belong to the old rig too
     if (o.type == PrimitiveType::Player) {
         o.playerIdleClip.clear();
         o.playerWalkClip.clear();

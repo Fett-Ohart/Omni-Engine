@@ -51,6 +51,9 @@ struct SkelChannel {
 struct SkelClip {
   std::string name;
   float duration = 0.0F;  // seconds; 0 = static pose
+  // Horizontal units/second implied by both feet's sweep over one in-place
+  // cycle (v4 files). Zero means unavailable and keeps the legacy fallback.
+  float gaitSpeed = 0.0F;
   std::vector<SkelChannel> channels;
 };
 
@@ -110,6 +113,10 @@ struct SkelModel {
       if (nodeNames[i] == name) return (s32)i;
     return -1;
   }
+
+  /** Lowest common ancestor of two nodes, or -1 for invalid/disjoint input
+   * (foot IK uses it to find the pelvis above both legs). */
+  s32 commonAncestor(s32 a, s32 b) const;
 };
 
 /**
