@@ -1,4 +1,5 @@
 // Modified by TyraX: bounded hierarchy; legacy CSV plus schema-2 sidecar.
+#include "platform/cycles.hpp"
 #include "debug/hardware_trace.hpp"
 #if TYRA_HARDWARE_TRACE
 #include "file/file_utils.hpp"
@@ -17,7 +18,7 @@ static bool enabled=false,states=true,retain=false,haveClock=false;
 static Context owner;
 static u32 generation=0;
 static u32 stack[64],depth=0;
-u32 ticks(){u32 t;asm volatile("mfc0 %0, $9":"=r"(t)::"memory");return t;}
+u32 ticks(){u32 t;t = Tyra::Platform::cyclesFenced();return t;}
 static u32 sample(){const u32 t=ticks();if(!haveClock){lastTick=t;haveClock=true;}
   const u32 delta=t-lastTick;lastTick=t;const u32 old=elapsed;elapsed+=delta;
   if(elapsed<old)++epoch;

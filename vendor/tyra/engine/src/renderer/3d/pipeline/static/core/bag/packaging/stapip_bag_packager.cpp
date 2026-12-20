@@ -5,6 +5,7 @@
 # Based on the original by Sandro Sobczynski (h4570/tyra), Apache License 2.0.
 */
 
+#include "platform/cycles.hpp"
 #include <tamtypes.h>
 #include "debug/hardware_trace.hpp"
 #include <math.h>
@@ -32,7 +33,7 @@ static inline CoreBBoxFrustum probeAcceptAll(CoreBBoxFrustum result) {
 // putting it here rather than around create().
 static inline u32 readPackagerAttribTicks() {
   u32 ticks;
-  asm volatile("mfc0 %0, $9" : "=r"(ticks));
+  ticks = Tyra::Platform::cycles();
   return ticks;
 }
 #endif

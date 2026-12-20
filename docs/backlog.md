@@ -4,6 +4,22 @@ This is only unfinished work that still has a clear payoff and a testable end.
 Finished investigations belong in commit history; reusable facts belong in the
 relevant guide or developer skill.
 
+## PC target: what is left (2026-12-20)
+
+The prototype (docs/pc-target.md) draws the static pipeline in a PC window. In
+order, each step checked by the same PS2 machine-code diff:
+
+- The editor's generated game compiling and booting on PC (its first frame).
+- 2D: sprites, fonts, HUD, menus (Renderer2D on OpenGL).
+- The dynamic pipeline (skinned meshes) and the remaining StaPip features the
+  generated game uses (spot light, fog, extra light passes, billboards).
+- Audio through SDL or miniaudio in place of audsrv.
+- Replace `-fpermissive`: the pointer-in-`u32` spots need `uintptr_t`.
+- Windows and macOS builds (written for, not yet built).
+- Look into the hello sample drawing only the clear colour in PCSX2 through
+  `StaticPipeline::render(mesh, options)` (the same on main, not caused by the
+  PC work; generated games do not use that call).
+
 ## devlink: what is left (2026-11-08)
 
 All five phases are in and verified on a PS2 (docs/devlink.md). Left:

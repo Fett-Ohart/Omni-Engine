@@ -1,0 +1,114 @@
+/*
+# TyraX PC target - a minimal OpenGL 3.3 core loader (docs/pc-target.md).
+# Only the entry points the PC renderer uses, loaded through GLFW after the
+# context exists, so the same code links on Windows, Linux and macOS without
+# an extra library.
+# Licensed under Apache License 2.0
+*/
+
+#pragma once
+
+#include <cstddef>
+
+namespace TyraPcGl {
+
+typedef unsigned int GLenum;
+typedef unsigned char GLboolean;
+typedef unsigned int GLbitfield;
+typedef int GLint;
+typedef int GLsizei;
+typedef unsigned int GLuint;
+typedef float GLfloat;
+typedef char GLchar;
+typedef ptrdiff_t GLsizeiptr;
+
+enum : GLenum {
+  GL_DEPTH_BUFFER_BIT = 0x00000100,
+  GL_COLOR_BUFFER_BIT = 0x00004000,
+  GL_TRIANGLES = 0x0004,
+  GL_TRIANGLE_STRIP = 0x0005,
+  GL_DEPTH_TEST = 0x0B71,
+  GL_BLEND = 0x0BE2,
+  GL_CULL_FACE = 0x0B44,
+  GL_LEQUAL = 0x0203,
+  GL_LESS = 0x0201,
+  GL_ALWAYS = 0x0207,
+  GL_SRC_ALPHA = 0x0302,
+  GL_ONE_MINUS_SRC_ALPHA = 0x0303,
+  GL_FLOAT = 0x1406,
+  GL_UNSIGNED_BYTE = 0x1401,
+  GL_RGBA = 0x1908,
+  GL_RGBA8 = 0x8058,
+  GL_TEXTURE_2D = 0x0DE1,
+  GL_TEXTURE0 = 0x84C0,
+  GL_TEXTURE_MAG_FILTER = 0x2800,
+  GL_TEXTURE_MIN_FILTER = 0x2801,
+  GL_TEXTURE_WRAP_S = 0x2802,
+  GL_TEXTURE_WRAP_T = 0x2803,
+  GL_NEAREST = 0x2600,
+  GL_LINEAR = 0x2601,
+  GL_REPEAT = 0x2901,
+  GL_CLAMP_TO_EDGE = 0x812F,
+  GL_ARRAY_BUFFER = 0x8892,
+  GL_STREAM_DRAW = 0x88E0,
+  GL_FRAGMENT_SHADER = 0x8B30,
+  GL_VERTEX_SHADER = 0x8B31,
+  GL_COMPILE_STATUS = 0x8B81,
+  GL_LINK_STATUS = 0x8B82,
+  GL_PACK_ALIGNMENT = 0x0D05,
+  GL_UNPACK_ALIGNMENT = 0x0CF5,
+};
+
+#define TYRA_PC_GL_FUNCS(X)                                                  \
+  X(void, ClearColor, (GLfloat, GLfloat, GLfloat, GLfloat))                  \
+  X(void, Clear, (GLbitfield))                                               \
+  X(void, Viewport, (GLint, GLint, GLsizei, GLsizei))                        \
+  X(void, Enable, (GLenum))                                                  \
+  X(void, Disable, (GLenum))                                                 \
+  X(void, DepthFunc, (GLenum))                                               \
+  X(void, DepthMask, (GLboolean))                                            \
+  X(void, BlendFunc, (GLenum, GLenum))                                       \
+  X(void, GenVertexArrays, (GLsizei, GLuint*))                               \
+  X(void, BindVertexArray, (GLuint))                                         \
+  X(void, GenBuffers, (GLsizei, GLuint*))                                    \
+  X(void, BindBuffer, (GLenum, GLuint))                                      \
+  X(void, BufferData, (GLenum, GLsizeiptr, const void*, GLenum))             \
+  X(void, VertexAttribPointer,                                               \
+    (GLuint, GLint, GLenum, GLboolean, GLsizei, const void*))                \
+  X(void, EnableVertexAttribArray, (GLuint))                                 \
+  X(void, DisableVertexAttribArray, (GLuint))                                \
+  X(void, VertexAttrib4f, (GLuint, GLfloat, GLfloat, GLfloat, GLfloat))      \
+  X(GLuint, CreateShader, (GLenum))                                          \
+  X(void, ShaderSource, (GLuint, GLsizei, const GLchar* const*, const GLint*)) \
+  X(void, CompileShader, (GLuint))                                           \
+  X(void, GetShaderiv, (GLuint, GLenum, GLint*))                             \
+  X(void, GetShaderInfoLog, (GLuint, GLsizei, GLsizei*, GLchar*))            \
+  X(GLuint, CreateProgram, ())                                               \
+  X(void, AttachShader, (GLuint, GLuint))                                    \
+  X(void, BindAttribLocation, (GLuint, GLuint, const GLchar*))               \
+  X(void, LinkProgram, (GLuint))                                             \
+  X(void, GetProgramiv, (GLuint, GLenum, GLint*))                            \
+  X(void, GetProgramInfoLog, (GLuint, GLsizei, GLsizei*, GLchar*))           \
+  X(void, UseProgram, (GLuint))                                              \
+  X(GLint, GetUniformLocation, (GLuint, const GLchar*))                      \
+  X(void, UniformMatrix4fv, (GLint, GLsizei, GLboolean, const GLfloat*))     \
+  X(void, Uniform4fv, (GLint, GLsizei, const GLfloat*))                      \
+  X(void, Uniform1i, (GLint, GLint))                                         \
+  X(void, DrawArrays, (GLenum, GLint, GLsizei))                              \
+  X(void, GenTextures, (GLsizei, GLuint*))                                   \
+  X(void, BindTexture, (GLenum, GLuint))                                     \
+  X(void, TexImage2D, (GLenum, GLint, GLint, GLsizei, GLsizei, GLint,        \
+                       GLenum, GLenum, const void*))                         \
+  X(void, TexParameteri, (GLenum, GLenum, GLint))                            \
+  X(void, ActiveTexture, (GLenum))                                           \
+  X(void, PixelStorei, (GLenum, GLint))                                      \
+  X(void, ReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*))
+
+#define TYRA_PC_GL_DECLARE(ret, name, args) extern ret(*gl##name) args;
+TYRA_PC_GL_FUNCS(TYRA_PC_GL_DECLARE)
+#undef TYRA_PC_GL_DECLARE
+
+/** Loads every entry point above; false if one is missing. */
+bool load(void* (*getProc)(const char*));
+
+}  // namespace TyraPcGl

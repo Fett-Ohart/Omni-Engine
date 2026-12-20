@@ -8,6 +8,7 @@
 # Sandro Sobczyński <sandro.sobczynski@gmail.com>
 */
 
+#include "platform/cycles.hpp"
 #include "info/info.hpp"
 #include "strings.h"
 #include <stdlib.h>
@@ -31,7 +32,7 @@ u32 Info::presentCounter = 0;
 // window accumulates PER-FRAME deltas rather than spanning one long interval.
 static inline u32 cop0Count() {
   u32 v;
-  asm volatile("mfc0 %0, $9" : "=r"(v));
+  v = Tyra::Platform::cycles();
   return v;
 }
 

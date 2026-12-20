@@ -4,6 +4,7 @@
 # contract its callers keep. Licensed under Apache License 2.0.
 */
 
+#include "platform/cycles.hpp"
 #include "renderer/core/paths/path1/vif1_queue.hpp"
 #include <kernel.h>
 #include "debug/hardware_trace.hpp"
@@ -180,7 +181,7 @@ bool Vif1Queue::holdSegOpen = false;
 
 static u32 holdNow() {
   u32 now;
-  __asm__ volatile("mfc0 %0, $9" : "=r"(now));
+  now = Tyra::Platform::cycles();
   return now;
 }
 

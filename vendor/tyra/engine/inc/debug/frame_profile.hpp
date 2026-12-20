@@ -55,6 +55,7 @@
 
 #if TYRA_FRAME_PROFILE
 
+#include "platform/cycles.hpp"
 #include <tamtypes.h>
 
 namespace Tyra {
@@ -83,11 +84,7 @@ class Path1;
 namespace FrameProfile {
 
 /** COP0 Count. Wraps every ~14.6 s; u32 subtraction is wrap-safe. */
-inline u32 ticks() {
-  u32 v;
-  asm volatile("mfc0 %0, $9" : "=r"(v));
-  return v;
-}
+inline u32 ticks() { return Tyra::Platform::cycles(); }
 
 /**
  * THE PRIMARY METRIC: RendererCore::beginFrame() to the read immediately

@@ -10,6 +10,8 @@
 # Modified by TyraX: stamp record epochs (docs/dod-submission.md, phase 3).
 */
 
+#include "platform/pc.hpp"
+#include "platform/cycles.hpp"
 #include <string.h>  // Modified by TyraX: fog epoch compare
 
 #include "math/math.hpp"
@@ -68,6 +70,11 @@ void RendererCore::init(const RendererOptions& options) {
   // (TyraX fork, docs/frame-pacing.md). Note the two interact - a third
   // display buffer is half the price at ColorDepth::Bits16.
   settings.setTripleBuffering(options.tripleBuffering);
+#if defined(TYRA_PC)
+  // docs/pc-target.md: open the window; a wide one gets the widescreen
+  // projection (and the frustum culling that goes with it).
+  if (Platform::Pc::initWindow(this) > 1.5F) settings.setWidescreen(true);
+#endif
   path3.init(&settings);
   sync.init(&path3, &path1);
   gs.init(&settings);
@@ -416,7 +423,11 @@ void RendererCore::beginFrame() {
   postFxAppliedMask = 0;
   postFxDrained = false;
   if (frameYield) Threading::switchThread();  // Modified by TyraX: see setFrameYield
+#if defined(TYRA_PC)
+  Platform::Pc::beginFrame(this, bgColor);  // docs/pc-target.md
+#else
   path3.clearScreen(&gs.zBuffer, bgColor);
+#endif
 }
 
 void RendererCore::beginFrame(const CameraInfo3D& cameraInfo) {
@@ -435,7 +446,11 @@ void RendererCore::beginFrame(const CameraInfo3D& cameraInfo) {
   postFxAppliedMask = 0;
   postFxDrained = false;
   if (frameYield) Threading::switchThread();  // Modified by TyraX: see setFrameYield
+#if defined(TYRA_PC)
+  Platform::Pc::beginFrame(this, bgColor);  // docs/pc-target.md
+#else
   path3.clearScreen(&gs.zBuffer, bgColor);
+#endif
 }
 
 // Modified by TyraX: mid-frame post fx (Tools > UI Editor screen stack).
@@ -540,10 +555,10 @@ void RendererCore::completePipelineFrame() {
   sync.waitAndClear();
   HardwareTrace::Scope tracePacing("Present", HardwareTrace::Kind::Pacing, false);
   u32 t0, t1;
-  __asm__ volatile("mfc0 %0, $9" : "=r"(t0));
+  t0 = Tyra::Platform::cycles();
   if (gs.getFrameBufferCount() < 3 && isFrameLimitOn) graph_wait_vsync();
   gs.flipBuffers(isFrameLimitOn);
-  __asm__ volatile("mfc0 %0, $9" : "=r"(t1));
+  t1 = Tyra::Platform::cycles();
   stallAccum += t1 - t0;
   stallTotal += t1 - t0;
   hasPresentedFrame = true;
@@ -558,6 +573,13 @@ void RendererCore::completePipelineFrame() {
 }
 
 void RendererCore::endFrame() {
+#if defined(TYRA_PC)
+  // docs/pc-target.md: the PC presents through OpenGL; none of the GS/VIF1
+  // flip and pacing below applies.
+  Platform::Pc::endFrame(this);
+  frameMeasurementActive = false;
+  return;
+#endif
   HardwareTrace::Scope traceEnd("EndFrame", HardwareTrace::Kind::Span, false);
   if (frameYield) Threading::switchThread();  // Modified by TyraX: see setFrameYield
   // Modified by TyraX (TYRA_2D_VIF1_DIRECT): the frame's sprites may still be
@@ -575,10 +597,10 @@ void RendererCore::endFrame() {
   // to FINISH. Logged as a 30-frame mean in microseconds.
   if (path1.isVU1Configured()) {
     u32 tFence;
-    __asm__ volatile("mfc0 %0, $9" : "=r"(tFence));
+    tFence = Tyra::Platform::cycles();
     sync.align3D();
     u32 t1;
-    __asm__ volatile("mfc0 %0, $9" : "=r"(t1));
+    t1 = Tyra::Platform::cycles();
     static u32 frames = 0, measured = 0, chains = 0, releases = 0;
     static float sumUs = 0.0F, maxUs = 0.0F;
     if (Vif1Queue::holdReleases > 0) {
@@ -726,12 +748,12 @@ void RendererCore::endFrame() {
         Vif1Queue::lastSequence(), recordingContext);
     HardwareTrace::Scope trace("Present", HardwareTrace::Kind::Pacing, false);
     u32 t0, t1;
-    __asm__ volatile("mfc0 %0, $9" : "=r"(t0));
+    t0 = Tyra::Platform::cycles();
     if (gs.getFrameBufferCount() < 3) {
       if (isFrameLimitOn) graph_wait_vsync();
     }
     gs.flipBuffers(isFrameLimitOn);
-    __asm__ volatile("mfc0 %0, $9" : "=r"(t1));
+    t1 = Tyra::Platform::cycles();
     stallAccum += t1 - t0;
     stallTotal += t1 - t0;
 #if TYRA_FRAME_PROFILE
@@ -771,12 +793,12 @@ bool RendererCore::presentWarpFrame(const WarpCamera& from,
   {  // Modified by TyraX: the synthesised frame's present is stall too.
     HardwareTrace::Scope trace("SyntheticPresent", HardwareTrace::Kind::Pacing, false);
     u32 t0, t1;
-    __asm__ volatile("mfc0 %0, $9" : "=r"(t0));
+    t0 = Tyra::Platform::cycles();
     if (gs.getFrameBufferCount() < 3) {
       if (isFrameLimitOn) graph_wait_vsync();
     }
     gs.flipBuffers(isFrameLimitOn, /*synthetic=*/true);
-    __asm__ volatile("mfc0 %0, $9" : "=r"(t1));
+    t1 = Tyra::Platform::cycles();
     stallAccum += t1 - t0;
     stallTotal += t1 - t0;
   }

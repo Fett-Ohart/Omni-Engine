@@ -24,6 +24,7 @@ namespace {
  * count must be >= 1. Results match the scalar compare loop bit-for-bit
  * (vmini/vmax are exact comparisons).
  */
+#if defined(_EE)
 inline void vec4ArrayMinMax(const Vec4* vertices, u32 count, Vec4* outMin,
                             Vec4* outMax) {
   // count == 0 keeps the original semantics: min = max = vertices[0]
@@ -46,6 +47,21 @@ inline void vec4ArrayMinMax(const Vec4* vertices, u32 count, Vec4* outMin,
       : "r"(outMin->xyzw), "r"(outMax->xyzw)
       : "memory");
 }
+#else
+// Portable (Modified by TyraX, PC target): xyz min/max, w of vertex 0.
+inline void vec4ArrayMinMax(const Vec4* vertices, u32 count, Vec4* outMin,
+                            Vec4* outMax) {
+  const u32 n = count > 0 ? count : 1;
+  *outMin = vertices[0];
+  *outMax = vertices[0];
+  for (u32 i = 0; i < n; i++) {
+    for (int k = 0; k < 3; k++) {
+      if (vertices[i].xyzw[k] < outMin->xyzw[k]) outMin->xyzw[k] = vertices[i].xyzw[k];
+      if (vertices[i].xyzw[k] > outMax->xyzw[k]) outMax->xyzw[k] = vertices[i].xyzw[k];
+    }
+  }
+}
+#endif
 
 }  // namespace
 

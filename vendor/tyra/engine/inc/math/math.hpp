@@ -37,9 +37,13 @@ class Math {
   // sqrtf uses a 25-step software loop; use the EE instruction for this domain.
   // This deliberately is not a replacement for general libm/errno semantics.
   static inline float sqrtNonNegative(float x) {
+#if defined(_EE)
     float result;
     asm("sqrt.s %0, %1" : "=f"(result) : "f"(x));
     return result;
+#else
+    return __builtin_sqrtf(x);
+#endif
   }
   static float randomf(const float& min, const float& max);
   static int randomi(const int& min, const int& max);

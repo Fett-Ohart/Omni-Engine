@@ -219,6 +219,7 @@ void M4x4::lookAt(M4x4* res, const Vec4& position, const Vec4& target) {
   float obj[4] alignas(sizeof(float) * 4) = {target.x, target.y, target.z,
                                              1.0F};
 
+#if defined(_EE)
   asm volatile(
       // eye
       "lqc2          $vf4, 0x00(%2)      \n\t"
@@ -242,6 +243,14 @@ void M4x4::lookAt(M4x4* res, const Vec4& position, const Vec4& target) {
       :
       : "r"(viewVec), "r"(upVec), "r"(eye), "r"(obj)
       : "memory");
+#else
+  // Portable (Modified by TyraX, PC target): what the VU0 block stores.
+  for (int i = 0; i < 3; i++) viewVec[i] = eye[i] - obj[i];
+  upVec[0] = 0.0F;
+  upVec[1] = 1.0F;
+  upVec[2] = 0.0F;
+  upVec[3] = 1.0F;
+#endif
 
   M4x4 temp = setCamera(eye, viewVec, upVec);
   res->identity();
@@ -249,6 +258,7 @@ void M4x4::lookAt(M4x4* res, const Vec4& position, const Vec4& target) {
   cross(res->data, res->data, temp.data);
 }
 
+#if defined(_EE)
 void M4x4::cross(float res[16], const float a[16], const float b[16]) {
   asm volatile(
       "lqc2         $vf1, 0x00(%1) \n\t"
@@ -283,6 +293,19 @@ void M4x4::cross(float res[16], const float a[16], const float b[16]) {
       : "r"(res), "r"(b), "r"(a)
       : "memory");
 }
+#else
+// Portable (Modified by TyraX, PC target): exactly the VU0 block - each
+// quadword (column) of b, transformed by a. In the column-major reading the
+// engine uses everywhere (M4x4 * Vec4), that is the product a * b.
+void M4x4::cross(float res[16], const float a[16], const float b[16]) {
+  float out[16];
+  for (int i = 0; i < 4; i++)
+    for (int j = 0; j < 4; j++)
+      out[i * 4 + j] = a[0 + j] * b[i * 4 + 0] + a[4 + j] * b[i * 4 + 1] +
+                       a[8 + j] * b[i * 4 + 2] + a[12 + j] * b[i * 4 + 3];
+  for (int i = 0; i < 16; i++) res[i] = out[i];
+}
+#endif
 
 void M4x4::rotationX(const float& v) {
   float c = Math::cos(v);
@@ -361,6 +384,7 @@ void M4x4::setScale(const Vec4& val) {
   this->data[15] = 1.0F;
 }
 
+#if defined(_EE)
 M4x4 M4x4::setCamera(const float pos[4], const float vz[4], const float vy[4]) {
   M4x4 res;
   // M4x4  $vf4, $vf5, $vf6, $vf7
@@ -429,6 +453,32 @@ M4x4 M4x4::setCamera(const float pos[4], const float vz[4], const float vy[4]) {
       : "$8", "$9", "$10", "$11", "$12", "$13", "$14", "$15", "memory");
   return res;
 }
+#else
+// Portable (Modified by TyraX, PC target): the camera basis from vy and vz,
+// then the rigid inverse (transposed rotation, negated rotated position).
+M4x4 M4x4::setCamera(const float pos[4], const float vz[4], const float vy[4]) {
+  auto norm = [](Vec4 v) {
+    v.normalize();
+    v.w = 0.0F;
+    return v;
+  };
+  const Vec4 z = norm(Vec4(vz[0], vz[1], vz[2], 0.0F));
+  const Vec4 x = norm(Vec4(vy[0], vy[1], vy[2], 0.0F).cross(
+      Vec4(vz[0], vz[1], vz[2], 0.0F)));
+  const Vec4 y = z.cross(x);
+  const Vec4 r[3] = {x, y, z};
+  M4x4 res;
+  for (int j = 0; j < 3; j++) {
+    res.data[0 + j] = r[j].x;
+    res.data[4 + j] = r[j].y;
+    res.data[8 + j] = r[j].z;
+    res.data[12 + j] = -(r[j].x * pos[0] + r[j].y * pos[1] + r[j].z * pos[2]);
+  }
+  res.data[3] = res.data[7] = res.data[11] = 0.0F;
+  res.data[15] = 1.0F;
+  return res;
+}
+#endif
 
 void M4x4::print() const {
   auto text = getPrint(nullptr);

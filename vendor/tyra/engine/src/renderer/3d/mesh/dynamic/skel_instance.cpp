@@ -15,6 +15,7 @@
 # the EE FPU by ~1 ulp, verified by screenshot parity against the EE loop.
 */
 
+#include "platform/cycles.hpp"
 #include "renderer/3d/mesh/dynamic/skel_instance.hpp"
 
 #include <float.h>
@@ -26,7 +27,7 @@
 #include "debug/debug.hpp"
 
 #if TYRA_SKEL_PROFILE
-static unsigned skelTicks() { unsigned t; asm volatile("mfc0 %0, $9" : "=r"(t)); return t; }
+static unsigned skelTicks() { unsigned t; t = Tyra::Platform::cycles(); return t; }
 #endif
 
 #include "loaders/3d/builder/mesh_builder_data.hpp"
@@ -958,6 +959,7 @@ void SkelInstance::skinParts(u8 lod) {
     pl.outV = pl.ownVertices.data();
     pl.outN = pl.ownNormals.data();
   }
+#if defined(_EE)
   float bmin[4] alignas(16) = {FLT_MAX, FLT_MAX, FLT_MAX, 1e-12F};
   float bmax[4] alignas(16) = {-FLT_MAX, -FLT_MAX, -FLT_MAX, 0.0F};
   asm volatile(
@@ -1132,6 +1134,68 @@ void SkelInstance::skinParts(u8 lod) {
       :
       : [bmin] "r"(bmin), [bmax] "r"(bmax)
       : "memory");
+#else
+  // Portable (Modified by TyraX, PC target): the VU0 loop above in C++ -
+  // the same blend, the same eps-guarded normalize, the same AABB fold.
+  float bmin[4] alignas(16) = {FLT_MAX, FLT_MAX, FLT_MAX, 1e-12F};
+  float bmax[4] alignas(16) = {-FLT_MAX, -FLT_MAX, -FLT_MAX, 0.0F};
+  const M4x4* pal = palette.data();
+  for (size_t pi = 0; pi < partLods.size(); pi++) {
+    if (pi < partSkipped.size() && partSkipped[pi]) continue;  // not drawn
+    const auto& chain = partLods[pi];
+    const PartLod& plod =
+        chain[lod < chain.size() ? lod : (u8)(chain.size() - 1)];
+    const PartBind& bind = *plod.bind;
+    Vec4* outV = plod.outV;
+    Vec4* outN = plod.outN;
+    const Vec4* srcP = bind.bindPositions.data();
+    const Vec4* srcN = bind.bindNormals.data();
+    const Vec4* wq = bind.skinWeights.data();
+    const u8* joints = bind.sortedJoints.data();
+    const u8* infl = bind.influences.data();
+    u32 c = 0;
+    for (u32 v = 0; v < plod.count; v++) {
+      const u32 source = bind.skinSource[v];
+      if (source != v) {
+        outV[v] = outV[source];
+        outN[v] = outN[source];
+        continue;
+      }
+      const u32 k = c++;
+      const u8* j = &joints[(size_t)k * 4];
+      const u8 n = infl[k];
+      float m[16] = {0};
+      const u8 used = n >= 3 ? 4 : n;
+      for (u8 i = 0; i < used; i++) {
+        const float w = used == 1 ? 1.0F : wq[k].xyzw[i];
+        const float* src = pal[j[i]].data;
+        for (int e = 0; e < 16; e++) m[e] += src[e] * w;
+      }
+      const Vec4& P = srcP[k];
+      const Vec4& N = srcN[k];
+      Vec4 op, on;
+      for (int e = 0; e < 4; e++) {
+        op.xyzw[e] = m[e] * P.x + m[4 + e] * P.y + m[8 + e] * P.z +
+                     m[12 + e] * P.w;
+        on.xyzw[e] = m[e] * N.x + m[4 + e] * N.y + m[8 + e] * N.z +
+                     m[12 + e] * N.w;
+      }
+      op.w = 1.0F;
+      const float q = 1.0F / sqrtf(on.x * on.x + on.y * on.y + on.z * on.z +
+                                   bmin[3]);
+      on.x *= q;
+      on.y *= q;
+      on.z *= q;
+      on.w = 1.0F;
+      for (int e = 0; e < 3; e++) {
+        if (op.xyzw[e] < bmin[e]) bmin[e] = op.xyzw[e];
+        if (op.xyzw[e] > bmax[e]) bmax[e] = op.xyzw[e];
+      }
+      outV[v] = op;
+      outN[v] = on;
+    }
+  }
+#endif
 
   // Refresh the frame bboxes from the skinned result - the bbox cache is
   // keyed by frame data and would otherwise stay at the bind pose (matters

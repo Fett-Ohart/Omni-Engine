@@ -134,6 +134,7 @@ class M4x4 {
 // M4x4::Identity under -G0.
 typedef float M4x4Floats[16];
 
+#if defined(_EE)
 inline void M4x4::copy(M4x4* out, const float* in) {
   asm volatile(
       "lqc2       $vf1, 0x00(%2)      \n\t"
@@ -181,5 +182,26 @@ inline void M4x4::identity() {
       : "=m"(data)
       : "r"(data));
 }
+
+#else
+// Portable bodies (Modified by TyraX, PC target - docs/pc-target.md):
+// operator* treats v.w as 1, exactly like the VU0 block (vmulaw with $vf0).
+inline void M4x4::copy(M4x4* out, const float* in) {
+  for (int i = 0; i < 16; i++) out->data[i] = in[i];
+}
+
+inline Vec4 M4x4::operator*(const Vec4& v) const {
+  Vec4 r;
+  for (int i = 0; i < 4; i++)
+    r.xyzw[i] = data[i] * v.x + data[4 + i] * v.y + data[8 + i] * v.z +
+                data[12 + i];
+  return r;
+}
+
+inline void M4x4::identity() {
+  for (int i = 0; i < 16; i++) data[i] = (i % 5 == 0) ? 1.0F : 0.0F;
+}
+
+#endif
 
 }  // namespace Tyra

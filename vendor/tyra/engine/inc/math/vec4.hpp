@@ -174,6 +174,7 @@ class Vec4 {
                       const float& interp);
 };
 
+#if defined(_EE)
 // --- VU0 macro mode, inline (Modified by TyraX) ---------------------------
 // Scratch is $vf4-$vf9 and ACC/Q, the same registers the upstream bodies
 // used, so code that keeps VU0 state across its own asm blocks (skinning:
@@ -367,12 +368,62 @@ inline void Vec4::normalize() {
       : "+m"(xyzw));
 }
 
+#else
+// Portable bodies (Modified by TyraX, PC target - docs/pc-target.md): the
+// same results as the VU0 blocks above, lane for lane. + - * by a scalar and
+// / keep this->w; cross() writes w = 0; normalize() keeps w; dot, length and
+// distance use xyz only; vector * and lerp use all four lanes.
+
+inline void Vec4::copy(Vec4* out, const float* in) {
+  for (int i = 0; i < 4; i++) out->xyzw[i] = in[i];
+}
+inline Vec4 Vec4::operator+(const Vec4& v) const {
+  return Vec4(x + v.x, y + v.y, z + v.z, w);
+}
+inline void Vec4::operator+=(const Vec4& v) { x += v.x; y += v.y; z += v.z; }
+inline Vec4 Vec4::operator-(const Vec4& v) const {
+  return Vec4(x - v.x, y - v.y, z - v.z, w);
+}
+inline void Vec4::operator-=(const Vec4& v) { x -= v.x; y -= v.y; z -= v.z; }
+inline Vec4 Vec4::operator*(const Vec4& v) const {
+  return Vec4(x * v.x, y * v.y, z * v.z, w * v.w);
+}
+inline void Vec4::operator*=(const Vec4& v) {
+  x *= v.x; y *= v.y; z *= v.z; w *= v.w;
+}
+inline Vec4 Vec4::operator*(const float& v) const {
+  return Vec4(x * v, y * v, z * v, w);
+}
+inline void Vec4::operator*=(const float& v) { x *= v; y *= v; z *= v; }
+inline Vec4 Vec4::operator/(const float& v) const {
+  const float q = 1.0F / v;
+  return Vec4(x * q, y * q, z * q, w);
+}
+inline void Vec4::operator/=(const float& v) {
+  const float q = 1.0F / v;
+  x *= q; y *= q; z *= q;
+}
+inline void Vec4::unit() { x = 0.0F; y = 0.0F; z = 0.0F; w = 1.0F; }
+inline Vec4 Vec4::cross(const Vec4& v) const {
+  return Vec4(y * v.z - z * v.y, z * v.x - x * v.z, x * v.y - y * v.x, 0.0F);
+}
+inline float Vec4::innerProduct(const Vec4& v) const {
+  return x * v.x + y * v.y + z * v.z;
+}
+inline float Vec4::length() const { return sqrtf(x * x + y * y + z * z); }
+inline void Vec4::normalize() {
+  const float q = 1.0F / sqrtf(x * x + y * y + z * z);
+  x *= q; y *= q; z *= q;
+}
+#endif
+
 inline Vec4 Vec4::getNormalized() const {
   Vec4 result(*this);
   result.normalize();
   return result;
 }
 
+#if defined(_EE)
 inline float Vec4::distanceTo(const Vec4& v) const {
   float result;
   asm volatile(
@@ -404,6 +455,20 @@ inline void Vec4::setLerp(Vec4* output, const Vec4& v1, const Vec4& v2,
       : "=m"(output->xyzw)
       : "m"(v1.xyzw), "m"(v2.xyzw), "r"(interp));
 }
+
+#else
+inline float Vec4::distanceTo(const Vec4& v) const {
+  const float dx = x - v.x, dy = y - v.y, dz = z - v.z;
+  return sqrtf(dx * dx + dy * dy + dz * dz);
+}
+
+inline void Vec4::setLerp(Vec4* output, const Vec4& v1, const Vec4& v2,
+                          const float& interp) {
+  for (int i = 0; i < 4; i++)
+    output->xyzw[i] = v1.xyzw[i] + (v2.xyzw[i] - v1.xyzw[i]) * interp;
+}
+
+#endif
 
 inline void Vec4::lerp(const Vec4& v1, const Vec4& v2, const float& interp) {
   setLerp(this, v1, v2, interp);
