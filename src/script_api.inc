@@ -461,6 +461,19 @@ class ObjectRef {
   void setVisible(bool v) const {
     if (RuntimeObject* o = get()) o->visible = v;
   }
+  /** Feed-only ("truth only"): true hides the object from the main view but
+   * keeps drawing it in camera feeds and mirror reflections, so only a
+   * mirror or monitor shows it; false makes it a normal visible object. */
+  void setFeedOnly(bool on) const {
+    RuntimeObject* o = get();
+    if (!o || o->feedOnly == on) return;
+    o->feedOnly = on;
+    o->visible = !on;
+    // A static-batched object has no geometry of its own (the batch draws
+    // it): a rebuild demotes it to a solo object the feed can draw.
+    o->dirty = true;
+  }
+  bool feedOnly() const { return valid() && get()->feedOnly; }
   void show() const { setVisible(true); }
   void hide() const { setVisible(false); }
   void toggleVisible() const { setVisible(!visible()); }

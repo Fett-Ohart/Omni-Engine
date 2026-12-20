@@ -32652,7 +32652,8 @@ void TerrainGame::renderMirroredObject(int index) {
   RuntimeObject& o = runtimeObjects[index];
   // no mirror-in-mirror: a mirror listing another mirror would recurse the
   // illusion with a matrix that is only valid for the outer plane
-  if (!o.active || !o.visible || o.data.type == 15) return;
+  // feed-only objects show in reflections though hidden in the main view
+  if (!o.active || (!o.visible && !o.feedOnly) || o.data.type == 15) return;
   if (beyondDrawDistance(o.data, cameraPosition)) return;
   ObjectGeometry& g = objectGeometry[index];
   // Fast-path bodies hold local vertices under objMat - the copy composes
@@ -33056,7 +33057,9 @@ void TerrainGame::renderFeedObject(int index) {
   if (index < 0 || index >= (int)runtimeObjects.size()) return;
   RuntimeObject& ro = runtimeObjects[index];
   // no mirrors/portals in a feed: their surfaces are main-pass tricks
-  if (!ro.active || !ro.visible || ro.data.type == 15 || ro.data.type == 16)
+  // feed-only objects are hidden in the main view and drawn only here
+  if (!ro.active || (!ro.visible && !ro.feedOnly) || ro.data.type == 15 ||
+      ro.data.type == 16)
     return;
   if (ro.dirty) rebuildObjectGeometry(index);
   ObjectGeometry& og = objectGeometry[index];
