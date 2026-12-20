@@ -721,6 +721,18 @@ divide on VU1, or clip), the last bits of z move with it, and the crossover
 line lands ~15 pixels further along. Read it as: this change does not create
 z-fighting, and it will re-shuffle any that a scene already has.
 
+### Two strip builders, the shorter one wins
+
+The bake now strips every mesh twice: with the greedy walk described above
+and with [meshoptimizer](https://github.com/zeux/meshoptimizer)'s stripifier
+over a vertex-cache-ordered copy of the same triangles. Both go through the
+same run packer, and whichever output has fewer vertices is kept, so no mesh
+gets worse. The walk still wins on the regular grids it was tuned for;
+on AI-made props the stripifier wins. Measured in PCSX2 at two fixed camera
+poses in the safe-room test (trimmed props): 3.55 -> 3.00 ms and
+4.42 -> 3.45 ms with the flashlight on, and about 0.6 MB less RAM. Nothing
+changes on screen: the same triangles are drawn, in a different order.
+
 ## What this means for your project
 
 - **You keep working with `.obj`.** Import it, replace it, re-export from
