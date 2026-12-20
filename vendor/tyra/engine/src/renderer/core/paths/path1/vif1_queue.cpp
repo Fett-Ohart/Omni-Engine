@@ -54,6 +54,11 @@ s32 handlerId = -1;
 // The newest sequence number the last data-cache write-back covered.
 u32 flushedUpTo = 0;
 void (*openChainCloser)() = nullptr;  // see setOpenChainCloser()
+#if TYRA_VIF1_VALIDATE
+const void* seqWho[64];  // who submitted each recent sequence number
+void noteStarted(u32 chain, u32 seq, const void* who);
+void checkFinished();
+#endif
 
 // Submits a chain still being built by someone else, ahead of the caller's.
 #if TYRA_VIF1_QUEUE_HOLD
@@ -111,6 +116,14 @@ void Vif1Queue::start(u32 chain, u32 sequence) {
   }
 #else
   (void)sequence;
+#endif
+#if TYRA_VIF1_VALIDATE
+  // At START, not at submit: this is when the DMAC begins reading, so a chain
+  // (or the data it REFs) rewritten while it waited in the ring shows up here.
+  validate(reinterpret_cast<const void*>(chain), "queue-start",
+           seqWho[sequence & 63]);
+  checkFinished();
+  noteStarted(chain, sequence, seqWho[sequence & 63]);
 #endif
   *kDStat = 1U << 1;  // clear the channel's completion status (write-1-clears)
   *kQwc = 0;
