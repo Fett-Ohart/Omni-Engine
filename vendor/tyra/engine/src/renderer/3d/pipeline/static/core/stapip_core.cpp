@@ -880,6 +880,7 @@ void StaPipCore::stampPassGeneral(void* self, u32 i) {
 #endif
   c->renderNow(c->recorded[i].bag, c->recorded[i].reception);
   c->stageBoundsNow = nullptr;
+  if (i < c->stampPassViaGeneral.size()) c->stampPassViaGeneral[i] = 1;
 }
 #endif
 
@@ -1202,8 +1203,21 @@ void StaPipCore::flushDeferredRun() {
 #if TYRA_STAPIP_RECORD_VERIFY
       for (size_t i = 0; i < recorded.size(); ++i) censusRecorded(i);
 #endif
+      const bool extras = maxExtraLights != 0;
+      if (extras) stampPassViaGeneral.assign(recorded.size(), 0);
       qbufferRenderer.stampPass<false>(passList, (u32)recorded.size(), pass, 0,
                                        planAt);
+      // Modified by TyraX: a stamped draw is replayed from its record and
+      // never reaches renderNow, so it lost every light past its one slot
+      // (multi-light, docs/multi-light.md) - the lighting room's lamp post
+      // went dark on PS2 and stayed lit on PC. The extra passes follow the
+      // pass, additively, for exactly the draws it stamped.
+      if (extras) {
+        for (size_t i = 0; i < recorded.size(); ++i)
+          if (recorded[i].op == 0 && recorded[i].bag != nullptr &&
+              !stampPassViaGeneral[i])
+            renderExtraLights(recorded[i].bag, recorded[i].reception);
+      }
       recorded.clear();
 #if TYRA_STAPIP_RECORD_VERIFY
       recordedHash.clear();

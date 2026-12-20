@@ -356,6 +356,9 @@ class StaPipCore {
   };
   StageBounds stageBounds[kDeferredMax];
   std::vector<StageBounds> stageBoundsRec;  // the recorded list's
+  // Modified by TyraX: recorded draws the stamp pass sent down renderNow
+  // (stampPassGeneral) - they already drew their extra light passes.
+  std::vector<u8> stampPassViaGeneral;
   void computeStageBounds(const DeferredBag* list, u32 n, StageBounds* out);
   const StageBounds* stageBoundsNow = nullptr;
   bool stageBoundsOn = false;

@@ -36,3 +36,14 @@ FRAME 4.47 -> 4.70 ms (torch on), 3.55 -> 3.57 ms (torch off).
 Dense props reached by two lights cost twice; the cap keeps it bounded.
 Next steps: per-chunk gating (only the chunks inside a light's reach) and
 fading each pass by fog at the bag centre instead of switching fog off.
+
+## Stamped draws get their extra passes too
+
+The stamp pass (docs/dod-submission.md) replays a recorded draw straight from
+its stamp, without going through `renderNow`, which is where the extra light
+passes are drawn. So a stamped mesh used to lose every light beyond its one
+slot. The PC parity check found it: the lighting room's lamp post was lit by
+the nearby point lights on PC and stayed dark in PCSX2. `flushDeferredRun`
+now draws the extra passes after the stamp pass for exactly the draws it
+stamped; draws it handed to `renderNow` (`stampPassGeneral`) already drew
+theirs. Lighting room with `extraLightPasses` 2: FRAME 5.04 -> 5.33 ms.
