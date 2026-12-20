@@ -14450,6 +14450,18 @@ void TerrainGame::loadScene(int sceneIndex) {
   scriptCtx.layerState = layerState.data();
   scriptCtx.layerRequest = layerRequest.data();
   scriptCtx.layerCount = (int)layerState.size();
+  // Set Portal Target (docs/portals.md): rewrites one PORTALS entry of the
+  // active scene. Every portal pass reads PORTALS live, so the view and the
+  // teleport follow from the next frame.
+  scriptCtx.setPortalTarget = [](int portalObject, int targetObject) -> int {
+    for (int pi = 0; pi < PORTAL_COUNT; ++pi) {
+      PortalData& p = PORTALS[pi];
+      if (p.scene != g_activeScene || p.object != portalObject) continue;
+      p.target = targetObject == -2 ? PORTALS_AUTHORED[pi].target : targetObject;
+      return 1;
+    }
+    return 0;
+  };
   scriptCtx.usedObject = -1;
   useTargetIndex = -1;
 
