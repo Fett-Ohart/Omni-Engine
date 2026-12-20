@@ -2831,11 +2831,16 @@ inline void drawDebugHud(Engine* engine, const Vec4& camPos, const Vec4& camAt) 
     // Whole-frame time = wall clock between successive HUD calls (this runs
     // once per frame); the phase sums come from renderScene. Averaged over a
     // ~1s window so the numbers hold still enough to read.
-    static u32 lastTick = 0, frames = 0, frameAcc = 0;
+    static u32 lastTick = 0, frames = 0, frameAcc = 0, frameWorst = 0;
     static u32 sScene = 0, sHl = 0, sPart = 0, sCloth = 0;
     static char l1[40] = "PROFILER...", l2[40] = "";
     const u32 now = profTicks();
-    if (lastTick) frameAcc += now - lastTick;
+    if (lastTick) {
+      frameAcc += now - lastTick;
+      // The window's single worst frame (a streaming hitch hides in the
+      // average): log only, the HUD keeps the steady numbers.
+      if (now - lastTick > frameWorst) frameWorst = now - lastTick;
+    }
     lastTick = now;
     sScene += g_profScene;
     sHl += g_profHighlight;
@@ -2854,8 +2859,11 @@ inline void drawDebugHud(Engine* engine, const Vec4& camPos, const Vec4& camAt) 
       char mem[24];
       snprintf(mem, sizeof(mem), "MEM %.1f/32",
                32.0F - engine->info.getAvailableRAM());
-      TYRA_LOG("PROFILE ", l1, " ", l2, " ", mem);
-      frames = frameAcc = sScene = sHl = sPart = sCloth = 0;
+      char worst[24];
+      snprintf(worst, sizeof(worst), "WORST %.2f",
+               frameWorst * (1.0F / 294912.0F));
+      TYRA_LOG("PROFILE ", l1, " ", l2, " ", mem, " ", worst);
+      frames = frameAcc = frameWorst = sScene = sHl = sPart = sCloth = 0;
     }
     drawHudText(engine, l1, 16.0F, y);
     y += 20.0F;
@@ -7349,15 +7357,18 @@ void TerrainGame::releaseTexture(const std::string& path) {
 // textures go through the texture cache, plus the real mesh AABB for box
 // collision and a CollisionMesh where some scene object collides in mesh
 // mode. Called on demand by the layer streaming.
-void TerrainGame::loadModelAsset(int i) {
+void TerrainGame::loadModelAsset(int i,
+                                 std::unique_ptr<Tyra::LeanObjMesh> preloaded) {
   if (i < 0 || i >= MODEL_COUNT || modelLoaded[i]) return;
   modelLoaded[i] = 1;  // missing/unparseable stays empty but counts as tried
   const std::string modelPath = MODEL_PATHS[i];
   const bool binary = modelPath.size() > 5 &&
                       modelPath.compare(modelPath.size() - 5, 5, ".tmdl") == 0;
   const std::string overrideMtl = binary ? std::string() : MODEL_MTLS[i];
-  auto mesh = binary ? TmdlLoader::load(modelPath)
-                     : LeanObjLoader::load(modelPath, overrideMtl);
+  // Modified by TyraX: a streamed .tmdl arrives already read (TmdlStream).
+  auto mesh = preloaded ? std::move(preloaded)
+              : binary  ? TmdlLoader::load(modelPath)
+                        : LeanObjLoader::load(modelPath, overrideMtl);
   if (!mesh) return;  // stays empty - objects using it render nothing
   GameModel& gm = gameModels[i];
   for (int k = 0; k < 3; ++k) {
@@ -7796,11 +7807,33 @@ void TerrainGame::applyLayerResidency() {
 void TerrainGame::processOneStreamJob() {
   if (streamQueue.empty()) return;
   const int job = streamQueue.front();
-  streamQueue.erase(streamQueue.begin());
   const int kind = job >> 16;
   const int index = job & 0xFFFF;
+  // Modified by TyraX: a baked .tmdl streams in slices (TmdlStream), one
+  // slice a frame, and the job only completes once the file is in - a 1 MB
+  // prop used to freeze one frame for ~130 ms. The parse and GPU-side setup
+  // that follow are a few milliseconds.
+  std::unique_ptr<Tyra::LeanObjMesh> streamed;
+  if (kind == 0 && index >= 0 && index < MODEL_COUNT && !modelLoaded[index]) {
+    const std::string path = MODEL_PATHS[index];
+    if (path.size() > 5 && path.compare(path.size() - 5, 5, ".tmdl") == 0) {
+      if (modelStreamIndex != index) {
+        modelStreamIndex = index;
+        modelStream.open(path);  // a missing file finishes at once (nullptr)
+      }
+      if (!modelStream.step(MODEL_STREAM_SLICE_BYTES)) return;  // next frame
+      streamed = modelStream.finish();
+      modelStreamIndex = -1;
+      if (!streamed) {
+        modelLoaded[index] = 1;  // missing/unparseable: tried, stays empty
+        streamQueue.erase(streamQueue.begin());
+        return;
+      }
+    }
+  }
+  streamQueue.erase(streamQueue.begin());
   if (kind == 0)
-    loadModelAsset(index);
+    loadModelAsset(index, std::move(streamed));
   else if (kind == 1)
     loadMaterialAsset(index);
   else if (kind == 2)
@@ -8100,6 +8133,10 @@ void TerrainGame::updateLayerStreaming() {
     activateObject(i);
     pendingBytes += bytes;
     --budget;
+    // Modified by TyraX: an imported model's first geometry build (the
+    // per-vertex light bake, next render) is 15-55 ms for a dense prop, so
+    // one model per frame - four at once froze a frame for ~140 ms.
+    if (SCENE_OBJECTS[i].type == 5) budget = 0;
   }
   bool completed = false;
   for (int l = 0; l < lc; ++l) {
@@ -9933,15 +9970,18 @@ void TerrainGame::releaseTexture(const std::string& path) {
 // textures go through the texture cache, plus the real mesh AABB for box
 // collision and a CollisionMesh where some scene object collides in mesh
 // mode. Called on demand by the layer streaming.
-void TerrainGame::loadModelAsset(int i) {
+void TerrainGame::loadModelAsset(int i,
+                                 std::unique_ptr<Tyra::LeanObjMesh> preloaded) {
   if (i < 0 || i >= MODEL_COUNT || modelLoaded[i]) return;
   modelLoaded[i] = 1;  // missing/unparseable stays empty but counts as tried
   const std::string modelPath = MODEL_PATHS[i];
   const bool binary = modelPath.size() > 5 &&
                       modelPath.compare(modelPath.size() - 5, 5, ".tmdl") == 0;
   const std::string overrideMtl = binary ? std::string() : MODEL_MTLS[i];
-  auto mesh = binary ? TmdlLoader::load(modelPath)
-                     : LeanObjLoader::load(modelPath, overrideMtl);
+  // Modified by TyraX: a streamed .tmdl arrives already read (TmdlStream).
+  auto mesh = preloaded ? std::move(preloaded)
+              : binary  ? TmdlLoader::load(modelPath)
+                        : LeanObjLoader::load(modelPath, overrideMtl);
   if (!mesh) return;  // stays empty - objects using it render nothing
   GameModel& gm = gameModels[i];
   for (int k = 0; k < 3; ++k) {
@@ -10380,11 +10420,33 @@ void TerrainGame::applyLayerResidency() {
 void TerrainGame::processOneStreamJob() {
   if (streamQueue.empty()) return;
   const int job = streamQueue.front();
-  streamQueue.erase(streamQueue.begin());
   const int kind = job >> 16;
   const int index = job & 0xFFFF;
+  // Modified by TyraX: a baked .tmdl streams in slices (TmdlStream), one
+  // slice a frame, and the job only completes once the file is in - a 1 MB
+  // prop used to freeze one frame for ~130 ms. The parse and GPU-side setup
+  // that follow are a few milliseconds.
+  std::unique_ptr<Tyra::LeanObjMesh> streamed;
+  if (kind == 0 && index >= 0 && index < MODEL_COUNT && !modelLoaded[index]) {
+    const std::string path = MODEL_PATHS[index];
+    if (path.size() > 5 && path.compare(path.size() - 5, 5, ".tmdl") == 0) {
+      if (modelStreamIndex != index) {
+        modelStreamIndex = index;
+        modelStream.open(path);  // a missing file finishes at once (nullptr)
+      }
+      if (!modelStream.step(MODEL_STREAM_SLICE_BYTES)) return;  // next frame
+      streamed = modelStream.finish();
+      modelStreamIndex = -1;
+      if (!streamed) {
+        modelLoaded[index] = 1;  // missing/unparseable: tried, stays empty
+        streamQueue.erase(streamQueue.begin());
+        return;
+      }
+    }
+  }
+  streamQueue.erase(streamQueue.begin());
   if (kind == 0)
-    loadModelAsset(index);
+    loadModelAsset(index, std::move(streamed));
   else if (kind == 1)
     loadMaterialAsset(index);
   else if (kind == 2)
@@ -10684,6 +10746,10 @@ void TerrainGame::updateLayerStreaming() {
     activateObject(i);
     pendingBytes += bytes;
     --budget;
+    // Modified by TyraX: an imported model's first geometry build (the
+    // per-vertex light bake, next render) is 15-55 ms for a dense prop, so
+    // one model per frame - four at once froze a frame for ~140 ms.
+    if (SCENE_OBJECTS[i].type == 5) budget = 0;
   }
   bool completed = false;
   for (int l = 0; l < lc; ++l) {

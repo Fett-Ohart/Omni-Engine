@@ -32,10 +32,18 @@ bool readWholeFile(const std::string& fullPath, std::vector<u8>& out) {
   FILE* f = fopen(fullPath.c_str(), "rb");
   if (!f) return false;
   out.clear();
-  u8 chunk[8192];
-  size_t got;
-  while ((got = fread(chunk, 1, sizeof(chunk), f)) > 0)
-    out.insert(out.end(), chunk, chunk + got);
+  // Modified by TyraX: read straight into the buffer in big blocks - every
+  // fread is one EE->IOP round trip, and 8 KB blocks made a 1 MB prop take
+  // ~150 of them.
+  constexpr size_t kBlock = 256 * 1024;
+  size_t used = 0;
+  for (;;) {
+    out.resize(used + kBlock);
+    const size_t got = fread(out.data() + used, 1, kBlock, f);
+    used += got;
+    if (got < kBlock) break;
+  }
+  out.resize(used);
   fclose(f);
   return !out.empty();
 }
@@ -121,6 +129,51 @@ std::unique_ptr<LeanObjMesh> TmdlLoader::load(const std::string& relativePath) {
     TYRA_WARN("TmdlLoader: cannot read ", relativePath.c_str());
     return nullptr;
   }
+  return parse(file, relativePath);
+}
+
+// Modified by TyraX: TmdlStream - the same read, a slice per call.
+bool TmdlStream::open(const std::string& relativePath) {
+  close();
+  relPath = relativePath;
+  file = fopen(FileUtils::fromCwd(relativePath).c_str(), "rb");
+  return file != nullptr;
+}
+
+bool TmdlStream::step(size_t maxBytes) {
+  if (done) return true;
+  if (!file) return true;
+  if (maxBytes == 0) maxBytes = 1;
+  data.resize(used + maxBytes);
+  const size_t got = fread(data.data() + used, 1, maxBytes, file);
+  used += got;
+  if (got < maxBytes) {
+    data.resize(used);
+    fclose(file);
+    file = nullptr;
+    done = true;
+  }
+  return done;
+}
+
+std::unique_ptr<LeanObjMesh> TmdlStream::finish() {
+  std::unique_ptr<LeanObjMesh> mesh;
+  if (done && !data.empty()) mesh = TmdlLoader::parse(data, relPath);
+  else TYRA_WARN("TmdlStream: cannot read ", relPath.c_str());
+  close();
+  return mesh;
+}
+
+void TmdlStream::close() {
+  if (file) fclose(file);
+  file = nullptr;
+  done = false;
+  std::vector<u8>().swap(data);
+  used = 0;
+}
+
+std::unique_ptr<LeanObjMesh> TmdlLoader::parse(const std::vector<u8>& file,
+                                               const std::string& relativePath) {
 
   Reader in{file.data(), file.size()};
   char magic[4];
