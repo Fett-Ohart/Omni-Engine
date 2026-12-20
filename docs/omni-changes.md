@@ -32,6 +32,7 @@ that only touch the PS2 side are offered back upstream.
 | 16 | Editor-made games run natively on PC | PC target |
 | 17 | Original Xbox target proof of concept (nxdk) | Xbox target |
 | 18 | PC lights, fog and shadows; PC/PS2 side-by-side check; fix for `StaticPipeline::render(mesh)` drawing nothing on PS2 | PC target + PS2 fix |
+| 19 | The fork is named TyraX Omni: README note, NOTICE addendum, this list | Docs |
 
 ## Platform rule
 
