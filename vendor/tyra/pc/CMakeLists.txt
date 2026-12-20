@@ -15,6 +15,12 @@ project(tyra_pc C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Optimized like the PS2 build (-O3), and like it WITHOUT NDEBUG: TYRA_LOG and
+# the asserts stay in. The generated game also leaves calls to functions it
+# only defines when a feature is on inside branches the optimizer removes.
+if(NOT CMAKE_BUILD_TYPE)
+  add_compile_options(-O2)
+endif()
 
 set(TYRA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 set(TYRAX_DIR ${TYRA_DIR}/../..)
@@ -76,13 +82,14 @@ target_include_directories(tyra_pc PUBLIC
 foreach(_d ${PS2SDK_INCLUDE_DIRS})
   target_compile_options(tyra_pc PUBLIC "SHELL:-idirafter ${_d}")
 endforeach()
-target_include_directories(tyra_pc PRIVATE ${TYRAX_DIR}/vendor/stb)
+target_include_directories(tyra_pc PRIVATE ${TYRAX_DIR}/vendor/stb ${TYRAX_DIR}/vendor/miniaudio)
 # The engine was written for a 32-bit console: pointer <-> u32 casts in the
 # PS2-only packet code are errors on a 64-bit host. -fpermissive turns them
 # into warnings while those paths are still compiled on PC (phase 2 of the
 # plan moves them behind the platform seam).
 target_compile_options(tyra_pc PUBLIC -fpermissive -w)
-target_link_libraries(tyra_pc PUBLIC glfw PNG::PNG)
+find_package(Threads REQUIRED)
+target_link_libraries(tyra_pc PUBLIC glfw PNG::PNG Threads::Threads ${CMAKE_DL_LIBS})
 
 # --- samples ---
 # A PC game reads its files from the working directory, like a PS2 game reads
@@ -93,3 +100,17 @@ add_custom_command(TARGET tyra-pc-hello POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory
           ${CMAKE_CURRENT_SOURCE_DIR}/samples/hello/res
           $<TARGET_FILE_DIR:tyra-pc-hello>/hello-res)
+
+# --- a game the editor generated ---
+# -DTYRA_PC_GAME=<project dir> builds that project's src/ (minus the host-only
+# src/vu*/ folders, as vendor/tyra/Makefile.base skips them) into tyra-pc-game.
+# Run it from the project's .res-baked/ folder, where the PS2 build's assets are.
+set(TYRA_PC_GAME "" CACHE PATH "A TyraX project to build for PC")
+if(TYRA_PC_GAME)
+  file(GLOB_RECURSE GAME_SOURCES ${TYRA_PC_GAME}/src/*.cpp)
+  list(FILTER GAME_SOURCES EXCLUDE REGEX "/src/vu0?/")
+  add_executable(tyra-pc-game ${GAME_SOURCES})
+  target_include_directories(tyra-pc-game PRIVATE ${TYRA_PC_GAME}/inc ${TYRA_PC_GAME}/src)
+  target_compile_options(tyra-pc-game PRIVATE -Wno-attributes)
+  target_link_libraries(tyra-pc-game PRIVATE tyra_pc)
+endif()

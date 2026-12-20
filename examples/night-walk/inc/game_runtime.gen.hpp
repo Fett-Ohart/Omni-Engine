@@ -292,7 +292,7 @@ inline constexpr bool kBroadPhaseVerify = false;
 inline void updateFrameClock() {
   ++g_frameStamp;
   u32 now;
-  asm volatile("mfc0 %0, $9" : "=r"(now));
+  now = Tyra::Platform::cycles();
   const u32 delta = now - g_frameClockLast;
   const bool first = g_frameClockLast == 0;
   g_frameClockLast = now ? now : 1;
@@ -2112,13 +2112,13 @@ inline void drawFontText(Engine* engine, int fontIdx, const char* s, float cx,
 inline u32 g_profScene = 0, g_profHighlight = 0, g_profParticles = 0;
 inline u32 profTicks() {
   u32 v;
-  asm volatile("mfc0 %0, $9" : "=r"(v));
+  v = Tyra::Platform::cycles();
   return v;
 }
 // Auto selection samples memory work on both sides of this single clock read.
 inline u32 ilObservationTicks() {
   u32 v;
-  asm volatile("mfc0 %0, $9" : "=r"(v) : : "memory");
+  v = Tyra::Platform::cyclesFenced();
   return v;
 }
 

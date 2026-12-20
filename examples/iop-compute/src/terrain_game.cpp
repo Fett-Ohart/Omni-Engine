@@ -158,7 +158,7 @@ float stickAxis(const u8& raw, float dz, int curve, float e) {
 static u32 g_frameClockLast = 0;
 static void updateFrameClock() {
   u32 now;
-  asm volatile("mfc0 %0, $9" : "=r"(now));
+  now = Tyra::Platform::cycles();
   const u32 delta = now - g_frameClockLast;
   const bool first = g_frameClockLast == 0;
   g_frameClockLast = now ? now : 1;
@@ -1447,7 +1447,7 @@ void drawFontText(Engine* engine, int fontIdx, const char* s, float cx,
 u32 g_profScene = 0, g_profHighlight = 0, g_profParticles = 0;
 static inline u32 profTicks() {
   u32 v;
-  asm volatile("mfc0 %0, $9" : "=r"(v));
+  v = Tyra::Platform::cycles();
   return v;
 }
 

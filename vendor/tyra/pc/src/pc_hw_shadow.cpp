@@ -16,8 +16,10 @@
 #include <sys/mman.h>
 #endif
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <thread>
 
 // Referenced from pc_platform.cpp so a static link keeps this file (and its
 // constructor) in every PC game.
@@ -38,6 +40,30 @@ const Region kRegions[] = {
     {0x70000000u, 0x4000u, "scratchpad"},
 };
 
+// A stand-in DMA controller. The engine starts a transfer by setting STR
+// (bit 8) in a channel's CHCR and waits for the hardware to clear it. On PC
+// nothing reads those transfers (the PC draws through the platform hooks), so
+// every transfer is finished the moment it starts: this thread clears STR on
+// all ten channels and keeps their D_STAT completion bits raised.
+constexpr uintptr_t kChcr[] = {0x10008000u, 0x10009000u, 0x1000A000u,
+                               0x1000B000u, 0x1000B400u, 0x1000C000u,
+                               0x1000C400u, 0x1000C800u, 0x1000D000u,
+                               0x1000D400u};
+constexpr uintptr_t kDStat = 0x1000E010u;
+
+void startDmaController() {
+  std::thread([] {
+    for (;;) {
+      for (uintptr_t a : kChcr) {
+        auto* chcr = reinterpret_cast<volatile uint32_t*>(a);
+        if (*chcr & 0x100u) *chcr &= ~0x100u;
+      }
+      *reinterpret_cast<volatile uint32_t*>(kDStat) |= 0x3FFu;
+      std::this_thread::yield();
+    }
+  }).detach();
+}
+
 __attribute__((constructor(101))) void mapHardwareShadow() {
   for (const auto& r : kRegions) {
 #if defined(_WIN32)
@@ -54,6 +80,7 @@ __attribute__((constructor(101))) void mapHardwareShadow() {
       std::fprintf(stderr, "TyraX PC: could not shadow %s at 0x%08lx\n",
                    r.what, static_cast<unsigned long>(r.address));
   }
+  startDmaController();
 }
 
 }  // namespace

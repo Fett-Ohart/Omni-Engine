@@ -2,11 +2,13 @@
 
 The PC target builds the in-tree Tyra engine for Windows, Linux and macOS, so
 the same game code can run in a PC window as well as on a PS2. It is a
-**prototype**: today it runs the engine's frame loop, the static pipeline
-(lit, textured, coloured meshes), the controller and the keyboard. The rest of
-the renderer and the audio are still stubs - see [Status](#status).
+**prototype**, and a working one: a game the editor generates builds and runs
+on PC - its 3D world, reflections and glows, HUD and text, music and sound
+effects, controller and keyboard, and memory card saves. What is still missing
+is in [Status](#status). It is a native program on every PC system: no
+emulator, Wine or Proton anywhere.
 
-![The hello sample on PC: a textured wooden crate and a pine tree, lit by one warm directional light, in a 1280x720 window](img/pc-target-hello.png)
+![The showcase example built for PC: the tiled garden, the turquoise pool, glowing lamp posts and the domed observatory, with the HUD's FPS line and the on-screen hint](img/pc-target-showcase.png)
 
 The goal is one project that ships on both a PS2 disc and Steam. The PS2 stays
 the reference: the PC build must never change a byte of what the PS2 build
@@ -22,11 +24,14 @@ stands in for the PS2 hardware:
 |---|---|
 | `vendor/tyra/pc/CMakeLists.txt` | Builds the engine sources plus the layer below into `libtyra_pc`, and the `tyra-pc-hello` sample. |
 | `vendor/tyra/pc/src/pc_platform.cpp` | The window (GLFW, OpenGL 3.3 core), frame begin/end, 60 Hz pacing, and the static pipeline's draw: one OpenGL draw per bag, with the same lighting maths as the VU1 program. |
+| `vendor/tyra/pc/src/pc_kernel.cpp` | The EE kernel's threads and semaphores on real host threads, so the engine's helper threads (music streamer, audio feed) run unchanged. |
+| `vendor/tyra/pc/src/pc_audio.cpp` | `audsrv` on the sound card through miniaudio: the PCM music stream with its fill-buffer callback, and 48 voices playing SPU2 ADPCM samples (decoded when loaded), mixed at 48 kHz. No sound card: a silent device keeps the same timing. |
+| `vendor/tyra/pc/src/pc_memcard.cpp` | `libmc` on a folder: saves are ordinary files under `$TYRA_PC_SAVE_DIR` (default `pc-memcard/` next to where the game runs). |
 | `vendor/tyra/pc/src/pc_pad.cpp` | `libpad` for the engine: an Xbox-style controller through GLFW's gamepad mapping, or the keyboard on pad 1. |
-| `vendor/tyra/pc/src/pc_hw_shadow.cpp` | Maps plain memory at the PS2's fixed hardware addresses (EE and GS registers, VU memory, scratchpad), so a register write the engine still makes lands somewhere harmless. |
+| `vendor/tyra/pc/src/pc_hw_shadow.cpp` | Maps plain memory at the PS2's fixed hardware addresses (EE and GS registers, VU memory, scratchpad), so a register write the engine still makes lands somewhere harmless, and runs a stand-in DMA controller that finishes every transfer the moment it starts (nothing reads them: the PC draws through the hooks). |
 | `vendor/tyra/pc/src/ps2sdk_stubs.cpp` | Do-nothing versions of the ps2sdk calls the engine makes (IOP, SIF, DMA, threads), plus the IRX and VU program symbols. |
 | `vendor/tyra/pc/shim/` | Host versions of four ps2sdk headers that only make sense on the EE (`tamtypes.h`, `debug.h`, `math3d.h`, `fastmath.h`). |
-| `vendor/tyra/engine/inc/platform/pc.hpp` | The seam: the four hooks the engine calls under `TYRA_PC` (`initWindow`, `beginFrame`, `endFrame`, `drawStaticBag`). |
+| `vendor/tyra/engine/inc/platform/pc.hpp` | The seam: the hooks the engine calls under `TYRA_PC` (`initWindow`, `beginFrame`, `endFrame`, `drawStaticBag`, `drawSprite`). |
 | `vendor/tyra/engine/inc/platform/cycles.hpp` | The EE cycle counter (`mfc0 $9`) for both targets; on PC it is the host's steady clock at the same 294.912 MHz rate. |
 
 Inside the engine, PS2-only inline assembly (VU0 macro mode, MMI, COP0) sits
@@ -59,6 +64,21 @@ the source tree instead. On Linux, GLFW needs the X11 development packages
 `cmake -S` step after adding a source file: the file list is collected when
 CMake configures.
 
+### A game made with the editor
+
+Build the project once the normal way (`tyrax-editor --build <project>`, or F5)
+so its assets are baked into `bin/`, then point the PC build at it:
+
+```sh
+cmake -S vendor/tyra/pc -B build-pc -DTYRA_PS2SDK=$PS2SDK -DTYRA_PC_GAME=<project>
+cmake --build build-pc -j
+cd <project>/bin && <checkout>/build-pc/tyra-pc-game
+```
+
+The game's own sources compile unchanged: `src/` minus the host-only `src/vu*/`
+folders, as the PS2 Makefile does. The PC build is optimised (`-O2`) but keeps
+the asserts and `TYRA_LOG`, like a PS2 debug build.
+
 Environment variables the PC build reads:
 
 | Variable | Effect |
@@ -66,6 +86,8 @@ Environment variables the PC build reads:
 | `TYRA_PC_WIDTH`, `TYRA_PC_HEIGHT` | Window size (default 1280x720). A window wider than 3:2 switches the engine to widescreen. |
 | `TYRA_PC_SCREENSHOT=path.png@N` | Saves frame N (default 120) as a PNG and exits. Frames are counted from the engine's start, so the first ~120 are the start-up banner. |
 | `TYRA_PC_DEBUG=1` | Prints the first few static-pipeline draws. |
+| `TYRA_PC_BAGDUMP=N` | Prints every static bag drawn in frame N with what it asks of the GS (texture, colours, env mapping, blend, depth). The first thing to read when the PC picture differs from PCSX2. |
+| `TYRA_PC_SAVE_DIR` | Where memory card saves go (default `pc-memcard`). |
 
 The sample also builds for PS2 with its own `Makefile`
 (`vendor/tyra/pc/samples/hello/Makefile`, instructions inside).
@@ -90,18 +112,28 @@ Without a controller, the keyboard is pad 1:
 
 ## Status
 
+The showcase example, built for PC and compared with the same build in PCSX2
+(`docs/img/pc-target-showcase.png`): the same scene, textures, reflections,
+glows and HUD.
+
 | Part | On PC |
 |---|---|
 | Frame loop, timing, the engine's start-up | Works |
-| Static pipeline: colours, textures (4/8/24/32-bit), directional lighting, depth test, blending, strips | Works |
+| A game generated by the editor | Builds and runs (tested: a new third-person project, the showcase example) |
+| Static pipeline: colours, textures (4/8/24/32-bit), directional lighting, depth test and depth-write modes, strips | Works |
+| Env (matcap) reflection pass, additive and subtractive blending (glows, reflections) | Works |
+| 2D: sprites, fonts, HUD | Works |
 | Widescreen | Works (from the window shape) |
+| Music and sound effects | Works (stream + 48 ADPCM voices, through miniaudio); SPU2 reverb not yet |
+| Memory card saves | Works on a folder (built; not yet played through) |
 | Controller and keyboard | Works (tested by build only; no person has played it yet) |
 | Skinned meshes (dynamic pipeline) | Engine skinning maths compiles and runs; nothing draws it yet |
-| 2D (sprites, fonts, HUD) | Not yet |
+| Billboards, packed (quantized) meshes, fog, spot light and dynamic lights | Not yet |
 | Post effects, BLSS, shadows, mirrors, particles | Not yet |
-| Audio | Not yet (stubbed silent) |
-| A game generated by the editor | Not yet - the editor's generated game is the next target |
 | Windows and macOS | Written for (the hardware shadow uses `VirtualAlloc` on Windows) but only Linux is tested |
+
+Linux is the main PC target: the game is a native Linux program using OpenGL,
+which every Linux graphics driver supports, the Steam Deck included.
 
 Known PS2 note found along the way: the hello sample's plain
 `StaticPipeline::render(mesh, options)` call draws on PC but shows only the

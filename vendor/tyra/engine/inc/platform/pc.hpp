@@ -17,6 +17,8 @@ namespace Tyra {
 class Color;
 class RendererCore;
 class StaPipBag;
+class Sprite;
+class Texture;
 
 namespace Platform {
 namespace Pc {
@@ -33,6 +35,9 @@ void endFrame(RendererCore* core);
 
 /** Draws one static-pipeline bag with OpenGL (StaPipCore::render). */
 void drawStaticBag(RendererCore* core, const StaPipBag* bag);
+
+/** Draws one 2D sprite over the 3D scene (Renderer2D::render). */
+void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture);
 
 }  // namespace Pc
 }  // namespace Platform
