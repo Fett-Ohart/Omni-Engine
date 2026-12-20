@@ -529,14 +529,13 @@ std::string buildFreeDvdBoot(const Project& p, const std::string& exploitDir, co
             "0x250000-0x29FFFF) - the disc boots straight into the game.");
     else
         log("[editor] ELF covers FreeDVDBoot's loader (" + clashes.front() +
-            "), so the disc boots uLaunchELF - pick " + upper(p.elfName()) +
+            "), so the disc boots uLaunchELF - pick " + project::discBootFileName(p) +
             " from its browser to start the game.");
 
-    fs::path cnf;
-    if (err = writeSystemCnf(upper(p.elfName()), &cnf); !err.empty()) return err;
-
+    // SYSTEM.CNF and the disc map are generated in memory (makeEntries).
     std::vector<iso9660::FileEntry> entries;
-    err = makeEntries(p, ordered, cnf, &entries, log);
+    std::vector<const OrderedFile*> owners;
+    err = makeEntries(p, ordered, &entries, &owners);
 
     fs::path iso;
     std::vector<iso9660::PlacedFile> placed;
@@ -582,7 +581,6 @@ std::string buildFreeDvdBoot(const Project& p, const std::string& exploitDir, co
         }
     }
     std::error_code ec;
-    fs::remove(cnf, ec);
     if (!err.empty()) return err;
 
     // Second filesystem over the same data: what the DVD Player actually reads.
@@ -616,7 +614,7 @@ std::string buildFreeDvdBoot(const Project& p, const std::string& exploitDir, co
                     "console's system language to English, then insert the disc - "
                     "nothing has to be installed on the PS2. ") +
         (directBoot ? "The game starts on its own."
-                    : "uLaunchELF comes up; open the DVD and run " + upper(p.elfName()) +
+                    : "uLaunchELF comes up; open the DVD and run " + project::discBootFileName(p) +
                           ".") +
         " PCSX2 cannot boot this path (it does not emulate the DVD Player); it still "
         "boots the disc as a plain PS2 image.");

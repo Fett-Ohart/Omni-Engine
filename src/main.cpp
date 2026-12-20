@@ -434,6 +434,8 @@ static bool refuseUnmigrated(const Project& p) {
                  "automatically), or open the project in the editor.\n",
                  p.formatVersionOnDisk, version::kFormatVersion);
     return true;
+}
+
 // --export-fdvdb <projectDir> [--fdvdb-dir <dir>]
 //
 // Export-only on purpose, like the rest of the disc tooling: it writes the

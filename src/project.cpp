@@ -9394,7 +9394,7 @@ std::string refreshGenerated(const Project& p) {
             // stale one still LINKS (Makefile.base globs src/**.vclpp), which
             // is why the sweep below deletes the ones a rebuild did not
             // produce (docs/vu-authoring.md).
-            isVuGenerated(f.relativePath)) {
+            isVuGenerated(f.relativePath) ||
             // IOP co-processor compute (docs/iop-compute.md). The EE pair is
             // always emitted (the header is the on/off seam, and src/main.cpp
             // includes it unconditionally - so a project scaffolded before this
@@ -9588,6 +9588,8 @@ std::string refreshGenerated(const Project& p) {
                 if (auto err = writeFile(ignore, text); !err.empty()) return err;
             }
         }
+    }
+
     // IOP compute turned OFF: remove the embed stub. It is the one generated
     // file whose mere EXISTENCE does something - Makefile.base finds every
     // src/**/*.irx-em and runs bin2s on it - so leaving a stale one behind
