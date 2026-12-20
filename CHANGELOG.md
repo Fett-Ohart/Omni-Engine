@@ -39,6 +39,32 @@ under it as that release's notes, and the release's own page carries the date.
 - **`--capture-frame` and `--profile-frame` work against a real PS2 again.** Since the Live Debugger moved to the I/O processor, a command written from a shell never reached a console game. The process that deployed the game now forwards it, so both commands work as they do in PCSX2 - about two seconds per picture.
 - **The editor now knows when a game on a PS2 has crashed or frozen.** The console's I/O processor keeps running when the main CPU dies and tells the editor: "the console's IOP reports the game silent for N s - it crashed or hung". Before, a frozen game and a console that dropped off the network looked the same.
 - **A null or wild pointer on a real PS2 now gets a crash report.** With the EE crash handler on (debug builds), the most common crash there is - touching memory through a null or garbage pointer - used to skip the handler entirely: no `bin/crash.txt`, no TYRAX screen, only ps2link's register dump. It is now reported like every other crash, and the console log says `TYRAX EE CRASH` the moment it happens. Crash backtraces also stop listing stack addresses as code. See `docs/devkit.md`, "A null pointer is reported too".
+## 2.18.1
+
+- Small VU1-decoded procedural meshes can share a VIF1 submission. The
+  renderer reuses their cull commands within the existing EE cache budget.
+
+## 2.18.0
+
+- Eligible quantized procedural meshes now unpack on VU1. The renderer keeps
+  bounded EE decoding for unsupported draws and removes the experimental
+  masked VIF route for 32-bit packed meshes.
+
+## 2.17.0
+
+- Added opt-in 16-bit positions and UVs with 8-bit RGB for generated
+  procedural meshes. The runtime decodes one draw slice at a time. Packed
+  32-bit meshes now use that bounded path by default as well.
+
+## 2.16.0
+
+- Procedural triangle-list chunks can store packed vertex streams in EE RAM.
+  TyraX2 sends those streams directly through VIF, which restores constant
+  vertex components on the way into VU1.
+
+## 2.15.0
+
+- Runtime spawns check live EE memory before taking a slot. Streamed layers wait when memory is tight and resume after memory is released. The TyraX2 renderer gives up optional baked draw streams under pressure, and procedural mesh chunks reserve less vertex storage.
 
 ## 2.14.0
 
