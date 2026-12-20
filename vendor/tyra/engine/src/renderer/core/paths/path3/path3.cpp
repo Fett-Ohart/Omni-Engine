@@ -143,6 +143,21 @@ void Path3::sendTexture(const Texture* texture,
                             texture->core->psm, texBuffers.core->address,
                             texBuffers.core->width));
 
+  // Modified by TyraX: the world detail mip chain, each level at the block
+  // GS automatic mip addressing (TEX1.MTBA) will compute for it.
+  if (texBuffers.mipLevels > 0 && texture->mipLevels >= texBuffers.mipLevels) {
+    int offsets[3], widths[3];
+    texture->mipLayout(offsets, widths);
+    for (int n = 0; n < texBuffers.mipLevels; n++) {
+      const auto& m = texture->mipChain[n];
+      packet2_update(texturePacket,
+                     draw_texture_transfer(
+                         texturePacket->next, m.data, m.width, m.height,
+                         texture->core->psm,
+                         texBuffers.core->address + offsets[n] * 64, widths[n]));
+    }
+  }
+
   if (texBuffers.clut != nullptr) {
     auto* clut = texture->clut;
     packet2_update(

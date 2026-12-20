@@ -85,7 +85,10 @@ constexpr float kShrinkSlack = 0.15f;
 
 // Runs the policy over one interleaved 8-float triangle list and returns the
 // tiers, coarsest last (empty when the mesh is too small or would not shrink).
-std::vector<std::vector<float>> generateTiers(const std::vector<float>& verts);
+// Modified by TyraX: keepNormals keeps each surviving vertex's own (smooth)
+// normal instead of recomputing flat face normals (Smooth model normals).
+std::vector<std::vector<float>> generateTiers(const std::vector<float>& verts,
+                                              bool keepNormals = false);
 
 // Shadow proxy (docs/flashlight.md "The shadow"): the flashlight's shadow
 // volumes silhouette-extrude a model's REAL triangles only up to

@@ -31,7 +31,9 @@ RendererCoreTextureBuffers RendererCoreTextureSender::allocate(
   if (texClut != nullptr && texClut->width > 0) {
     clut = allocateTextureClut(t_texture);
   }
-  return {t_texture->id, core, clut, 0};
+  RendererCoreTextureBuffers result{t_texture->id, core, clut, 0};
+  result.mipLevels = t_texture->mipLevels;  // Modified by TyraX
+  return result;
 }
 
 float RendererCoreTextureSender::getSizeInMB(texbuffer_t* texBuffer) {
@@ -77,7 +79,14 @@ texbuffer_t* RendererCoreTextureSender::allocateTextureCore(
   result->psm = core->psm;
   result->info.components = core->components;
 
-  auto address = gs->vram.allocate(*core);
+  // Modified by TyraX: a texture with a world detail mip chain takes the
+  // whole chain's footprint (renderer_core_gs_vram.cpp, getMipChainWords).
+  int address;
+  if (t_texture->mipLevels > 0) {
+    address = gs->vram.allocateWords(gs->vram.getMipChainWords(*t_texture));
+  } else {
+    address = gs->vram.allocate(*core);
+  }
   TYRA_ASSERT(address > 0, "Texture buffer allocation error, no memory!");
   result->address = address;
 

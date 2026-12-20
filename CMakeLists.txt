@@ -374,6 +374,8 @@ add_executable(tyrax-editor
     src/roadgen.cpp
     src/vehcheck.cpp
     src/vehiclesim.cpp
+    src/weapongen.cpp
+    src/weaponedit.cpp
     src/save_assets.cpp
     src/templates.cpp
     src/viewport.cpp

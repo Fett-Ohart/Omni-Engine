@@ -142,7 +142,12 @@ RendererCoreTextureBuffers RendererCoreTexture::useTexture(
   useSeq++;
   {
     const s32 i = findAllocation(t_tex);
-    if (i >= 0) {
+    // Modified by TyraX: a texture uploaded before its world detail mip
+    // chain was built (scene-load preloads) goes up again with the chain,
+    // once - otherwise the dial could never reach it.
+    if (i >= 0 && currentAllocations[i].mipLevels < t_tex->mipLevels) {
+      freeTextureBuffers(t_tex->id);
+    } else if (i >= 0) {
       currentAllocations[i].lastUsedSeq = useSeq;
       stats.hits++;
       return currentAllocations[i];
@@ -192,7 +197,9 @@ RendererCoreTextureBuffers RendererCoreTexture::useVariant(const Texture* t_tex)
   if (i >= 0) {
     currentAllocations[i].lastUsedSeq = useSeq;
     stats.hits++;
-    return {t_tex->id, base.core, currentAllocations[i].clut, useSeq};
+    RendererCoreTextureBuffers r{t_tex->id, base.core, currentAllocations[i].clut, useSeq};
+    r.mipLevels = base.mipLevels;  // Modified by TyraX: the base's chain
+    return r;
   }
   beforeMutation();
   pinnedId = t_tex->paletteBase->id;
@@ -202,7 +209,9 @@ RendererCoreTextureBuffers RendererCoreTexture::useVariant(const Texture* t_tex)
   path3->sendClut(t_tex, clut);
   registerAllocation({t_tex->id, nullptr, clut, useSeq});
   stats.uploads++;
-  return {t_tex->id, base.core, clut, useSeq};
+  RendererCoreTextureBuffers r{t_tex->id, base.core, clut, useSeq};
+  r.mipLevels = base.mipLevels;  // Modified by TyraX: the base's chain
+  return r;
 }
 
 int RendererCoreTexture::allocationWords(
@@ -274,7 +283,8 @@ int RendererCoreTexture::pickVictim() const {
 
 // Modified by TyraX: evict until one incoming texture fits.
 void RendererCoreTexture::makeRoomFor(const Texture* t_tex) {
-  const int coreWords = gs->vram.getSizeWords(*t_tex->core);
+  // Modified by TyraX: getMipChainWords is getSizeWords without a chain.
+  const int coreWords = gs->vram.getMipChainWords(*t_tex);
   const int clutWords = (t_tex->clut != nullptr && t_tex->clut->width > 0)
                             ? gs->vram.getSizeWords(*t_tex->clut)
                             : 0;
