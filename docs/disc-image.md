@@ -219,13 +219,17 @@ Notes:
 - A disc boot also skips the Remote Pad and Live Debugger file polling
   (`livepad.bin`, `livedbg.cmd`). No editor can write to a disc, and each failed
   open cost a seek (100-200 ms) per poll.
-- What remains during a room load is CPU work: PNG inflate (~24 ms per
-  256 px texture) and each model's first geometry build. Those are spread over
-  frames by the asset queue (worst frame ~48 ms for the library).
-- PNGs inside a pack are re-stored at zlib level 0: same chunks, same pixels,
-  so libpng copies instead of inflating. Worst load frames went 48 -> 40 ms
-  (library) and 78 -> 58 ms (safe room), and the packs grew 4%. The loose copies
-  keep their compression.
+- What remains during a room load is each model's first geometry build
+  (6-23 ms per prop on the EE, one per frame).
+- PNGs inside a pack are **baked textures** ("TTEX"): the export decodes each
+  one and stores exactly what the console's PNG loader would build: 4- or
+  8-bit indices with the CLUT in GS order, or RGB / RGBA with alpha already at
+  0-128. `PngLoader` recognises the header and copies the data, with no libpng
+  involved. That took each 256 px texture from ~16 ms on the EE (even with the
+  image data stored uncompressed) to under 2 ms, with a pixel-identical picture
+  (PCSX2 screenshot diff 0). A PNG the baker can't take (16-bit, grey,
+  interlaced) is re-stored at zlib level 0 instead. The loose copies are
+  unchanged.
 - PC builds read loose files: `discPackOpen` returns -1 there.
 
 ## Not done yet

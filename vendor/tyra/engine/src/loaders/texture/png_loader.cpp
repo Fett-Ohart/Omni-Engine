@@ -112,6 +112,40 @@ TextureBuilderData* PngLoader::load(const char* fullPath) {
     TYRA_SOFT_ERROR("Empty texture file: ", fullPath, " (using a placeholder)");
     return makePlaceholderTexture(filename);
   }
+  // Modified by TyraX: a texture baked by the ISO export into a room pack
+  // (docs/disc-image.md "Room packs"): "TTEX" + the exact TextureBuilderData
+  // this loader would produce (indices, rotated CLUT, alpha 0-128). No
+  // libpng, which cost ~16 ms per 256 px texture on the EE even uncompressed.
+  if (fileData.size() >= 32 && memcmp(fileData.data(), "TTEX", 4) == 0 &&
+      fileData[4] == 1) {
+    const u8* h = fileData.data();
+    auto rd16 = [h](int o) { return (u32)h[o] | ((u32)h[o + 1] << 8); };
+    auto rd32 = [h](int o) {
+      return (u32)h[o] | ((u32)h[o + 1] << 8) | ((u32)h[o + 2] << 16) |
+             ((u32)h[o + 3] << 24);
+    };
+    const u32 dataSize = rd32(16), clutSize = rd32(20);
+    if (32u + dataSize + clutSize <= fileData.size()) {
+      auto* r = new TextureBuilderData();
+      r->name = filename;
+      r->bpp = static_cast<TextureBpp>(h[5]);
+      r->gsComponents = h[6];
+      r->clutBpp = static_cast<TextureBpp>(h[7]);
+      r->width = (int)rd16(8);
+      r->height = (int)rd16(10);
+      r->clutWidth = (int)rd16(12);
+      r->clutHeight = (int)rd16(14);
+      r->clutGsComponents = TEXTURE_COMPONENTS_RGBA;
+      r->data = static_cast<unsigned char*>(memalign(128, dataSize));
+      memcpy(r->data, h + 32, dataSize);
+      if (clutSize) {
+        r->clut = static_cast<unsigned char*>(memalign(128, clutSize));
+        memcpy(r->clut, h + 32 + dataSize, clutSize);
+      }
+      return r;
+    }
+  }
+
   PngMemorySource source{fileData.data(), fileData.size(), 0};
 
   png_structp pngPtr;
