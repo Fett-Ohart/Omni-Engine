@@ -1185,9 +1185,28 @@ inline void dynLightAt(Tyra::Engine* engine, float wx, float wy, float wz,
 /** Point lights baked additively on top of the directional term. Linear
  * distance falloff * N.L, tinted by the light color and scaled by its
  * brightness. wp = world-space vertex position. */
+// Modified by TyraX: the point lights that can reach the object being built
+// (pointCollectLocal, once per rebuildObjectGeometry) - every vertex used to
+// test every scene light with a square root. Only while g_pointLocalSet.
+inline std::vector<const BakedPointLight*> g_pointLocal;
+inline bool g_pointLocalSet = false;
+inline void pointCollectLocal(float cx, float cy, float cz, float radius) {
+  g_pointLocal.clear();
+  for (const BakedPointLight& L : g_scenePointLights) {
+    const float dx = L.pos.x - cx, dy = L.pos.y - cy, dz = L.pos.z - cz;
+    const float reach = radius + L.radius;
+    if (dx * dx + dy * dy + dz * dz < reach * reach) g_pointLocal.push_back(&L);
+  }
+  g_pointLocalSet = true;
+}
+
 inline V3 pointLightAt(const V3& wp, const V3& n) {
   V3 add = {0.0F, 0.0F, 0.0F};
-  for (const BakedPointLight& L : g_scenePointLights) {
+  const size_t count =
+      g_pointLocalSet ? g_pointLocal.size() : g_scenePointLights.size();
+  for (size_t li = 0; li < count; ++li) {
+    const BakedPointLight& L =
+        g_pointLocalSet ? *g_pointLocal[li] : g_scenePointLights[li];
     V3 d = {L.pos.x - wp.x, L.pos.y - wp.y, L.pos.z - wp.z};
     const float dist = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
     if (dist >= L.radius) continue;
@@ -1639,8 +1658,19 @@ inline void pushVert(BagArray<Vec4>& verts, BagArray<Color>& cols,
   p.x *= o.scale[0], p.y *= o.scale[1], p.z *= o.scale[2];
   const V3 lp = p;  // local (scaled) position - what g_bakeLocal pushes
   const V3 ln = n;  // ...and the matching un-rotated normal
-  p = rotated(p, o.rotation);
-  n = rotated(n, o.rotation);
+  // Modified by TyraX: one rotation for the whole object, not 12 software
+  // sines/cosines per vertex (rotated() recomputes them every call) - that
+  // was a third of a dense prop's first build. Keyed by the exact angles, so
+  // the result is the one rotated() gives.
+  static float tRot[3] = {0.0F, 0.0F, 0.0F};
+  static RotTrig tTrig = rotTrigOf(tRot);
+  if (o.rotation[0] != tRot[0] || o.rotation[1] != tRot[1] ||
+      o.rotation[2] != tRot[2]) {
+    tTrig = rotTrigOf(o.rotation);
+    tRot[0] = o.rotation[0], tRot[1] = o.rotation[1], tRot[2] = o.rotation[2];
+  }
+  p = rotatedBy(p, tTrig);
+  n = rotatedBy(n, tTrig);
   const V3 wp = {p.x + o.position[0], p.y + o.position[1], p.z + o.position[2]};
   // Global illumination takes the whole shade over when it owns the surface
   // (docs/global-illumination.md): black here for a lightmapped one - the
@@ -24921,6 +24951,10 @@ void TerrainGame::rebuildObjectGeometry(int index, bool localSpace) {
     // once-per-object pruning (see emisCollectLocal).
     emisCollectLocal(o.data.position[0], o.data.position[1], o.data.position[2],
                      aoRad, index < SCENE_OBJECT_COUNT ? index : -1);
+    // Point lights too (a bake in object space keeps the full list).
+    if (!localSpace)
+      pointCollectLocal(o.data.position[0], o.data.position[1],
+                        o.data.position[2], aoRad);
   }
 
   // Authored primitives with an atlas region sample the scene lightmap per
@@ -25153,6 +25187,7 @@ void TerrainGame::rebuildObjectGeometry(int index, bool localSpace) {
   g_giProbeShade = false;
   g_litNormals = nullptr;
   g_lampBakeHere = false;
+  g_pointLocalSet = false;
 
   for (int pi = 0; pi < partCount; ++pi) {
     GeoPart& part = g.parts[pi];

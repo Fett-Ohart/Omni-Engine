@@ -102,7 +102,13 @@ Measured in PCSX2 on a door-swap test (three rooms of dense props, each
 - **First build** of an imported model (the per-vertex light bake) is
   15-55 ms per dense prop, and up to four objects used to activate in the
   same frame. Now at most one imported model activates per frame.
-- Result: the worst frame of a room swap went from 247 ms to 68 ms. What is
+- **The build itself** got cheaper: the per-vertex bake computed 12 software
+  sines/cosines per vertex (rotation looked up per call) and tested every
+  scene point light with a square root. Now the rotation is computed once per
+  object and only point lights that reach the object are tested
+  (`pointCollectLocal`). Same picture, pixel for pixel.
+- Result: the worst frame of a room swap went from 247 ms to 68 ms, then 59 ms
+  with the cheaper build. What is
   left is one prop's first build; baking streamed props' lighting at build
   time is the next step.
 - The profiler's log line (`PROFILE ...`) now ends with `WORST x`: the single
