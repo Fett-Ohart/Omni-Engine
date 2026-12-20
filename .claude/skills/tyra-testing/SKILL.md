@@ -86,6 +86,270 @@ Never benchmark a Dev build or verify a bake with it (bakes take minutes at -O1)
 - `.gen.*` + `scene_data.hpp` are always rewritten; `terrain_game.cpp`/`controls.hpp`/`script.hpp` only while their marker line is intact (user-owned otherwise).
 - Edit `<name>.tyra` directly to shape a fixture (source of truth). Checked-in examples' generated files drift — regenerate before diffing.
 - Host harnesses (pure modules, `App` privates, sessions, menus, strips…): `references/host-harnesses.md`.
+Needs `scoop install mingw cmake ninja` (Windows) or `./setup.sh --deps`
+(Linux — apt/dnf/pacman/zypper, the lists live in deps.sh). **The Windows
+compiler is MinGW-w64 GCC; MSVC is not a supported target and no flag makes it
+one** — `src/templates.cpp` holds the PS2 templates as raw string literals far
+past MSVC's hard 16380-byte cap per literal, so Visual Studio's default
+`x64-Debug` CMake preset dies with a wall of *C2026 string too big* (plus
+C2589/C2660 in `wire.cpp`, where `windows.h`'s `min` macro eats `std::min`).
+Report of that error means "you configured with the wrong kit", not a code bug.
+build.sh checks
+the tools and the pkg-config headers up front, names the exact install command
+for the distro it is on, and refuses to configure rather than failing later
+inside cmake. This is also the compile check for everything under `src/` —
+warnings matter, the build is expected to be clean.
+
+**Only one platform's compiler runs at a time, so a cross-platform change is
+only half-checked until the other side builds too.** Anything touching
+`src/platform.*`, `wire.cpp`, the Runner, CMakeLists **or any of the paired
+build scripts** needs a build on both, or say so in the commit. The pairs that
+must move together — `deps.ps1`/`deps.sh`, `setup.ps1`/`setup.sh`,
+`build.ps1`/`build.sh`, the `if(WIN32)`/`else()` halves of CMakeLists, the
+`#ifdef _WIN32`/`#else` halves of `platform.cpp` — are listed in
+tyra-editor-dev ("Platform parity"). Editing one side only is the single most
+repeated way a change lands broken on the platform its author doesn't use.
+
+**On Windows, `build` is `build.cmd`.** PATHEXT resolves `.CMD` before `.PS1`,
+so the bare command runs the wrapper, which just calls `build.ps1`. That is a
+deliberate one-line delegation now — it used to be a full cmd translation with
+its OWN four-entry dependency list, which is how a tree that built fine on
+Linux died on Windows with `fatal error: miniaudio.h: No such file or
+directory`: the guard that fetches missing dependencies was in `build.ps1`, and
+`build.ps1` was not what ran (PROGRESS 214). When a Windows build fails on a
+missing `vendor/` header, check WHICH script ran before suspecting the code.
+
+**Third-party dependencies live in exactly one list per platform: `deps.ps1`
+and `deps.sh`.** `setup.ps1`/`setup.sh` fetch from them and `build.ps1`/
+`build.sh` probe them before configuring, so adding a dependency **to both** is
+all it takes — the build guard picks it up for free and fetches it on the
+next build. Add one anywhere else, or to only one of the two, and you recreate
+the bug this arrangement exists to prevent: the lists used to drift, and a
+worktree that predated a new dependency reached cmake with the sources missing.
+
+Each entry is fetched at a **pinned commit**, not a branch (`git init` + `git
+fetch --depth 1 <url> <sha>`, since `git clone --branch` refuses a SHA), with a
+fallback to our mirror fork. This is what makes a build reproducible, so when
+you are chasing "it worked yesterday", `git -C vendor/<dep> rev-parse HEAD`
+should always equal the SHA in `deps.sh` — if it does not, that checkout
+predates the pinning and is stale. Fix it by deleting the directory and
+re-running setup, not by pulling in it.
+
+So when a build dies with **`Cannot find source file: vendor/<something>`**
+(usually followed by `No SOURCES given to target: tyrax-editor`), it is not a
+corrupt checkout — that path simply isn't on disk yet. The build script
+normally fixes it by itself; run `./setup.ps1` / `./setup.sh` directly if you
+want the fetch without a build. The same applies after merging a branch that
+added a dependency: the merge brings the CMake reference, not the clone. Probes
+are real source files, so a half-finished clone reports as missing rather than
+sneaking through — delete the directory and re-run setup when the guard says a
+probe is still absent after a fetch.
+
+## Layer 1 — headless CLI (no GUI needed)
+
+(`build\tyrax-editor.exe` on Windows, `build/tyrax-editor` on Linux — written
+`TYRAX` below.)
+
+```
+TYRAX --new <name> <parentDir> [width] [depth] [empty|fpp|thirdperson] [unitsPerMeter] [--no-terrain]
+TYRAX --build <projectDir> [--run] [--rebuild]   # exit code 0 = success
+TYRAX --resave <projectDir>          # load + save, no Docker
+TYRAX --refresh-gen <projectDir>     # regen sources, no Docker
+TYRAX --bake-gi <projectDir>         # bake global illumination, no Docker
+TYRAX --dump <projectDir>            # JSON project summary
+TYRAX --dump-graph <projectDir> <object> [scene]
+TYRAX --apply-graph <projectDir> <object> <g.json> [scene] [--append]
+TYRAX --pad <projectDir> "<script>"  # drive the RUNNING game's pad, no focus
+TYRAX --ui-script [projectDir] "<script>"  # drive the EDITOR's own UI, no focus
+TYRAX <projectDir|project.tyra>      # open GUI on a project
+```
+
+- `--new` scaffolds a complete game project (all generated sources, Makefile,
+  docker-compose.yml) **without Docker** — instant way to get a fixture. `fpp` seeds a
+  single Player entity in walk mode and `thirdperson` the same entity in
+  third-person mode (both generate the SAME game sources — the mode is a
+  per-object property); `empty` is an orbit-camera scene with no objects. The
+  preset is the project's permanent `template` field, so it is also the way to
+  fixture either game template — the editor deliberately offers no way to
+  switch afterwards.
+  Defaults match the *New Project* dialog: 100x100 terrain, 1 unit = 1 m, the
+  **debug** profile with Live Link on, USB keyboard & mouse off — except the
+  preset, which stays `empty` here while the dialog starts on `fpp`. It echoes the
+  terrain size and world scale, so `--new` + a grep over the `.tyra` is the
+  cheapest check that a new-project default landed (a fixture that needs the
+  old release-profile behavior has to set it explicitly).
+  **`--no-terrain`** (accepted anywhere among the optional arguments) scaffolds a
+  scene with no ground at all (docs/terrain.md) — the fixture for the void-floor
+  behavior, and the fast way to check the terrain-less codegen: the `.tyra` gets
+  `"enabled": false` and `inc/scene_data.hpp` reads `TERRAIN_ENABLEDS = {false}`
+  with `TERRAIN_TEXTURES = {-1}`. Verifying it in PCSX2 needs a floor object in
+  the scene, or the player falls at boot — which is the feature, not a bug.
+- `--build` streams the whole Docker build log to stdout and returns a real
+  exit code — the backbone of scripted e2e runs.
+- `--bake-gi` runs the whole global-illumination bake for every scene
+  (docs/global-illumination.md) into `.res-baked/gi/` and then refreshes the
+  generated files, so the probe table and the lightmap flags follow - **no
+  Docker, no GUI**. It is the headless twin of the *Global illumination*
+  tab in *Tools > Ambience Editor* and the only practical way to verify GI in a script: bake,
+  grep `inc/ao_data.gen.hpp` for `SCENE_AO_ATLAS_GIS`/`SCENE_AO_MAP_GIS` (1 =
+  the scene shipped GI), check `inc/probe_data.gen.hpp` has a
+  `SCENE_PROBE_GRIDS` entry, then `--build --run` and A/B the screenshot
+  against the same project with `"giEnabled": false` in its `.tyra`. Two
+  traps worth knowing: the bake is NEVER part of a build (a build only READS
+  the cache), so a change to the scene silently falls it back to the pre-GI
+  lighting until you re-bake; and it prints per scene how long it took plus
+  the atlas/terrain/probe dimensions, which is the fastest sanity check that
+  it saw any geometry at all (`atlas 0` means no eligible receivers).
+- `--resave` loads a project and writes the `.tyra` (+ heights) straight back
+  out — **no Docker**. Because `project::load` runs every format migration,
+  this is the clean way to test/round-trip a `.tyra`-format change headlessly:
+  strip/alter a field, `--resave`, and inspect the rewritten file. Also the
+  one-shot batch-migration tool for existing projects.
+- `--refresh-gen` runs `project::refreshGenerated` directly — the clean way to
+  check codegen without Docker (supersedes the "run --build and let it fail"
+  trick below, which still works). **It does NOT run `texbake`**, so nothing
+  under `.res-baked/` is rebuilt: quantized textures, atlas pages, the terrain
+  AO map and the scene lightmap atlas all stay as the last `--build` left them.
+  Comparing a baked image after a `--refresh-gen` compares a stale file against
+  itself and silently "proves" that your change did nothing — use `--build`
+  whenever the thing you are measuring is an asset. It also runs the **asset bakes that live
+  inside refreshGenerated**: animated models into `res/models/*.tskl` and
+  static ones into `res/models/*.tmdl` (docs/model-pipeline.md), each printing
+  its problems as `[anim bake]` / `[model bake]` lines on stdout, plus the
+  **credits page strips** (docs/credits.md) into `res/credits/<roll>-<k>.png` -
+  so a roll's typography and page count are checkable with no Docker and no GUI:
+  refresh, stitch the pages back into one image and look at it, and read
+  `CREDITS_PAGE_TOTAL` / `contentH` out of `inc/credits_data.gen.hpp`. So a model
+  format / LOD change is verifiable headlessly: refresh, then read the file's
+  bytes (a few lines of Python on the layout in `src/tmdl.hpp` /
+  `glbparser.cpp` tell you the tier vertex counts). Note the texture bake
+  (`.res-baked`, which decides what actually ships) runs in `--build`, not
+  here. `--dump` / `--dump-graph` / `--apply-graph`
+  are machine-readable project I/O (apply validates node types + link pin
+  rules and saves) — handy for scripted graph fixtures; `--ai-graph` runs the
+  whole AI generation (docs/ai-tools.md). To e2e-test the AI pipeline without
+  a real backend, put a stub `claude.cmd` on PATH that swallows stdin
+  (`findstr /r ".*" > nul`) and echoes a graph JSON — the Generator, parser,
+  append-merge and save all exercise for real (see PROGRESS 65).
+- Both `--build` and `--refresh-gen` also run the **procedural bake** first
+  (`procbake::bakeAll` - docs/procedural-generation.md): stale Procedural
+  volumes are baked into their chunk meshes and the project is saved, printing
+  `procedural: baked N volume(s) -> ...`. So a headless build of a project with
+  a procedural volume MUTATES the `.tyra` (the chunk objects are real scene
+  objects) - expect that diff, and use it: the fastest way to test a graph
+  change is `--refresh-gen` + grep `inc/scene_data.hpp` for the
+  `<volume>#<asset>-x<i>z<j>` chunk objects. The graph model itself is
+  harness-testable (procgraph/procgen/procbake link without GUI, GL or
+  templates.cpp - see PROGRESS 171 for the property list that caught three real
+  bugs).
+- Create scratch projects in a **short** path outside the repo — the
+  convention is `%TEMP%\tyra-editor-test\<name>`. Do NOT use the session
+  scratchpad for anything that will boot in PCSX2: its path is ~180+ chars
+  and PS2 `loadelf` truncates long `host:` ELF paths (emulog shows a mangled
+  `secname ...`), crashing to a null PC before the Tyra banner — which looks
+  exactly like an engine bug and is not one.
+
+### Verifying a disc image (`--export-fdvdb`, `Export PS2 ISO`)
+
+Disc images are the one thing in this repo you can verify **better than PCSX2
+can**, because Linux mounts both of the filesystems a hybrid disc carries:
+
+```bash
+sudo mount -t udf     -o loop,ro <name>-fdvdb.iso /mnt/x   # what the PS2 DVD Player reads
+sudo mount -t iso9660 -o loop,ro <name>-fdvdb.iso /mnt/x   # what the game reads via cdrom0:
+```
+
+Then `find /mnt/x` and `cmp` the files against `bin/`. Do this — a hand-written
+structural validator is **not** a substitute. When `udf.cpp` was first written
+every descriptor tag, checksum and CRC validated and a 274-check validator
+passed clean, while the kernel refused the image outright (`dmesg`: *"No fileset
+found"*) because in-partition tags carried absolute sectors instead of
+partition-relative blocks. `dmesg` after a failed mount is the most useful
+error message available at this layer.
+
+`--export-fdvdb` needs no Docker and no real build: fabricate `bin/` (an ELF
+plus a few blobs) and a stand-in FreeDVDBoot folder holding
+`VIDEO_TS/VIDEO_TS.IFO` + `VTS_01_0.IFO`, and the exporter runs end to end.
+The ELF must be a **real** ELF — the exporter parses its program headers to
+decide whether the disc boots the game directly or chainloads through
+uLaunchELF. Test **both** arms: a small ELF (direct) and a real built game
+(chainload — every Tyra ELF lands on the loader, so a fabricated small ELF
+alone would never exercise the path users actually get). A fixture folder
+therefore needs `VTS_02_0.IFO` too, standing in for uLaunchELF.
+
+What this layer still cannot answer: whether the exploit actually **fires**.
+PCSX2 does not emulate the DVD Player, so a real console is the only judge —
+say so plainly rather than implying the feature is proven
+([docs/freedvdboot.md](../../../docs/freedvdboot.md)).
+
+## Layer 2 — codegen checks without Docker
+
+Most features live or die in the generated code, and you can inspect it
+without building:
+
+- `--new` writes every generated file; grep them for your new constants/logic.
+- For an **existing** project, `project::refreshGenerated()` runs at the very
+  start of `--build`, *before* Docker is contacted — so even with Docker
+  stopped, a failed `--build` still refreshes `inc/scene_data.hpp`,
+  `src/gen/flow_graph.gen.cpp`, etc. for inspection. There is no
+  `--no-docker` flag; the expected outcome is "Failed to start docker
+  container..." + exit code 1 with fresh generated files on disk.
+- When inspecting, remember the ownership split (see tyra-editor-dev): `.gen.*`
+  files and `scene_data.hpp` are always rewritten — trust them after a refresh;
+  `terrain_game.cpp` / `controls.hpp` / `script.hpp` regenerate only while their
+  marker line is intact, so a stale-looking file there may be user-owned by
+  design, not a codegen bug.
+- To test a specific graph/scene shape, edit the project's `<name>.tyra` file
+  directly (it is the source of truth; the editor tolerates external edits and
+  discards the stale undo history in `<name>.history`), then refresh and inspect.
+- `examples/script-demo/` is a checked-in generated project — a useful diff
+  baseline, but only as fresh as its last regeneration. If codegen changed
+  since, regenerate the sample first (its files drift silently); don't treat a
+  stale copy as ground truth.
+
+Past features were verified with throwaway "codegen harnesses" — a scratch
+`main()` that builds a `Project` in code, calls `templates::generate()` and
+asserts on the emitted strings. This works because `project.cpp`,
+`templates.cpp` and `json.cpp` have no ImGui/GLFW dependency — they link into a
+tiny host harness without the GUI. Fine pattern; keep such harnesses in the
+scratchpad, not the repo.
+
+**`App`'s own private methods are reachable from such a harness too**, which is
+the difference between testing a copy of the logic and testing the shipped
+function. Link every `build/CMakeFiles/tyrax-editor.dir/**/*.o` except
+`main.cpp.o` (plus `libimgui.a`, glfw and `-ldl -lrt -lm -lGLX -lOpenGL
+-lpthread`, `-no-pie`), and reach the members with `#define private public`
+before `#include "app.hpp"`. Two rules make it work: include **every header
+app.hpp includes first, normally**, so the macro only ever reaches app.hpp's own
+body (libstdc++'s `<sstream>` fails to compile otherwise — *redeclared with
+different access*), and neutralise whatever pulls in GL. For the Material
+Editor that is `matEdPaintW_ = 0`, which makes `matEdRegenLayer` /
+`matEdComposite` / `matEdSavePaintTarget` early-return, so a real
+`matEdSavePreset` → file → `matEdApplyPreset` round trip runs **with no GL
+context at all** (PROGRESS 223). What it cannot cover is the panel around the
+call — say so rather than implying a click-through happened.
+
+**Collaboration sessions are headless-testable the same way**: `session.cpp` +
+`wire.cpp` have no GUI dependency, so a harness can run a host `Session` and a
+client `Session` **in one process over 127.0.0.1 with real sockets** (drain
+`drainEvents()` in a sleep loop) to test join/transfer/cache/kick/refresh, and
+drive `session::diffModel`/`applyEdit` directly on two `Project` replicas for
+convergence property tests (random concurrent edits + the host relay rule →
+assert byte-identical serializations; that test caught two real divergence
+bugs). Link the same .obj set as the model harness plus `session`, `wire`, `platform`,
+and `-lws2_32` on Windows (`-pthread` elsewhere; `wire.cpp` needs no extra
+library on Linux). For the interactive layer, run **two editor instances on one
+machine** (the second without a project), host from A, join from B at
+`127.0.0.1` — loopback is not blocked by Windows Firewall even when the LAN
+prompt was declined.
+
+## Layer 3 — full e2e: Docker build + PCSX2 boot
+
+Prerequisites: Docker **running** (Docker Desktop on Windows, `docker` + the
+compose plugin on Linux) and PCSX2 with a BIOS configured — auto-detected in
+`Program Files\PCSX2`, or on Linux from PATH / flatpak / an AppImage under
+`~/Applications` or `~/Downloads`. Anything else: set the path in
+*Edit > Preferences*.
 
 ### Layer 3
 ```

@@ -25,6 +25,7 @@
 #include "devsession.hpp"
 #include "editorcfg.hpp"
 #include "gl_loader.h"
+#include "isoexport.hpp"
 #include "fbxparser.hpp"
 #include "glbparser.hpp"
 #include "json.hpp"
@@ -251,6 +252,13 @@ struct EditorConfig {
     bool ambienceDetailed = false;
     // Drone Generator: the Detailed view (rail, transport, tabs) instead of Simple.
     bool droneDetailed = false;
+    // FreeDVDBoot filesystem folder (docs/freedvdboot.md): the
+    // `Filesystems/<DVD Player version>/` directory the user downloaded from
+    // CTurt's repository. Machine-global because it is a copy of a third-party
+    // tool sitting on THIS PC - and because it can never be checked in: those
+    // files carry no licence, so the editor reads them and never ships them.
+    // Empty = the FreeDVDBoot export is unavailable.
+    std::string freeDvdBootDir;
     // Project folders opened most recently, most-recent first (the welcome
     // screen's list). Machine-global like everything else here: which projects
     // this PC has seen is a property of the PC, not of any one project.
@@ -355,6 +363,7 @@ static EditorConfig loadEditorConfig() {
                 cfg.viewportGsColor = 0;
         }
         else if (match("runOnPs2", v)) cfg.runOnPs2 = toI(v, 0) != 0;
+        else if (match("freeDvdBootDir", v)) cfg.freeDvdBootDir = v;
         else if (match("timeMachineBudgetMb", v))
             cfg.timeMachineBudgetMb = toI(v, 128);
         else if (match("phoneCamSmoothing", v))
@@ -462,6 +471,7 @@ static void saveEditorConfig(const EditorConfig& cfg) {
       << "viewportPs2Shade=" << (cfg.viewportPs2Shade ? 1 : 0) << "\n"
       << "viewportGsColor=" << cfg.viewportGsColor << "\n"
       << "runOnPs2=" << (cfg.runOnPs2 ? 1 : 0) << "\n"
+      << "freeDvdBootDir=" << cfg.freeDvdBootDir << "\n"
       << "timeMachineBudgetMb=" << cfg.timeMachineBudgetMb << "\n"
       << "phoneCamSmoothing=" << cfg.phoneCam.smoothing << "\n"
       << "logMaskOutput=" << cfg.logMaskOutput << "\n"
@@ -570,6 +580,7 @@ std::vector<std::string> recentProjects() {
 std::string defaultProjectsDir() {
     return defaultNewProjectLocation(loadEditorConfig().defaultProjectsDir);
 }
+std::string freeDvdBootDir() { return loadEditorConfig().freeDvdBootDir; }
 }  // namespace editorcfg
 
 // WAV format inspection + in-place 16-bit conversion live in wavconvert.*.
@@ -747,6 +758,7 @@ int App::run(const std::string& initialProjectDir) {
         viewportGsColor_ = cfg.viewportGsColor;
         viewportTexFilter_ = cfg.viewportTexFilter;
         runOnPs2_ = cfg.runOnPs2;
+        globalFreeDvdBootDir_ = cfg.freeDvdBootDir;
         timeBudgetMb_ = cfg.timeMachineBudgetMb;
         logOut_.mask = cfg.logMaskOutput;
         logDbg_.mask = cfg.logMaskDebug;
@@ -1381,6 +1393,7 @@ void App::saveGlobalConfig() {
                       gpuBakes_, globalUpdateCheck_, globalUpdateSkip_,
                       globalConsoleLogLines_, globalConsoleLogFiles_,
                       nativeTitleBar_, ambienceDetailed_, droneDetailed_,
+                      globalFreeDvdBootDir_,
                       std::move(recent), multiViewports_, viewportTexFilter_,
                       padCtl_, dbgLiveNoteHidden_});
 }
@@ -1904,6 +1917,16 @@ void App::drawMainMenus() {
         ImGui::Separator();
         if (menuact::MenuItem("Export PS2 ISO", nullptr, false, !busy))
             runner_.exportIso(projectForBuild());
+        // Greyed out until the FreeDVDBoot folder is set (docs/freedvdboot.md).
+        {
+            const bool haveFdvdb = isoexport::isFreeDvdBootDir(globalFreeDvdBootDir_);
+            if (menuact::MenuItem("Export FreeDVDBoot ISO", nullptr, false, !busy && haveFdvdb))
+                runner_.exportFreeDvdBoot(projectForBuild(), globalFreeDvdBootDir_);
+            if (!haveFdvdb && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip(
+                    "Boots on an unmodified PS2 (no modchip, nothing installed).\n"
+                    "Set the FreeDVDBoot folder in Edit > Preferences > Build first.");
+        }
         if (menuact::MenuItem("Disc Layout...")) {
             showDiscLayout_ = true;
             discPlanDirty_ = true;
@@ -21356,6 +21379,7 @@ void App::drawEditorPreferencesModal() {
                  globalDefaultProjectsDir_.c_str());
         snprintf(prefDisplayName_, sizeof(prefDisplayName_), "%s", globalDisplayName_.c_str());
         snprintf(prefSessionCacheDir_, sizeof(prefSessionCacheDir_), "%s", globalSessionCacheDir_.c_str());
+        snprintf(prefFreeDvdBootDir_, sizeof(prefFreeDvdBootDir_), "%s", globalFreeDvdBootDir_.c_str());
         prefAiBackend_ = 0;
         {
             const auto ids = aigen::backendIds();
@@ -21418,6 +21442,7 @@ void App::drawEditorPreferencesModal() {
         globalDefaultProjectsDir_ = prefDefaultProjectsDir_;
         globalDisplayName_ = prefDisplayName_;
         globalSessionCacheDir_ = prefSessionCacheDir_;
+        globalFreeDvdBootDir_ = prefFreeDvdBootDir_;
         globalAi_.backend = aigen::backendIds()[prefAiBackend_];
         globalAi_.model = prefAiModel_;
         globalAi_.thinking = prefAiThinking_;
@@ -21980,6 +22005,18 @@ void App::drawEditorPreferencesModal() {
         rowDesc("Native needs no Docker: the bundled PS2DEV toolchain runs directly (through WSL on "
                 "Windows) and the first build sets it up in the editor cache. Docker is the compatibility "
                 "fallback.");
+    }
+    if (show(3, "FreeDVDBoot folder", "freedvdboot stock unmodified ps2 disc exploit dvd player")) {
+        rowStart("FreeDVDBoot folder");
+        pathField("##fdvdb", prefFreeDvdBootDir_, sizeof(prefFreeDvdBootDir_),
+                  "Filesystems/<DVD Player version> from FreeDVDBoot", false);
+        std::string why;
+        if (prefFreeDvdBootDir_[0] && !isoexport::isFreeDvdBootDir(prefFreeDvdBootDir_, &why))
+            rowDesc(why.c_str());
+        else
+            rowDesc("Enables Project > Export FreeDVDBoot ISO, a disc that boots on an unmodified PS2 "
+                    "(docs/freedvdboot.md). Download it yourself: the files carry no licence, so they "
+                    "are never shipped.");
     }
     if (show(3, "GPU", "GPU bakes global illumination GI impostor Metal OpenGL compute graphics card")) {
         rowStart("GPU");
