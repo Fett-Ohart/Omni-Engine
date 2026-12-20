@@ -2286,6 +2286,10 @@ void App::drawMainMenus() {
 // reachable through the status bar's BUILDING / BUILD FAILED chip, which
 // brings Output forward.
 void App::openDebuggerForLaunch() {
+    // The runner log is intentionally cumulative. Start after its current end
+    // so an old raw exception does not reopen, while an identical line from
+    // this launch (at a new offset) is still reported.
+    dbgPs2ExceptionScanSize_ = runner_.log().size();
     if (project_.settings.buildProfile == "debug" && project_.settings.liveDebug) {
         showDebugger_ = true;
         pendingFocusWindow_ = "Debugger";
@@ -9282,6 +9286,7 @@ void App::attachProject() {
     dbgSnapPrevFrame_ = 0;
     dbgNextTick_ = dbgSymNextRead_ = 0.0;
     dbgCrash_ = DbgCrash();
+    dbgPs2ExceptionScanSize_ = runner_.log().size();
     dbgCrashSize_ = 0;
     dbgVuCap_ = vucap::Capture();
     dbgVuCapSize_ = 0;

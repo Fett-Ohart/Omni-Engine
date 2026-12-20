@@ -629,10 +629,10 @@ index c860132..7fda5a4 100644
  extern int userThreadID;
  extern int excepscrdump;
 diff --git a/ee/excepHandler.c b/ee/excepHandler.c
-index eaa1d7d..3ae7128 100644
+index eaa1d7d..818b50b 100644
 --- a/ee/excepHandler.c
 +++ b/ee/excepHandler.c
-@@ -38,6 +38,21 @@ static char codeTxt[14][24] =
+@@ -38,6 +38,73 @@ static char codeTxt[14][24] =
          "Bus error (data)", "Syscall", "Breakpoint", "Reserved instruction",
          "Coprocessor unusable", "Arithmetic overflow", "Trap"};
  
@@ -645,30 +645,116 @@ index eaa1d7d..3ae7128 100644
 +{
 +    int index = code >> 2;
 +
++    if (index == 15) {
++        return "Floating-point exception";
++    }
 +    if ((index < 0) || (index >= (int)(sizeof(codeTxt) / sizeof(codeTxt[0])))) {
 +        return "Unknown";
 +    }
 +    return codeTxt[index];
 +}
 +
++/* Stable TyraX error IDs use the MIPS Cause.ExcCode verbatim. The prose may
++ * improve, but TXE-EE-0003 will always mean exception code 3 (TLB store).
++ * Keep this wording in lockstep with the engine crash screen and the editor's
++ * decoder; docs/devkit.md is the public contract. */
++static const char *exceptionDescription(int index, unsigned int badvaddr)
++{
++    const int nearNull = badvaddr < 0x00010000U;
++
++    switch (index) {
++        case 0: return "Unexpected interrupt reached the crash handler.";
++        case 1: return "A write targeted a read-only mapped memory page.";
++        case 2:
++            return nearNull ? "Likely null/near-null pointer read or call."
++                            : "A read or instruction fetch targeted unmapped memory.";
++        case 3:
++            return nearNull ? "Likely null/near-null pointer write."
++                            : "A write targeted unmapped memory.";
++        case 4:
++            return nearNull ? "Likely null/near-null pointer read or call."
++                            : "Invalid or unaligned read/instruction fetch.";
++        case 5:
++            return nearNull ? "Likely null/near-null pointer write."
++                            : "Invalid or unaligned write.";
++        case 6: return "The CPU could not fetch an instruction from memory.";
++        case 7: return "The CPU could not complete a data-memory access.";
++        case 8: return "A system call reached the crash handler unexpectedly.";
++        case 9: return "A breakpoint instruction stopped execution.";
++        case 10: return "The CPU encountered an invalid or unsupported instruction.";
++        case 11: return "An instruction used a disabled or unavailable coprocessor.";
++        case 12: return "Signed integer arithmetic overflowed.";
++        case 13: return "A trap condition stopped execution.";
++        case 15: return "A floating-point operation raised an exception.";
++        default: return "Unknown CPU exception; keep the raw register dump.";
++    }
++}
++
++static void printExceptionSummary(void (*out)(const char *, ...),
++                                  const char *unit, int cause,
++                                  unsigned int badvaddr, unsigned int epc)
++{
++    const int index = (cause >> 2) & 0x1f;
++    const int code = cause & 0x7c;
++
++    out("\n\n  TYRAX %s CRASH [TXE-%s-%04d]\n", unit, unit, index);
++    out("  %s\n", exceptionName(code));
++    out("  %s\n", exceptionDescription(index, badvaddr));
++    out("  Fault address %08X, instruction %08X\n\n", badvaddr, epc);
++}
++
  char _exceptionStack[8 * 1024] __attribute__((aligned(16)));
  eeReg _savedRegs[32 + 4] __attribute__((aligned(16)));
  
-@@ -66,7 +81,7 @@ void pkoDebug(int cause, int badvaddr, int status, int epc, eeReg *regs)
+@@ -46,7 +113,6 @@ eeReg _savedRegs[32 + 4] __attribute__((aligned(16)));
+ void pkoDebug(int cause, int badvaddr, int status, int epc, eeReg *regs)
+ {
+     int i;
+-    int code;
+     static void (*excpPrintf)(const char *, ...);
+ 
+     FlushCache(0);
+@@ -57,16 +123,13 @@ void pkoDebug(int cause, int badvaddr, int status, int epc, eeReg *regs)
+         DeleteThread(userThreadID);
+     }
+ 
+-    code = cause & 0x7c;
+-
+     if (excepscrdump) {
+         init_scr();
+         excpPrintf = scr_printf;
+     } else
          excpPrintf = (void *)printf;
  
-     excpPrintf("\n\n           EE Exception handler: %s exception\n\n",
+-    excpPrintf("\n\n           EE Exception handler: %s exception\n\n",
 -               codeTxt[code >> 2]);
-+               exceptionName(code));
++    printExceptionSummary(excpPrintf, "EE", cause, badvaddr, epc);
  
      excpPrintf("      Cause %08X  BadVAddr %08X  Status %08X  EPC %08X\n\n",
                 cause, badvaddr, status, epc);
-@@ -106,7 +121,7 @@ void iopException(int cause, int badvaddr, int status, int epc, u32 *regs, int r
+@@ -86,7 +149,6 @@ void pkoDebug(int cause, int badvaddr, int status, int epc, eeReg *regs)
+ void iopException(int cause, int badvaddr, int status, int epc, u32 *regs, int repc, char *name)
+ {
+     int i;
+-    int code;
+     static void (*excpPrintf)(const char *, ...);
+ 
+     FlushCache(0);
+@@ -97,16 +159,13 @@ void iopException(int cause, int badvaddr, int status, int epc, u32 *regs, int r
+         DeleteThread(userThreadID);
+     }
+ 
+-    code = cause & 0x7c;
+-
+     if (excepscrdump) {
+         init_scr();
+         excpPrintf = scr_printf;
+     } else
          excpPrintf = (void *)printf;
  
-     excpPrintf("\n\n         IOP Exception handler: %s exception\n\n",
+-    excpPrintf("\n\n         IOP Exception handler: %s exception\n\n",
 -               codeTxt[code >> 2]);
-+               exceptionName(code));
++    printExceptionSummary(excpPrintf, "IOP", cause, badvaddr, epc);
  
      excpPrintf("               Module Name \"%s\" Relative EPC %08X\n\n",
                 name, repc);
