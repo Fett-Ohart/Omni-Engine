@@ -1,5 +1,7 @@
 #include "meshstrip.hpp"
 
+#include "meshoptimizer.h"
+
 #include <cstdint>
 #include <cstring>
 #include <unordered_map>
@@ -239,7 +241,14 @@ bool build(const std::vector<float>& verts,
     // repeats of the last vertex (degenerate triangles, rasterised to
     // nothing), and the packer keeps a run open across strips so the padding
     // is the few vertices at the end rather than a third of the array.
-    std::vector<uint32_t> out;  // welded ids, run-concatenated
+    // Modified by TyraX: packing is a function of the strip set, so it can be
+    // run twice - over the greedy walk above and over meshoptimizer's
+    // stripifier (cache-ordered first) - and the shorter output kept. On AI
+    // made props the second wins by ~10%; on the grids the walk was tuned
+    // for the walk still wins, so nothing gets worse.
+    auto pack = [&](const std::vector<std::vector<uint32_t>>& strips,
+                    std::vector<uint32_t>& out) {
+    out.clear();
     out.reserve(corners);
     size_t runStart = 0;
     auto runLen = [&]() { return out.size() - runStart; };
@@ -283,6 +292,37 @@ bool build(const std::vector<float>& verts,
         }
     }
     closeRun(true);
+    };
+    std::vector<uint32_t> out;  // welded ids, run-concatenated
+    pack(strips, out);
+    {
+        std::vector<unsigned int> idx;
+        idx.reserve(tris.size() * 3);
+        for (const Tri& t : tris) {
+            idx.push_back(t.a);
+            idx.push_back(t.b);
+            idx.push_back(t.c);
+        }
+        const size_t vc = unique.size();
+        meshopt_optimizeVertexCache(idx.data(), idx.data(), idx.size(), vc);
+        std::vector<unsigned int> ms(meshopt_stripifyBound(idx.size()));
+        const unsigned int kRestart = ~0u;
+        ms.resize(meshopt_stripify(ms.data(), idx.data(), idx.size(), vc, kRestart));
+        std::vector<std::vector<uint32_t>> mstrips(1);
+        for (unsigned int i : ms) {
+            if (i == kRestart) {
+                if (!mstrips.back().empty()) mstrips.emplace_back();
+            } else {
+                mstrips.back().push_back(i);
+            }
+        }
+        std::vector<uint32_t> out2;
+        pack(mstrips, out2);
+        if (!out2.empty() && (out.empty() || out2.size() < out.size())) {
+            out.swap(out2);
+            strips.swap(mstrips);
+        }
+    }
     if (out.empty()) return false;
 
     dbgStripCount = (int)strips.size();
