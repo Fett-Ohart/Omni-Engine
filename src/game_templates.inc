@@ -8116,6 +8116,13 @@ void TerrainGame::updateLayerStreaming() {
     if (req != 0 && layerTarget[l] == 0) {
       layerTarget[l] = 1;
       layerState[l] = 1;  // loading - assets stream in below
+      // Disc boot: read the layer's room pack (all its files, one sweep) in
+      // the background; the queue below waits for it, then every open of
+      // those files is served from RAM. -1 = no pack, plain opens.
+      if (l < (int)layerPack.size() && layerPack[l] < 0)
+        layerPack[l] = FileUtils::discPackOpen(
+            "packs/s" + std::to_string(g_activeScene) + "_l" +
+            std::to_string(l) + ".pak");
       changed = true;
     } else if (req == 0 && layerTarget[l] != 0) {
       layerTarget[l] = 0;
@@ -8138,10 +8145,23 @@ void TerrainGame::updateLayerStreaming() {
       }
     }
     for (int l = 0; l < lc; ++l)
-      if (layerTarget[l] == 0) layerState[l] = 0;
+      if (layerTarget[l] == 0) {
+        layerState[l] = 0;
+        if (l < (int)layerPack.size() && layerPack[l] >= 0) {
+          FileUtils::discPackRelease(layerPack[l]);
+          layerPack[l] = -1;
+        }
+      }
     applyLayerResidency();
     if (anyOut) buildParticles();  // drop the streamed-out emitters' pools
   }
+
+  // A room pack still on its way from the disc: hold the queue (its files
+  // would otherwise be opened one seek at a time, racing the sweep).
+  for (int l = 0; l < (int)layerPack.size(); ++l)
+    if (layerPack[l] >= 0 && layerState[l] == 1 &&
+        FileUtils::discPackPoll(layerPack[l]) == 0)
+      return;
 
   if (!streamQueue.empty()) {
     // Keep the job queued under pressure. Unloads above still run, so the
@@ -8182,6 +8202,10 @@ void TerrainGame::updateLayerStreaming() {
         pending = true;
     if (!pending) {
       layerState[l] = 2;
+      if (l < (int)layerPack.size() && layerPack[l] >= 0) {
+        FileUtils::discPackRelease(layerPack[l]);  // everything is loaded
+        layerPack[l] = -1;
+      }
       completed = true;
     }
   }
@@ -10729,6 +10753,13 @@ void TerrainGame::updateLayerStreaming() {
     if (req != 0 && layerTarget[l] == 0) {
       layerTarget[l] = 1;
       layerState[l] = 1;  // loading - assets stream in below
+      // Disc boot: read the layer's room pack (all its files, one sweep) in
+      // the background; the queue below waits for it, then every open of
+      // those files is served from RAM. -1 = no pack, plain opens.
+      if (l < (int)layerPack.size() && layerPack[l] < 0)
+        layerPack[l] = FileUtils::discPackOpen(
+            "packs/s" + std::to_string(g_activeScene) + "_l" +
+            std::to_string(l) + ".pak");
       changed = true;
     } else if (req == 0 && layerTarget[l] != 0) {
       layerTarget[l] = 0;
@@ -10751,10 +10782,23 @@ void TerrainGame::updateLayerStreaming() {
       }
     }
     for (int l = 0; l < lc; ++l)
-      if (layerTarget[l] == 0) layerState[l] = 0;
+      if (layerTarget[l] == 0) {
+        layerState[l] = 0;
+        if (l < (int)layerPack.size() && layerPack[l] >= 0) {
+          FileUtils::discPackRelease(layerPack[l]);
+          layerPack[l] = -1;
+        }
+      }
     applyLayerResidency();
     if (anyOut) buildParticles();  // drop the streamed-out emitters' pools
   }
+
+  // A room pack still on its way from the disc: hold the queue (its files
+  // would otherwise be opened one seek at a time, racing the sweep).
+  for (int l = 0; l < (int)layerPack.size(); ++l)
+    if (layerPack[l] >= 0 && layerState[l] == 1 &&
+        FileUtils::discPackPoll(layerPack[l]) == 0)
+      return;
 
   if (!streamQueue.empty()) {
     // Keep the job queued under pressure. Unloads above still run, so the
@@ -10795,6 +10839,10 @@ void TerrainGame::updateLayerStreaming() {
         pending = true;
     if (!pending) {
       layerState[l] = 2;
+      if (l < (int)layerPack.size() && layerPack[l] >= 0) {
+        FileUtils::discPackRelease(layerPack[l]);  // everything is loaded
+        layerPack[l] = -1;
+      }
       completed = true;
     }
   }
@@ -14363,6 +14411,9 @@ void TerrainGame::loadScene(int sceneIndex) {
     // so no stale clone pins the old scene's assets under new-scene indices.
     for (RuntimeObject& o : runtimeObjects) o.active = false;
     const int lc = SCENE_LAYER_COUNT;
+    for (int id : layerPack)
+      if (id >= 0) FileUtils::discPackRelease(id);
+    layerPack.assign(lc > 0 ? lc : 0, -1);
     layerTarget.assign(lc > 0 ? lc : 0, 0);
     layerState.assign(lc > 0 ? lc : 0, 0);
     layerRequest.assign(lc > 0 ? lc : 0, -1);

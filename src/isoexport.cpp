@@ -193,6 +193,138 @@ static std::string orderFiles(const Project& p, std::vector<OrderedFile>& out,
     return "";
 }
 
+
+// ---------------------------------------------------------------------------
+// Room packs (docs/disc-image.md "Room packs"): one PACKS/S<scene>_L<layer>.PAK
+// per streaming layer, holding every bin/ file the layer's objects open -
+// material, baked model, and the textures their .mtl files name. Opened one
+// by one, a layer's files cost a directory read plus a seek EACH (PCSX2 with
+// real disc timing: ~450 ms per texture, 27 s for a 45-model room); the
+// engine instead reads the pack in one background sweep and serves the files
+// from RAM (vendor/tyra/engine/src/file/disc_map.cpp). The loose copies stay
+// on the disc, so a pack that cannot be read only costs speed.
+static constexpr uint32_t kMaxPackBytes = 8u * 1024u * 1024u;  // RAM ceiling
+
+static void packMtlTextures(const fs::path& bin, const std::string& mtlRel,
+                            std::vector<std::string>& out) {
+    std::ifstream in(bin / mtlRel);
+    if (!in) return;
+    const std::string dir = mtlRel.find('/') == std::string::npos
+                                ? std::string()
+                                : mtlRel.substr(0, mtlRel.find_last_of('/') + 1);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        size_t b = line.find_first_not_of(" \t");
+        if (b == std::string::npos) continue;
+        line = line.substr(b);
+        if (line.rfind("map_", 0) != 0 && line.rfind("refl", 0) != 0) continue;
+        // the file name is the last token (options such as -s come first)
+        size_t e = line.find_last_not_of(" \t");
+        size_t st = line.find_last_of(" \t", e);
+        if (st == std::string::npos) continue;
+        const std::string name = line.substr(st + 1, e - st);
+        if (name.empty() || name[0] == '@') continue;  // "@sky" = env map
+        out.push_back(dir + name);
+    }
+}
+
+struct RoomPack {
+    std::string rel;   // "packs/s0_l2.pak"
+    std::string data;  // the whole file
+    size_t files = 0;
+};
+
+static std::vector<RoomPack> buildRoomPacks(const Project& p, const LogFn& log) {
+    std::vector<RoomPack> packs;
+    const fs::path bin = fs::path(p.dir) / "bin";
+    std::error_code ec;
+    for (size_t si = 0; si < p.scenes.size(); ++si) {
+        const SceneData& sc = p.scenes[si];
+        for (size_t li = 0; li < sc.layers.size(); ++li) {
+            std::vector<std::string> want;
+            for (const SceneObject& o : sc.objects) {
+                if (o.layer != sc.layers[li].name) continue;
+                std::vector<std::string> mtls;
+                if (!o.materialPath.empty()) {
+                    want.push_back(binPathOf(o.materialPath));
+                    mtls.push_back(binPathOf(o.materialPath));
+                }
+                if (!o.modelPath.empty()) {
+                    const std::string baked =
+                        binPathOf(templates::bakedModelPath(o.modelPath, o.materialPath));
+                    want.push_back(baked);
+                    want.push_back(binPathOf(o.modelPath));
+                    for (const std::string& m : {baked, binPathOf(o.modelPath)}) {
+                        const size_t dot = m.find_last_of('.');
+                        if (dot == std::string::npos) continue;
+                        want.push_back(m.substr(0, dot) + ".mtl");
+                        mtls.push_back(m.substr(0, dot) + ".mtl");
+                    }
+                }
+                for (const std::string& m : mtls) packMtlTextures(bin, m, want);
+            }
+            // unique, existing, in a stable order
+            std::vector<std::string> files;
+            std::set<std::string> seen;
+            for (const std::string& r : want) {
+                if (r.empty() || !seen.insert(r).second) continue;
+                if (fs::is_regular_file(bin / r, ec)) files.push_back(r);
+            }
+            if (files.empty()) continue;
+            // header + index, then the data 16-byte aligned
+            std::string index;
+            std::vector<std::string> blobs;
+            uint32_t headerSize = 12;
+            for (const std::string& r : files) headerSize += 10 + (uint32_t)r.size();
+            uint32_t off = (headerSize + 15u) & ~15u;
+            std::string body;
+            bool tooBig = false;
+            auto put32 = [](std::string& d, uint32_t v) {
+                for (int k = 0; k < 4; ++k) d.push_back((char)((v >> (8 * k)) & 0xFF));
+            };
+            for (const std::string& r : files) {
+                std::ifstream in(bin / r, std::ios::binary);
+                std::string data((std::istreambuf_iterator<char>(in)),
+                                 std::istreambuf_iterator<char>());
+                std::string key = upper(r);
+                std::replace(key.begin(), key.end(), '/', '\\');
+                put32(index, off);
+                put32(index, (uint32_t)data.size());
+                index.push_back((char)(key.size() & 0xFF));
+                index.push_back((char)((key.size() >> 8) & 0xFF));
+                index += key;
+                off += (uint32_t)data.size();
+                const uint32_t pad = (16u - (off & 15u)) & 15u;
+                off += pad;
+                body += data;
+                body.append(pad, '\0');
+                if (off > kMaxPackBytes) { tooBig = true; break; }
+            }
+            const std::string rel =
+                "packs/s" + std::to_string(si) + "_l" + std::to_string(li) + ".pak";
+            if (tooBig) {
+                if (log)
+                    log("[editor] Room pack skipped for layer '" + sc.layers[li].name +
+                        "': over " + std::to_string(kMaxPackBytes >> 20) +
+                        " MB - it loads file by file (slower from disc).");
+                continue;
+            }
+            RoomPack pk;
+            pk.rel = rel;
+            pk.files = files.size();
+            pk.data = "TXPK";
+            put32(pk.data, 1);
+            put32(pk.data, (uint32_t)files.size());
+            pk.data += index;
+            pk.data.append(((headerSize + 15u) & ~15u) - headerSize, '\0');
+            pk.data += body;
+            packs.push_back(std::move(pk));
+        }
+    }
+    return packs;
+}
+
 // SYSTEM.CNF, generated in memory; \r\n like retail discs. bootName is the
 // ELF's name ON THE DISC - the project's title id ("SLUS_213.45"), or the ELF
 // name squeezed into 8.3 for a project without one.
@@ -250,10 +382,11 @@ static std::string mapKey(const std::string& rel) {
 // the map, which the editor generates - in memory, never as a temp file).
 static std::string makeEntries(const Project& p, const std::vector<OrderedFile>& ordered,
                                std::vector<iso9660::FileEntry>* entries,
-                               std::vector<const OrderedFile*>* owners) {
+                               std::vector<const OrderedFile*>* owners,
+                               std::vector<RoomPack>* packs = nullptr) {
     const fs::path bin = fs::path(p.dir) / "bin";
     const int dataFiles = (int)ordered.size() - 1;  // everything but the ELF
-    if (dataFiles > kBucketFiles * kMaxBuckets)
+    if (dataFiles + (packs ? (int)packs->size() : 0) > kBucketFiles * kMaxBuckets)
         return "too many files for a PS2 disc: " + std::to_string(dataFiles) +
                " (the console's CD driver can address at most " +
                std::to_string(kBucketFiles * kMaxBuckets) + ")";
@@ -300,6 +433,26 @@ static std::string makeEntries(const Project& p, const std::vector<OrderedFile>&
             owners->push_back(nullptr);
         }
     }
+    // Room packs ride behind everything else, each one contiguous.
+    if (packs) {
+        int n = (int)ordered.size() - 1;
+        for (RoomPack& pk : *packs) {
+            if (n >= kBucketFiles * kMaxBuckets)
+                return "too many files for a PS2 disc once room packs are added";
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "_%02d/F%04d.BIN", n / kBucketFiles, n);
+            ++n;
+            std::string disc = buf;
+            std::replace(disc.begin(), disc.end(), '/', '\\');
+            map += mapKey(pk.rel) + "\t" + disc + "\n";
+            iso9660::FileEntry e;
+            e.isoPath = buf;
+            e.inMemory = true;
+            e.data = pk.data;
+            entries->push_back(std::move(e));
+            owners->push_back(nullptr);
+        }
+    }
     if (mapEntry) (*entries)[mapEntry].data = std::move(map);
     return "";
 }
@@ -311,7 +464,8 @@ std::string plan(const Project& p, Plan* out, const LogFn& log) {
 
     std::vector<iso9660::FileEntry> entries;
     std::vector<const OrderedFile*> owners;
-    err = makeEntries(p, ordered, &entries, &owners);
+    std::vector<RoomPack> packs = buildRoomPacks(p, log);
+    err = makeEntries(p, ordered, &entries, &owners, &packs);
     if (err.empty()) {
         iso9660::PlannedImage img;
         err = iso9660::plan(entries, &img);
@@ -353,7 +507,8 @@ static std::string writeImage(const Project& p, bool esr, const LogFn& log) {
     std::vector<iso9660::FileEntry> entries;
     std::vector<const OrderedFile*> owners;
     std::map<std::string, const OrderedFile*> byIso;
-    err = makeEntries(p, ordered, &entries, &owners);
+    std::vector<RoomPack> packs = buildRoomPacks(p, log);
+    err = makeEntries(p, ordered, &entries, &owners, &packs);
 
     fs::path iso;
     std::vector<iso9660::PlacedFile> placed;
@@ -380,6 +535,12 @@ static std::string writeImage(const Project& p, bool esr, const LogFn& log) {
     std::error_code ec;
     if (!err.empty()) return err;
 
+    for (const RoomPack& pk : packs) {
+        char line[256];
+        snprintf(line, sizeof(line), "[editor] Room pack %s: %zu files, %.2f MB",
+                 pk.rel.c_str(), pk.files, pk.data.size() / (1024.0 * 1024.0));
+        log(line);
+    }
     log("[editor] Disc layout (LBA order = physical order):");
     for (const auto& f : placed) {
         const OrderedFile* of = byIso.count(f.isoPath) ? byIso[f.isoPath] : nullptr;
@@ -560,7 +721,8 @@ std::string buildFreeDvdBoot(const Project& p, const std::string& exploitDir, co
     // SYSTEM.CNF and the disc map are generated in memory (makeEntries).
     std::vector<iso9660::FileEntry> entries;
     std::vector<const OrderedFile*> owners;
-    err = makeEntries(p, ordered, &entries, &owners);
+    std::vector<RoomPack> packs = buildRoomPacks(p, log);
+    err = makeEntries(p, ordered, &entries, &owners, &packs);
 
     fs::path iso;
     std::vector<iso9660::PlacedFile> placed;
