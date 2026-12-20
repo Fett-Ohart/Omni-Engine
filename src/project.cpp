@@ -1994,6 +1994,7 @@ static void writeSettingsSection(std::ostream& json, const Project& p) {
          << "    \"smoothModelNormals\": "
          << (p.settings.smoothModelNormals ? "true" : "false") << ",\n"
          << "    \"modelTrimPercent\": " << fmtFloat(p.settings.modelTrimPercent) << ",\n"
+         << "    \"extraLightPasses\": " << p.settings.extraLightPasses << ",\n"
          << "    \"clipping\": \"" << p.settings.clipping << "\",\n"
          << "    \"animLodDistance\": " << fmtFloat(p.settings.animLodDistance)
          << ",\n"
@@ -6877,6 +6878,8 @@ static void readSettingsSection(const json::Value& root, Project& out) {
             st.smoothModelNormals = v->boolOr(false);
         if (const auto* v = s->find("modelTrimPercent"))
             st.modelTrimPercent = (float)v->numberOr(0.0);
+        if (const auto* v = s->find("extraLightPasses"))
+            st.extraLightPasses = std::clamp((int)v->numberOr(0), 0, 3);
         if (const auto* v = s->find("clipping")) {
             // "vu1" (default) = precise per-package classification +
             // clipping on VU1; "precise" = the older EE clipper.
