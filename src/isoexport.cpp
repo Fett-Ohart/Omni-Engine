@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -320,6 +321,173 @@ static std::string storedPng(const std::string& png) {
     return out;
 }
 
+
+// The engine's own texture, baked: "TTEX" v1 + exactly the TextureBuilderData
+// PngLoader would build on the console (vendor/tyra/engine/src/loaders/
+// texture/png_loader.cpp) - 8-bit indices with the CSM1-rotated 16x16 CLUT,
+// or RGB / RGBA with alpha scaled to the GS's 0-128. The console then copies
+// instead of running libpng (16 ms per 256 px texture in PCSX2, even with the
+// image data stored). Header (32 bytes, little-endian): magic, u8 version,
+// u8 bpp, u8 gsComponents, u8 clutBpp, u16 w, u16 h, u16 clutW, u16 clutH,
+// u32 dataSize, u32 clutSize, 8 bytes zero; then data, then clut. Returns ""
+// for anything PngLoader would not take this way (4-bit, 16-bit, grey,
+// interlaced, sizes the engine rejects) - the caller keeps the PNG.
+static std::string bakeTtex(const std::string& png) {
+    static const char sig[8] = {'\x89', 'P', 'N', 'G', '\r', '\n', '\x1a', '\n'};
+    if (png.size() < 8 || png.compare(0, 8, std::string(sig, 8)) != 0) return "";
+    auto rd = [&](size_t o) {
+        return ((uint32_t)(unsigned char)png[o] << 24) | ((uint32_t)(unsigned char)png[o + 1] << 16) |
+               ((uint32_t)(unsigned char)png[o + 2] << 8) | (uint32_t)(unsigned char)png[o + 3];
+    };
+    uint32_t w = 0, h = 0;
+    int depth = 0, ctype = -1, interlace = 0;
+    std::string idat, plte, trns;
+    for (size_t o = 8; o + 12 <= png.size();) {
+        const uint32_t n = rd(o);
+        if (o + 12 + (size_t)n > png.size()) return "";
+        const std::string type = png.substr(o + 4, 4);
+        if (type == "IHDR" && n >= 13) {
+            w = rd(o + 8);
+            h = rd(o + 12);
+            depth = (unsigned char)png[o + 16];
+            ctype = (unsigned char)png[o + 17];
+            interlace = (unsigned char)png[o + 20];
+        } else if (type == "IDAT") {
+            idat.append(png, o + 8, n);
+        } else if (type == "PLTE") {
+            plte.assign(png, o + 8, n);
+        } else if (type == "tRNS") {
+            trns.assign(png, o + 8, n);
+        }
+        o += 12 + n;
+    }
+    auto pow2 = [](uint32_t v) { return v >= 8 && v <= 512 && (v & (v - 1)) == 0; };
+    if (!pow2(w) || !pow2(h) || interlace != 0) return "";
+    if (depth != 8 && !(depth == 4 && ctype == 3)) return "";
+    int channels = 0;  // bytes per pixel for the filters (1 for 4-bit too)
+    if (ctype == 3) channels = 1;
+    else if (ctype == 2) channels = 3;
+    else if (ctype == 6) channels = 4;
+    else return "";
+    // tRNS on RGB (a colour key) or a palette without PLTE: leave to libpng
+    if ((ctype == 2 && !trns.empty()) || (ctype == 3 && plte.empty())) return "";
+    int rawLen = 0;
+    char* raw = stbi_zlib_decode_malloc(idat.data(), (int)idat.size(), &rawLen);
+    if (!raw) return "";
+    const size_t stride = depth == 4 ? (size_t)w / 2 : (size_t)w * channels;
+    if ((size_t)rawLen < (stride + 1) * h) {
+        std::free(raw);
+        return "";
+    }
+    // undo the per-row filters
+    std::vector<unsigned char> px((size_t)stride * h);
+    const unsigned char* in = reinterpret_cast<const unsigned char*>(raw);
+    for (uint32_t y = 0; y < h; ++y) {
+        const int f = in[y * (stride + 1)];
+        const unsigned char* src = in + y * (stride + 1) + 1;
+        unsigned char* dst = px.data() + y * stride;
+        const unsigned char* up = y ? dst - stride : nullptr;
+        for (size_t x = 0; x < stride; ++x) {
+            const int a = x >= (size_t)channels ? dst[x - channels] : 0;
+            const int b = up ? up[x] : 0;
+            const int c = (up && x >= (size_t)channels) ? up[x - channels] : 0;
+            int v = src[x];
+            switch (f) {
+                case 0: break;
+                case 1: v += a; break;
+                case 2: v += b; break;
+                case 3: v += (a + b) / 2; break;
+                case 4: {
+                    const int p = a + b - c;
+                    const int pa = std::abs(p - a), pb = std::abs(p - b), pc = std::abs(p - c);
+                    v += (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+                    break;
+                }
+                default: std::free(raw); return "";
+            }
+            dst[x] = (unsigned char)v;
+        }
+    }
+    std::free(raw);
+    std::string data, clut;
+    int bpp = 32, comps = 1, clutW = 0, clutH = 0;
+    if (ctype == 3 && depth == 4) {
+        // handle4bppPalletized: the rows' bytes with their nibbles swapped
+        // (GS PSMT4 keeps the left pixel in the low nibble), an 8x2 CLUT,
+        // no rotation
+        bpp = 4;
+        clutW = 8;
+        clutH = 2;
+        data.resize(px.size());
+        for (size_t i = 0; i < px.size(); ++i)
+            data[i] = (char)((unsigned char)((px[i] << 4) | (px[i] >> 4)));
+        unsigned char c[16 * 4] = {};
+        const int entries = (int)std::min<size_t>(16, plte.size() / 3);
+        for (int i = 0; i < entries; ++i) {
+            c[i * 4 + 0] = (unsigned char)plte[i * 3 + 0];
+            c[i * 4 + 1] = (unsigned char)plte[i * 3 + 1];
+            c[i * 4 + 2] = (unsigned char)plte[i * 3 + 2];
+            c[i * 4 + 3] = 0x80;
+        }
+        for (int i = 0; i < (int)trns.size() && i < 16; ++i)
+            c[i * 4 + 3] = (unsigned char)((unsigned char)trns[i] >> 1);
+        clut.assign(reinterpret_cast<const char*>(c), sizeof(c));
+    } else if (ctype == 3) {
+        bpp = 8;
+        clutW = clutH = 16;
+        data.assign(reinterpret_cast<const char*>(px.data()), px.size());
+        unsigned char c[256 * 4] = {};
+        const int entries = (int)std::min<size_t>(256, plte.size() / 3);
+        for (int i = 0; i < entries; ++i) {
+            c[i * 4 + 0] = (unsigned char)plte[i * 3 + 0];
+            c[i * 4 + 1] = (unsigned char)plte[i * 3 + 1];
+            c[i * 4 + 2] = (unsigned char)plte[i * 3 + 2];
+            c[i * 4 + 3] = 0x80;
+        }
+        for (int i = 0; i < (int)trns.size() && i < 256; ++i)
+            c[i * 4 + 3] = (unsigned char)((unsigned char)trns[i] >> 1);
+        for (int i = 0; i < entries; ++i)  // "rotate clut", as PngLoader does
+            if ((i & 0x18) == 8)
+                for (int k = 0; k < 4; ++k) std::swap(c[i * 4 + k], c[(i + 8) * 4 + k]);
+        clut.assign(reinterpret_cast<const char*>(c), sizeof(c));
+    } else if (ctype == 2) {
+        bpp = 24;
+        comps = 0;  // TEXTURE_COMPONENTS_RGB
+        data.assign(reinterpret_cast<const char*>(px.data()), px.size());
+    } else {
+        bpp = 32;
+        data.resize(px.size());
+        for (size_t i = 0; i < px.size(); i += 4) {
+            data[i] = (char)px[i];
+            data[i + 1] = (char)px[i + 1];
+            data[i + 2] = (char)px[i + 2];
+            data[i + 3] = (char)((px[i + 3] * 128 + 127) / 255);
+        }
+    }
+    std::string out = "TTEX";
+    out.push_back(1);
+    out.push_back((char)bpp);
+    out.push_back((char)comps);
+    out.push_back((char)32);  // clutBpp: bpp32 (PngLoader's for every texture)
+    auto put16 = [&](uint32_t v) {
+        out.push_back((char)(v & 0xFF));
+        out.push_back((char)((v >> 8) & 0xFF));
+    };
+    auto put32 = [&](uint32_t v) {
+        for (int k = 0; k < 4; ++k) out.push_back((char)((v >> (8 * k)) & 0xFF));
+    };
+    put16(w);
+    put16(h);
+    put16((uint32_t)clutW);
+    put16((uint32_t)clutH);
+    put32((uint32_t)data.size());
+    put32((uint32_t)clut.size());
+    out.append(8, '\0');
+    out += data;
+    out += clut;
+    return out;
+}
+
 struct RoomPack {
     std::string rel;   // "packs/s0_l2.pak"
     std::string data;  // the whole file
@@ -378,8 +546,10 @@ static std::vector<RoomPack> buildRoomPacks(const Project& p, const LogFn& log) 
                 std::ifstream in(bin / r, std::ios::binary);
                 std::string data((std::istreambuf_iterator<char>(in)),
                                  std::istreambuf_iterator<char>());
-                if (r.size() > 4 && r.compare(r.size() - 4, 4, ".png") == 0)
-                    data = storedPng(data);
+                if (r.size() > 4 && r.compare(r.size() - 4, 4, ".png") == 0) {
+                    std::string baked = bakeTtex(data);
+                    data = baked.empty() ? storedPng(data) : std::move(baked);
+                }
                 std::string key = upper(r);
                 std::replace(key.begin(), key.end(), '/', '\\');
                 put32(index, off);
