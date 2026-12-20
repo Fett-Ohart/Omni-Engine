@@ -11,6 +11,10 @@ namespace Tyra {
 
 bool FileUtils::installDiscMap() { return false; }
 void FileUtils::prepareDiscMap() {}
+// Room packs are a PS2 disc-seek fix: the PC reads loose files.
+int FileUtils::discPackOpen(const std::string&) { return -1; }
+int FileUtils::discPackPoll(int) { return -1; }
+void FileUtils::discPackRelease(int) {}
 std::string FileUtils::discPath(const std::string& path) { return path; }
 
 }  // namespace Tyra

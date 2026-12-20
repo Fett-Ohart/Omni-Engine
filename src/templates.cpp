@@ -2100,6 +2100,7 @@ class TerrainGame : public Tyra::Game {
   void updateLayerStreaming();
   std::vector<unsigned char> layerState;   // 0 unloaded, 1 loading, 2 loaded
   std::vector<unsigned char> layerTarget;  // desired residency per layer
+  std::vector<int> layerPack;  // disc room pack id per layer, -1 = none
   std::vector<signed char> layerRequest;   // script requests (-1 = none)
   std::vector<unsigned char> layerAutoInside;  // auto zones: focus inside?
   std::vector<int> streamQueue;            // (kind << 16) | asset index
@@ -4573,6 +4574,7 @@ class TerrainGame : public Tyra::Game {
   void updateLayerStreaming();
   std::vector<unsigned char> layerState;   // 0 unloaded, 1 loading, 2 loaded
   std::vector<unsigned char> layerTarget;  // desired residency per layer
+  std::vector<int> layerPack;  // disc room pack id per layer, -1 = none
   std::vector<signed char> layerRequest;   // script requests (-1 = none)
   std::vector<unsigned char> layerAutoInside;  // auto zones: focus inside?
   std::vector<int> streamQueue;            // (kind << 16) | asset index
@@ -30879,6 +30881,11 @@ void pollCommand() {
     // as PCSX2 does.
     got = (size_t)Tyra::DevLink::readCommand(c, (int)sizeof(c));
   } else {
+    // A disc boot has no editor on the other end - and every failed open
+    // on cdrom0: is a directory read plus a seek (~100 ms with real disc
+    // timing) that also stalls any background disc read.
+    static const bool onDisc = Tyra::FileUtils::getCwd().rfind("cdrom", 0) == 0;
+    if (onDisc) return;
     FILE* f = fopen(Tyra::FileUtils::fromCwd("livedbg.cmd").c_str(), "rb");
     if (!f) return;  // no editor attached (or a shipped build)
     got = fread(c, 1, sizeof(c), f);
@@ -33194,6 +33201,10 @@ void applyState(const unsigned char* b) {
 
 void poll() {
   static unsigned char b[PAD_FILE_SIZE];
+  // Disc boot: no editor can write livepad.bin there, and each poll would
+  // cost a disc seek (~200 ms with real timing) - skip the file channel.
+  static const bool onDisc = Tyra::FileUtils::getCwd().rfind("cdrom", 0) == 0;
+  if (onDisc) return;
   FILE* f = fopen(Tyra::FileUtils::fromCwd("livepad.bin").c_str(), "rb");
   if (!f) {  // nobody is driving (or this is a shipped build)
     if (active) dropOverlay();

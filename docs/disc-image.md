@@ -171,6 +171,59 @@ the optional devkit files (`LIVE*.BIN`, `LAUNCH.SCENE`, `REPLAY.*`,
 rather than the ELF is the only way to exercise the `cdrom0:` path at all - a
 `host:` boot reads `bin/` straight from the PC.
 
+## Room packs
+
+Opening a file on the disc is slow even when the file is small: `cdvdman`
+reads the file's directory sector, then the laser seeks to the data. PCSX2 with
+real disc timing (`fastCDVD = false`, the default) showed what that costs a
+streaming game. Loading a 45-model estate room (a Load Layer node) opened its
+textures and models one at a time at **~450 ms per texture**, and the room took
+**26.7 s** to come in. The loading itself was fine; the seeks were the problem.
+
+So the export also writes one **room pack** per streaming layer:
+`packs/s<scene>_l<layer>.pak`, mapped like any other file. A pack holds every
+`bin/` file the layer's objects open (the material, the baked model, and every
+texture their `.mtl` files name) back to back, with an index at the front. The
+export log lists them:
+
+```
+[editor] Room pack packs/s0_l1.pak: 52 files, 2.37 MB
+```
+
+When a layer starts loading from a disc boot, the generated game calls
+`FileUtils::discPackOpen()`. A background thread (priority 0x7, below the
+audio threads, and always sleeping while the drive works) finds the pack with
+`sceCdSearchFile` and pulls it with `sceCdRead`, one drive command per 512 KB,
+straight into RAM. Meanwhile the layer's asset queue waits. Once the pack is in,
+`disc_map.cpp`'s `open`/`stat` hook serves every file in it from memory, so
+libpng, tinyobj and `TmdlStream` read it unchanged. When the layer is complete,
+the pack is freed, once its last open file closes.
+
+Measured on the estate room test (PCSX2, real disc timing):
+
+| Layer | Files | Before | Pack read | Layer ready |
+| --- | --- | --- | --- | --- |
+| Library | 52, 2.37 MB | 26.7 s | 1.8 s | 2.97 s |
+| Safe room + 2 sub-layers | 40, 1.06 MB | (not finished in 30 s) | 0.7 s | 1.5 s |
+
+Notes:
+
+- The loose copies stay on the disc. A pack that is missing, too big (over
+  8 MB, which the export log reports) or unreadable only costs speed, because the
+  game then opens the files one at a time.
+- `fread` through `cdrom0:` from the pack thread ran at ~17 KB/s, because the
+  file layer splits reads into small IOP round trips. That is why the reader
+  uses `sceCdRead` directly. `sceCdInit` is bound at boot (`prepareDiscMap`),
+  because binding it later from the reader thread spun for ~100 ms over a
+  gameplay frame.
+- A disc boot also skips the Remote Pad and Live Debugger file polling
+  (`livepad.bin`, `livedbg.cmd`). No editor can write to a disc, and each failed
+  open cost a seek (100-200 ms) per poll.
+- What remains during a room load is CPU work: PNG inflate (~24 ms per
+  256 px texture) and each model's first geometry build. Those are spread over
+  frames by the asset queue (worst frame ~48 ms for the library).
+- PC builds read loose files: `discPackOpen` returns -1 there.
+
 ## Not done yet
 
 One retail convention the export still does not reproduce, cosmetic on an

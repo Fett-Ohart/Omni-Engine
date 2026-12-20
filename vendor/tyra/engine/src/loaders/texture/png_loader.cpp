@@ -175,29 +175,21 @@ void PngLoader::handle32bpp(TextureBuilderData* result, png_structp pngPtr,
   result->data = static_cast<unsigned char*>(memalign(
       128, getTextureSize(result->width, result->height, result->bpp)));
 
+  // Modified by TyraX: rows decode straight into the texture (no per-row
+  // mallocs, no copy) and only the alpha byte is rescaled in place - texture
+  // streaming mid-game used to spend most of its time here.
+  (void)rowBytes;
   rowPointers =
       static_cast<png_bytep*>(calloc(result->height, sizeof(png_bytep)));
-
   for (int row = 0; row < result->height; row++)
-    rowPointers[row] = static_cast<png_bytep>(malloc(rowBytes));
+    rowPointers[row] = static_cast<png_bytep>(result->data) + row * result->width * 4;
 
   png_read_image(pngPtr, rowPointers);
-
-  struct PngPixel4* pixels = (struct PngPixel4*)result->data;
-
-  int k = 0;
-  for (int i = 0; i < result->height; i++) {
-    for (int j = 0; j < result->width; j++) {
-      pixels[k].r = rowPointers[i][4 * j];
-      pixels[k].g = rowPointers[i][4 * j + 1];
-      pixels[k].b = rowPointers[i][4 * j + 2];
-      pixels[k++].a = ((int)rowPointers[i][4 * j + 3] * 128 / 255);
-    }
-  }
-
-  for (int row = 0; row < result->height; row++) free(rowPointers[row]);
-
   free(rowPointers);
+
+  unsigned char* px = static_cast<unsigned char*>(result->data);
+  const int n = result->width * result->height;
+  for (int k = 0; k < n; k++) px[4 * k + 3] = (unsigned char)((px[4 * k + 3] * 128 + 127) / 255);
 }
 
 void PngLoader::handle24bpp(TextureBuilderData* result, png_structp pngPtr,
@@ -209,28 +201,19 @@ void PngLoader::handle24bpp(TextureBuilderData* result, png_structp pngPtr,
   result->data = static_cast<unsigned char*>(memalign(
       128, getTextureSize(result->width, result->height, result->bpp)));
 
-  rowPointers =
-      static_cast<png_bytep*>(calloc(result->height, sizeof(png_bytep)));
-
-  for (int row = 0; row < result->height; row++)
-    rowPointers[row] = static_cast<png_bytep>(malloc(rowBytes));
-
-  png_read_image(pngPtr, rowPointers);
-
-  struct PngPixel3* pixels = (struct PngPixel3*)result->data;
-
-  int k = 0;
+  // Modified by TyraX: one reusable row buffer instead of a malloc per row.
+  (void)rowPointers;
+  png_bytep rowBuf = static_cast<png_bytep>(malloc(rowBytes));
+  unsigned char* out = static_cast<unsigned char*>(result->data);
   for (int i = 0; i < result->height; i++) {
+    png_read_row(pngPtr, rowBuf, nullptr);
     for (int j = 0; j < result->width; j++) {
-      pixels[k].r = rowPointers[i][4 * j];
-      pixels[k].g = rowPointers[i][4 * j + 1];
-      pixels[k++].b = rowPointers[i][4 * j + 2];
+      *out++ = rowBuf[4 * j];
+      *out++ = rowBuf[4 * j + 1];
+      *out++ = rowBuf[4 * j + 2];
     }
   }
-
-  for (int row = 0; row < result->height; row++) free(rowPointers[row]);
-
-  free(rowPointers);
+  free(rowBuf);
 }
 
 void PngLoader::handlePalletized(TextureBuilderData* result, png_structp pngPtr,
@@ -271,19 +254,22 @@ void PngLoader::handle8bppPalletized(TextureBuilderData* result,
   result->data = static_cast<unsigned char*>(memalign(
       128, getTextureSize(result->width, result->height, result->bpp)));
 
+  // Modified by TyraX: the index rows decode straight into the texture (it
+  // used to memcpy every pixel one byte at a time out of per-row mallocs).
+  (void)rowBytes;
   rowPointers =
       static_cast<png_bytep*>(calloc(result->height, sizeof(png_bytep)));
-
   for (int row = 0; row < result->height; row++)
-    rowPointers[row] = static_cast<png_bytep>(malloc(rowBytes));
+    rowPointers[row] = static_cast<png_bytep>(result->data) + row * result->width;
 
   png_read_image(pngPtr, rowPointers);
+  free(rowPointers);
+  rowPointers = nullptr;
 
   result->clut =
       static_cast<unsigned char*>(memalign(128, getTextureSize(16, 16, bpp32)));
   memset(result->clut, 0, getTextureSize(16, 16, bpp32));
 
-  auto* pixel = static_cast<unsigned char*>(result->data);
   struct PngClut* clut = (struct PngClut*)result->clut;
 
   for (int i = 0; i < numPallete; i++) {
@@ -304,16 +290,6 @@ void PngLoader::handle8bppPalletized(TextureBuilderData* result,
     }
   }
 
-  int k = 0;
-  for (int i = 0; i < result->height; i++) {
-    for (int j = 0; j < result->width; j++) {
-      memcpy(&pixel[k++], &rowPointers[i][1 * j], 1);
-    }
-  }
-
-  for (int row = 0; row < result->height; row++) free(rowPointers[row]);
-
-  free(rowPointers);
 }
 
 void PngLoader::handle4bppPalletized(TextureBuilderData* result,
