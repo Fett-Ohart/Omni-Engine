@@ -1112,6 +1112,10 @@ constexpr bool LOADING_SCREEN = {{LOADING_SCREEN}};
 // wait before the flip - continuous frame rate, screen tearing possible.
 constexpr bool FRAME_LIMIT = {{FRAME_LIMIT}};
 
+// Project Settings > World detail mipmaps (docs/world-detail.md): build a
+// mip chain for every static texture so Set World Detail can blur the world.
+constexpr bool WORLD_DETAIL_MIPS = {{WORLD_DETAIL_MIPS}};
+
 // Experimental (Preferences > Display > Frame delivery,
 // docs/frame-extrapolation.md): present one SYNTHESISED frame after each
 // rendered one, by re-drawing it under the camera extrapolated from its own
@@ -7018,6 +7022,9 @@ struct ScriptContext {
   // applies and resets.
   int fog = -1;
   int bloom = -1;
+  // World detail dial (Set World Detail flow node, docs/world-detail.md):
+  // < 0 = leave, else 0 (full) .. 3 (1/8 resolution) for static meshes.
+  float worldDetail = -1.0F;
   int grain = -1;
   // Motion blur (Set Motion Blur flow node): -1 = leave, else a 0..128 weight
   // for the previous frame (0 = off). The game applies and resets it.
@@ -7144,6 +7151,12 @@ struct ScriptContext {
   const unsigned char* layerState = nullptr;
   signed char* layerRequest = nullptr;
   int layerCount = 0;
+
+  // Portals (Set Portal Target node, docs/portals.md): point the portal at
+  // scene index portalObject at the portal targetObject from the next frame;
+  // targetObject -2 restores the authored target. Returns 1 when portalObject
+  // is a portal of the active scene. Set by the game.
+  int (*setPortalTarget)(int portalObject, int targetObject) = nullptr;
 
   // Animated models: clip-name -> clip-index lookup for an object (-1 =
   // unknown clip / not an animated model). Set by the game at startup.
@@ -12354,7 +12367,14 @@ static std::string sceneDataContent(const Project& p, const std::string& ns,
                "  int candCount;\n"
                "};\n"
             << "constexpr int PORTAL_COUNT = " << portalCount << ";\n"
-            << "constexpr PortalData PORTALS[" << (portalCount ? portalCount : 1)
+            << "// PORTALS is writable: Set Portal Target rewires an entry at\n"
+               "// runtime. PORTALS_AUTHORED keeps the editor's answer.\n"
+            << "constexpr PortalData PORTALS_AUTHORED[" << (portalCount ? portalCount : 1)
+            << "] = {\n"
+            << (portalCount ? infos.str()
+                            : "    {0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0}")
+            << "\n};\n"
+            << "inline PortalData PORTALS[" << (portalCount ? portalCount : 1)
             << "] = {\n"
             << (portalCount ? infos.str()
                             : "    {0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0}")
@@ -22608,6 +22628,8 @@ static std::string fillTemplate(const Project& p, const char* tpl) {
     s = replaceAll(s, "{{JUMP_SPEED}}", floatLit(st.jumpSpeed));
     s = replaceAll(s, "{{LOADING_SCREEN}}", st.loadingScreen ? "true" : "false");
     s = replaceAll(s, "{{FRAME_LIMIT}}", st.disableVsync ? "false" : "true");
+    s = replaceAll(s, "{{WORLD_DETAIL_MIPS}}",
+                   st.worldDetailMips ? "true" : "false");
     s = replaceAll(s, "{{FRAME_EXTRAPOLATION}}",
                    st.frameExtrapolation ? "true" : "false");
     s = replaceAll(s, "{{FRAME_EXTRAPOLATION_PLANE}}",
@@ -27203,6 +27225,26 @@ static bool flowInArea(const ScriptContext& ctx, int idx, int who) {
                     c << pad << "soundbank::setBank(" << bi << ", "
                       << (pin == 1 ? "false" : "true") << ");  // \"" << n.str << "\"\n";
                 }
+            } else if (n.type == "SetPortalTarget") {
+                if (pin == 1) {
+                    c << pad << "if (ctx.setPortalTarget) ctx.setPortalTarget("
+                      << objIdx << ", -2);  // restore\n";
+                } else {
+                    int ti = -1;
+                    for (size_t k = 0; k < sceneObjs.size(); ++k)
+                        if (sceneObjs[k].type == PrimitiveType::Portal &&
+                            sceneObjs[k].name == n.str2) {
+                            ti = (int)k;
+                            break;
+                        }
+                    if (ti < 0)
+                        c << pad << "// node " << n.id << " (" << n.type
+                          << "): unknown portal '" << n.str2 << "'\n";
+                    else
+                        c << pad << "if (ctx.setPortalTarget) ctx.setPortalTarget("
+                          << objIdx << ", " << ti << ");  // -> \""
+                          << n.str2 << "\"\n";
+                }
             } else if (n.type == "SetLayerLoaded") {
                 const int li = layerIndexOf(n.str);
                 if (li < 0) {
@@ -27461,6 +27503,12 @@ static bool flowInArea(const ScriptContext& ctx, int idx, int who) {
                 c << pad << "ctx.fog = " << (n.num[0] != 0.0f ? "1" : "0") << ";\n";
             } else if (n.type == "SetParticles") {
                 c << pad << "ctx.particles = " << (n.num[0] != 0.0f ? "1" : "0")
+                  << ";\n";
+            } else if (n.type == "SetWorldDetail") {
+                const std::string wired = numInput(n);
+                c << pad << "ctx.worldDetail = "
+                  << (wired.empty() ? floatLit(n.num[0] < 0.0f ? 0.0f : n.num[0])
+                                    : "(float)(" + wired + ")")
                   << ";\n";
             } else if (n.type == "SetBloom" || n.type == "SetGrain" ||
                        n.type == "SetFlare" || n.type == "SetGodRays" ||
@@ -41338,6 +41386,13 @@ std::vector<File> bakeStaticModels(const Project& p,
     // the UV rects folded in here are exactly the pages that shipped.
     const texatlas::Plan atlas = texatlas::plan(p);
 
+    // Modified by TyraX: Project Settings > Smooth model normals.
+    struct NormalsScope {
+        bool saved = objparser::useFileNormals;
+        ~NormalsScope() { objparser::useFileNormals = saved; }
+    } normalsScope;
+    objparser::useFileNormals = p.settings.smoothModelNormals;
+
     for (const auto& key : collectModelKeys(p)) {
         // Distance LOD tiers ride in the .tmdl only when something uses them -
         // every tier is more RAM per instance in the PS2's 32 MB, so an unused
@@ -41507,7 +41562,8 @@ std::vector<File> bakeStaticModels(const Project& p,
             } else if (lodWanted) {
                 // Decimated AFTER the fold, so a tier's surviving corners keep
                 // the atlas rect they were baked with.
-                for (std::vector<float>& tier : meshlod::generateTiers(part.verts))
+                for (std::vector<float>& tier :
+                     meshlod::generateTiers(part.verts, objparser::useFileNormals))
                     part.lods.push_back({std::move(tier), {}});
             }
 
@@ -41549,6 +41605,13 @@ std::vector<File> bakeStaticModels(const Project& p,
             if (meshstrip::build(part.verts, part.ao, meshstrip::kRun,
                                  part.stripVerts, part.stripAo))
                 part.stripRun = meshstrip::kRun;
+            // Modified by TyraX: with smooth normals a decimated tier welds
+            // too, so it gets its strip twin (the runtime already draws a
+            // tier's strip when one is there - GeoPart::Lod, tierStrip).
+            if (part.stripRun != 0 && objparser::useFileNormals)
+                for (tmdl::Lod& lod : part.lods)
+                    meshstrip::build(lod.verts, lod.ao, meshstrip::kRun,
+                                     lod.stripVerts, lod.stripAo);
         }
 
         // Shadow proxy: with the flashlight's shadow volumes on, a model

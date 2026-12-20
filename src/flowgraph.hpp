@@ -1369,6 +1369,21 @@ inline const std::vector<FlowNodeType>& flowNodeTypes() {
                  "finish, so the rest of the chain still runs. Objects "
                  "rebuild from the target scene's data and graph state "
                  "resets; flow variables and save values survive."},
+        // Rewirable doorways (GoBox): change where a portal leads while the
+        // game runs. docs/portals.md, "Changing where a portal leads".
+        {.key = "SetPortalTarget", .title = "Set Portal Target",
+         .category = "Scene", .strKind = FlowParamKind::ObjectName,
+         .strTip = "The portal to rewire. Empty = this graph's own object "
+                   "(put the graph on the door's portal).",
+         .str2Tip = "The name of the portal it should lead to from now on. "
+                    "Must be another Portal in the same scene.",
+         .idIn = true,
+         .execInCount = 2, .execInLabels = {"set", "restore"},
+         .execInTips = {"Points the portal at the named portal. The view "
+                        "and the teleport follow from the next frame.",
+                        "Puts back the target the portal was authored with."},
+         .desc = "Changes where a portal leads at runtime - the way to "
+                 "reconnect level sections behind a closed door."},
         {.key = "SetLayerLoaded", .title = "Set Layer Loaded",
          .category = "Scene", .strKind = FlowParamKind::LayerName,
          .strTip = "The streaming layer to load or unload (Project panel > "
@@ -1410,6 +1425,17 @@ inline const std::vector<FlowNodeType>& flowNodeTypes() {
                      "wired number replaces it, so a Tween ramps the glow."},
          .numIn = true,
          .desc = "Controls the bloom pass."},
+        {.key = "SetWorldDetail", .title = "Set World Detail",
+         .category = "Scene",
+         .numCount = 1, .numLabels = {"Level"},
+         .numTips = {"0 = full detail, 1 = half, 2 = quarter, 3 = eighth "
+                     "resolution. In between blends the two levels. A wired "
+                     "number replaces it, so a Tween or a sanity value can "
+                     "drive it."},
+         .numIn = true,
+         .desc = "Sharpens or degrades every static (world) texture at "
+                 "once; characters stay sharp. Needs Project Settings > "
+                 "World detail mipmaps (docs/world-detail.md)."},
         {.key = "SetGrain", .title = "Set Grain", .category = "Scene",
          .numCount = 1, .numLabels = {"Amount"},
          .numTips = {"Grain strength, 0 off to 1 heavy. A wired number "
@@ -3007,6 +3033,7 @@ inline const char* flowStr2Label(const FlowNodeType& t) {
     const std::string key = t.key ? t.key : "";
     if (key == "SetSaveText") return "Text";
     if (key == "DisplayText") return "Prefix";
+    if (key == "SetPortalTarget") return "Leads to";
     return "";
 }
 
