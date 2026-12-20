@@ -1763,6 +1763,52 @@ class TerrainGame : public Tyra::Game {
     };
     Spring springs[6];
     s16 legNode[4] = {-1, -1, -1, -1};  // LeftUpLeg, LeftLeg, RightUpLeg, RightLeg
+    struct FootState {
+      Tyra::Vec4 previousWorld;
+      Tyra::Vec4 lockedWorld;
+      Tyra::Vec4 lockedNormal = Tyra::Vec4(0.0F, 1.0F, 0.0F, 0.0F);
+      Tyra::Vec4 plannedWorld;
+      Tyra::Vec4 plannedNormal = Tyra::Vec4(0.0F, 1.0F, 0.0F, 0.0F);
+      Tyra::Vec4 filteredKnee;
+      bool ready = false;
+      bool kneeReady = false;
+      bool locked = false;
+      bool restLocked = false;
+      bool releasing = false;
+      bool planReady = false;
+      float contactTime = 0.0F;
+      float plantCandidateTime = 0.0F;
+      float releaseTime = 0.0F;
+      float releaseStartWeight = 0.0F;
+      float weight = 0.0F;
+      float previousVy = 0.0F;
+      float clearance = 0.0F;
+      float downReach = 0.0F;
+      float filteredGap = 0.0F;
+      float filteredVy = 0.0F;
+      float lipMemory = 0.0F;
+      float swingTime = 0.0F;
+      float planScore = -1000.0F;
+      float planWeight = 0.0F;
+      float previousDirX = 0.0F;
+      float previousDirZ = 1.0F;
+    };
+    struct FootIkRuntime {
+      bool resolved = false;
+      bool valid = false;
+      bool objectReady = false;
+      int pelvis = -1;
+      int hip[2] = {-1, -1};
+      int knee[2] = {-1, -1};
+      int ankle[2] = {-1, -1};
+      Tyra::Vec4 previousObject;
+      float objectStillTime = 0.0F;
+      float pelvisWorld = 0.0F;
+      Tyra::Vec4 pelvisOffsetWorld = Tyra::Vec4(0.0F, 0.0F, 0.0F, 0.0F);
+      float bodyPitch = 0.0F;
+      float bodyRoll = 0.0F;
+      FootState foot[2];
+    } footIk;
     // Usable-object highlight: terrain-hugging glow ring around the base,
     // built when first highlighted, cleared whenever the object rebuilds
     // (see buildHighlightApron)
@@ -2776,6 +2822,12 @@ class TerrainGame : public Tyra::Game {
   struct PlayerCtl {
     int objIndex = -1;  // scene object index, -1 = this player doesn't exist
     float x = 0, y = 0, z = 0, velY = 0, yaw = 0, pitch = 0;
+    // Collision owns y and may step it up in one frame.  visualY is the
+    // presentation root used by the avatar/camera, eased across walkable
+    // ledges while the physical capsule is already safely on top.
+    float visualY = 0;
+    bool visualYReady = false;
+    bool grounded = false;
     // Third-person only: yaw/pitch orbit the camera, faceYaw is the avatar's
     // own facing (turns toward the walk direction). Clip indices are resolved
     // from the model's clip table at scene load; -1 = unmapped.
@@ -2842,6 +2894,10 @@ class TerrainGame : public Tyra::Game {
   // facing (moveLocal, radians, 0 = straight ahead), cross-fading on change.
   void drivePlayerAnim(PlayerCtl& P, RuntimeObject& body, float speedFrac,
                        bool grounded, float moveLocal, bool sprinting);
+  void applyFootIk(int objectIndex, RuntimeObject& object,
+                   ObjectGeometry& geometry, Tyra::SkelInstance& instance);
+  bool footGroundAt(float x, float z, float top, float bottom, int skipIndex,
+                    float* y, Tyra::Vec4* normal = nullptr) const;
   // Spring arm: the distance down the boom (from the head, along d) at which
   // the camera would enter geometry or the terrain. camBoom is the smoothed
   // boom length actually used - whisker casts ease it in ahead of a hit, a
@@ -4111,6 +4167,52 @@ class TerrainGame : public Tyra::Game {
     Tyra::M4x4 animMat;
     Tyra::M4x4 animLightMat;  // rotation/reflection only; scale is not light gain
     u32 animLastTick = 0;  // animLodTick of the last in-view frame; 0 = never
+    struct FootState {
+      Tyra::Vec4 previousWorld;
+      Tyra::Vec4 lockedWorld;
+      Tyra::Vec4 lockedNormal = Tyra::Vec4(0.0F, 1.0F, 0.0F, 0.0F);
+      Tyra::Vec4 plannedWorld;
+      Tyra::Vec4 plannedNormal = Tyra::Vec4(0.0F, 1.0F, 0.0F, 0.0F);
+      Tyra::Vec4 filteredKnee;
+      bool ready = false;
+      bool kneeReady = false;
+      bool locked = false;
+      bool restLocked = false;
+      bool releasing = false;
+      bool planReady = false;
+      float contactTime = 0.0F;
+      float plantCandidateTime = 0.0F;
+      float releaseTime = 0.0F;
+      float releaseStartWeight = 0.0F;
+      float weight = 0.0F;
+      float previousVy = 0.0F;
+      float clearance = 0.0F;
+      float downReach = 0.0F;
+      float filteredGap = 0.0F;
+      float filteredVy = 0.0F;
+      float lipMemory = 0.0F;
+      float swingTime = 0.0F;
+      float planScore = -1000.0F;
+      float planWeight = 0.0F;
+      float previousDirX = 0.0F;
+      float previousDirZ = 1.0F;
+    };
+    struct FootIkRuntime {
+      bool resolved = false;
+      bool valid = false;
+      bool objectReady = false;
+      int pelvis = -1;
+      int hip[2] = {-1, -1};
+      int knee[2] = {-1, -1};
+      int ankle[2] = {-1, -1};
+      Tyra::Vec4 previousObject;
+      float objectStillTime = 0.0F;
+      float pelvisWorld = 0.0F;
+      Tyra::Vec4 pelvisOffsetWorld = Tyra::Vec4(0.0F, 0.0F, 0.0F, 0.0F);
+      float bodyPitch = 0.0F;
+      float bodyRoll = 0.0F;
+      FootState foot[2];
+    } footIk;
     // A generated character's living face (updateFace): rig nodes found by
     // name at setup (-1 = this rig has no such bone - any .glb works, a rig
     // without them simply keeps a still face), plus the smoothed state.
@@ -5154,6 +5256,12 @@ class TerrainGame : public Tyra::Game {
   struct PlayerCtl {
     int objIndex = -1;  // scene object index, -1 = this player doesn't exist
     float x = 0, y = 0, z = 0, velY = 0, yaw = 0, pitch = 0;
+    // Collision owns y and may step it up in one frame.  visualY is the
+    // presentation root used by the avatar/camera, eased across walkable
+    // ledges while the physical capsule is already safely on top.
+    float visualY = 0;
+    bool visualYReady = false;
+    bool grounded = false;
     // Third-person only: yaw/pitch orbit the camera, faceYaw is the avatar's
     // own facing (turns toward the walk direction). Clip indices are resolved
     // from the model's clip table at scene load; -1 = unmapped.
@@ -5220,6 +5328,10 @@ class TerrainGame : public Tyra::Game {
   // facing (moveLocal, radians, 0 = straight ahead), cross-fading on change.
   void drivePlayerAnim(PlayerCtl& P, RuntimeObject& body, float speedFrac,
                        bool grounded, float moveLocal, bool sprinting);
+  void applyFootIk(int objectIndex, RuntimeObject& object,
+                   ObjectGeometry& geometry, Tyra::SkelInstance& instance);
+  bool footGroundAt(float x, float z, float top, float bottom, int skipIndex,
+                    float* y, Tyra::Vec4* normal = nullptr) const;
   // Spring arm: the distance down the boom (from the head, along d) at which
   // the camera would enter geometry or the terrain. camBoom is the smoothed
   // boom length actually used - whisker casts ease it in ahead of a hit, a
@@ -6571,6 +6683,11 @@ constexpr short PHYS_ASLEEP = 0x7FFF;
 struct RuntimeObject {
   SceneObjectData data;
   bool visible = true;
+  // Runtime gate for an object's AUTHORED Foot IK capability. Scripts may
+  // write it directly; the Set Foot IK flow node exposes the same switch.
+  // Turning it back on starts from a fresh contact history because the game
+  // clears the solver cache while this is false.
+  bool footIkEnabled = true;
   // Object physics state (data.physics). Velocities are per-frame
   // displacements (like the player's), spin is degrees/frame. After writing
   // them from a script set restFrames = 0 too - a body at PHYS_ASLEEP is
@@ -8572,7 +8689,24 @@ static void writeObjectDataRow(std::ostringstream& out, const Project& p,
         // for a static model would turn its collision box away from its mesh,
         // because the box honors modelYaw and the static render does not.
         << floatLit(animModelIndexOf(p, o) >= 0 ? o.modelYawOffset : 0.0f)
-        << ", " << clampPrimDetail(o.type, o.primDetail) << ", "
+        << ", " << (o.footIk.enabled ? 1 : 0) << ", "
+        << (o.footIk.neuralAssist ? 1 : 0) << ", "
+        << floatLit(o.footIk.neuralStrength) << ", \""
+        << escapeCString(o.footIk.leftHip) << "\", \""
+        << escapeCString(o.footIk.leftKnee) << "\", \""
+        << escapeCString(o.footIk.leftAnkle) << "\", \""
+        << escapeCString(o.footIk.rightHip) << "\", \""
+        << escapeCString(o.footIk.rightKnee) << "\", \""
+        << escapeCString(o.footIk.rightAnkle) << "\", "
+        << floatLit(o.footIk.soleOffset) << ", "
+        << floatLit(o.footIk.probeUp) << ", "
+        << floatLit(o.footIk.probeDown) << ", "
+        << floatLit(o.footIk.plantDistance) << ", "
+        << floatLit(o.footIk.releaseDistance) << ", "
+        << floatLit(o.footIk.maxPelvis) << ", "
+        << floatLit(o.footIk.maxFootAngle) << ", "
+        << floatLit(o.footIk.toeClearance) << ", "
+        << clampPrimDetail(o.type, o.primDetail) << ", "
         << (o.primRings ? 1 : 0) << ", " << layerIdx
         << ", " << batchStatic << ", {" << floatLit(o.vuParams[0]) << ", "
         << floatLit(o.vuParams[1]) << ", " << floatLit(o.vuParams[2]) << ", "
@@ -9973,6 +10107,13 @@ static std::string sceneDataContent(const Project& p, const std::string& ns,
            "  float modelYaw; // content-forward correction (deg around model Y),\n"
            "                  // between scale and rotation - X-forward-authored models\n"
            "                  // set +-90; runtime facing (faceYaw/AI) stays pure\n"
+           "  int footIk;     // terrain-aware post-animation two-leg solver\n"
+           "  int ikNeural;   // learned VU0 landing predictor (raycast-gated)\n"
+           "  float ikNeuralStrength; // 0..1 residual influence\n"
+           "  const char *ikLeftHip, *ikLeftKnee, *ikLeftAnkle;\n"
+           "  const char *ikRightHip, *ikRightKnee, *ikRightAnkle;\n"
+           "  float ikSole, ikProbeUp, ikProbeDown, ikPlant, ikRelease, ikPelvis;\n"
+           "  float ikMaxFootAngle, ikToeClearance;\n"
            "  int primDetail;        // segments (curved) or box subdivisions/edge\n"
            "  int primRings;  // cylinders: 1 = also subdivide the side along\n"
            "                  // the axis (one ring per four segments), which is\n"
@@ -22240,6 +22381,15 @@ static std::string fillTemplate(const Project& p, const char* tpl) {
     s = replaceAll(s, "{{BUILD_PROFILE}}", dbgProfile ? "debug" : "release");
     s = replaceAll(s, "{{KEEPSYM}}", dbgProfile ? "1" : "0");
     s = replaceAll(s, "{{BUILD_LIBS}}", dbgProfile ? " -leedebug" : "");
+    const char* footIkTrace = std::getenv("TYRAX_FOOT_IK_TRACE");
+    const bool footIkTraceOn = footIkTrace && footIkTrace[0] &&
+                               std::string(footIkTrace) != "0";
+    s = replaceAll(s, "{{FOOT_IK_TRACE}}", footIkTraceOn ? "true" : "false");
+    const char* footNeuralEe = std::getenv("TYRAX_FOOT_NEURAL_EE");
+    const bool footNeuralEeOn = footNeuralEe && footNeuralEe[0] &&
+                                std::string(footNeuralEe) != "0";
+    s = replaceAll(s, "{{FOOT_NEURAL_FORCE_EE}}",
+                   footNeuralEeOn ? "true" : "false");
     s = replaceAll(s, "{{IOP_RULES}}", iopMakeRules(p));
     s = replaceAll(s, "{{DETAIL}}", std::to_string(st.terrainDetail));
     s = replaceAll(s, "{{TERRAIN_VIEW_DISTANCE}}", floatLit(st.terrainViewDistance));
@@ -26874,6 +27024,14 @@ static bool flowInArea(const ScriptContext& ctx, int idx, int who) {
                       << "] = " << (pin == 1 ? 0 : 1) << ";  // \""
                       << n.str << "\"\n";
                 }
+            } else if (n.type == "SetFootIk") {
+                if (pin == 1)
+                    c << pad << obj << ".footIkEnabled = false;\n";
+                else if (pin == 2)
+                    c << pad << obj << ".footIkEnabled = !" << obj
+                      << ".footIkEnabled;\n";
+                else
+                    c << pad << obj << ".footIkEnabled = true;\n";
             } else if (n.type == "SetGrading") {
                 if (n.str.empty()) {
                     c << pad << "ctx.engine->renderer.core.postFx.clearGrading();\n";
@@ -29269,6 +29427,11 @@ static const std::vector<std::pair<std::string, std::string>>& liveLogicOpBodies
          "      if (in.pin == 1) o->visible = false;\n"
          "      else if (in.pin == 2) o->visible = !o->visible;\n"
          "      else o->visible = true;\n"},
+        {"OP_SetFootIk",
+         "      if (!o) break;\n"
+         "      if (in.pin == 1) o->footIkEnabled = false;\n"
+         "      else if (in.pin == 2) o->footIkEnabled = !o->footIkEnabled;\n"
+         "      else o->footIkEnabled = true;\n"},
         {"OP_MoveObjectBy",
          "      if (!o) break;\n"
          "      for (int a = 0; a < 3; ++a) o->data.position[a] += in.num[a];\n"

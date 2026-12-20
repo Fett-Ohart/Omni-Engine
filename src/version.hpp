@@ -6637,7 +6637,12 @@ inline constexpr const char* kEditorVersion = TYRAX_EDITOR_VERSION;
 // Missing = no title id: the boot file keeps the ELF's own name and saves stay
 // in TYRA-<NAME>, which is what every older project did. Additive; no
 // migration.
-inline constexpr int kFormatVersion = 130;
+// v131 (docs/animated-models.md, "Foot IK"; docs/cloth.md): SceneObject::
+// footIk ("footIk" on an animated object, written only when enabled or a bone
+// is mapped), plus the Cloth (23) and Wind (24) object types with their
+// cloth*/wind* fields (ported from upstream PRs #215 and #272 in the GoBox
+// fork). Missing = no foot IK and no cloth, as before. Additive; no migration.
+inline constexpr int kFormatVersion = 131;
 
 // The OLDEST format this editor reads. v0 is "saved before versioning existed"
 // - a handful of shapes that were renamed or moved on their way to v1 (objects

@@ -589,6 +589,7 @@ private:
     // static .obj model only takes the mesh-LOD distance. Returns true when a
     // value changed (caller commits).
     bool drawLodOverrides(SceneObject& o, bool animated = true);
+    bool drawFootIk(SceneObject& o);
     // The static model's distant version (billboard impostor / hull proxy):
     // one kind, one Bake, the switch distance. Returns true on a change.
     bool drawDistantVersion(SceneObject& o);
@@ -897,6 +898,8 @@ private:
         bool ok = false;
         std::string error;
         std::vector<std::string> clips;
+        std::vector<std::string> bones;
+        std::vector<int> boneParents;
         int vertexCount = 0, frameCount = 0;
         // Frame-zero baked bounds, retained for the Asset Browser's Size
         // dialog so clicking it never triggers a second animation bake.
