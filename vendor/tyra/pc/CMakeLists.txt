@@ -117,4 +117,9 @@ if(TYRA_PC_GAME)
   target_compile_options(tyra-pc-game PRIVATE -Wno-attributes)
   target_compile_definitions(tyra-pc-game PRIVATE ${TYRA_PC_GAME_DEFINES})
   target_link_libraries(tyra-pc-game PRIVATE tyra_pc)
+  # Soak runs (docs/soak-runs.md): a crash's backtrace names the game's own
+  # functions only when the executable exports them.
+  if(UNIX AND NOT APPLE)
+    target_link_options(tyra-pc-game PRIVATE -rdynamic)
+  endif()
 endif()

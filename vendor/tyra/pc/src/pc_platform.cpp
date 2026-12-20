@@ -301,6 +301,7 @@ float initWindow(RendererCore* core) {
   rasterW = static_cast<int>(core->getSettings().getWidth());
   rasterH = static_cast<int>(core->getSettings().getHeight());
   if (gWindow) return windowAspect();
+  soakMarkGlBegin();  // pc_soak.cpp: the window's memory is not the game's
   if (!glfwInit()) {
     std::fprintf(stderr, "TyraX PC: glfwInit failed\n");
     std::exit(1);
@@ -325,6 +326,7 @@ float initWindow(RendererCore* core) {
     std::exit(1);
   }
   buildProgram();
+  soakMarkGlEnd();
   if (const char* s = std::getenv("TYRA_PC_SCREENSHOT")) {
     // "path.png" or "path.png@frame"
     screenshotPath = s;
@@ -356,6 +358,7 @@ void endFrame(RendererCore*) {
   if (const char* dump = std::getenv("TYRA_PC_BAGDUMP"))
     if (frameNo == std::atoi(dump)) std::printf("ENDFRAME %d\n", frameNo);
   frameNo++;
+  soakFrame();  // pc_soak.cpp: watchdog tick, per-minute summary
   if (frameNo == screenshotFrame) {
     writeScreenshot();
     std::exit(0);
@@ -591,15 +594,31 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
         bag->info ? bag->info->additiveBlendFix : 0, bag->info ? bag->info->subtractiveBlendFix : 0,
         bag->billboard ? 1 : 0, bag->packedMesh ? 1 : 0,
         bag->info ? (int)bag->info->blendingEnabled : -1, bag->info ? (int)bag->info->zTestType : -1);
+      if (bag->vertices && bag->count) {
+        float mn[3] = {1e9f, 1e9f, 1e9f}, mx[3] = {-1e9f, -1e9f, -1e9f};
+        float cmax = 0.f;
+        for (u32 v = 0; v < bag->count; v++) {
+          const float p[3] = {bag->vertices[v].x, bag->vertices[v].y, bag->vertices[v].z};
+          for (int k = 0; k < 3; k++) { mn[k] = std::min(mn[k], p[k]); mx[k] = std::max(mx[k], p[k]); }
+          if (bag->color && bag->color->many)
+            cmax = std::max(cmax, std::max(bag->color->many[v].r, std::max(bag->color->many[v].g, bag->color->many[v].b)));
+        }
+        std::printf("    box (%g %g %g)-(%g %g %g) colourMax %g\n", mn[0], mn[1], mn[2], mx[0], mx[1], mx[2], cmax);
+      }
+      if (bag->info && bag->info->model)
+        std::printf("    at (%g %g %g)\n", bag->info->model->data[12],
+                    bag->info->model->data[13], bag->info->model->data[14]);
       if (bag->info)
         std::printf("    date=%d skip=%d pick=%d spotLit=%d recv=%d\n",
                     (int)bag->info->dateLit, bag->info->dynLightSkipSlot,
                     (int)bag->info->dynLightPick, (int)bag->info->spotLit,
                     (int)bag->info->dynamicLightReceive);
       for (unsigned int i = 0; i < lightCount; i++)
-        std::printf("    light %u: %s at (%g %g %g) range %g colour (%g %g %g)%s\n", i,
+        std::printf("    light %u: %s at (%g %g %g) dir (%g %g %g) cos %g range %g colour (%g %g %g)%s\n", i,
                     lights[i]->point ? "point" : "spot", lights[i]->position.x,
-                    lights[i]->position.y, lights[i]->position.z, lights[i]->range,
+                    lights[i]->position.y, lights[i]->position.z,
+                    lights[i]->direction.x, lights[i]->direction.y,
+                    lights[i]->direction.z, lights[i]->cosCutoff, lights[i]->range,
                     lights[i]->color.r, lights[i]->color.g, lights[i]->color.b,
                     lights[i]->enabled ? "" : " (off)");
     }

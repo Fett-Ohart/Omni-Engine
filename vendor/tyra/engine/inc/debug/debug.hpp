@@ -38,6 +38,7 @@
 
 #include "file/file_utils.hpp"
 #include "info/info.hpp"
+#include "platform/soak.hpp"
 
 #define TYRA_LOG(...) TyraDebug::writeLines("LOG: ", ##__VA_ARGS__, "\n")
 #define TYRA_WARN(...) TyraDebug::writeLines("==WARN: ", ##__VA_ARGS__, "\n")
@@ -80,6 +81,14 @@ class TyraDebug {
         return;
       }
     }
+#if defined(TYRA_PC) && !defined(TYRA_XBOX)
+    // Modified by TyraX: a PC soak run copies every line to the console,
+    // which pc_soak.cpp tees into soak.log (docs/soak-runs.md).
+    if (Tyra::Soak::active() && Tyra::Info::writeLogsToFile) {
+      printf("%s", ss->str().c_str());
+      fflush(stdout);
+    }
+#endif
     if (Tyra::Info::writeLogsToFile) {
       writeInLogFile(ss);
     } else {
