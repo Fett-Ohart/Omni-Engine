@@ -207,6 +207,13 @@ extern int g_activeScene;
 // frame drops (a vsynced PAL game that misses the budget snaps to 25 FPS -
 // without compensation that also meant half-speed gameplay).
 extern float g_frameRate;
+// Modified by TyraX (foot IK): frame counter for IK traces, and the build
+// switches TYRAX_FOOT_IK_TRACE / TYRAX_FOOT_NEURAL_EE.
+inline u32 g_frameNumber = 0;
+constexpr bool FOOT_IK_TRACE = {{FOOT_IK_TRACE}};
+// Test-only scalar twin. Normal builds execute the dense products with VU0
+// macro-mode instructions, sharing no micro-memory with project kernels.
+constexpr bool FOOT_NEURAL_FORCE_EE = {{FOOT_NEURAL_FORCE_EE}};
 extern float g_frameDt;
 // The clock the project's own VU1 stages AND scripts read, in seconds
 // (vu::Ctx::time). Wrapped in the game loop - see the setTime call there.
@@ -359,6 +366,7 @@ inline constexpr float kBroadPhaseMargin = 0.5F;
 inline constexpr bool kBroadPhaseVerify = false;
 inline void updateFrameClock() {
   ++g_frameStamp;
+  ++g_frameNumber;
   u32 now;
   asm volatile("mfc0 %0, $9" : "=r"(now));
   const u32 delta = now - g_frameClockLast;
@@ -2283,6 +2291,11 @@ inline void drawFontText(Engine* engine, int fontIdx, const char* s, float cx,
 // wired in as a shippable debug option. (COP0 Count runs at 294.912 MHz =
 // half the 590 MHz EE clock; /294912 converts ticks to milliseconds.)
 inline u32 g_profScene = 0, g_profHighlight = 0, g_profParticles = 0;
+// Cloth (docs/cloth.md) is simulated in the LOOP, not inside renderScene,
+// so without a counter of its own its cost shows up only as the gap
+// between FRAME and the phases - which is exactly the shape that makes a
+// feature impossible to price. CLOTH on the HUD is it.
+inline u32 g_profCloth = 0;
 inline u32 profTicks() {
   u32 v;
   asm volatile("mfc0 %0, $9" : "=r"(v));
@@ -2802,7 +2815,7 @@ inline void drawDebugHud(Engine* engine, const Vec4& camPos, const Vec4& camAt) 
     // once per frame); the phase sums come from renderScene. Averaged over a
     // ~1s window so the numbers hold still enough to read.
     static u32 lastTick = 0, frames = 0, frameAcc = 0;
-    static u32 sScene = 0, sHl = 0, sPart = 0;
+    static u32 sScene = 0, sHl = 0, sPart = 0, sCloth = 0;
     static char l1[40] = "PROFILER...", l2[40] = "";
     const u32 now = profTicks();
     if (lastTick) frameAcc += now - lastTick;
@@ -2810,12 +2823,14 @@ inline void drawDebugHud(Engine* engine, const Vec4& camPos, const Vec4& camAt) 
     sScene += g_profScene;
     sHl += g_profHighlight;
     sPart += g_profParticles;
-    g_profScene = g_profHighlight = g_profParticles = 0;
+    sCloth += g_profCloth;
+    g_profScene = g_profHighlight = g_profParticles = g_profCloth = 0;
     if (++frames >= 50) {
       const float k = 1.0F / (294912.0F * (float)frames);  // ticks -> avg ms
       snprintf(l1, sizeof(l1), "FRAME %.2f SCENE %.2f", frameAcc * k,
                sScene * k);
-      snprintf(l2, sizeof(l2), "HL %.2f PART %.2f", sHl * k, sPart * k);
+      snprintf(l2, sizeof(l2), "HL %.2f PART %.2f CLOTH %.2f", sHl * k,
+               sPart * k, sCloth * k);
       // The same window in the log, so a console run over ps2link (or a
       // headless emulator) can be read without a picture of the HUD - with
       // the EE memory in use, which a dense scene runs out of first.
@@ -2823,7 +2838,7 @@ inline void drawDebugHud(Engine* engine, const Vec4& camPos, const Vec4& camAt) 
       snprintf(mem, sizeof(mem), "MEM %.1f/32",
                32.0F - engine->info.getAvailableRAM());
       TYRA_LOG("PROFILE ", l1, " ", l2, " ", mem);
-      frames = frameAcc = sScene = sHl = sPart = 0;
+      frames = frameAcc = sScene = sHl = sPart = sCloth = 0;
     }
     drawHudText(engine, l1, 16.0F, y);
     y += 20.0F;
@@ -5856,6 +5871,10 @@ void TerrainGame::loop() {
   const bool saveMenuActive = updateSaveMenu();
   const bool gameMenuWasOpen = gameMenuIndex >= 0;  // before updateGameMenu()
   const bool gameMenuPausing = updateGameMenu();  // false for overlay menus
+  // The in-game Character Creator owns the pad but not the clock: the world
+  // (and the character being dressed) keeps moving behind it.
+  const bool creatorWasOpen = creatorObj >= 0;
+  const bool creatorOwnsPad = updateCharCreator() || creatorWasOpen;
   // Live Debugger (docs/live-debugger.md): the pump runs before anything reads
   // the halt, and a halt then freezes the world exactly the way a pausing menu
   // does - scripts, walker, particles and animation stop while frames keep
@@ -5872,7 +5891,8 @@ void TerrainGame::loop() {
   // menus, and the frame X closes a pausing menu): gameplay must not read that
   // same press too, or the X that drives the menu also makes the player jump.
   const bool menuOwnsPad =
-      saveMenuActive || gameMenuWasOpen || gameMenuIndex >= 0 || dbgHalted;
+      saveMenuActive || gameMenuWasOpen || gameMenuIndex >= 0 || dbgHalted ||
+      creatorOwnsPad;
   g_gameplayPaused = menuActive;  // freezes particles + animation playback
   // Option-block menu rows drive their bound engine settings every frame
   // (volume, deadzone, curve, display) - runs regardless of pause so a saved
@@ -5974,6 +5994,9 @@ void TerrainGame::loop() {
     if (PLAYER_INDEX >= 0) {
       players[0].x = scriptCtx.teleportPos.x;
       players[0].y = scriptCtx.teleportPos.y;
+      players[0].visualY = players[0].y;
+      players[0].visualYReady = true;
+      players[0].grounded = false;
       players[0].z = scriptCtx.teleportPos.z;
       // A rewind restores the motion it captured; every other teleport (the
       // Spawn Player At node, a memory-card load) lands standing still.
@@ -5986,6 +6009,9 @@ void TerrainGame::loop() {
         players[1].z = players[0].z;
         players[1].y = PP_MODE(1) == 1 ? players[0].y
                                        : terrainHeightAt(players[1].x, players[1].z);
+        players[1].visualY = players[1].y;
+        players[1].visualYReady = true;
+        players[1].grounded = false;
         players[1].velY = 0.0F;
         players[1].yaw = players[0].yaw;
       }
@@ -6020,6 +6046,7 @@ void TerrainGame::loop() {
   // object to the arrival camera (see the FPP loop note).
   if (!menuOwnsPad) updateCarriedObject();
   updateParticles();
+  updateCloths();
   updateSoundEmitters();
   updateReverb();
 
@@ -6125,6 +6152,7 @@ void TerrainGame::loop() {
   } else {
     cameraUp = Tyra::Vec4(0.0F, 1.0F, 0.0F);  // a cutscene ending un-tilts
   }
+  creatorCamera();  // the Character Creator frames who it dresses
   // Visual shake must not move the terrain residency/LOD focus.
   terrainFocusX = cameraLookAt.x;
   terrainFocusZ = cameraLookAt.z;
@@ -6418,6 +6446,7 @@ void TerrainGame::loop() {
     // scene and HUD (texts included), under the pause menus (no-op unless a
     // cutscene draws).
     sequences::renderOverlay(engine, scriptCtx);
+    renderCharCreator();
     renderGameMenu();
     renderSaveMenu();
     drawDebugHud(engine, cameraPosition, cameraLookAt);
@@ -7406,11 +7435,51 @@ void TerrainGame::freeMaterialAsset(int i) {
 // PNGs next to the .tskl and link to each instance's materials by id.
 void TerrainGame::loadAnimModelAsset(int i) {
   if (i < 0 || i >= ANIM_MODEL_COUNT || animModelLoaded[i]) return;
+  adoptAnimModel(i, TsklLoader::load(ANIM_MODEL_PATHS[i]));
+}
+
+void TerrainGame::adoptAnimModel(int i, std::unique_ptr<SkelModel> model) {
+  if (i < 0 || i >= ANIM_MODEL_COUNT || animModelLoaded[i]) return;
   animModelLoaded[i] = 1;
-  auto model = TsklLoader::load(ANIM_MODEL_PATHS[i]);
   if (!model) return;  // stays empty - objects using it render nothing
   GameAnimModel& gam = gameAnimModels[i];
   gam.textures.assign(model->parts.size(), nullptr);
+  // Creator options: the generator names an option's part (material)
+  // "<kind>:opt-<slot>-<id>" - "optd-" = worn as built, "opth-" = a
+  // hairstyle's twin pressed under a hat, which comes after its plain part.
+  gam.optSlot.assign(model->parts.size(), 0);
+  gam.optIndex.assign(model->parts.size(), -1);
+  gam.optUnderHat.assign(model->parts.size(), 0);
+  for (size_t m = 0; m < model->parts.size(); ++m) {
+    const std::string& nm = model->parts[m].name;
+    size_t at = nm.find(":opt");
+    if (at == std::string::npos) continue;
+    at += 4;
+    const char kind = at < nm.size() ? nm[at] : 0;
+    if (kind == 'd' || kind == 'h') ++at;
+    if (at >= nm.size() || nm[at] != '-') continue;
+    const size_t dash = nm.find('-', at + 1);
+    if (dash == std::string::npos) continue;
+    const std::string slot = nm.substr(at + 1, dash - at - 1);
+    const std::string id = nm.substr(dash + 1);
+    const int s = slot == "hair" ? 1 : slot == "head" ? 2 : slot == "face" ? 3 : 0;
+    if (s == 0) continue;
+    if (kind == 'h') {
+      for (int k = 0; k < gam.optCount[s]; ++k)
+        if (gam.optIds[s][k] == id) {
+          gam.optSlot[m] = (s8)s;
+          gam.optIndex[m] = (s8)k;
+          gam.optUnderHat[m] = 1;
+          gam.hatHair = true;
+        }
+      continue;
+    }
+    gam.optSlot[m] = (s8)s;
+    gam.optIndex[m] = (s8)gam.optCount[s];
+    if (kind == 'd') gam.optDefault[s] = gam.optCount[s];
+    gam.optIds[s].push_back(id);
+    ++gam.optCount[s];
+  }
   for (size_t m = 0; m < model->parts.size(); ++m) {
     const std::string& path = model->parts[m].texturePath;
     if (path.empty()) continue;
@@ -7420,6 +7489,27 @@ void TerrainGame::loadAnimModelAsset(int i) {
       gam.textures[m] = t;
     else  // missing texture degrades the part to its plain color
       model->parts[m].texturePath.clear();
+  }
+  // Crowd palette variants: "<texture>.v<k>.pal" beside each palettized
+  // texture - a Texture that borrows the base's texels and brings only its
+  // CLUT (1 KB of VRAM per person; docs/character-generator.md, "Crowds").
+  for (int v = 1; v <= ANIM_MODEL_VARIANTS[i]; ++v) {
+    std::vector<Texture*> vt(model->parts.size(), nullptr);
+    for (size_t m = 0; m < model->parts.size(); ++m) {
+      Texture* base = gam.textures[m];
+      if (!base || !base->clut || base->clut->width == 0) continue;
+      const std::string& tp = model->parts[m].texturePath;
+      if (tp.size() < 4) continue;
+      const std::string pal =
+          tp.substr(0, tp.size() - 4) + ".v" + std::to_string(v) + ".pal";
+      unsigned char rgba[1024];
+      FILE* f = fopen(FileUtils::fromCwd(pal).c_str(), "rb");
+      if (!f) continue;
+      const size_t got = fread(rgba, 1, sizeof(rgba), f);
+      fclose(f);
+      if (got >= 64) vt[m] = new Texture(base, rgba, (int)(got / 4));
+    }
+    gam.variants.push_back(std::move(vt));
   }
   // Local-space cull box: the .tskl AABB is a union over every clip
   // (sampled by the baker), padded 10% per axis for pose positions
@@ -7448,6 +7538,14 @@ void TerrainGame::loadAnimModelAsset(int i) {
 void TerrainGame::freeAnimModelAsset(int i) {
   if (i < 0 || i >= ANIM_MODEL_COUNT || !animModelLoaded[i]) return;
   GameAnimModel& gam = gameAnimModels[i];
+  // variants first: each borrows its base's texels
+  for (auto& vt : gam.variants)
+    for (Texture* t : vt)
+      if (t) {
+        engine->renderer.core.texture.freeTextureBuffers(t->id);
+        delete t;
+      }
+  gam.variants.clear();
   for (const std::string& path : gam.texPaths) releaseTexture(path);
   gam = GameAnimModel();
   animModelLoaded[i] = 0;
@@ -7501,8 +7599,9 @@ void TerrainGame::applyLayerResidency() {
     for (int f = 0; f < (d.emitFrames > 1 ? d.emitFrames : 1); ++f)
       if (d.material >= 0 && d.material + f < (int)materialNeed.size())
         materialNeed[d.material + f] = 1;
-    if (d.animModel >= 0 && d.animModel < (int)animNeed.size())
-      animNeed[d.animModel] = 1;
+    // the player's chosen body (the creator's Body row), not the authored one
+    const int am = effectiveAnimModel(i, d.animModel);
+    if (am >= 0 && am < (int)animNeed.size()) animNeed[am] = 1;
   }
   // Active spawn-pool clones keep their template's assets resident even when
   // the template's own layer is out (a clone from a no-layer template must
@@ -7589,6 +7688,7 @@ void TerrainGame::applyLayerResidency() {
     if (!materialNeed[i] && materialLoaded[i]) freeMaterialAsset(i);
   for (int i = 0; i < (int)animNeed.size(); ++i)
     if (!animNeed[i] && animModelLoaded[i]) freeAnimModelAsset(i);
+  SkelInstance::clearOutputPool();  // the old crowd's skin buffers
   for (int i = 0; i < (int)texNeed.size(); ++i)
     if (!texNeed[i] && sceneTexLoaded[i]) freeSceneTexture(i);
 
@@ -7665,6 +7765,7 @@ void TerrainGame::activateObject(int i) {
   RuntimeObject& o = runtimeObjects[i];
   o = RuntimeObject();
   o.data = SCENE_OBJECTS[i];
+  o.data.animModel = effectiveAnimModel(i, o.data.animModel);  // the chosen body
   o.visible = o.data.type != 4 && o.data.type != 6 &&
               !(o.data.type == 7 && !o.data.emitEnabled);
   o.dirty = true;
@@ -7694,6 +7795,40 @@ void TerrainGame::deactivateObject(int i) {
 // pinned by applyLayerResidency while it lives, and a clone spawned before
 // its model streamed in re-arms its geometry when the asset lands
 // (processOneStreamJob).
+// Admission estimates cover per-instance geometry that can be built later
+// in the frame. Asset decoding and arbitrary script allocations have their
+// own working sets; these estimates are a guard, not a heap reservation.
+size_t TerrainGame::estimateObjectMemory(const SceneObjectData& d) const {
+  size_t bytes = 64u * 1024u;
+  if (d.animModel >= 0 && d.animModel < (int)gameAnimModels.size()) {
+    const auto& skeleton = gameAnimModels[d.animModel].src;
+    if (!skeleton) return bytes + 256u * 1024u;
+    for (const auto& part : skeleton->parts) {
+      bytes += size_t(part.vertexCount) * 128u;
+      for (const auto& lod : part.lods) bytes += size_t(lod.vertexCount) * 128u;
+    }
+  } else if (d.type == 5 && d.model >= 0 && d.model < (int)gameModels.size()) {
+    if (!modelLoaded[d.model]) return bytes + 256u * 1024u;
+    for (const auto& part : gameModels[d.model].parts) {
+      bytes += part.verts.size() / 8u * 192u;
+      for (const auto& lod : part.lodVerts) bytes += lod.size() / 8u * 192u;
+    }
+  } else if (d.type == 7 && d.emitCount > 0) {
+    bytes += size_t(d.emitCount) * 256u;
+  }
+  return bytes;
+}
+
+size_t TerrainGame::pendingSpawnMemory() const {
+  size_t bytes = 0;
+  for (int i = SCENE_OBJECT_COUNT; i < (int)runtimeObjects.size(); ++i) {
+    const auto& obj = runtimeObjects[i];
+    if (obj.active && obj.visible && obj.dirty)
+      bytes += estimateObjectMemory(obj.data);
+  }
+  return bytes;
+}
+
 int TerrainGame::spawnObjectAt(int templateIndex, float x, float y, float z,
                                float yaw) {
   if (templateIndex < 0 || templateIndex >= SCENE_OBJECT_COUNT) return -1;
@@ -7704,6 +7839,9 @@ int TerrainGame::spawnObjectAt(int templateIndex, float x, float y, float z,
       break;
     }
   if (slot < 0) return -1;  // MAX_SPAWNED_OBJECTS clones already live
+  if (!Tyra::Info::hasRuntimeMemory(
+          pendingSpawnMemory() + estimateObjectMemory(SCENE_OBJECTS[templateIndex])))
+    return -1;  // Leave the slot free; the caller may retry after despawning.
   RuntimeObject& o = runtimeObjects[slot];
   o = RuntimeObject();
   o.data = SCENE_OBJECTS[templateIndex];
@@ -7850,8 +7988,11 @@ void TerrainGame::updateLayerStreaming() {
   }
 
   if (!streamQueue.empty()) {
-    processOneStreamJob();  // one asset per frame - the streaming budget
-    return;                 // activation starts once everything is resident
+    // Keep the job queued under pressure. Unloads above still run, so the
+    // pending layer can be cancelled or resume after memory is released.
+    if (Tyra::Info::hasRuntimeMemory(pendingSpawnMemory() + 256u * 1024u))
+      processOneStreamJob();
+    return;
   }
 
   // All assets in: activate a few objects per frame until each loading
@@ -7860,12 +8001,16 @@ void TerrainGame::updateLayerStreaming() {
   for (int l = 0; l < lc; ++l) anyLoading |= (layerState[l] == 1);
   if (!anyLoading) return;
   int budget = 4;
+  size_t pendingBytes = pendingSpawnMemory();
   // Authored objects only: spawn-pool slots activate through spawnObjectAt.
   for (int i = 0; i < SCENE_OBJECT_COUNT && budget > 0; ++i) {
     const int l = SCENE_OBJECTS[i].layer;
     if (l < 0 || l >= lc || layerState[l] != 1 || runtimeObjects[i].active)
       continue;
+    const size_t bytes = estimateObjectMemory(SCENE_OBJECTS[i]);
+    if (!Tyra::Info::hasRuntimeMemory(pendingBytes + bytes)) continue;
     activateObject(i);
+    pendingBytes += bytes;
     --budget;
   }
   bool completed = false;
@@ -8231,6 +8376,10 @@ void TerrainGame::loop() {
   const bool saveMenuActive = updateSaveMenu();
   const bool gameMenuWasOpen = gameMenuIndex >= 0;  // before updateGameMenu()
   const bool gameMenuPausing = updateGameMenu();  // false for overlay menus
+  // The in-game Character Creator owns the pad but not the clock: the world
+  // (and the character being dressed) keeps moving behind it.
+  const bool creatorWasOpen = creatorObj >= 0;
+  const bool creatorOwnsPad = updateCharCreator() || creatorWasOpen;
   // Live Debugger (docs/live-debugger.md): the pump runs before anything reads
   // the halt, and a halt then freezes the world exactly the way a pausing menu
   // does - scripts, walker, particles and animation stop while frames keep
@@ -8247,7 +8396,8 @@ void TerrainGame::loop() {
   // menus, and the frame X closes a pausing menu): gameplay must not read that
   // same press too, or the X that drives the menu also makes the player jump.
   const bool menuOwnsPad =
-      saveMenuActive || gameMenuWasOpen || gameMenuIndex >= 0 || dbgHalted;
+      saveMenuActive || gameMenuWasOpen || gameMenuIndex >= 0 || dbgHalted ||
+      creatorOwnsPad;
   g_gameplayPaused = menuActive;  // freezes particles + animation playback
   // Option-block menu rows drive their bound engine settings every frame
   // (volume, deadzone, curve, display) - runs regardless of pause so a saved
@@ -8452,6 +8602,7 @@ void TerrainGame::loop() {
   if (!menuOwnsPad) updateCarriedObject();
   UPD_LAP(6);
   updateParticles();
+  updateCloths();
   UPD_LAP(7);
   updateSoundEmitters();
   updateReverb();
@@ -8559,6 +8710,7 @@ void TerrainGame::loop() {
   } else {
     cameraUp = Tyra::Vec4(0.0F, 1.0F, 0.0F);  // a cutscene ending un-tilts
   }
+  creatorCamera();  // the Character Creator frames who it dresses
   // Visual shake must not move the terrain residency/LOD focus.
   terrainFocusX = cameraLookAt.x;
   terrainFocusZ = cameraLookAt.z;
@@ -8854,6 +9006,7 @@ void TerrainGame::loop() {
     // scene and HUD (texts included), under the pause menus (no-op unless a
     // cutscene draws).
     sequences::renderOverlay(engine, scriptCtx);
+    renderCharCreator();
     renderGameMenu();
     renderSaveMenu();
     drawDebugHud(engine, cameraPosition, cameraLookAt);
@@ -9842,11 +9995,51 @@ void TerrainGame::freeMaterialAsset(int i) {
 // PNGs next to the .tskl and link to each instance's materials by id.
 void TerrainGame::loadAnimModelAsset(int i) {
   if (i < 0 || i >= ANIM_MODEL_COUNT || animModelLoaded[i]) return;
+  adoptAnimModel(i, TsklLoader::load(ANIM_MODEL_PATHS[i]));
+}
+
+void TerrainGame::adoptAnimModel(int i, std::unique_ptr<SkelModel> model) {
+  if (i < 0 || i >= ANIM_MODEL_COUNT || animModelLoaded[i]) return;
   animModelLoaded[i] = 1;
-  auto model = TsklLoader::load(ANIM_MODEL_PATHS[i]);
   if (!model) return;  // stays empty - objects using it render nothing
   GameAnimModel& gam = gameAnimModels[i];
   gam.textures.assign(model->parts.size(), nullptr);
+  // Creator options: the generator names an option's part (material)
+  // "<kind>:opt-<slot>-<id>" - "optd-" = worn as built, "opth-" = a
+  // hairstyle's twin pressed under a hat, which comes after its plain part.
+  gam.optSlot.assign(model->parts.size(), 0);
+  gam.optIndex.assign(model->parts.size(), -1);
+  gam.optUnderHat.assign(model->parts.size(), 0);
+  for (size_t m = 0; m < model->parts.size(); ++m) {
+    const std::string& nm = model->parts[m].name;
+    size_t at = nm.find(":opt");
+    if (at == std::string::npos) continue;
+    at += 4;
+    const char kind = at < nm.size() ? nm[at] : 0;
+    if (kind == 'd' || kind == 'h') ++at;
+    if (at >= nm.size() || nm[at] != '-') continue;
+    const size_t dash = nm.find('-', at + 1);
+    if (dash == std::string::npos) continue;
+    const std::string slot = nm.substr(at + 1, dash - at - 1);
+    const std::string id = nm.substr(dash + 1);
+    const int s = slot == "hair" ? 1 : slot == "head" ? 2 : slot == "face" ? 3 : 0;
+    if (s == 0) continue;
+    if (kind == 'h') {
+      for (int k = 0; k < gam.optCount[s]; ++k)
+        if (gam.optIds[s][k] == id) {
+          gam.optSlot[m] = (s8)s;
+          gam.optIndex[m] = (s8)k;
+          gam.optUnderHat[m] = 1;
+          gam.hatHair = true;
+        }
+      continue;
+    }
+    gam.optSlot[m] = (s8)s;
+    gam.optIndex[m] = (s8)gam.optCount[s];
+    if (kind == 'd') gam.optDefault[s] = gam.optCount[s];
+    gam.optIds[s].push_back(id);
+    ++gam.optCount[s];
+  }
   for (size_t m = 0; m < model->parts.size(); ++m) {
     const std::string& path = model->parts[m].texturePath;
     if (path.empty()) continue;
@@ -9856,6 +10049,27 @@ void TerrainGame::loadAnimModelAsset(int i) {
       gam.textures[m] = t;
     else  // missing texture degrades the part to its plain color
       model->parts[m].texturePath.clear();
+  }
+  // Crowd palette variants: "<texture>.v<k>.pal" beside each palettized
+  // texture - a Texture that borrows the base's texels and brings only its
+  // CLUT (1 KB of VRAM per person; docs/character-generator.md, "Crowds").
+  for (int v = 1; v <= ANIM_MODEL_VARIANTS[i]; ++v) {
+    std::vector<Texture*> vt(model->parts.size(), nullptr);
+    for (size_t m = 0; m < model->parts.size(); ++m) {
+      Texture* base = gam.textures[m];
+      if (!base || !base->clut || base->clut->width == 0) continue;
+      const std::string& tp = model->parts[m].texturePath;
+      if (tp.size() < 4) continue;
+      const std::string pal =
+          tp.substr(0, tp.size() - 4) + ".v" + std::to_string(v) + ".pal";
+      unsigned char rgba[1024];
+      FILE* f = fopen(FileUtils::fromCwd(pal).c_str(), "rb");
+      if (!f) continue;
+      const size_t got = fread(rgba, 1, sizeof(rgba), f);
+      fclose(f);
+      if (got >= 64) vt[m] = new Texture(base, rgba, (int)(got / 4));
+    }
+    gam.variants.push_back(std::move(vt));
   }
   // Local-space cull box: the .tskl AABB is a union over every clip
   // (sampled by the baker), padded 10% per axis for pose positions
@@ -9884,6 +10098,14 @@ void TerrainGame::loadAnimModelAsset(int i) {
 void TerrainGame::freeAnimModelAsset(int i) {
   if (i < 0 || i >= ANIM_MODEL_COUNT || !animModelLoaded[i]) return;
   GameAnimModel& gam = gameAnimModels[i];
+  // variants first: each borrows its base's texels
+  for (auto& vt : gam.variants)
+    for (Texture* t : vt)
+      if (t) {
+        engine->renderer.core.texture.freeTextureBuffers(t->id);
+        delete t;
+      }
+  gam.variants.clear();
   for (const std::string& path : gam.texPaths) releaseTexture(path);
   gam = GameAnimModel();
   animModelLoaded[i] = 0;
@@ -9937,8 +10159,9 @@ void TerrainGame::applyLayerResidency() {
     for (int f = 0; f < (d.emitFrames > 1 ? d.emitFrames : 1); ++f)
       if (d.material >= 0 && d.material + f < (int)materialNeed.size())
         materialNeed[d.material + f] = 1;
-    if (d.animModel >= 0 && d.animModel < (int)animNeed.size())
-      animNeed[d.animModel] = 1;
+    // the player's chosen body (the creator's Body row), not the authored one
+    const int am = effectiveAnimModel(i, d.animModel);
+    if (am >= 0 && am < (int)animNeed.size()) animNeed[am] = 1;
   }
   // Active spawn-pool clones keep their template's assets resident even when
   // the template's own layer is out (a clone from a no-layer template must
@@ -10025,6 +10248,7 @@ void TerrainGame::applyLayerResidency() {
     if (!materialNeed[i] && materialLoaded[i]) freeMaterialAsset(i);
   for (int i = 0; i < (int)animNeed.size(); ++i)
     if (!animNeed[i] && animModelLoaded[i]) freeAnimModelAsset(i);
+  SkelInstance::clearOutputPool();  // the old crowd's skin buffers
   for (int i = 0; i < (int)texNeed.size(); ++i)
     if (!texNeed[i] && sceneTexLoaded[i]) freeSceneTexture(i);
 
@@ -10101,6 +10325,7 @@ void TerrainGame::activateObject(int i) {
   RuntimeObject& o = runtimeObjects[i];
   o = RuntimeObject();
   o.data = SCENE_OBJECTS[i];
+  o.data.animModel = effectiveAnimModel(i, o.data.animModel);  // the chosen body
   o.visible = o.data.type != 4 && o.data.type != 6 &&
               !(o.data.type == 7 && !o.data.emitEnabled);
   o.dirty = true;
@@ -10130,6 +10355,40 @@ void TerrainGame::deactivateObject(int i) {
 // pinned by applyLayerResidency while it lives, and a clone spawned before
 // its model streamed in re-arms its geometry when the asset lands
 // (processOneStreamJob).
+// Admission estimates cover per-instance geometry that can be built later
+// in the frame. Asset decoding and arbitrary script allocations have their
+// own working sets; these estimates are a guard, not a heap reservation.
+size_t TerrainGame::estimateObjectMemory(const SceneObjectData& d) const {
+  size_t bytes = 64u * 1024u;
+  if (d.animModel >= 0 && d.animModel < (int)gameAnimModels.size()) {
+    const auto& skeleton = gameAnimModels[d.animModel].src;
+    if (!skeleton) return bytes + 256u * 1024u;
+    for (const auto& part : skeleton->parts) {
+      bytes += size_t(part.vertexCount) * 128u;
+      for (const auto& lod : part.lods) bytes += size_t(lod.vertexCount) * 128u;
+    }
+  } else if (d.type == 5 && d.model >= 0 && d.model < (int)gameModels.size()) {
+    if (!modelLoaded[d.model]) return bytes + 256u * 1024u;
+    for (const auto& part : gameModels[d.model].parts) {
+      bytes += part.verts.size() / 8u * 192u;
+      for (const auto& lod : part.lodVerts) bytes += lod.size() / 8u * 192u;
+    }
+  } else if (d.type == 7 && d.emitCount > 0) {
+    bytes += size_t(d.emitCount) * 256u;
+  }
+  return bytes;
+}
+
+size_t TerrainGame::pendingSpawnMemory() const {
+  size_t bytes = 0;
+  for (int i = SCENE_OBJECT_COUNT; i < (int)runtimeObjects.size(); ++i) {
+    const auto& obj = runtimeObjects[i];
+    if (obj.active && obj.visible && obj.dirty)
+      bytes += estimateObjectMemory(obj.data);
+  }
+  return bytes;
+}
+
 int TerrainGame::spawnObjectAt(int templateIndex, float x, float y, float z,
                                float yaw) {
   if (templateIndex < 0 || templateIndex >= SCENE_OBJECT_COUNT) return -1;
@@ -10140,6 +10399,9 @@ int TerrainGame::spawnObjectAt(int templateIndex, float x, float y, float z,
       break;
     }
   if (slot < 0) return -1;  // MAX_SPAWNED_OBJECTS clones already live
+  if (!Tyra::Info::hasRuntimeMemory(
+          pendingSpawnMemory() + estimateObjectMemory(SCENE_OBJECTS[templateIndex])))
+    return -1;  // Leave the slot free; the caller may retry after despawning.
   RuntimeObject& o = runtimeObjects[slot];
   o = RuntimeObject();
   o.data = SCENE_OBJECTS[templateIndex];
@@ -10286,8 +10548,11 @@ void TerrainGame::updateLayerStreaming() {
   }
 
   if (!streamQueue.empty()) {
-    processOneStreamJob();  // one asset per frame - the streaming budget
-    return;                 // activation starts once everything is resident
+    // Keep the job queued under pressure. Unloads above still run, so the
+    // pending layer can be cancelled or resume after memory is released.
+    if (Tyra::Info::hasRuntimeMemory(pendingSpawnMemory() + 256u * 1024u))
+      processOneStreamJob();
+    return;
   }
 
   // All assets in: activate a few objects per frame until each loading
@@ -10296,12 +10561,16 @@ void TerrainGame::updateLayerStreaming() {
   for (int l = 0; l < lc; ++l) anyLoading |= (layerState[l] == 1);
   if (!anyLoading) return;
   int budget = 4;
+  size_t pendingBytes = pendingSpawnMemory();
   // Authored objects only: spawn-pool slots activate through spawnObjectAt.
   for (int i = 0; i < SCENE_OBJECT_COUNT && budget > 0; ++i) {
     const int l = SCENE_OBJECTS[i].layer;
     if (l < 0 || l >= lc || layerState[l] != 1 || runtimeObjects[i].active)
       continue;
+    const size_t bytes = estimateObjectMemory(SCENE_OBJECTS[i]);
+    if (!Tyra::Info::hasRuntimeMemory(pendingBytes + bytes)) continue;
     activateObject(i);
+    pendingBytes += bytes;
     --budget;
   }
   bool completed = false;
@@ -10440,6 +10709,1067 @@ void TerrainGame::updatePlayer() {
 
 static const char* TPL_GAME_SCENE = R"TYRAXGAME(
 
+// Modified by TyraX: terrain-aware foot IK (upstream PR #215).
+bool TerrainGame::footGroundAt(float x, float z, float top, float bottom,
+                               int skipIndex, float* y, Vec4* normal) const {
+  bool found = false;
+  float best = bottom;
+  Vec4 bestNormal(0.0F, 1.0F, 0.0F, 0.0F);
+  if (TERRAIN_ENABLED) {
+    const float h = terrainHeightAt(x, z);
+    if (h >= bottom && h <= top) {
+      best = h;
+      found = true;
+      const float e = 0.08F;
+      bestNormal.set(terrainHeightAt(x - e, z) - terrainHeightAt(x + e, z),
+                     2.0F * e,
+                     terrainHeightAt(x, z - e) - terrainHeightAt(x, z + e),
+                     0.0F);
+      bestNormal.normalize();
+    }
+  }
+
+  for (int oi = 0; oi < (int)runtimeObjects.size(); ++oi) {
+    if (oi == skipIndex) continue;
+    const RuntimeObject& o = runtimeObjects[oi];
+    if (!o.active || !o.visible || !objectCollides(o.data)) continue;
+
+    const GameModel* gm = nullptr;
+    if (o.data.type == 5 && o.data.model >= 0 &&
+        o.data.model < (int)gameModels.size())
+      gm = &gameModels[o.data.model];
+    if (o.data.collision == 1 && gm && !gm->collider.empty()) {
+      const float sx = fabsf(o.data.scale[0]) > 0.0001F ? o.data.scale[0] : 0.0001F;
+      const float sy = fabsf(o.data.scale[1]) > 0.0001F ? o.data.scale[1] : 0.0001F;
+      const float sz = fabsf(o.data.scale[2]) > 0.0001F ? o.data.scale[2] : 0.0001F;
+      auto toLocal = [&](float wx, float wy, float wz) {
+        V3 p = {wx - o.data.position[0], wy - o.data.position[1],
+                wz - o.data.position[2]};
+        p = invRotated(p, o.data.rotation);
+        return V3{p.x / sx, p.y / sy, p.z / sz};
+      };
+      auto toWorld = [&](const V3& l) {
+        V3 p = rotated({l.x * sx, l.y * sy, l.z * sz}, o.data.rotation);
+        return V3{p.x + o.data.position[0], p.y + o.data.position[1],
+                  p.z + o.data.position[2]};
+      };
+      const V3 ro = toLocal(x, top, z), rq = toLocal(x, bottom, z);
+      V3 rd = {rq.x - ro.x, rq.y - ro.y, rq.z - ro.z};
+      const float length = sqrtf(rd.x * rd.x + rd.y * rd.y + rd.z * rd.z);
+      if (length > 0.0001F) {
+        rd.x /= length, rd.y /= length, rd.z /= length;
+        float t;
+        Vec4 localNormal;
+        if (gm->collider.raycast(Vec4(ro.x, ro.y, ro.z, 1.0F),
+                                 Vec4(rd.x, rd.y, rd.z, 0.0F), length, &t,
+                                 &localNormal)) {
+          const V3 hit =
+              toWorld({ro.x + rd.x * t, ro.y + rd.y * t, ro.z + rd.z * t});
+          if (hit.y >= bottom && hit.y <= top && (!found || hit.y > best)) {
+            best = hit.y;
+            found = true;
+            V3 wn = rotated({localNormal.x / sx, localNormal.y / sy,
+                             localNormal.z / sz},
+                            o.data.rotation);
+            const float nl = sqrtf(wn.x * wn.x + wn.y * wn.y + wn.z * wn.z);
+            if (nl > 0.0001F) wn.x /= nl, wn.y /= nl, wn.z /= nl;
+            if (wn.y < 0.0F) wn.x = -wn.x, wn.y = -wn.y, wn.z = -wn.z;
+            bestNormal.set(wn.x, wn.y, wn.z, 0.0F);
+          }
+        }
+      }
+      continue;
+    }
+
+    const CollisionBox cb = objectCollisionBox(o);
+    const V3 center = boxRotate({cb.center[0], cb.center[1], cb.center[2]}, o.data);
+    const float cx = o.data.position[0] + center.x;
+    const float cz = o.data.position[2] + center.z;
+    const float surface = o.data.position[1] + center.y + cb.half[1];
+    if (surface < bottom || surface > top || (found && surface <= best)) continue;
+    const float yaw = (o.data.rotation[1] + cb.yaw) * PI / 180.0F;
+    const float c = cosf(yaw), s = sinf(yaw);
+    const float dx = x - cx, dz = z - cz;
+    const float lx = dx * c - dz * s;
+    const float lz = dx * s + dz * c;
+    if (fabsf(lx) <= cb.half[0] && fabsf(lz) <= cb.half[2]) {
+      best = surface;
+      bestNormal.set(0.0F, 1.0F, 0.0F, 0.0F);
+      found = true;
+    }
+  }
+  if (found) {
+    *y = best;
+    if (normal) *normal = bestNormal;
+  }
+  return found;
+}
+
+// Tiny learned landing/stair controller: 16 inputs -> 16 ReLU -> 5 outputs.
+// tools/train-foot-neural.py reproduces these bootstrap weights; trace builds
+// also emit real PCSX2 trajectories which the same trainer can mix in.  The
+// extra geometry inputs are two stair-lip residuals (after removing the slope
+// predicted by the support normal).  Learned stair outputs may only add a
+// bounded clearance or release a foot after those raycasts prove a real lip.
+// Dense products use VU0 macro mode and consume no micro-memory.
+static const float FOOT_NEURAL_W1[12][12] = {
+  {-0.976524373F, -1.06745576F, 1.10435971F, 1.21180006F, -0.860359026F, 0.228129601F, 0.271024313F, -0.442966524F, -0.249905198F, -0.996500128F, 0.508255637F, 0.114341108F},
+  {1.23683117F, -1.24491459F, 0.340258643F, -0.372071552F, 0.020760371F, -0.0847893803F, 0.0598060831F, -0.148724248F, 0.0770886867F, 0.392565447F, -0.247677361F, 0.105513604F},
+  {-0.211645942F, -0.0230562459F, 0.244537365F, -0.0995637499F, -0.156597893F, -1.12144769F, -0.195253718F, 0.143271706F, 0.131570329F, -0.392060428F, 0.0681149622F, -0.0888505856F},
+  {0.95967616F, 0.997684838F, 0.495771029F, 0.484839691F, 0.314219374F, 0.158763336F, 0.057162024F, -0.261437217F, 0.0768062534F, 0.307591034F, -0.150195278F, -0.0819124435F},
+  {-1.45208043F, 1.45968616F, -0.00669436968F, 0.115756661F, 0.534906507F, -0.178334924F, 0.0954831914F, -0.488832584F, 0.00959752976F, 0.193777391F, 0.372865448F, -0.0413112297F},
+  {0.0758787275F, 0.0384896684F, 0.00470720996F, -0.0580618567F, -0.149635376F, 3.02614454F, -0.109542669F, 0.431384815F, -0.091145962F, -1.26567244F, 0.0318113892F, -0.094987218F},
+  {0.318911883F, -0.422791533F, -0.212432705F, 0.358920358F, 1.29612336F, -0.250591251F, -0.55368126F, -0.8556365F, 0.276785288F, -0.984783939F, -0.132160536F, 0.0482285179F},
+  {-1.17182271F, -1.13448079F, -0.328132458F, -0.522130222F, 0.0875301322F, -0.344562097F, 0.14919526F, -0.434256698F, 0.0864800656F, 0.284113181F, 0.263979332F, 0.104052698F},
+  {0.0136417523F, -0.0560161608F, 0.00992696266F, 0.0834245333F, 0.00639647626F, 0.249391984F, -0.00822342041F, -0.105062611F, -0.142586624F, -1.76826442F, 0.0449816389F, -0.0177771719F},
+  {0.673125373F, -0.601032702F, -0.96598663F, 0.886196878F, -1.1001589F, 0.495901885F, 0.40851338F, 0.368548567F, 0.771229108F, -2.6773334F, -0.340951603F, -0.116165307F},
+  {0.11860494F, 0.0289651608F, -0.0448480483F, -0.0489118732F, -0.118850373F, 2.92260909F, -0.114331498F, 0.392061769F, -0.0652756528F, 0.298595016F, 0.0296748489F, -0.134093726F},
+  {-0.981400551F, 1.03152016F, 1.01028872F, -1.08870906F, 0.20556842F, -0.700516385F, 0.162228309F, -0.365478037F, -0.10887349F, -0.187262295F, 0.568347489F, -0.04170507F},
+};
+static const float FOOT_NEURAL_B1[12] = {
+  0.330317826F, -0.388904254F, 0.461943941F, -0.327982646F,
+  -0.474780179F, -0.082362481F, -0.188471548F, -0.362184763F,
+  0.525236422F, 0.204387275F, -0.0362281926F, 0.302933576F,
+};
+static const float FOOT_NEURAL_W2[5][12] = {
+  {0.318820335F, 0.522166245F, -0.0184466752F, 0.544180562F, -0.539415614F, 0.0420012132F, 0.0369395273F, -0.483280861F, 0.058105649F, -0.278025255F, -0.0287518531F, 0.293589632F},
+  {0.270359072F, -0.497752048F, 0.176079483F, 0.501772751F, 0.489551785F, -0.0860243288F, -0.0627451807F, -0.499460238F, -0.0798828905F, 0.174569231F, -0.0140358485F, -0.272079294F},
+  {-0.114754548F, -0.119888291F, 0.713173363F, -0.102479685F, -0.139458173F, 0.000738905084F, -0.593822498F, -0.158959702F, 0.469566803F, -0.27727343F, -0.134698986F, -0.282837366F},
+  {0.0369320328F, 0.00856246022F, -0.0939056541F, 0.0140382995F, 0.00589768045F, -0.441188481F, -0.0161826913F, 0.000309882925F, -0.710750861F, -0.00682061989F, 0.510399126F, -0.0124831572F},
+  {0.0376579316F, -0.0137165427F, -0.0695446887F, 0.0130924653F, -0.00887524286F, -0.725170787F, -0.00341421856F, 0.0149155047F, -0.300357152F, -0.0376127784F, 0.793649719F, 0.00386435364F},
+};
+static const float FOOT_NEURAL_B2[5] = {
+  -0.188641722F, 0.0481514951F, 0.553322651F,
+  0.389970122F, 0.151190095F,
+};
+
+// v3 adds causal filtered gap/vertical velocity, lip memory and swing phase.
+// The v2 constants above stay in generated source for reproducible project
+// upgrades; inference below exclusively consumes this trained v3 set.
+static const float FOOT_NEURAL_V3_W1[16][16] = {
+  {0.926220789F, 0.129270024F, 0.699034063F, 0.0417397979F, -0.193047185F, 1.36347543F, 0.744365569F, -0.0630148755F, 0.0332483976F, -0.259456714F, 0.00884546557F, -0.0026567093F, 0.196670058F, -2.00470279F, 0.317849873F, -0.0945836793F},
+  {-0.00292087468F, 0.0230610058F, -0.152094322F, 0.0418315467F, 2.79672904F, -0.0316480243F, -0.0666837463F, -0.489331581F, -0.0684935472F, -2.10539449F, 0.121579286F, -0.0332780098F, -1.32511661F, -0.532993334F, -0.0485250666F, -0.0393460068F},
+  {-1.44253818F, -0.11881145F, -0.198934703F, -0.0278622713F, -1.19708172F, -0.24519686F, -0.154219237F, 0.551446553F, -0.317913084F, -0.347953308F, -0.158359224F, 0.017767807F, 0.821337785F, 0.131857284F, -0.180557434F, -0.0623973613F},
+  {-0.0580256782F, -0.649528537F, 0.0754560718F, -0.493944673F, -0.308243661F, 1.95742007F, 1.1974817F, 0.00161293458F, 0.0914281472F, -0.119325782F, -0.0209725828F, 0.0163838925F, 0.354509925F, -3.18247812F, 0.204318893F, -0.157929595F},
+  {-0.058229098F, 0.648625759F, 0.0126288618F, 0.450535936F, 0.0340635571F, 1.82066169F, 1.12517761F, 0.0268348597F, 0.03689111F, -0.0309176396F, 0.00967998924F, 0.0183685668F, 0.0176425188F, -2.98857466F, 0.102266196F, -0.117376066F},
+  {1.2604014F, -1.20979065F, -1.70088571F, -0.676994879F, -0.672342475F, 2.29704156F, 0.992779406F, -0.432030487F, 1.09961303F, 0.00321641394F, 0.598742124F, -0.137493395F, -1.93347605F, -2.61381958F, -19.1768887F, 0.508483366F},
+  {-0.0397586111F, 0.0649414375F, -0.141108297F, -0.0121404053F, 2.79643255F, 1.16964748F, 0.734271354F, -0.639384706F, -0.109420927F, -1.28315286F, 0.160066584F, -0.0242753198F, -0.749722128F, -2.5990697F, -0.0729554356F, 0.000365942474F},
+  {-0.0811317935F, 0.0196537473F, 0.00395929174F, -0.00810419107F, -0.72687753F, -2.83520163F, -1.3975495F, 0.546663843F, -0.0707607222F, 0.42864573F, -0.00188985445F, 0.0100545383F, 0.319206909F, 3.27949241F, -0.303504131F, 0.000460199985F},
+  {0.103060029F, 0.0778092752F, -0.276825729F, -0.184021319F, -0.371101039F, 0.445678674F, 0.247640844F, -0.462798774F, 2.55731609F, 3.34192356F, 0.178466457F, -0.0970392384F, -0.471378511F, -0.61040147F, -13.5279509F, -2.9910627F},
+  {0.193490077F, -0.135580454F, -0.0805024722F, 0.161636659F, -1.1983469F, 2.08139455F, -0.61698258F, 0.47433687F, -0.112381665F, 0.603616742F, -0.0503967109F, 0.0408840581F, 1.12952093F, 0.880187038F, -0.196429973F, -0.139921768F},
+  {0.0770522447F, -0.0591970356F, 0.0988985221F, 0.133438739F, -1.67926507F, 1.82628915F, -0.700266488F, 0.466271385F, -0.169450738F, -3.81089102F, -0.0736246322F, 0.0403695895F, 1.48688183F, 1.07965168F, -0.353865212F, -0.146326482F},
+  {1.39410734F, -1.28430093F, -1.7807017F, -0.793098641F, -2.41203424F, 1.33584024F, 0.200818163F, -0.59536654F, -0.0554749147F, -2.62952745F, 0.689797902F, -0.3080732F, -0.979255087F, -0.803105276F, -15.5969457F, 0.032661889F},
+  {-1.18303347F, -0.210635832F, -0.749977987F, -0.0476115103F, 1.0658347F, 2.49448975F, 1.78286166F, 0.0993050538F, -0.170270086F, 0.194183327F, -0.0259026431F, -0.00618841624F, -0.966804381F, -4.43541729F, -0.432913787F, 0.249002436F},
+  {0.295586669F, 0.157519429F, -0.429169384F, -0.319898438F, -0.824333016F, 0.938568058F, 0.432277992F, -0.712836348F, 9.71318029F, 8.23822681F, 0.305216253F, -0.320669932F, -0.604433279F, -1.04963575F, -36.2252707F, -2.64986394F},
+  {-0.606761107F, 0.61016024F, 0.868533067F, -2.03358094F, 1.07903854F, -1.12375799F, -0.0670259181F, -0.250188836F, 17.2409661F, 13.7300221F, 0.21192903F, 0.0723307521F, -1.18790221F, 1.15217567F, -51.5247003F, 1.40086264F},
+  {-0.101416583F, 0.599031371F, -0.0188295822F, -0.229701758F, -0.432343316F, 1.20896325F, 0.931859381F, 0.0922253189F, 12.6404794F, 17.0096964F, -0.039648728F, 0.0327346335F, -0.175640236F, -2.10090834F, -47.1440715F, 0.421145692F},
+};
+static const float FOOT_NEURAL_V3_B1[16] = {0.423400479F, -0.00826804301F, 0.249019066F, 0.439384406F, 0.496710297F, -0.046720318F, -0.688940775F, 0.0686116704F, -2.51483465F, 0.376257284F, 0.51580643F, -0.135395158F, -0.0593819694F, -1.82705401F, -2.07943747F, -0.120483464F};
+static const float FOOT_NEURAL_V3_W2[5][16] = {
+  {0.809690715F, -0.083811142F, -0.0213566583F, -0.0190194803F, -0.176006362F, 0.273331828F, 0.128621279F, 0.178958864F, -0.386861064F, -0.0263235367F, -0.0217778538F, -0.187466411F, -0.486922557F, 0.00961032139F, 0.37918693F, -0.466833145F},
+  {-0.0106504745F, 0.0616711913F, -0.0406216217F, -0.72589571F, 0.75467015F, -1.0046279F, -0.0656036566F, -0.0528286549F, 0.104373474F, -0.0105286889F, 0.0268236862F, 0.89089518F, -0.00784630006F, -0.30198435F, 2.54099134F, 1.75323308F},
+  {-0.0402118977F, 0.73516985F, -0.430575429F, -0.0275245141F, 0.00113707014F, 0.187219648F, -1.00562816F, 0.803645412F, 0.331233022F, -0.0953774844F, 0.0238463868F, -0.155761347F, 0.361851867F, 0.0784285206F, 0.639850014F, 0.538455283F},
+  {-0.010353046F, -0.477150958F, 0.0778387773F, 0.078551256F, 0.0854057236F, -0.00616190382F, 0.32376672F, -0.0926646285F, -0.634889664F, 0.297319292F, -0.396227436F, -0.0459217297F, -0.0922099766F, 0.167195725F, 0.0257827365F, -0.0318008285F},
+  {0.032595359F, -0.0179642529F, 0.167436888F, -0.0205126127F, -0.0179310736F, 0.0319924541F, -0.014008219F, -0.0649832849F, -4.20045267F, 0.418561869F, -0.437117852F, -0.0685987073F, -0.149859998F, 2.38903848F, 0.0230357925F, 0.0796373206F},
+};
+static const float FOOT_NEURAL_V3_B2[5] = {-0.233279649F, -0.0183421615F, 0.313565869F, 0.247512231F, 0.0622077607F};
+
+struct FootNeuralPrediction {
+  float dx, dz, confidence, clearance, release;
+};
+
+static float footNeuralDot4(const Vec4& a, const Vec4& b, bool forceEe) {
+  if (forceEe)
+    return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+  // Use the engine's battle-tested VU0 macro-mode XYZ dot. The fourth lane is
+  // one scalar EE multiply; this is still where almost all dense-layer work
+  // happens, and avoids maintaining a second hand-scheduled COP2 reduction.
+  return a.innerProduct(b) + a.w * b.w;
+}
+
+static float footNeuralDot16(const Vec4& a0, const Vec4& a1, const Vec4& a2,
+                             const Vec4& a3, const float* weights,
+                             bool forceEe) {
+  const Vec4 w0(weights[0], weights[1], weights[2], weights[3]);
+  const Vec4 w1(weights[4], weights[5], weights[6], weights[7]);
+  const Vec4 w2(weights[8], weights[9], weights[10], weights[11]);
+  const Vec4 w3(weights[12], weights[13], weights[14], weights[15]);
+  return footNeuralDot4(a0, w0, forceEe) +
+         footNeuralDot4(a1, w1, forceEe) +
+         footNeuralDot4(a2, w2, forceEe) +
+         footNeuralDot4(a3, w3, forceEe);
+}
+
+static FootNeuralPrediction footNeuralRunMode(const Vec4& input0,
+                                              const Vec4& input1,
+                                              const Vec4& input2,
+                                              const Vec4& input3,
+                                              bool forceEe) {
+  float hidden[16];
+  for (int h = 0; h < 16; ++h) {
+    hidden[h] = FOOT_NEURAL_V3_B1[h] +
+                footNeuralDot16(input0, input1, input2, input3,
+                                FOOT_NEURAL_V3_W1[h], forceEe);
+    if (hidden[h] < 0.0F) hidden[h] = 0.0F;
+  }
+  const Vec4 h0(hidden[0], hidden[1], hidden[2], hidden[3]);
+  const Vec4 h1(hidden[4], hidden[5], hidden[6], hidden[7]);
+  const Vec4 h2(hidden[8], hidden[9], hidden[10], hidden[11]);
+  const Vec4 h3(hidden[12], hidden[13], hidden[14], hidden[15]);
+  float output[5];
+  for (int o = 0; o < 5; ++o)
+    output[o] = FOOT_NEURAL_V3_B2[o] +
+                footNeuralDot16(h0, h1, h2, h3,
+                                FOOT_NEURAL_V3_W2[o], forceEe);
+  for (int i = 0; i < 2; ++i) {
+    if (output[i] < -1.0F) output[i] = -1.0F;
+    if (output[i] > 1.0F) output[i] = 1.0F;
+  }
+  for (int i = 2; i < 5; ++i) {
+    if (output[i] < 0.0F) output[i] = 0.0F;
+    if (output[i] > 1.0F) output[i] = 1.0F;
+  }
+  return {output[0] * 0.16F, output[1] * 0.16F,
+          output[2], output[3], output[4]};
+}
+
+static float g_footNeuralParityMax = 0.0F;
+
+static FootNeuralPrediction footNeuralRun(const Vec4& input0,
+                                          const Vec4& input1,
+                                          const Vec4& input2,
+                                          const Vec4& input3) {
+  const FootNeuralPrediction result =
+      footNeuralRunMode(input0, input1, input2, input3, FOOT_NEURAL_FORCE_EE);
+  // Trace builds evaluate the scalar twin on the IDENTICAL feature vector.
+  // Normal builds constant-fold this whole branch away.
+  if (FOOT_IK_TRACE && !FOOT_NEURAL_FORCE_EE) {
+    const FootNeuralPrediction ee =
+        footNeuralRunMode(input0, input1, input2, input3, true);
+    const float delta[5] = {fabsf(result.dx - ee.dx),
+                            fabsf(result.dz - ee.dz),
+                            fabsf(result.confidence - ee.confidence),
+                            fabsf(result.clearance - ee.clearance),
+                            fabsf(result.release - ee.release)};
+    for (int i = 0; i < 5; ++i)
+      if (delta[i] > g_footNeuralParityMax) g_footNeuralParityMax = delta[i];
+  }
+  return result;
+}
+
+void TerrainGame::applyFootIk(int objectIndex, RuntimeObject& o,
+                              ObjectGeometry& g, SkelInstance& inst) {
+  if (!o.data.footIk || !o.footIkEnabled) {
+    inst.clearPoseAdjust();
+    // A planted target belongs to the terrain and motion from the moment it
+    // was captured. Keeping it across an off/on comparison can snap the foot
+    // back to an old stair, so disabled means a genuinely clean slate.
+    if (!o.footIkEnabled) g.footIk = ObjectGeometry::FootIkRuntime();
+    return;
+  }
+  ObjectGeometry::FootIkRuntime& rt = g.footIk;
+  if (!rt.resolved) {
+    rt.resolved = true;
+    const SkelModel* model = inst.model;
+    rt.hip[0] = model->findNode(o.data.ikLeftHip);
+    rt.knee[0] = model->findNode(o.data.ikLeftKnee);
+    rt.ankle[0] = model->findNode(o.data.ikLeftAnkle);
+    rt.hip[1] = model->findNode(o.data.ikRightHip);
+    rt.knee[1] = model->findNode(o.data.ikRightKnee);
+    rt.ankle[1] = model->findNode(o.data.ikRightAnkle);
+    rt.pelvis = model->commonAncestor(rt.hip[0], rt.hip[1]);
+    auto below = [&](int child, int parent) {
+      for (int n = child; n >= 0 && n < (int)model->nodes.size();
+           n = model->nodes[n].parent)
+        if (n == parent) return true;
+      return false;
+    };
+    rt.valid = rt.pelvis >= 0 && below(rt.knee[0], rt.hip[0]) &&
+               below(rt.ankle[0], rt.knee[0]) &&
+               below(rt.knee[1], rt.hip[1]) &&
+               below(rt.ankle[1], rt.knee[1]);
+    if (!rt.valid)
+      TYRA_WARN("Foot IK: incomplete or invalid leg mapping");
+  }
+  if (!rt.valid) {
+    inst.clearPoseAdjust();
+    return;
+  }
+
+  const M4x4* ankleM[2] = {inst.nodeGlobal(rt.ankle[0]),
+                           inst.nodeGlobal(rt.ankle[1])};
+  const M4x4* kneeM[2] = {inst.nodeGlobal(rt.knee[0]),
+                          inst.nodeGlobal(rt.knee[1])};
+  if (!ankleM[0] || !ankleM[1]) {
+    // First visible frame establishes the sampled pose. The next frame can
+    // probe it without paying for a second skin of the same mesh.
+    inst.clearPoseAdjust();
+    return;
+  }
+
+  auto modelToWorld = [&](const Vec4& p) { return g.animMat * p; };
+  auto worldToModel = [&](const Vec4& p) {
+    V3 q = {p.x - o.data.position[0], p.y - o.data.position[1],
+            p.z - o.data.position[2]};
+    q = invRotated(q, o.data.rotation);
+    if (o.data.modelYaw != 0.0F) {
+      const float a = o.data.modelYaw * PI / 180.0F;
+      const float c = cosf(a), s = sinf(a);
+      q = {q.x * c - q.z * s, q.y, q.x * s + q.z * c};
+    }
+    const float sx = fabsf(o.data.scale[0]) > 0.0001F ? o.data.scale[0] : 0.0001F;
+    const float sy = fabsf(o.data.scale[1]) > 0.0001F ? o.data.scale[1] : 0.0001F;
+    const float sz = fabsf(o.data.scale[2]) > 0.0001F ? o.data.scale[2] : 0.0001F;
+    return Vec4(q.x / sx, q.y / sy, q.z / sz, 1.0F);
+  };
+  auto worldDirToModel = [&](const Vec4& p) {
+    V3 q = invRotated({p.x, p.y, p.z}, o.data.rotation);
+    if (o.data.modelYaw != 0.0F) {
+      const float a = o.data.modelYaw * PI / 180.0F;
+      const float c = cosf(a), s = sinf(a);
+      q = {q.x * c - q.z * s, q.y, q.x * s + q.z * c};
+    }
+    Vec4 out(q.x, q.y, q.z, 0.0F);
+    out.normalize();
+    return out;
+  };
+  auto worldDeltaToModel = [&](const Vec4& p) {
+    V3 q = invRotated({p.x, p.y, p.z}, o.data.rotation);
+    if (o.data.modelYaw != 0.0F) {
+      const float a = o.data.modelYaw * PI / 180.0F;
+      const float c = cosf(a), s = sinf(a);
+      q = {q.x * c - q.z * s, q.y, q.x * s + q.z * c};
+    }
+    const float sx = fabsf(o.data.scale[0]) > 0.0001F ? o.data.scale[0] : 1.0F;
+    const float sy = fabsf(o.data.scale[1]) > 0.0001F ? o.data.scale[1] : 1.0F;
+    const float sz = fabsf(o.data.scale[2]) > 0.0001F ? o.data.scale[2] : 1.0F;
+    return Vec4(q.x / sx, q.y / sy, q.z / sz, 0.0F);
+  };
+  const float scaleY = fabsf(o.data.scale[1]);
+  const float sole = o.data.ikSole * scaleY;
+  SkelPoseAdjust adjust;
+  adjust.pelvis = rt.pelvis;
+  adjust.legCount = 2;
+  float pelvisWorld = 1e30F;
+  bool havePelvis = false;
+  float traceSoleY[2] = {0.0F, 0.0F};
+  float traceGroundY[2] = {0.0F, 0.0F};
+  float traceTargetY[2] = {0.0F, 0.0F};
+  float traceVy[2] = {0.0F, 0.0F};
+  int traceHit[2] = {0, 0};
+  float traceNeural[2] = {0.0F, 0.0F};
+  int traceNeuralApplied[2] = {0, 0};
+  float traceClearance[2] = {0.0F, 0.0F};
+  float traceDownReach[2] = {0.0F, 0.0F};
+  float traceNormalY[2] = {1.0F, 1.0F};
+  float traceAlign[2] = {0.0F, 0.0F};
+    float traceSweep[2] = {0.0F, 0.0F};
+  float tracePlan[2] = {0.0F, 0.0F};
+  int tracePlanApplied[2] = {0, 0};
+  float supportWeight = 0.0F;
+  Vec4 supportCenter(0.0F, 0.0F, 0.0F, 0.0F);
+  Vec4 supportNormalSum(0.0F, 0.0F, 0.0F, 0.0F);
+
+  // A foot hanging over a ledge is not a swing when the whole character has
+  // stopped. Keep object motion separate from ankle motion: a planted foot is
+  // nearly still during a walk too, but only an actually stationary character
+  // may reach farther down than the normal contact band.
+  float objectSpeed = 0.0F;
+  float objectVx = 0.0F, objectVz = 0.0F;
+  if (rt.objectReady && g_frameDt > 0.0001F) {
+    const float dx = o.data.position[0] - rt.previousObject.x;
+    const float dz = o.data.position[2] - rt.previousObject.z;
+    objectVx = dx / g_frameDt;
+    objectVz = dz / g_frameDt;
+    objectSpeed = sqrtf(objectVx * objectVx + objectVz * objectVz);
+  } else {
+    rt.objectReady = true;
+  }
+  rt.previousObject =
+      Vec4(o.data.position[0], o.data.position[1], o.data.position[2], 1.0F);
+  if (objectSpeed < 0.04F)
+    rt.objectStillTime += g_frameDt;
+  else
+    rt.objectStillTime = 0.0F;
+
+  for (int side = 0; side < 2; ++side) {
+    ObjectGeometry::FootState& foot = rt.foot[side];
+    const Vec4 local(ankleM[side]->data[12], ankleM[side]->data[13],
+                     ankleM[side]->data[14], 1.0F);
+    const Vec4 ankleWorld = modelToWorld(local);
+    Vec4 soleWorld(ankleWorld.x, ankleWorld.y - sole, ankleWorld.z, 1.0F);
+    float ground = 0.0F;
+    Vec4 groundNormal(0.0F, 1.0F, 0.0F, 0.0F);
+    const bool hit = footGroundAt(
+        soleWorld.x, soleWorld.z, soleWorld.y + o.data.ikProbeUp,
+        soleWorld.y - o.data.ikProbeDown, objectIndex, &ground, &groundNormal);
+    const float vy = foot.ready && g_frameDt > 0.0001F
+                         ? (soleWorld.y - foot.previousWorld.y) / g_frameDt
+                         : 0.0F;
+    const float vx = foot.ready && g_frameDt > 0.0001F
+                         ? (soleWorld.x - foot.previousWorld.x) / g_frameDt
+                         : 0.0F;
+    const float vz = foot.ready && g_frameDt > 0.0001F
+                         ? (soleWorld.z - foot.previousWorld.z) / g_frameDt
+                         : 0.0F;
+    const float footSpeed = sqrtf(vx * vx + vz * vz);
+    if (!foot.ready) {
+      foot.ready = true;
+      foot.previousWorld = soleWorld;
+      foot.filteredGap = hit ? soleWorld.y - ground : 0.0F;
+      foot.filteredVy = 0.0F;
+    }
+
+    // Sample the terrain envelope once.  The near/far residuals subtract the
+    // rise predicted by the current support plane: a continuous hillside is
+    // therefore close to zero while a vertical stair lip stays positive.
+    const float travelSpeed = objectSpeed > 0.08F ? objectSpeed : footSpeed;
+    float dirX = 0.0F, dirZ = 0.0F;
+    float nearExcess = 0.0F, farExcess = 0.0F;
+    float obstacleGround = ground;
+    bool obstacleHit = false;
+    float farLead = 0.20F;
+    if (hit && travelSpeed > 0.0001F) {
+      const float invSpeed = 1.0F / travelSpeed;
+      dirX = (objectSpeed > 0.08F ? objectVx : vx) * invSpeed;
+      dirZ = (objectSpeed > 0.08F ? objectVz : vz) * invSpeed;
+      const float normalY = groundNormal.y > 0.1F ? groundNormal.y : 0.1F;
+      const float groundSlope =
+          -(groundNormal.x * dirX + groundNormal.z * dirZ) / normalY;
+      float nearGround = ground;
+      const bool nearHit = footGroundAt(
+          soleWorld.x + dirX * 0.11F, soleWorld.z + dirZ * 0.11F,
+          soleWorld.y + o.data.ikProbeUp,
+          soleWorld.y - o.data.ikProbeDown, objectIndex, &nearGround);
+      if (nearHit) nearExcess = nearGround - ground - groundSlope * 0.11F;
+      farLead = 0.20F + travelSpeed * 0.025F;
+      if (farLead > 0.30F) farLead = 0.30F;
+      float farGround = ground;
+      const bool farHit = footGroundAt(
+          soleWorld.x + dirX * farLead, soleWorld.z + dirZ * farLead,
+          soleWorld.y + o.data.ikProbeUp,
+          soleWorld.y - o.data.ikProbeDown, objectIndex, &farGround);
+      if (farHit) farExcess = farGround - ground - groundSlope * farLead;
+      if (nearHit && nearExcess > 0.025F) {
+        obstacleHit = true;
+        obstacleGround = nearGround;
+      }
+      if (farHit && farExcess > 0.025F &&
+          (!obstacleHit || farGround > obstacleGround)) {
+        obstacleHit = true;
+        obstacleGround = farGround;
+      }
+    }
+    if (dirX * dirX + dirZ * dirZ < 0.25F) {
+      dirX = foot.previousDirX;
+      dirZ = foot.previousDirZ;
+    } else {
+      foot.previousDirX = dirX;
+      foot.previousDirZ = dirZ;
+    }
+
+    // The network and the procedural contact policy both get a causal memory
+    // of the last few frames.  Attack quickly when a lip appears, decay more
+    // slowly after it leaves the probes; that removes one-frame raycast noise
+    // without smearing a whole step into the next one.
+    const float rawGap = hit ? soleWorld.y - ground : foot.filteredGap;
+    float historyBlend = g_frameDt * 12.0F;
+    if (historyBlend > 1.0F) historyBlend = 1.0F;
+    foot.filteredGap += (rawGap - foot.filteredGap) * historyBlend;
+    foot.filteredVy += (vy - foot.filteredVy) * historyBlend;
+    const float rawLip = fmaxf(0.0F, fmaxf(nearExcess, farExcess));
+    float lipBlend = g_frameDt * (rawLip > foot.lipMemory ? 20.0F : 5.0F);
+    if (lipBlend > 1.0F) lipBlend = 1.0F;
+    foot.lipMemory += (rawLip - foot.lipMemory) * lipBlend;
+    if (foot.locked)
+      foot.swingTime = 0.0F;
+    else {
+      foot.swingTime += g_frameDt;
+      if (foot.swingTime > 0.50F) foot.swingTime = 0.50F;
+    }
+
+    // A vertical ray at the ankle can miss the exact stair corner crossed by
+    // the toe between frames. Approximate a continuous shoe volume by sweeping
+    // four footprint corners at two causal time slices. Every correction still
+    // comes from collision geometry; this only closes the tunnelling gap.
+    float sweepClearance = 0.0F;
+    float sweepRise = 0.0F;
+    if (!foot.locked && hit && travelSpeed > 0.12F &&
+        o.data.ikToeClearance > 0.0F) {
+      float footprintScale =
+          0.5F * (fabsf(o.data.scale[0]) + fabsf(o.data.scale[2]));
+      if (footprintScale < 0.55F) footprintScale = 0.55F;
+      if (footprintScale > 1.75F) footprintScale = 1.75F;
+      const float halfLength = 0.13F * footprintScale;
+      const float halfWidth = 0.055F * footprintScale;
+      const float sideX = -dirZ, sideZ = dirX;
+      const float along[4] = {halfLength, halfLength, -halfLength, -halfLength};
+      const float across[4] = {halfWidth, -halfWidth, halfWidth, -halfWidth};
+      for (int slice = 1; slice <= 2; ++slice) {
+        const float t = slice * 0.5F;
+        const float pathX = foot.previousWorld.x +
+                            (soleWorld.x - foot.previousWorld.x) * t;
+        const float pathY = foot.previousWorld.y +
+                            (soleWorld.y - foot.previousWorld.y) * t;
+        const float pathZ = foot.previousWorld.z +
+                            (soleWorld.z - foot.previousWorld.z) * t;
+        for (int corner = 0; corner < 4; ++corner) {
+          const float probeX = pathX + dirX * along[corner] +
+                               sideX * across[corner];
+          const float probeZ = pathZ + dirZ * along[corner] +
+                               sideZ * across[corner];
+          float sweptGround = ground;
+          const bool sweptHit = footGroundAt(
+              probeX, probeZ, pathY + o.data.ikProbeUp,
+              pathY - o.data.ikProbeDown, objectIndex, &sweptGround);
+          if (!sweptHit) continue;
+          // The swept sole exists to catch a RAISED tread crossed between
+          // frames. Applying its shoe margin to the same support plane turns
+          // ordinary flat-ground contact into permanent clearance and makes
+          // the foot hover/stick instead of entering stance.
+          const bool raisedSupport = sweptGround > ground + 0.025F;
+          if (!raisedSupport) continue;
+          const float supportRise = sweptGround - ground;
+          if (supportRise > sweepRise) sweepRise = supportRise;
+          const float needed =
+              sweptGround + o.data.ikToeClearance * 0.72F - pathY;
+          if (needed > sweepClearance) sweepClearance = needed;
+          if (raisedSupport &&
+              (!obstacleHit || sweptGround > obstacleGround)) {
+            obstacleHit = true;
+            obstacleGround = sweptGround;
+          }
+        }
+      }
+      if (sweepClearance < 0.0F) sweepClearance = 0.0F;
+      const float sweepCap = o.data.ikProbeUp + o.data.ikToeClearance;
+      if (sweepClearance > sweepCap) sweepClearance = sweepCap;
+    }
+
+    // Probe a conservative 80 ms object-motion lead, then let the learned
+    // residual refine that XZ landing point.  All learned decisions consume
+    // the exact feature values FOOTTRAIN records for offline supervision.
+    float candidateGround = ground;
+    float candidateX = soleWorld.x, candidateZ = soleWorld.z;
+    Vec4 candidateNormal = groundNormal;
+    bool candidateHit = hit;
+    float neuralConfidence = 0.0F;
+    float neuralClearance = 0.0F;
+    float neuralRelease = 0.0F;
+    bool neuralApplied = false;
+    float aheadGround = ground;
+    const float aheadX = soleWorld.x + objectVx * 0.08F;
+    const float aheadZ = soleWorld.z + objectVz * 0.08F;
+    const bool aheadHit = hit && footGroundAt(
+        aheadX, aheadZ, soleWorld.y + o.data.ikProbeUp,
+        soleWorld.y - o.data.ikProbeDown, objectIndex, &aheadGround);
+    const float aheadHeightDelta = aheadHit ? aheadGround - ground : 0.0F;
+    auto unit = [](float value) {
+      if (value < -1.0F) return -1.0F;
+      if (value > 1.0F) return 1.0F;
+      return value;
+    };
+    const Vec4 input0(unit(objectVx / 4.0F), unit(objectVz / 4.0F),
+                      unit(vx / 6.0F), unit(vz / 6.0F));
+    const Vec4 input1(unit((soleWorld.y - ground) / 0.55F), unit(vy / 3.0F),
+                      unit(foot.previousVy / 3.0F),
+                      unit(aheadHeightDelta / 0.55F));
+    const Vec4 input2(unit(nearExcess / 0.35F), unit(farExcess / 0.35F),
+                      unit(groundNormal.x), unit(groundNormal.z));
+    const Vec4 input3(unit(foot.filteredGap / 0.55F),
+                      unit(foot.filteredVy / 3.0F),
+                      unit(foot.lipMemory / 0.35F),
+                      unit(foot.swingTime / 0.25F - 1.0F));
+    FootNeuralPrediction prediction = {0.0F, 0.0F, 0.0F, 0.0F, 0.0F};
+    if (o.data.ikNeural && hit && foot.ready) {
+      prediction = footNeuralRun(input0, input1, input2, input3);
+      const float strength = o.data.ikNeuralStrength;
+      neuralConfidence = prediction.confidence * strength;
+      neuralClearance = prediction.clearance * strength;
+      neuralRelease = prediction.release * strength;
+      const float preferredX = soleWorld.x + objectVx * 0.055F +
+                               prediction.dx * strength;
+      const float preferredZ = soleWorld.z + objectVz * 0.055F +
+                               prediction.dz * strength;
+
+      // Search a tiny raycast-verified fan around the learned residual.  Toe
+      // and heel support are part of the score, so a candidate balanced on a
+      // razor-thin stair corner loses to the middle of a tread.  Replan only
+      // one foot per frame; the cached target makes the cost PS2-friendly.
+      if (!foot.locked && !foot.releasing && travelSpeed > 0.10F &&
+          (((int)g_frameNumber + side) & 1) == 0) {
+        const float sideX = -dirZ, sideZ = dirX;
+        const float forwardOffset[5] = {0.0F, 0.075F, -0.055F, 0.0F, 0.0F};
+        const float sideOffset[5] = {0.0F, 0.0F, 0.0F, 0.070F, -0.070F};
+        float bestScore = -1000.0F;
+        Vec4 bestWorld, bestNormal;
+        for (int option = 0; option < 5; ++option) {
+          const float px = preferredX + dirX * forwardOffset[option] +
+                           sideX * sideOffset[option];
+          const float pz = preferredZ + dirZ * forwardOffset[option] +
+                           sideZ * sideOffset[option];
+          float py = ground;
+          Vec4 pn(0.0F, 1.0F, 0.0F, 0.0F);
+          if (!footGroundAt(px, pz, soleWorld.y + o.data.ikProbeUp,
+                            soleWorld.y - o.data.ikProbeDown, objectIndex,
+                            &py, &pn))
+            continue;
+          float toeY = py, heelY = py;
+          const bool toeHit = footGroundAt(
+              px + dirX * 0.085F, pz + dirZ * 0.085F,
+              soleWorld.y + o.data.ikProbeUp,
+              soleWorld.y - o.data.ikProbeDown, objectIndex, &toeY);
+          const bool heelHit = footGroundAt(
+              px - dirX * 0.085F, pz - dirZ * 0.085F,
+              soleWorld.y + o.data.ikProbeUp,
+              soleWorld.y - o.data.ikProbeDown, objectIndex, &heelY);
+          float support = 1.0F;
+          if (toeHit && fabsf(toeY - py) <= 0.075F) support += 0.65F;
+          if (heelHit && fabsf(heelY - py) <= 0.075F) support += 0.65F;
+          const float ex = px - preferredX, ez = pz - preferredZ;
+          const float heightPenalty = fabsf(py - aheadGround) * 0.8F;
+          const float score = support - (ex * ex + ez * ez) * 12.0F -
+                              heightPenalty;
+          if (score > bestScore) {
+            bestScore = score;
+            bestWorld = Vec4(px, py, pz, 1.0F);
+            bestNormal = pn;
+          }
+        }
+        if (bestScore > -999.0F) {
+          if (foot.planReady) {
+            const float planBlend = 0.42F;
+            foot.plannedWorld.x +=
+                (bestWorld.x - foot.plannedWorld.x) * planBlend;
+            foot.plannedWorld.y +=
+                (bestWorld.y - foot.plannedWorld.y) * planBlend;
+            foot.plannedWorld.z +=
+                (bestWorld.z - foot.plannedWorld.z) * planBlend;
+            foot.plannedNormal.x +=
+                (bestNormal.x - foot.plannedNormal.x) * planBlend;
+            foot.plannedNormal.y +=
+                (bestNormal.y - foot.plannedNormal.y) * planBlend;
+            foot.plannedNormal.z +=
+                (bestNormal.z - foot.plannedNormal.z) * planBlend;
+            foot.plannedNormal.normalize();
+          } else {
+            foot.plannedWorld = bestWorld;
+            foot.plannedNormal = bestNormal;
+          }
+          foot.planReady = true;
+          foot.planScore = bestScore;
+        }
+      }
+
+      // The planner is advice, never authority: this cached point itself came
+      // from raycasts, and touchdown still needs the ordinary descending/contact
+      // gates below. Unlike v2 it may select a different-height tread.
+      if (!foot.locked && !foot.releasing && foot.planReady &&
+          neuralConfidence >= 0.28F && vy <= 0.50F) {
+        candidateHit = true;
+        candidateGround = foot.plannedWorld.y;
+        candidateX = foot.plannedWorld.x;
+        candidateZ = foot.plannedWorld.z;
+        candidateNormal = foot.plannedNormal;
+        neuralApplied = true;
+      }
+    }
+
+    // Swing clearance stays geometry-first.  The model may add at most 35% of
+    // the authored toe margin, and only after the probes above prove a lip.
+    float wantedClearance = 0.0F;
+    if ((!foot.locked || vy > 0.04F) && hit && travelSpeed > 0.12F &&
+        o.data.ikToeClearance > 0.0F && obstacleHit) {
+      const float rise = obstacleGround - ground;
+      if (rise > 0.025F) {
+        wantedClearance = obstacleGround + o.data.ikToeClearance - soleWorld.y;
+        if (wantedClearance < 0.0F) wantedClearance = 0.0F;
+        wantedClearance +=
+            o.data.ikToeClearance * 0.35F * neuralClearance;
+        const float maxClearance = o.data.ikProbeUp + o.data.ikToeClearance;
+        if (wantedClearance > maxClearance) wantedClearance = maxClearance;
+      }
+    }
+    if (sweepClearance > wantedClearance)
+      wantedClearance = sweepClearance;
+    const float wantedPlanWeight =
+        !foot.locked && !foot.releasing && foot.planReady &&
+                neuralConfidence >= 0.28F
+            ? 1.0F
+            : 0.0F;
+    float planBlend = g_frameDt * (wantedPlanWeight > foot.planWeight
+                                        ? 8.0F
+                                        : 12.0F);
+    if (planBlend > 1.0F) planBlend = 1.0F;
+    foot.planWeight += (wantedPlanWeight - foot.planWeight) * planBlend;
+    // A rising authored swing must not keep fading from the old lower-step
+    // lock through the vertical riser. Once the ahead probes prove that the
+    // next support is higher, drop that stale target immediately and let the
+    // clearance path carry the ankle over the lip. The rising gate prevents
+    // the supporting foot from abandoning a legitimate planted phase merely
+    // because the other half of the shoe can already see the next tread.
+    const bool releaseNeeded = wantedClearance > 0.0F &&
+        (foot.releasing || (foot.locked && vy > 0.04F));
+    const bool neuralEarlyRelease = wantedClearance > 0.0F && foot.locked &&
+        vy > -0.02F && neuralRelease >= 0.58F;
+    if (releaseNeeded || neuralEarlyRelease) {
+      foot.locked = false;
+      foot.restLocked = false;
+      foot.releasing = false;
+      foot.weight = 0.0F;
+      foot.downReach = 0.0F;
+      foot.contactTime = 0.0F;
+      foot.plantCandidateTime = 0.0F;
+      foot.releaseTime = 0.0F;
+    }
+    float clearanceBlend = g_frameDt *
+        (wantedClearance > foot.clearance ? 18.0F : 11.0F);
+    if (clearanceBlend > 1.0F) clearanceBlend = 1.0F;
+    foot.clearance += (wantedClearance - foot.clearance) * clearanceBlend;
+    if (wantedClearance == 0.0F && foot.clearance < 0.0005F)
+      foot.clearance = 0.0F;
+
+    // Downstairs needs a phase between free swing and a real plant. The
+    // contact gate deliberately refuses to lock a fast foot, but leaving the
+    // authored ankle untouched until it slows can make it finish the stride
+    // above a lower tread. Once the sole ray proves reachable support below a
+    // descending foot, guide only Y toward it; XZ stays authored and the foot
+    // remains unlocked, so this cannot recreate flat-ground glue.
+    const float downReachLimit =
+        o.data.ikPlant + o.data.ikPelvis * 0.65F;
+    const float downGap = hit ? soleWorld.y - ground : 0.0F;
+    const ObjectGeometry::FootState& supportFoot = rt.foot[1 - side];
+    const bool lowerTread = supportFoot.locked && supportFoot.weight > 0.15F &&
+        ground < supportFoot.lockedWorld.y - 0.025F;
+    const bool descendingForReach =
+        vy <= -0.04F || (foot.downReach > 0.001F && foot.filteredVy <= 0.04F);
+    float wantedDownReach = 0.0F;
+    if (!foot.locked && !foot.releasing && hit &&
+        wantedClearance <= 0.0F && objectSpeed > 0.08F &&
+        lowerTread && descendingForReach && downGap > o.data.ikPlant &&
+        downGap <= downReachLimit) {
+      float reachT = 1.0F -
+          (downGap - o.data.ikPlant) /
+              fmaxf(0.001F, downReachLimit - o.data.ikPlant);
+      if (reachT < 0.0F) reachT = 0.0F;
+      if (reachT > 1.0F) reachT = 1.0F;
+      reachT = reachT * reachT * (3.0F - 2.0F * reachT);
+      wantedDownReach = 0.22F + reachT * 0.56F;
+    }
+    if (wantedDownReach == 0.0F &&
+        (!hit || wantedClearance > 0.0F || foot.filteredVy > 0.04F ||
+         !lowerTread || objectSpeed <= 0.08F ||
+         downGap <= o.data.ikPlant ||
+         downGap > downReachLimit)) {
+      foot.downReach = 0.0F;
+    } else {
+      float downReachBlend = g_frameDt *
+          (wantedDownReach > foot.downReach ? 14.0F : 20.0F);
+      if (downReachBlend > 1.0F) downReachBlend = 1.0F;
+      foot.downReach +=
+          (wantedDownReach - foot.downReach) * downReachBlend;
+      if (wantedDownReach == 0.0F && foot.downReach < 0.0005F)
+        foot.downReach = 0.0F;
+    }
+
+    if (foot.locked) {
+      const float dx = soleWorld.x - foot.lockedWorld.x;
+      const float dz = soleWorld.z - foot.lockedWorld.z;
+      const float verticalRelease = foot.restLocked
+                                        ? o.data.ikPlant + o.data.ikPelvis
+                                        : o.data.ikRelease;
+      const float contactSpeedLimit =
+          fmaxf(0.55F, objectSpeed * 0.70F);
+      const bool toeOff = !foot.restLocked && objectSpeed > 0.08F &&
+          foot.filteredVy > 0.04F && footSpeed > contactSpeedLimit;
+      if (!hit || soleWorld.y - ground > verticalRelease || toeOff ||
+          dx * dx + dz * dz > o.data.ikRelease * o.data.ikRelease ||
+          (foot.restLocked && rt.objectStillTime < 0.04F)) {
+        foot.locked = false;
+        foot.restLocked = false;
+        foot.releasing = true;
+        foot.plantCandidateTime = 0.0F;
+        foot.releaseTime = 0.0F;
+        foot.releaseStartWeight = foot.weight;
+      }
+    } else if (!foot.releasing && candidateHit && wantedClearance <= 0.0F) {
+      const float gap = soleWorld.y - candidateGround;
+      const float contactSpeedLimit =
+          fmaxf(0.55F, objectSpeed * 0.70F);
+      const bool normalPlant = gap <= o.data.ikPlant && vy <= 0.25F &&
+          footSpeed <= contactSpeedLimit;
+      // A descending foot may acquire a lower neighbouring surface before it
+      // enters the narrow ordinary plant band.  Using vertical direction as
+      // the extra gate gives split-level walking useful reach without turning
+      // the rising swing into a ground magnet.
+      const float descendingReach =
+          o.data.ikPlant + o.data.ikPelvis * 0.55F;
+      const bool descendingPlant =
+          gap > o.data.ikPlant && gap <= descendingReach && vy <= -0.04F &&
+          footSpeed <= contactSpeedLimit * 0.85F;
+      const bool restPlant =
+          rt.objectStillTime >= 0.10F && footSpeed <= 0.18F &&
+          fabsf(vy) <= 0.18F && gap >= -o.data.ikPlant &&
+          gap <= o.data.ikPlant + o.data.ikPelvis;
+      const bool plantCandidate = normalPlant || descendingPlant || restPlant;
+      if (plantCandidate)
+        foot.plantCandidateTime += g_frameDt;
+      else
+        foot.plantCandidateTime = 0.0F;
+      // Require a stable candidate for more than one 60 Hz sample. A fast
+      // descending swing used to lock high above the floor, release on the
+      // next frame and repeatedly kick the knee through the analytic solve.
+      if (plantCandidate && foot.plantCandidateTime >= 0.028F) {
+        foot.locked = true;
+        foot.restLocked = restPlant && !normalPlant && !descendingPlant;
+        foot.releasing = false;
+        foot.contactTime = 0.0F;
+        foot.plantCandidateTime = 0.0F;
+        foot.lockedWorld = Vec4(candidateX, candidateGround, candidateZ, 1.0F);
+        foot.lockedNormal = candidateNormal;
+        foot.clearance = 0.0F;
+        foot.downReach = 0.0F;
+        foot.planReady = false;
+        foot.planWeight = 0.0F;
+      }
+    }
+
+    // Outside a real planted phase the authored swing wins immediately. The
+    // old release-band correction kept pulling an unlocked, rising foot back
+    // to the floor and made the first part of every step look submerged.
+    float want = 0.0F;
+    if (hit && foot.locked) {
+      foot.contactTime += g_frameDt;
+      float contactT = foot.contactTime / 0.14F;
+      if (contactT > 1.0F) contactT = 1.0F;
+      want = contactT * contactT * (3.0F - 2.0F * contactT);
+      // Follow the ease-in envelope directly: its gentle first frames remove
+      // the touchdown kick, while its steep middle still establishes a firm
+      // plant quickly enough for a walk cycle.
+      if (want > foot.weight) foot.weight = want;
+    } else if (foot.releasing) {
+      foot.contactTime = 0.0F;
+      foot.releaseTime += g_frameDt;
+      float releaseT = foot.releaseTime / 0.08F;
+      if (releaseT > 1.0F) releaseT = 1.0F;
+      const float releaseEase =
+          releaseT * releaseT * (3.0F - 2.0F * releaseT);
+      foot.weight = foot.releaseStartWeight * (1.0F - releaseEase);
+      if (releaseT >= 1.0F) {
+        foot.weight = 0.0F;
+        foot.releasing = false;
+      }
+    } else {
+      foot.contactTime = 0.0F;
+      foot.weight = 0.0F;
+    }
+    Vec4 targetWorld = ankleWorld;
+    float legWeight = (hit || foot.releasing) ? foot.weight : 0.0F;
+    if (hit || foot.releasing) {
+      if (foot.locked || foot.releasing) {
+        targetWorld.x = foot.lockedWorld.x;
+        targetWorld.y = foot.lockedWorld.y + sole;
+        targetWorld.z = foot.lockedWorld.z;
+      } else {
+        targetWorld.y = ground + sole;
+      }
+      const float d = (targetWorld.y - ankleWorld.y) * foot.weight;
+      // Pelvis compensation is a reach safeguard, not a second ground magnet.
+      // Only a planted foot that needs more downward reach may lower it.
+      if (foot.locked && d < 0.0F) {
+        if (!havePelvis || d < pelvisWorld) pelvisWorld = d;
+        havePelvis = true;
+      }
+    }
+    if (!foot.locked && !foot.releasing && foot.clearance > 0.0F) {
+      targetWorld = ankleWorld;
+      targetWorld.y += foot.clearance;
+      legWeight = 1.0F;
+    }
+    if (!foot.locked && !foot.releasing && foot.clearance <= 0.0F &&
+        foot.downReach > 0.001F && hit) {
+      targetWorld = ankleWorld;
+      targetWorld.y = ground + sole;
+      if (foot.downReach > legWeight) legWeight = foot.downReach;
+    }
+    if (!foot.locked && !foot.releasing && foot.downReach <= 0.001F &&
+        foot.planReady &&
+        foot.planWeight > 0.001F) {
+      float dx = foot.plannedWorld.x - ankleWorld.x;
+      float dz = foot.plannedWorld.z - ankleWorld.z;
+      const float distance = sqrtf(dx * dx + dz * dz);
+      if (distance > 0.16F) {
+        dx *= 0.16F / distance;
+        dz *= 0.16F / distance;
+      }
+      targetWorld.x = ankleWorld.x + dx * foot.planWeight;
+      targetWorld.z = ankleWorld.z + dz * foot.planWeight;
+      const float guideWeight = foot.planWeight * 0.42F;
+      if (guideWeight > legWeight) legWeight = guideWeight;
+    }
+    adjust.legs[side].hip = rt.hip[side];
+    adjust.legs[side].knee = rt.knee[side];
+    adjust.legs[side].ankle = rt.ankle[side];
+    adjust.legs[side].target = worldToModel(targetWorld);
+    adjust.legs[side].weight = legWeight;
+    const Vec4 supportNormal = (foot.locked || foot.releasing)
+                                   ? foot.lockedNormal
+                                   : groundNormal;
+    adjust.legs[side].surfaceNormal = worldDirToModel(supportNormal);
+    adjust.legs[side].alignWeight =
+        (foot.locked || foot.releasing) ? foot.weight : 0.0F;
+    adjust.legs[side].maxAlignRadians = o.data.ikMaxFootAngle * PI / 180.0F;
+    if (kneeM[side]) {
+      const Vec4 authoredKnee(kneeM[side]->data[12], kneeM[side]->data[13],
+                              kneeM[side]->data[14], 1.0F);
+      if (!foot.kneeReady) {
+        foot.filteredKnee = authoredKnee;
+        foot.kneeReady = true;
+      } else {
+        float kneeBlend = g_frameDt * 12.0F;
+        if (kneeBlend > 1.0F) kneeBlend = 1.0F;
+        foot.filteredKnee.x +=
+            (authoredKnee.x - foot.filteredKnee.x) * kneeBlend;
+        foot.filteredKnee.y +=
+            (authoredKnee.y - foot.filteredKnee.y) * kneeBlend;
+        foot.filteredKnee.z +=
+            (authoredKnee.z - foot.filteredKnee.z) * kneeBlend;
+      }
+      adjust.legs[side].bendHint = foot.filteredKnee;
+      adjust.legs[side].bendHintWeight = legWeight * 0.62F;
+    }
+    traceSoleY[side] = soleWorld.y;
+    traceGroundY[side] = hit ? ground : -9999.0F;
+    traceTargetY[side] = targetWorld.y - sole;
+    traceVy[side] = vy;
+    traceHit[side] = hit ? 1 : 0;
+    traceNeural[side] = neuralConfidence;
+    traceNeuralApplied[side] = neuralApplied ? 1 : 0;
+    traceClearance[side] = foot.clearance;
+    traceDownReach[side] = foot.downReach;
+    traceNormalY[side] = supportNormal.y;
+    traceAlign[side] = adjust.legs[side].alignWeight;
+    traceSweep[side] = sweepClearance;
+    tracePlan[side] = foot.planScore;
+    tracePlanApplied[side] = neuralApplied ? 1 : 0;
+    if (foot.locked && foot.weight > 0.001F) {
+      supportCenter.x += foot.lockedWorld.x * foot.weight;
+      supportCenter.y += foot.lockedWorld.y * foot.weight;
+      supportCenter.z += foot.lockedWorld.z * foot.weight;
+      supportNormalSum.x += foot.lockedNormal.x * foot.weight;
+      supportNormalSum.y += foot.lockedNormal.y * foot.weight;
+      supportNormalSum.z += foot.lockedNormal.z * foot.weight;
+      supportWeight += foot.weight;
+    }
+    if (FOOT_IK_TRACE)
+      TYRA_LOG("FOOTTRAIN,", (int)g_frameNumber, ",", objectIndex, ",",
+               side, ",", objectVx, ",", objectVz, ",", vx, ",", vy,
+               ",", vz, ",", soleWorld.y - ground, ",", foot.previousVy,
+               ",", aheadHeightDelta, ",", nearExcess, ",", farExcess,
+               ",", groundNormal.x, ",", groundNormal.z, ",", soleWorld.x,
+               ",", soleWorld.z, ",", foot.lockedWorld.x, ",",
+               foot.lockedWorld.z, ",", hit ? 1 : 0, ",",
+               foot.locked ? 1 : 0, ",", foot.releasing ? 1 : 0, ",",
+               wantedClearance, ",", releaseNeeded ? 1 : 0, ",",
+               neuralClearance, ",", neuralRelease, ",", foot.filteredGap,
+               ",", foot.filteredVy, ",", foot.lipMemory, ",",
+               foot.swingTime, ",", sweepClearance, ",", foot.planScore,
+               ",", neuralApplied ? 1 : 0, ",", sweepRise, ",",
+               foot.downReach, ",", downGap);
+    foot.previousWorld = soleWorld;
+    foot.previousVy = vy;
+  }
+
+  float wantedPelvis = havePelvis ? pelvisWorld : 0.0F;
+  if (wantedPelvis > o.data.ikPelvis) wantedPelvis = o.data.ikPelvis;
+  if (wantedPelvis < -o.data.ikPelvis) wantedPelvis = -o.data.ikPelvis;
+  // Contact weights smooth the legs, but an unsmoothed lowest-foot choice can
+  // still make the whole body chatter when probes trade surfaces at an edge.
+  // Give the common pelvis its own critically simple low-pass state.
+  float pelvisBlend =
+      g_frameDt * (wantedPelvis < rt.pelvisWorld ? 10.0F : 7.0F);
+  if (pelvisBlend > 1.0F) pelvisBlend = 1.0F;
+  rt.pelvisWorld += (wantedPelvis - rt.pelvisWorld) * pelvisBlend;
+  if (fabsf(wantedPelvis - rt.pelvisWorld) < 0.0005F)
+    rt.pelvisWorld = wantedPelvis;
+  const float sy = fabsf(o.data.scale[1]) > 0.0001F ? o.data.scale[1] : 1.0F;
+  adjust.pelvisY = rt.pelvisWorld / sy;
+
+  // Whole-body pass: bias the pelvis a few centimetres toward the weighted
+  // support polygon and lean the pelvis subtree gently with the mean support
+  // normal. The analytic legs run after this, so their contacts stay fixed.
+  Vec4 wantedPelvisOffset(0.0F, 0.0F, 0.0F, 0.0F);
+  float wantedPitch = 0.0F, wantedRoll = 0.0F;
+  if (supportWeight > 0.001F) {
+    supportCenter.x /= supportWeight;
+    supportCenter.y /= supportWeight;
+    supportCenter.z /= supportWeight;
+    wantedPelvisOffset.x =
+        (supportCenter.x - o.data.position[0]) * 0.12F;
+    wantedPelvisOffset.z =
+        (supportCenter.z - o.data.position[2]) * 0.12F;
+    const float shiftLength = sqrtf(wantedPelvisOffset.x * wantedPelvisOffset.x +
+                                    wantedPelvisOffset.z * wantedPelvisOffset.z);
+    if (shiftLength > 0.045F) {
+      wantedPelvisOffset.x *= 0.045F / shiftLength;
+      wantedPelvisOffset.z *= 0.045F / shiftLength;
+    }
+    supportNormalSum.normalize();
+    if (rt.foot[0].locked && rt.foot[1].locked) {
+      const float dx = rt.foot[1].lockedWorld.x - rt.foot[0].lockedWorld.x;
+      const float dz = rt.foot[1].lockedWorld.z - rt.foot[0].lockedWorld.z;
+      const float dy = rt.foot[1].lockedWorld.y - rt.foot[0].lockedWorld.y;
+      const float horizontal2 = dx * dx + dz * dz;
+      if (horizontal2 > 0.01F) {
+        Vec4 splitNormal(-dy * dx / horizontal2, 1.0F,
+                         -dy * dz / horizontal2, 0.0F);
+        splitNormal.normalize();
+        supportNormalSum.x =
+            supportNormalSum.x * 0.65F + splitNormal.x * 0.35F;
+        supportNormalSum.y =
+            supportNormalSum.y * 0.65F + splitNormal.y * 0.35F;
+        supportNormalSum.z =
+            supportNormalSum.z * 0.65F + splitNormal.z * 0.35F;
+        supportNormalSum.normalize();
+      }
+    }
+    const Vec4 modelSupportNormal = worldDirToModel(supportNormalSum);
+    wantedPitch = atan2f(modelSupportNormal.z, modelSupportNormal.y) * 0.13F;
+    wantedRoll = -atan2f(modelSupportNormal.x, modelSupportNormal.y) * 0.13F;
+  }
+  float bodyBlend = g_frameDt * 6.0F;
+  if (bodyBlend > 1.0F) bodyBlend = 1.0F;
+  rt.pelvisOffsetWorld.x +=
+      (wantedPelvisOffset.x - rt.pelvisOffsetWorld.x) * bodyBlend;
+  rt.pelvisOffsetWorld.z +=
+      (wantedPelvisOffset.z - rt.pelvisOffsetWorld.z) * bodyBlend;
+  rt.bodyPitch += (wantedPitch - rt.bodyPitch) * bodyBlend;
+  rt.bodyRoll += (wantedRoll - rt.bodyRoll) * bodyBlend;
+  adjust.pelvisOffset = worldDeltaToModel(rt.pelvisOffsetWorld);
+  adjust.body = rt.pelvis;
+  adjust.bodyPitch = rt.bodyPitch;
+  adjust.bodyRoll = rt.bodyRoll;
+  if (FOOT_IK_TRACE)
+    TYRA_LOG("FOOTIK,", (int)g_frameNumber, ",", objectIndex, ",",
+             o.data.position[1], ",", rt.pelvisWorld, ",", traceSoleY[0],
+             ",", traceGroundY[0], ",", traceTargetY[0], ",",
+             rt.foot[0].weight, ",", traceVy[0], ",", traceHit[0], ",",
+             rt.foot[0].locked ? 1 : 0, ",", traceSoleY[1], ",",
+             traceGroundY[1], ",", traceTargetY[1], ",",
+             rt.foot[1].weight, ",", traceVy[1], ",", traceHit[1], ",",
+             rt.foot[1].locked ? 1 : 0, ",", traceNeural[0], ",",
+             traceNeuralApplied[0], ",", traceNeural[1], ",",
+             traceNeuralApplied[1], ",", g_footNeuralParityMax, ",",
+             traceClearance[0], ",", traceNormalY[0], ",", traceAlign[0],
+             ",", traceClearance[1], ",", traceNormalY[1], ",",
+             traceAlign[1], ",", traceSweep[0], ",", traceSweep[1], ",",
+             tracePlan[0], ",", tracePlanApplied[0], ",", tracePlan[1],
+             ",", tracePlanApplied[1], ",", rt.pelvisOffsetWorld.x, ",",
+             rt.pelvisOffsetWorld.z, ",", rt.bodyPitch, ",", rt.bodyRoll,
+             ",", traceDownReach[0], ",", traceDownReach[1]);
+  inst.setPoseAdjust(adjust);
+}
+
 int TerrainGame::resolveClipIndex(int objectIndex, const char* clipName) const {
   if (objectIndex < 0 || objectIndex >= (int)runtimeObjects.size()) return -1;
   const RuntimeObject& o = runtimeObjects[objectIndex];
@@ -10463,6 +11793,7 @@ void TerrainGame::setupAnimObject(int index) {
   g.animInst.reset();
   g.animParts.clear();  // bags point into the instance - drop them together
   g.animInfoBag.reset();
+  g.animClearInfoBag.reset();
   g.animLastTick = 0;  // fresh instance skins on its first in-view frame
   // type 5 = animated Model, type 6 = a third-person Player avatar (same path)
   if ((o.data.type != 5 && o.data.type != 6) || o.data.animModel < 0 ||
@@ -10473,11 +11804,22 @@ void TerrainGame::setupAnimObject(int index) {
 
   g.animInst = std::make_unique<SkelInstance>(gam.src.get());
   DynamicMesh* mesh = g.animInst->mesh.get();
+  // A crowd member draws through its palette variant (OBJECT_PALETTES).
+  int variant = 0;
+  for (int k = 0; k < OBJECT_PALETTE_COUNT; ++k)
+    if (OBJECT_PALETTES[k].scene == g_activeScene && OBJECT_PALETTES[k].object == index)
+      variant = OBJECT_PALETTES[k].variant;
+  auto partTexture = [&](size_t m) -> Texture* {
+    if (m >= gam.textures.size()) return nullptr;
+    if (variant > 0 && variant <= (int)gam.variants.size() &&
+        gam.variants[variant - 1][m])
+      return gam.variants[variant - 1][m];
+    return gam.textures[m];
+  };
   for (size_t m = 0; m < mesh->materials.size(); ++m) {
     MeshMaterial* mat = mesh->materials[m];
     // texture links are per material id and every instance has fresh ids
-    if (m < gam.textures.size() && gam.textures[m])
-      gam.textures[m]->addLink(mat->id);
+    if (partTexture(m)) partTexture(m)->addLink(mat->id);
     // material albedo (glTF baseColorFactor). The lit VU1 programs ignore
     // this single color - it rides in the per-part light colors below - but
     // it is kept in sync for any single-color path that may read it.
@@ -10499,6 +11841,22 @@ void TerrainGame::setupAnimObject(int index) {
   g.animInfoBag->shadingType = TyraShadingGouraud;  // per-vertex lighting
   g.animInfoBag->frustumCulling = PipelineInfoBagFrustumCulling_Precise;
   g.animInfoBag->fullClipChecks = true;  // near-camera geometry, like objects
+  // A Character Generator "clear:" part (a clear plastic coat, a visor) keeps
+  // its texture's partial alpha: drawn blended and without writing z, so the
+  // body under it and whatever stands behind still show. The generator puts
+  // these parts last, so they blend over the rest of the model.
+  for (size_t m = 0; m < gam.src->parts.size(); ++m)
+    if (gam.src->parts[m].name.rfind("clear:", 0) == 0) {
+      g.animClearInfoBag = std::make_unique<StaPipInfoBag>();
+      g.animClearInfoBag->torchPerPixel = false;
+      g.animClearInfoBag->model = &g.animMat;
+      g.animClearInfoBag->shadingType = TyraShadingGouraud;
+      g.animClearInfoBag->frustumCulling = PipelineInfoBagFrustumCulling_Precise;
+      g.animClearInfoBag->fullClipChecks = true;
+      g.animClearInfoBag->blendingEnabled = true;
+      g.animClearInfoBag->zTestType = PipelineZTest_TestOnly;
+      break;
+    }
   g.animParts.clear();
   g.animParts.resize(mesh->materials.size());
   for (size_t m = 0; m < mesh->materials.size(); ++m) {
@@ -10531,14 +11889,16 @@ void TerrainGame::setupAnimObject(int index) {
       ap.lightBag->dirLights = ap.animLights.get();
     }
     ap.bag = std::make_unique<StaPipBag>();
-    ap.bag->info = g.animInfoBag.get();
+    ap.bag->info = g.animClearInfoBag && gam.src->parts[m].name.rfind("clear:", 0) == 0
+                       ? g.animClearInfoBag.get()
+                       : g.animInfoBag.get();
     ap.bag->color = ap.colorBag.get();
     ap.bag->vertices = frame->vertices;
     ap.bag->count = frame->count;
     ap.bag->lighting = ap.lightBag.get();
-    if (m < gam.textures.size() && gam.textures[m] && frame->textureCoords) {
+    if (partTexture(m) && frame->textureCoords) {
       ap.texBag = std::make_unique<StaPipTextureBag>();
-      ap.texBag->texture = gam.textures[m];
+      ap.texBag->texture = partTexture(m);
       ap.texBag->filter = TEXTURE_FILTER_DEFAULT;
       ap.texBag->coordinates = frame->textureCoords;
       ap.bag->texture = ap.texBag.get();
@@ -10557,6 +11917,959 @@ void TerrainGame::setupAnimObject(int index) {
   o.animRestart = true;  // clip applied on the first anim update
   o.animFinished = false;
   o.animFade = 0.0F;
+
+  // A living face, if the rig has one (the Character Generator's does):
+  // nodes by name, so any .glb with these bones gets it.
+  const SkelModel* sm = gam.src.get();
+  g.faceHead = (s16)sm->findNode("mixamorig:Head");
+  g.faceJaw = (s16)sm->findNode("mixamorig:Jaw");
+  g.faceEye[0] = (s16)sm->findNode("mixamorig:LeftEye");
+  g.faceEye[1] = (s16)sm->findNode("mixamorig:RightEye");
+  g.faceLid[0] = (s16)sm->findNode("mixamorig:LeftEyelid");
+  g.faceLid[1] = (s16)sm->findNode("mixamorig:RightEyelid");
+  g.faceBrow[0] = (s16)sm->findNode("mixamorig:LeftBrow");
+  g.faceBrow[1] = (s16)sm->findNode("mixamorig:RightBrow");
+  g.faceCorner[0] = (s16)sm->findNode("mixamorig:LeftMouthCorner");
+  g.faceCorner[1] = (s16)sm->findNode("mixamorig:RightMouthCorner");
+  for (int e = 0; e < 5; ++e) g.emoteW[e] = e == 0 ? 1.0F : 0.0F;
+  g.faceLive = false;
+  g.faceSeed = 2654435761u * (u32)(index + 1);
+  g.blinkIn = 0.5F + (float)(g.faceSeed >> 28) * 0.3F;  // never in unison
+  g.blinkT = -1.0F;
+  g.lookYaw = g.lookPitch = g.jawOpen = g.talkPhase = 0.0F;
+  g.lipEnv = nullptr;
+  g.lipLen = 0;
+
+  // Spring bones, also by name: a ponytail's chain and a skirt's panels.
+  static const char* const kSpringNames[6] = {
+      "mixamorig:HairTail1", "mixamorig:HairTail2", "mixamorig:SkirtFront",
+      "mixamorig:SkirtBack", "mixamorig:SkirtLeft", "mixamorig:SkirtRight"};
+  // Where each tip rests in its bone's frame (metres; the rig binds with
+  // identity rotations, so +X is the character's left and +Z forward): the
+  // hair hangs down the back, a skirt panel reaches its hem 35 cm down and a
+  // hand's breadth out in its own direction.
+  static const float kSpringRest[6][3] = {
+      {0.0F, -0.14F, -0.01F}, {0.0F, -0.16F, -0.02F}, {0.0F, -0.35F, 0.14F},
+      {0.0F, -0.35F, -0.14F}, {0.14F, -0.35F, 0.0F},  {-0.14F, -0.35F, 0.0F}};
+  for (int s = 0; s < 6; ++s) {
+    ObjectGeometry::Spring& sp = g.springs[s];
+    sp = ObjectGeometry::Spring();
+    sp.node = (s16)sm->findNode(kSpringNames[s]);
+    if (sp.node >= 0) sp.parent = (s16)sm->nodes[sp.node].parent;
+    for (int a = 0; a < 3; ++a) sp.rest[a] = kSpringRest[s][a];
+  }
+  // HairTail1's tip is where HairTail2 begins, when the rig has both
+  if (g.springs[0].node >= 0 && g.springs[1].node >= 0)
+    for (int a = 0; a < 3; ++a) g.springs[0].rest[a] = sm->nodes[g.springs[1].node].t[a];
+  g.legNode[0] = (s16)sm->findNode("mixamorig:LeftUpLeg");
+  g.legNode[1] = (s16)sm->findNode("mixamorig:LeftLeg");
+  g.legNode[2] = (s16)sm->findNode("mixamorig:RightUpLeg");
+  g.legNode[3] = (s16)sm->findNode("mixamorig:RightLeg");
+
+  // The look: as authored, unless this is the player and the creator dressed
+  // them in this model before (playerLook survives scene loads and saves).
+  g.animVariant = variant;
+  for (int s = 0; s < 4; ++s) g.lookShown[s] = -9;
+  if (index == PLAYER_INDEX && playerLook[0] == o.data.animModel)
+    for (int s = 0; s < 4; ++s) o.look[s] = playerLook[1 + s];
+  applyLook(index);
+}
+
+
+
+// RuntimeObject::look -> what draws: options not chosen are hidden, and the
+// texture bags point at the chosen palette variant. Cheap when nothing
+// changed (four compares), so it runs every frame for every drawn model.
+void TerrainGame::applyLook(int index) {
+  RuntimeObject& o = runtimeObjects[index];
+  ObjectGeometry& g = objectGeometry[index];
+  if (!g.animInst || o.data.animModel < 0 || o.data.animModel >= (int)gameAnimModels.size())
+    return;
+  if (o.look[0] == g.lookShown[0] && o.look[1] == g.lookShown[1] &&
+      o.look[2] == g.lookShown[2] && o.look[3] == g.lookShown[3])
+    return;
+  GameAnimModel& gam = gameAnimModels[o.data.animModel];
+  for (int s = 0; s < 4; ++s) g.lookShown[s] = o.look[s];
+  // palette: -1 = the authored crowd variant
+  int variant = o.look[0];
+  if (variant < 0) {
+    variant = 0;
+    for (int k = 0; k < OBJECT_PALETTE_COUNT; ++k)
+      if (OBJECT_PALETTES[k].scene == g_activeScene && OBJECT_PALETTES[k].object == index)
+        variant = OBJECT_PALETTES[k].variant;
+  }
+  if (variant > (int)gam.variants.size()) variant = 0;
+  DynamicMesh* mesh = g.animInst->mesh.get();
+  if (variant != g.animVariant) {
+    for (size_t m = 0; m < g.animParts.size() && m < gam.textures.size(); ++m) {
+      ObjectGeometry::AnimPart& ap = g.animParts[m];
+      if (!ap.texBag) continue;
+      Texture* want = gam.textures[m];
+      if (variant > 0 && gam.variants[variant - 1][m]) want = gam.variants[variant - 1][m];
+      if (!want || want == ap.texBag->texture) continue;
+      const u32 id = mesh->materials[m]->id;
+      if (ap.texBag->texture && ap.texBag->texture->isLinkedWith(id))
+        ap.texBag->texture->removeLinkById(id);
+      if (!want->isLinkedWith(id)) want->addLink(id);
+      ap.texBag->texture = want;
+    }
+    g.animVariant = variant;
+  }
+  // options: one per slot (or none) - and under a hat, the hairstyle's
+  // pressed twin instead of the plain one
+  const int hat = o.look[2] == -2 ? gam.optDefault[2] : o.look[2];
+  const bool underHat = gam.hatHair && hat >= 0;
+  for (size_t m = 0; m < g.animParts.size() && m < gam.optSlot.size(); ++m) {
+    const int s = gam.optSlot[m];
+    if (s == 0) continue;
+    const int pick = o.look[s] == -2 ? gam.optDefault[s] : o.look[s];
+    g.animParts[m].hidden =
+        gam.optIndex[m] != pick || (s == 1 && (gam.optUnderHat[m] != 0) != underHat);
+    g.animInst->setPartSkipped((u32)m, g.animParts[m].hidden);  // nor skinned
+  }
+}
+
+
+
+// In-game Character Creator (docs/character-generator.md, "In-game character
+// creator"). Rows: Look (the colour variants) and Hair / Hat / Glasses - only
+// the ones the model has. Up/Down picks a row, Left/Right the choice, L1/R1
+// or the right stick turn them round, Cross keeps it, Circle puts back what
+// they wore when it opened. The world keeps running behind it: they idle,
+// blink and look at the camera while being dressed.
+int TerrainGame::creatorRows(int index, int* rows) const {
+  const RuntimeObject& o = runtimeObjects[index];
+  if (o.data.animModel < 0 || o.data.animModel >= (int)gameAnimModels.size()) return 0;
+  const GameAnimModel& gam = gameAnimModels[o.data.animModel];
+  const int variants = ANIM_MODEL_VARIANTS[o.data.animModel];
+  int n = 0;
+#ifdef ANIM_MODEL_GROUPS_USED
+  // Character: one of the models this one may become (a group of 2+)
+  if (ANIM_MODEL_GROUP[o.data.animModel] >= 0) rows[n++] = 4;
+#endif
+  if (variants > 0) rows[n++] = 0;
+  for (int s = 1; s <= 3; ++s)
+    if (gam.optCount[s] > 0) rows[n++] = s;
+  return n;
+}
+
+bool TerrainGame::updateCharCreator() {
+  if (scriptCtx.openCreator != -1 && creatorObj < 0) {
+    int idx = scriptCtx.openCreator;
+    auto dressable = [&](int i) {
+      if (i < 0 || i >= (int)runtimeObjects.size()) return false;
+      const RuntimeObject& o = runtimeObjects[i];
+      if (o.data.animModel < 0 || o.data.animModel >= (int)gameAnimModels.size() ||
+          !objectGeometry[i].animInst)
+        return false;
+      int rows[5];
+      return creatorRows(i, rows) > 0;
+    };
+    if (!dressable(idx)) idx = PLAYER_INDEX;
+    if (dressable(idx)) {
+      creatorObj = idx;
+      creatorRow = 0;
+      creatorYaw = 0.0F;
+      for (int s = 0; s < 4; ++s) creatorRestore[s] = runtimeObjects[idx].look[s];
+      creatorRestoreModel = bodyWant >= 0 ? bodyWant : runtimeObjects[idx].data.animModel;
+      // A menu as its screen: open it (updateGameMenu takes it next frame)
+      // and let its rows do the dressing.
+      creatorMenu = scriptCtx.openCreatorMenu < MENU_COUNT ? scriptCtx.openCreatorMenu : -1;
+      creatorMenuSeen = false;
+      creatorMenuWait = 4;
+      if (creatorMenu >= 0) scriptCtx.openMenu = creatorMenu;
+    } else {
+      TYRA_WARN("Character Creator: no character with creator options or colour variants");
+    }
+  }
+  scriptCtx.openCreator = -1;
+  scriptCtx.openCreatorMenu = -1;
+  stepBodyLoad();  // a Body-row swap keeps loading after the creator closes
+  scriptCtx.creatorOpen = creatorObj >= 0;
+  if (creatorObj < 0) return false;
+  RuntimeObject& o = runtimeObjects[creatorObj];
+  // (no instance while its next body loads after the old one made room)
+  if ((!objectGeometry[creatorObj].animInst && bodyWant < 0) || o.data.animModel < 0) {
+    creatorObj = -1;
+    return false;
+  }
+  int rows[5];
+  const int n = creatorRows(creatorObj, rows);
+  Pad& pad = engine->pad;
+  const auto& clicked = pad.getClicked();
+  const auto& held = pad.getPressed();
+  auto turn = [&] {
+    if (held.L1) creatorYaw -= 2.2F * g_frameDt;
+    if (held.R1) creatorYaw += 2.2F * g_frameDt;
+    const float rx = ((float)pad.getRightJoyPad().h - 128.0F) / 128.0F;
+    if (rx > 0.25F || rx < -0.25F) creatorYaw += rx * 2.2F * g_frameDt;
+  };
+  auto finish = [&] {
+    if (creatorObj == PLAYER_INDEX) {
+      // the body they chose, even while it is still loading
+      playerLook[0] = bodyWant >= 0 ? bodyWant : o.data.animModel;
+      for (int s = 0; s < 4; ++s) playerLook[1 + s] = o.look[s];
+    }
+    creatorObj = -1;
+    creatorMenu = -1;
+    scriptCtx.creatorOpen = false;
+  };
+  if (creatorMenu >= 0) {
+    // The menu is the screen: its rows dress (updateGameMenu), the camera
+    // still turns, and the creator ends when the menu goes away - by a Close
+    // row, Back, or the Undo row (which has put the old look back first).
+    turn();
+    if (gameMenuIndex == creatorMenu) creatorMenuSeen = true;
+    else if (creatorMenuSeen || --creatorMenuWait <= 0) finish();
+    return true;
+  }
+  if (inputClicked(pad, IA_ROLE_MENU_UP) || clicked.DpadUp) creatorRow = (creatorRow + n - 1) % n;
+  if (inputClicked(pad, IA_ROLE_MENU_DOWN) || clicked.DpadDown) creatorRow = (creatorRow + 1) % n;
+  if (creatorRow >= n) creatorRow = 0;
+  int step = 0;
+  if (inputClicked(pad, IA_ROLE_MENU_LEFT) || clicked.DpadLeft) step = -1;
+  if (inputClicked(pad, IA_ROLE_MENU_RIGHT) || clicked.DpadRight) step = 1;
+  if (step != 0) creatorStep(creatorObj, rows[creatorRow], step);
+  turn();
+  const bool keep = inputClicked(pad, IA_ROLE_CONFIRM) || clicked.Cross || clicked.Start;
+  const bool cancel = inputClicked(pad, IA_ROLE_BACK) || clicked.Circle;
+  if (cancel) {
+    for (int s = 0; s < 4; ++s) o.look[s] = creatorRestore[s];
+    requestBody(creatorObj, creatorRestoreModel);
+  }
+  if (keep || cancel) finish();
+  return true;
+}
+
+int TerrainGame::creatorTarget() const {
+  return creatorObj >= 0 ? creatorObj : PLAYER_INDEX;
+}
+
+// The model an authored object is drawn with: the player keeps the body
+// they chose in the creator (playerLook[0], saved with the game) across scene
+// loads; while the creator is open, the body it shows. Everything that loads,
+// frees or sets up the player's model goes through this.
+int TerrainGame::effectiveAnimModel(int index, int authored) const {
+#ifdef ANIM_MODEL_GROUPS_USED
+  if (index == PLAYER_INDEX && authored >= 0 && authored < ANIM_MODEL_COUNT) {
+    const int g = ANIM_MODEL_GROUP[authored];
+    auto inGroup = [&](int m) {
+      return g >= 0 && m >= 0 && m < ANIM_MODEL_COUNT && ANIM_MODEL_GROUP[m] == g;
+    };
+    if (g >= 0) {
+      if (creatorObj == index && index < (int)runtimeObjects.size()) {
+        const int now = runtimeObjects[index].data.animModel;
+        if (inGroup(now)) return now;
+      }
+      if (inGroup(playerLook[0])) return playerLook[0];
+    }
+  }
+#endif
+  (void)index;
+  return authored;
+}
+
+// Ask for a body: the one already drawn cancels a pending load; another
+// starts (or keeps) loading it in the background (stepBodyLoad).
+void TerrainGame::requestBody(int index, int model) {
+  if (index < 0 || index >= (int)runtimeObjects.size() || model < 0 || model >= ANIM_MODEL_COUNT)
+    return;
+  // (a body dropped to make room - stepBodyLoad - is not "already drawn":
+  // going back to it loads it again)
+  if (runtimeObjects[index].data.animModel == model && objectGeometry[index].animInst) {
+    if (bodyLoad.file) fclose(bodyLoad.file);
+    for (const std::string& t : bodyLoad.held) releaseTexture(t);
+    bodyLoad = BodyLoad();
+    bodyWant = -1;
+    bodySpin = 0;
+    return;
+  }
+  bodyWant = model;
+  bodyLoad.target = index;
+}
+
+// One frame of a background body load - no hitch: the .tskl is read 64 KB
+// a frame into memory, parsed the frame after the last slice, its textures
+// loaded into the cache one a frame, the model adopted (every texture a cache
+// hit by then), and only then does the character change bodies. The old body
+// is freed once nobody draws it. Measured in PCSX2 (docs/character-
+// generator.md, "Choosing a character"): the 64 KB slices fit the frame; parsing and
+// the bigger textures still cost a frame or two each.
+void TerrainGame::stepBodyLoad() {
+  if (bodyWant < 0) return;
+  const int m = bodyWant;
+  ++bodySpin;
+  BodyLoad& L = bodyLoad;
+  if (animModelLoaded[m] && L.stage < 4) {  // already resident (a crowd member wears it)
+    for (const std::string& t : L.held) releaseTexture(t);
+    L.held.clear();
+    L.stage = 4;
+    L.model = m;
+  }
+  if (L.model != m) {  // a new request: start over
+    if (L.file) fclose(L.file);
+    for (const std::string& t : L.held) releaseTexture(t);
+    const int target = L.target;
+    L = BodyLoad();
+    L.target = target;
+    L.model = m;
+  }
+  if (L.stage == 0) {
+    if (!L.file) {
+      L.file = fopen(FileUtils::fromCwd(ANIM_MODEL_PATHS[m]).c_str(), "rb");
+      if (!L.file) {
+        TYRA_WARN("Character Creator: cannot open ", ANIM_MODEL_PATHS[m]);
+        bodyWant = -1;
+        L = BodyLoad();
+        return;
+      }
+    }
+    for (int k = 0; k < 8; ++k) {  // 64 KB a frame
+      std::vector<u8> block(8192);
+      const size_t got = fread(block.data(), 1, block.size(), L.file);
+      block.resize(got);
+      L.total += got;
+      if (got > 0) L.blocks.push_back(std::move(block));
+      if (got < 8192) {
+        fclose(L.file);
+        L.file = nullptr;
+        L.stage = 1;
+        break;
+      }
+    }
+    return;
+  }
+  if (L.stage == 1) {
+    // Room for two bodies? A hero body is ~2 MB parsed plus its skin buffers,
+    // and the creator's hero with its option parts leaves less than that
+    // beside the scene - the load completed and the first skin of the new
+    // body ran the EE out (no exception: the game quit to the BIOS). Then
+    // the old body goes FIRST: the character vanishes for the few frames the
+    // parse and its textures take (the row's spinner runs) instead of the
+    // game. Only a body nobody else wears; measured once per load.
+    {
+      const int target = L.target;
+      const int old = target >= 0 && target < (int)runtimeObjects.size()
+                          ? runtimeObjects[target].data.animModel
+                          : -1;
+      bool shared = false;
+      for (int i = 0; i < (int)runtimeObjects.size() && !shared; ++i)
+        shared = i != target && runtimeObjects[i].active &&
+                 runtimeObjects[i].data.animModel == old;
+      const float needMB = (float)L.total * 2.2F / (1024.0F * 1024.0F) + 1.0F;
+      if (old >= 0 && old != m && !shared && animModelLoaded[old] &&
+          engine->info.getAvailableRAM() < needMB) {
+        ObjectGeometry& og = objectGeometry[target];
+        og.animInst.reset();
+        og.animParts.clear();
+        og.animInfoBag.reset();
+        og.animClearInfoBag.reset();
+        freeAnimModelAsset(old);
+        SkelInstance::clearOutputPool();
+      }
+    }
+    // Parsed straight from the blocks, each freed once read: the peak is the
+    // new model plus one block. A contiguous copy (the file twice, or a
+    // vector doubling to 4 MB for a 2.2 MB hero body) next to the body still
+    // on screen ran the EE out of memory - an allocation failure the game
+    // cannot catch: it quit to the BIOS without a line in the log.
+    L.parsed = TsklLoader::fromBlocks(L.blocks, ANIM_MODEL_PATHS[m]);
+    L.stage = 2;
+    return;
+  }
+  if (L.stage == 2) {  // one texture a frame into the cache
+    while (L.parsed && L.texNext < L.parsed->parts.size()) {
+      const std::string& t = L.parsed->parts[L.texNext++].texturePath;
+      if (t.empty()) continue;
+      acquireTexture(t);
+      L.held.push_back(t);
+      return;
+    }
+    L.stage = 3;
+    return;
+  }
+  if (L.stage == 3) {
+    adoptAnimModel(m, std::move(L.parsed));
+    for (const std::string& t : L.held) releaseTexture(t);  // adopt holds its own
+    L.held.clear();
+    L.stage = 4;
+    return;
+  }
+  // stage 4: the body is resident - change into it
+  const int target = L.target;
+  L = BodyLoad();
+  bodyWant = -1;
+  bodySpin = 0;
+  if (!animModelLoaded[m] || !gameAnimModels[m].src) {
+    TYRA_WARN("Character Creator: the other body did not load");
+    return;
+  }
+  swapBody(target, m);
+}
+
+void TerrainGame::swapBody(int index, int model) {
+  if (index < 0 || index >= (int)runtimeObjects.size()) return;
+  RuntimeObject& o = runtimeObjects[index];
+  const int old = o.data.animModel;
+  if (old == model && objectGeometry[index].animInst) return;
+  int look[4];
+  for (int s = 0; s < 4; ++s) look[s] = o.look[s];
+  o.data.animModel = model;
+  setupAnimObject(index);
+  // in the creator: the same choices on the other body (same options, same
+  // colour looks); otherwise (a loaded save) setupAnimObject has put on the
+  // look saved for this body
+  if (creatorObj == index)
+    for (int s = 0; s < 4; ++s) o.look[s] = look[s];
+  objectGeometry[index].lookShown[0] = -9;  // applyLook redoes them all
+  applyLook(index);
+  // the old body goes when nobody draws it any more
+  bool used = false;
+  for (int i = 0; i < (int)runtimeObjects.size() && !used; ++i)
+    used = runtimeObjects[i].active && runtimeObjects[i].data.animModel == old;
+  if (!used && old != model && old >= 0 && old < ANIM_MODEL_COUNT) {
+    freeAnimModelAsset(old);
+    SkelInstance::clearOutputPool();
+  }
+}
+
+// One Left/Right on a creator row. Look: 1..variants+1 (the authored
+// colours are Look 1); hair, hat, glasses: None, then each option.
+void TerrainGame::creatorStep(int index, int slot, int dir) {
+  if (index < 0 || index >= (int)runtimeObjects.size() || slot < 0 || slot > 4) return;
+  RuntimeObject& o = runtimeObjects[index];
+  if (o.data.animModel < 0 || o.data.animModel >= (int)gameAnimModels.size()) return;
+  if (slot == 4) {  // Character: the next (or previous) model of its group
+#ifdef ANIM_MODEL_GROUPS_USED
+    const int cur = bodyWant >= 0 && bodyLoad.target == index ? bodyWant : o.data.animModel;
+    const int g = cur >= 0 && cur < ANIM_MODEL_COUNT ? ANIM_MODEL_GROUP[cur] : -1;
+    if (g < 0) return;
+    const int n = ANIM_GROUP_SIZE[g], first = ANIM_GROUP_FIRST[g];
+    int at = 0;
+    for (int k = 0; k < n; ++k)
+      if (ANIM_GROUP_MEMBERS[first + k] == cur) at = k;
+    requestBody(index, ANIM_GROUP_MEMBERS[first + ((at + dir) % n + n) % n]);
+#endif
+    (void)dir;
+    return;
+  }
+  const GameAnimModel& gam = gameAnimModels[o.data.animModel];
+  if (slot == 0) {
+    const int variants = ANIM_MODEL_VARIANTS[o.data.animModel];
+    if (variants <= 0) return;
+    const int v = o.look[0] < 0 ? 0 : o.look[0];
+    o.look[0] = ((v + dir) % (variants + 1) + variants + 1) % (variants + 1);
+    return;
+  }
+  if (gam.optCount[slot] <= 0) return;
+  const int v = o.look[slot] == -2 ? gam.optDefault[slot] : o.look[slot];
+  const int count = gam.optCount[slot] + 1;
+  o.look[slot] = ((v + 1 + dir) % count + count) % count - 1;
+}
+
+// What a creator row shows: "2 / 4" for the colours, the option's label (or
+// "None") for the rest, "-" when the model has nothing for that row.
+void TerrainGame::creatorValueText(int index, int slot, char* out, int size) const {
+  snprintf(out, (size_t)size, "-");
+  if (index < 0 || index >= (int)runtimeObjects.size() || slot < 0 || slot > 4) return;
+  const RuntimeObject& o = runtimeObjects[index];
+  if (o.data.animModel < 0 || o.data.animModel >= (int)gameAnimModels.size()) return;
+  if (slot == 4) {
+#ifdef ANIM_MODEL_GROUPS_USED
+    const bool pending = bodyWant >= 0 && bodyLoad.target == index;
+    const int m = pending ? bodyWant : o.data.animModel;
+    if (ANIM_MODEL_GROUP[o.data.animModel] < 0 && !pending) return;
+    const char* who = ANIM_MODEL_LABEL[m];
+    // loading in the background: the choice, and a spinner beside it
+    static const char kSpin[4] = {'|', '/', '-', '\\'};
+    if (pending)
+      snprintf(out, (size_t)size, "%s %c", who, kSpin[(bodySpin / 6) & 3]);
+    else
+      snprintf(out, (size_t)size, "%s", who);
+#endif
+    return;
+  }
+  const GameAnimModel& gam = gameAnimModels[o.data.animModel];
+  if (slot == 0) {
+    const int variants = ANIM_MODEL_VARIANTS[o.data.animModel];
+    if (variants > 0)
+      snprintf(out, (size_t)size, "%d / %d", (o.look[0] < 0 ? 0 : o.look[0]) + 1, variants + 1);
+    return;
+  }
+  if (gam.optCount[slot] <= 0) return;
+  const int v = o.look[slot] == -2 ? gam.optDefault[slot] : o.look[slot];
+  const char* label = "None";
+  if (v >= 0 && v < (int)gam.optIds[slot].size()) {
+    label = gam.optIds[slot][v].c_str();
+    for (int k = 0; k < CREATOR_LABEL_COUNT; ++k)
+      if (gam.optIds[slot][v] == CREATOR_LABELS[k].id) label = CREATOR_LABELS[k].label;
+  }
+  snprintf(out, (size_t)size, "%s", label);
+}
+
+void TerrainGame::creatorCamera() {
+  if (creatorObj < 0) return;
+  const RuntimeObject& o = runtimeObjects[creatorObj];
+  const GameAnimModel& gam = gameAnimModels[o.data.animModel];
+  const float h = gam.src ? (gam.src->max[1] - gam.src->min[1]) * o.data.scale[1] : 1.8F;
+  // in front of them, a little to their left, and turned by L1/R1
+  const float yaw = o.data.rotation[1] * PI / 180.0F + 0.35F + creatorYaw;
+  const float dist = h * 1.25F;
+  // aimed past their side, so they stand in the left half and the rows
+  // have the right half to themselves
+  const float side = dist * 0.32F;
+  cameraLookAt = Vec4(o.data.position[0] + cosf(yaw) * side, o.data.position[1] + h * 0.55F,
+                      o.data.position[2] - sinf(yaw) * side);
+  cameraPosition = Vec4(o.data.position[0] + sinf(yaw) * dist,
+                        o.data.position[1] + h * 0.68F,
+                        o.data.position[2] + cosf(yaw) * dist);
+  cameraUp = Vec4(0.0F, 1.0F, 0.0F);
+}
+
+void TerrainGame::renderCharCreator() {
+  if (creatorObj < 0 || creatorMenu >= 0) return;  // a menu draws itself
+  int rows[5];
+  const int n = creatorRows(creatorObj, rows);
+  const auto& scr = engine->renderer.core.getSettings();
+  const float w = (float)scr.getWidth(), hgt = (float)scr.getHeight();
+  static const char* const kRow[5] = {"Look", "Hair", "Hat", "Glasses", "Body"};
+  // The project's first font when it has one, the built-in 8x8 HUD strip
+  // (capitals, digits, a few symbols) when it does not.
+  auto text = [&](const char* s, float cx, float cy, float size, bool lit) {
+    if (FONT_COUNT > 0) {
+      drawFontText(engine, 0, s, cx, cy, size, 1.0F, lit ? 128.0F : 72.0F);
+      return;
+    }
+    char up[64];
+    int k = 0;
+    for (; s[k] && k < 63; ++k) up[k] = (s[k] >= 'a' && s[k] <= 'z') ? (char)(s[k] - 32) : s[k];
+    up[k] = 0;
+    drawHudText(engine, up, cx - hudTextWidth(up) * 0.5F, cy - 8.0F);
+  };
+  const float size = hgt * 0.045F;
+  const float x = w * 0.74F;
+  float y = hgt * 0.5F - (float)n * size * 0.9F;
+  text("CHARACTER", x, y - size * 1.6F, size * 1.1F, true);
+  for (int r = 0; r < n; ++r, y += size * 1.8F) {
+    const int s = rows[r];
+    char value[48];
+    creatorValueText(creatorObj, s, value, sizeof(value));
+    const bool lit = r == creatorRow;
+    char line[72];
+    snprintf(line, sizeof(line), lit ? "- %s -" : "%s", kRow[s]);
+    text(line, x, y, size * 0.8F, lit);
+    text(value, x, y + size * 0.8F, size, lit);
+  }
+  text("X KEEP   O UNDO   L1 R1 TURN", w * 0.5F, hgt * 0.92F, size * 0.7F, false);
+}
+
+
+
+// Spring bones: a ponytail and a skirt swing with what the body does. Each
+// spring is a TIP point simulated in WORLD space (so walking, turning and the
+// clip's own sway all set it moving) - pulled back to where the bone's rest
+// would put it, damped, a little gravity, held at the bone's length - and the
+// bone is then turned to point at it (a rotation override, like the face).
+// Skirt tips are pushed out of the thighs, which is what makes a long skirt
+// part around a stepping leg instead of the leg going through it. Same
+// 10 m cut-off as the face: beyond it the bones rest and the pose is shared.
+void TerrainGame::updateSprings(int index, float dist2) {
+  ObjectGeometry& g = objectGeometry[index];
+  SkelInstance* inst = g.animInst.get();
+  if (!inst || g.animLastTick == 0) return;
+  bool any = false;
+  for (const auto& sp : g.springs) any |= sp.node >= 0;
+  if (!any) return;
+  if (dist2 > 10.0F * 10.0F) {
+    for (auto& sp : g.springs) sp.live = false;  // restarts from rest
+    return;  // updateFace drops the overrides with the face's
+  }
+  const float dt = (splitSecondPass || g_gameplayPaused) ? 0.0F : g_frameDt;
+  const M4x4& m = g.animMat;
+
+  auto toWorld = [&m](const float* p, float* o) {
+    for (int a = 0; a < 3; ++a)
+      o[a] = m.data[a] * p[0] + m.data[4 + a] * p[1] + m.data[8 + a] * p[2] +
+             m.data[12 + a];
+  };
+  auto dirToModel = [&m](const float* d, float* o) {  // orthogonal columns
+    for (int a = 0; a < 3; ++a) {
+      const float* c = &m.data[a * 4];
+      const float l2 = c[0] * c[0] + c[1] * c[1] + c[2] * c[2];
+      o[a] = l2 > 1e-12F ? (d[0] * c[0] + d[1] * c[1] + d[2] * c[2]) / l2 : 0.0F;
+    }
+  };
+  // a node's frame: rotation columns + origin, model space, column-major
+  auto apply = [](const float* g16, const float* v, float w, float* o) {
+    for (int a = 0; a < 3; ++a)
+      o[a] = g16[a] * v[0] + g16[4 + a] * v[1] + g16[8 + a] * v[2] + g16[12 + a] * w;
+  };
+  auto applyT = [](const float* g16, const float* v, float* o) {  // R^T v
+    for (int a = 0; a < 3; ++a)
+      o[a] = g16[a * 4] * v[0] + g16[a * 4 + 1] * v[1] + g16[a * 4 + 2] * v[2];
+  };
+  auto norm = [](float* v) {
+    const float l = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (l > 1e-9F)
+      for (int a = 0; a < 3; ++a) v[a] /= l;
+    return l;
+  };
+
+  // The thighs, as world-space capsules (hip -> knee), for the skirt.
+  float thigh[2][2][3];
+  const bool legs = g.legNode[0] >= 0 && g.legNode[1] >= 0 &&
+                    g.legNode[2] >= 0 && g.legNode[3] >= 0;
+  if (legs)
+    for (int s = 0; s < 2; ++s)
+      for (int e = 0; e < 2; ++e)
+        toWorld(&inst->nodeGlobal((u32)g.legNode[s * 2 + e]).data[12], thigh[s][e]);
+  const float scale = sqrtf(m.data[0] * m.data[0] + m.data[1] * m.data[1] +
+                            m.data[2] * m.data[2]);
+
+  // How far each thigh swings forward (+) or back (-), radians, in the hips'
+  // frame: a skirt panel is DRIVEN by the legs (the front one by whichever
+  // thigh reaches furthest forward, the back one by the one furthest back,
+  // each side by its own) and the spring only adds the lag and the bounce. A
+  // collision alone came too late - the knee is gone before the hem hits it.
+  float thighSwing[2] = {0.0F, 0.0F};
+  if (legs && g.springs[2].parent >= 0) {
+    const float* hipsG = inst->nodeGlobal((u32)g.springs[2].parent).data;
+    for (int leg = 0; leg < 2; ++leg) {
+      const float* hip = &inst->nodeGlobal((u32)g.legNode[leg * 2]).data[12];
+      const float* knee = &inst->nodeGlobal((u32)g.legNode[leg * 2 + 1]).data[12];
+      const float dm[3] = {knee[0] - hip[0], knee[1] - hip[1], knee[2] - hip[2]};
+      float dl[3];
+      applyT(hipsG, dm, dl);
+      thighSwing[leg] = atan2f(dl[2], -dl[1]);
+    }
+  }
+
+  float hair1G[16];  // HairTail1's global this frame (HairTail2's parent)
+  bool haveHair1 = false;
+  for (int s = 0; s < 6; ++s) {
+    ObjectGeometry::Spring& sp = g.springs[s];
+    if (sp.node < 0 || sp.parent < 0) continue;
+    const bool hair = s < 2;
+    const float* parentG = (s == 1 && haveHair1)
+                               ? hair1G
+                               : inst->nodeGlobal((u32)sp.parent).data;
+    // The bone's origin and rest tip (its local rotation is identity in every
+    // clip - no clip animates a spring bone - so its frame is its parent's).
+    const float* t = inst->model->nodes[sp.node].t;
+    float origin[3], restTip[3], tipLocal[3];
+    apply(parentG, t, 1.0F, origin);
+    // the target the spring pulls to: the rest tip, swung by the legs for a
+    // skirt panel (about the hips' X axis; a positive swing is forward)
+    float drive = 0.0F;
+    // (the front a little AHEAD of the thigh: at 0.85 a short dress's hem
+    // lagged and the striding thigh came through it - twin of bakeSkirt)
+    if (s == 2) drive = fmaxf(fmaxf(thighSwing[0], thighSwing[1]), 0.0F) * 1.1F;
+    if (s == 3) drive = fminf(fminf(thighSwing[0], thighSwing[1]), 0.0F) * 1.0F;
+    if (s == 4) drive = thighSwing[0] * 0.85F;
+    if (s == 5) drive = thighSwing[1] * 0.85F;
+    const float cd = cosf(drive), sd = sinf(drive);
+    const float driven[3] = {sp.rest[0], sp.rest[1] * cd + sp.rest[2] * sd,
+                             -sp.rest[1] * sd + sp.rest[2] * cd};
+    for (int a = 0; a < 3; ++a) tipLocal[a] = t[a] + driven[a];
+    apply(parentG, tipLocal, 1.0F, restTip);
+    float originW[3], restW[3];
+    toWorld(origin, originW);
+    toWorld(restTip, restW);
+    float len = 0.0F;
+    for (int a = 0; a < 3; ++a) len += (restW[a] - originW[a]) * (restW[a] - originW[a]);
+    len = sqrtf(len);
+    if (!sp.live) {
+      for (int a = 0; a < 3; ++a) sp.tip[a] = restW[a], sp.vel[a] = 0.0F;
+      sp.live = true;
+    }
+    // Hair is lighter and livelier than a skirt panel.
+    const float k = hair ? 45.0F : 70.0F, damp = hair ? 5.0F : 9.0F;
+    const float grav = (hair ? 3.0F : 2.0F) * scale;
+    const int steps = dt > 0.0F ? (int)(dt / 0.0167F) + 1 : 0;
+    const float h = steps ? dt / (float)steps : 0.0F;
+    for (int it = 0; it < steps; ++it) {
+      for (int a = 0; a < 3; ++a) {
+        const float acc = k * (restW[a] - sp.tip[a]) - damp * sp.vel[a] -
+                          (a == 1 ? grav : 0.0F);
+        sp.vel[a] += acc * h;
+        sp.tip[a] += sp.vel[a] * h;
+      }
+      // out of the thighs (skirt panels only)
+      if (!hair && legs)
+        for (int leg = 0; leg < 2; ++leg) {
+          const float* a0 = thigh[leg][0];
+          const float* a1 = thigh[leg][1];
+          float ab[3], ap[3];
+          for (int a = 0; a < 3; ++a) ab[a] = a1[a] - a0[a], ap[a] = sp.tip[a] - a0[a];
+          const float abab = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+          float u = abab > 1e-9F ? (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / abab : 0.0F;
+          u = u < 0.0F ? 0.0F : (u > 1.0F ? 1.0F : u);
+          float d[3];
+          for (int a = 0; a < 3; ++a) d[a] = sp.tip[a] - (a0[a] + ab[a] * u);
+          const float r = 0.11F * scale;
+          const float dl = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+          if (dl < r && dl > 1e-6F)
+            for (int a = 0; a < 3; ++a) sp.tip[a] += d[a] / dl * (r - dl);
+        }
+      // held at the bone's length
+      float d[3];
+      for (int a = 0; a < 3; ++a) d[a] = sp.tip[a] - originW[a];
+      const float dl = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+      if (dl > 1e-6F)
+        for (int a = 0; a < 3; ++a) sp.tip[a] = originW[a] + d[a] / dl * len;
+    }
+    // Point the bone at the tip: the rotation taking its rest direction to the
+    // simulated one, expressed in the bone's own (= parent's) frame.
+    float simW[3], simM[3], simL[3], restL[3];
+    for (int a = 0; a < 3; ++a) simW[a] = sp.tip[a] - originW[a];
+    dirToModel(simW, simM);
+    applyT(parentG, simM, simL);
+    for (int a = 0; a < 3; ++a) restL[a] = sp.rest[a];
+    norm(simL);
+    norm(restL);
+    float q[4] = {restL[1] * simL[2] - restL[2] * simL[1],
+                  restL[2] * simL[0] - restL[0] * simL[2],
+                  restL[0] * simL[1] - restL[1] * simL[0],
+                  1.0F + restL[0] * simL[0] + restL[1] * simL[1] + restL[2] * simL[2]};
+    if (q[3] < 1e-4F) {  // opposite: no swing that big is plausible - rest
+      q[0] = q[1] = q[2] = 0.0F;
+      q[3] = 1.0F;
+    }
+    const float ql = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    for (int a = 0; a < 4; ++a) q[a] /= ql;
+    // replace: a generated clip carries the panel's leg-driven swing for
+    // far instances and the editor; up close the spring computes it here
+    inst->setRotationOverride((u32)sp.node, q, true);
+    if (s == 0) {
+      // HairTail1's global for its child: parent * T(t) * R(q)
+      const float x = q[0], y = q[1], z = q[2], w = q[3];
+      const float r[9] = {1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w),
+                          2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w),
+                          2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)};
+      for (int c = 0; c < 3; ++c) {
+        const float col[3] = {r[c * 3], r[c * 3 + 1], r[c * 3 + 2]};
+        apply(parentG, col, 0.0F, &hair1G[c * 4]);
+        hair1G[c * 4 + 3] = 0.0F;
+      }
+      for (int a = 0; a < 3; ++a) hair1G[12 + a] = origin[a];
+      hair1G[15] = 1.0F;
+      haveHair1 = true;
+    }
+  }
+  g.faceLive = true;  // updateFace's far branch clears these overrides too
+}
+
+
+
+// A generated character's face: it blinks, its eyes and head turn to the
+// player, its jaw talks. Rotation overrides on top of whatever clip plays
+// (SkelInstance::setRotationOverride), on the nodes setupAnimObject found
+// by name. Beyond FACE_DISTANCE a face is a few pixels at PS2 resolution:
+// the overrides are dropped and the instance shares its pose again.
+void TerrainGame::updateFace(int index, float dist2) {
+  RuntimeObject& o = runtimeObjects[index];
+  ObjectGeometry& g = objectGeometry[index];
+  SkelInstance* inst = g.animInst.get();
+  if (!inst || (g.faceHead < 0 && g.faceJaw < 0 && g.faceLid[0] < 0)) return;
+  const float FACE_DISTANCE = 10.0F;
+  if (dist2 > FACE_DISTANCE * FACE_DISTANCE || g.animLastTick == 0) {
+    // (animLastTick 0: never skinned - node globals hold nothing yet)
+    if (g.lipEnv && !splitSecondPass && !g_gameplayPaused) g.lipT += g_frameDt;
+    if (g.faceLive) {
+      inst->clearRotationOverrides();
+      g.faceLive = false;
+    }
+    return;
+  }
+  // One clock per frame: the split screen's second pass re-renders the
+  // same instant (and sets the very same overrides).
+  const float dt = (splitSecondPass || g_gameplayPaused) ? 0.0F : g_frameDt;
+  auto rnd = [&g]() {
+    g.faceSeed = g.faceSeed * 1664525u + 1013904223u;
+    return (float)((g.faceSeed >> 8) & 0xFFFF) / 65535.0F;
+  };
+
+  // Blink every 2-6 s (one in six comes as a double): 60 ms closing, 30 ms
+  // shut, 80 ms opening - the shape of a real one.
+  float lid = 0.0F;
+  g.blinkIn -= dt;
+  if (g.blinkT < 0.0F && g.blinkIn <= 0.0F) {
+    g.blinkT = 0.0F;
+    g.blinkIn = rnd() < 0.17F ? 0.3F : 2.0F + 4.0F * rnd();
+  }
+  if (g.blinkT >= 0.0F) {
+    g.blinkT += dt;
+    const float t = g.blinkT;
+    lid = t < 0.06F   ? t / 0.06F
+          : t < 0.09F ? 1.0F
+          : t < 0.17F ? 1.0F - (t - 0.09F) / 0.08F
+                      : 0.0F;
+    if (t >= 0.17F) g.blinkT = -1.0F;
+  }
+
+  // Look at the player (the camera: in third person the character meets
+  // your eye, which is the point). Within 4.5 m and in front of the face;
+  // the player's own avatar looks where it goes.
+  float wantYaw = 0.0F, wantPitch = 0.0F;
+  if (o.data.type != 6 && g.faceHead >= 0) {
+    const M4x4& m = g.animMat;
+    const float d[3] = {cameraPosition.x - m.data[12],
+                        cameraPosition.y - m.data[13],
+                        cameraPosition.z - m.data[14]};
+    float local[3];  // the camera in model space (columns are orthogonal)
+    for (int a = 0; a < 3; ++a) {
+      const float* c = &m.data[a * 4];
+      const float l2 = c[0] * c[0] + c[1] * c[1] + c[2] * c[2];
+      local[a] = l2 > 1e-12F ? (d[0] * c[0] + d[1] * c[1] + d[2] * c[2]) / l2
+                             : 0.0F;
+    }
+    // from between the eyes (or the head joint, on a rig without eyes)
+    float from[3];
+    if (g.faceEye[0] >= 0 && g.faceEye[1] >= 0) {
+      const M4x4& a = inst->nodeGlobal((u32)g.faceEye[0]);
+      const M4x4& b = inst->nodeGlobal((u32)g.faceEye[1]);
+      for (int k = 0; k < 3; ++k) from[k] = 0.5F * (a.data[12 + k] + b.data[12 + k]);
+    } else {
+      const M4x4& h = inst->nodeGlobal((u32)g.faceHead);
+      for (int k = 0; k < 3; ++k) from[k] = h.data[12 + k];
+    }
+    const float v[3] = {local[0] - from[0], local[1] - from[1],
+                        local[2] - from[2]};
+    const float flat = sqrtf(v[0] * v[0] + v[2] * v[2]);
+    const float yaw = atan2f(v[0], v[2]);  // model forward is +Z
+    if (dist2 < 4.5F * 4.5F && fabsf(yaw) < 1.75F && flat > 0.05F) {
+      wantYaw = yaw;
+      wantPitch = atan2f(v[1], flat);
+    }
+  }
+  const float lookRate = dt * 4.0F < 1.0F ? dt * 4.0F : 1.0F;
+  g.lookYaw += (wantYaw - g.lookYaw) * lookRate;
+  g.lookPitch += (wantPitch - g.lookPitch) * lookRate;
+  auto clampf = [](float x, float lo, float hi) {
+    return x < lo ? lo : (x > hi ? hi : x);
+  };
+  // The head takes most of a turn, the eyes the rest (and lead it: they are
+  // clamped tighter but never smoothed twice).
+  const float headYaw = clampf(g.lookYaw * 0.65F, -0.8F, 0.8F);
+  const float headPitch = clampf(g.lookPitch * 0.5F, -0.35F, 0.35F);
+  const float eyeYaw = clampf(g.lookYaw - headYaw, -0.4F, 0.4F);
+  const float eyePitch = clampf(g.lookPitch - headPitch, -0.25F, 0.25F);
+
+  // Talking: a scripted talk(), or a clip named like "Idle_Talking_Loop".
+  bool talking = o.talkTime > 0.0F;
+  if (o.talkTime > 0.0F) o.talkTime -= dt;
+  if (!talking && o.animClip >= 0 &&
+      o.animClip < (int)inst->model->clips.size() &&
+      strstr(inst->model->clips[o.animClip].name.c_str(), "Talk"))
+    talking = true;
+  float wantJaw = 0.0F;
+  if (g.lipEnv) {
+    // lip-sync: the speaking sound's loudness, sampled where it is now
+    const int at = (int)(g.lipT * (float)LIP_SYNC_RATE);
+    if (at < g.lipLen) {
+      wantJaw = (float)g.lipEnv[at] / 255.0F;
+      talking = false;  // the real voice wins over the syllable machine
+    } else {
+      g.lipEnv = nullptr;
+    }
+    g.lipT += dt;
+  }
+  if (talking) {
+    // syllables (~4 a second, uneven) with breaths between phrases
+    g.talkPhase += dt;
+    const float t = g.talkPhase;
+    const float syllable = fabsf(sinf(t * 8.5F + 1.6F * sinf(t * 2.1F)));
+    const float phrase = sinf(t * 1.1F) + sinf(t * 0.63F + 2.0F);
+    wantJaw = syllable * (phrase > -0.9F ? 1.0F : 0.1F);
+  } else {
+    g.talkPhase = 0.0F;
+  }
+  const float jawRate = dt * 22.0F < 1.0F ? dt * 22.0F : 1.0F;
+  g.jawOpen += (wantJaw - g.jawOpen) * jawRate;
+
+  // Expressions: each one's weight eases towards 1 (the one shown) or 0, so
+  // a smile fades into surprise instead of snapping. Per expression, in
+  // radians on each bone's own axes (+X turns a point in front of the pivot
+  // DOWN, +Y turns it towards the character's left): brow raise and inward
+  // pull, mouth corner raise and outward pull, extra lid, extra jaw.
+  if (o.emoteTime > 0.0F) {
+    o.emoteTime -= dt;
+    if (o.emoteTime <= 0.0F) o.emote = 0, o.emoteTime = 0.0F;
+  }
+  static const float kEmote[5][6] = {
+      //  brow X, brow in, corner X, corner out, lid, jaw
+      {0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F},           // neutral
+      {-0.045F, 0.0F, -0.25F, 0.21F, 0.24F, 0.0F},    // smile
+      {0.12F, 0.09F, 0.11F, 0.0F, 0.36F, 0.0F},       // angry
+      {-0.16F, 0.0F, 0.0F, 0.0F, -0.24F, 0.21F},      // surprised
+      {-0.06F, -0.07F, 0.19F, -0.06F, 0.28F, 0.0F}};  // sad
+  // (measured in PCSX2 at 512x448: the Blender-tuned values read as a
+  // twitch at that size - these are ~30% bolder)
+  const float emoteRate = dt * 6.0F < 1.0F ? dt * 6.0F : 1.0F;
+  float ex[6] = {0, 0, 0, 0, 0, 0};
+  for (int e = 0; e < 5; ++e) {
+    g.emoteW[e] += ((e == o.emote ? 1.0F : 0.0F) - g.emoteW[e]) * emoteRate;
+    for (int k = 0; k < 6; ++k) ex[k] += kEmote[e][k] * g.emoteW[e];
+  }
+
+  // Overrides, in each bone's own frame (the rig binds with identity
+  // rotations: +X is the character's left-right axis, +Y up, +Z forward).
+  float q[4];
+  auto axisQuat = [&q](int axis, float angle) {
+    q[0] = q[1] = q[2] = 0.0F;
+    q[axis] = sinf(angle * 0.5F);
+    q[3] = cosf(angle * 0.5F);
+  };
+  // a turn about +X, then about +Y (both in the bone's own frame)
+  auto xyQuat = [&q](float ax, float ay) {
+    const float sx = sinf(ax * 0.5F), cx = cosf(ax * 0.5F);
+    const float sy = sinf(ay * 0.5F), cy = cosf(ay * 0.5F);
+    q[0] = sx * cy;
+    q[1] = cx * sy;
+    q[2] = sx * sy;
+    q[3] = cx * cy;
+  };
+  auto yawPitchQuat = [&q](float yaw, float pitch) {
+    // yaw about +Y, then pitch about +X (a positive X turn tips the face
+    // down, so looking up is a negative one)
+    const float sy = sinf(yaw * 0.5F), cy = cosf(yaw * 0.5F);
+    const float sx = sinf(-pitch * 0.5F), cx = cosf(-pitch * 0.5F);
+    q[0] = cy * sx;
+    q[1] = sy * cx;
+    q[2] = -sy * sx;
+    q[3] = cy * cx;
+  };
+  if (g.faceHead >= 0) {
+    yawPitchQuat(headYaw, headPitch);
+    inst->setRotationOverride((u32)g.faceHead, q);
+  }
+  for (int s = 0; s < 2; ++s) {
+    if (g.faceEye[s] >= 0) {
+      yawPitchQuat(eyeYaw, eyePitch);
+      inst->setRotationOverride((u32)g.faceEye[s], q);
+    }
+    if (g.faceLid[s] >= 0) {
+      // 54 degrees shuts it; the lid also rides the eye up and down a little,
+      // and an expression narrows (or widens) it
+      axisQuat(0, clampf(ex[4] + lid * 0.95F - eyePitch * 0.6F, -0.25F, 0.95F));
+      inst->setRotationOverride((u32)g.faceLid[s], q);
+    }
+    // s = 0 is the character's left: "inward" and "outward" mirror
+    const float side = s == 0 ? 1.0F : -1.0F;
+    if (g.faceBrow[s] >= 0) {
+      xyQuat(ex[0], -ex[1] * side);
+      inst->setRotationOverride((u32)g.faceBrow[s], q);
+    }
+    if (g.faceCorner[s] >= 0) {
+      xyQuat(ex[2], ex[3] * side);
+      inst->setRotationOverride((u32)g.faceCorner[s], q);
+    }
+  }
+  if (g.faceJaw >= 0) {
+    axisQuat(0, g.jawOpen * 0.21F + ex[5]);  // 12 degrees: speech, not a yawn
+    inst->setRotationOverride((u32)g.faceJaw, q);
+  }
+  g.faceLive = true;
 }
 
 
@@ -10831,6 +13144,7 @@ void TerrainGame::updateAndRenderAnimObjects() {
   static std::vector<VisibleAnim> inView;
   inView.clear();
 
+  if (!splitSecondPass && !g_gameplayPaused) animClock += g_frameDt;
   for (int i = 0; i < (int)runtimeObjects.size(); ++i) {
     RuntimeObject& o = runtimeObjects[i];
     ObjectGeometry& g = objectGeometry[i];
@@ -10856,6 +13170,12 @@ void TerrainGame::updateAndRenderAnimObjects() {
       const float step =
           (o.animPlaying && !g_gameplayPaused) ? g_frameDt * o.animSpeed : 0.0F;
       o.animFinished = inst->advance(step);
+      // a phase-locked pedestrian: the same formula for every member of its
+      // group gives bit-identical times, so they share one skinned mesh
+      if (o.animSync >= 0.0F && o.animPlaying) {
+        const float dur = gam.src->clips[(size_t)o.animClip].duration;
+        if (dur > 0.0F) inst->setTime(animClock * o.animSpeed + o.animSync * dur);
+      }
     }
 
     // draw-distance cut-off (same rule as the static path in renderScene);
@@ -10936,11 +13256,24 @@ void TerrainGame::updateAndRenderAnimObjects() {
   static std::vector<RenderedAnim> rendered;
   rendered.clear();
 
+  // A live face and springs make a pose of its own - a skin of its own. Only
+  // the few NEAREST characters get them (and keep them until two more are
+  // nearer, so the one at the edge does not flicker): a crowd standing within
+  // 10 m otherwise skinned every person every frame - half a 50 ms frame,
+  // measured with 30 pedestrians.
+  const int kLiveNear = 5;
+  int liveRank = 0;
   for (const VisibleAnim& va : inView) {
     const int i = va.obj;
     RuntimeObject& o = runtimeObjects[i];
     ObjectGeometry& g = objectGeometry[i];
     SkelInstance* inst = g.animInst.get();
+    // before the pose-sharing test: a live face is a pose of its own
+    const bool near = liveRank < kLiveNear || (g.faceLive && liveRank < kLiveNear + 2);
+    const float liveDist2 = near ? va.dist2 : 1e30F;
+    if (g.faceHead >= 0 || g.faceJaw >= 0) ++liveRank;
+    updateFace(i, liveDist2);
+    updateSprings(i, liveDist2);
 
     // mesh LOD tier: which baked variant this instance renders (the .tskl
     // clamps per part - a file without chains always renders the full mesh).
@@ -10959,11 +13292,21 @@ void TerrainGame::updateAndRenderAnimObjects() {
     // AND the same tier (each tier holds its own skinned buffers)
     int meshOwner = i;
     for (const RenderedAnim& r : rendered) {
+      if (o.data.footIk || runtimeObjects[r.obj].data.footIk) continue;
       if (r.meshLod != meshLod) continue;
       if (runtimeObjects[r.obj].data.animModel != o.data.animModel) continue;
       if (!inst->poseEquals(*objectGeometry[r.obj].animInst)) continue;
       meshOwner = r.meshOwner;
       break;
+    }
+    // a follower for five seconds gives its own skin outputs back: a crowd
+    // member that skinned itself once (a crossfade, up close) would hold
+    // them for good - 30 pedestrians ran the EE out of memory that way
+    const bool trimmed = g.followFrames >= 300;  // its outputs were given back
+    if (meshOwner != i) {
+      if (g.followFrames < 0xFFFF && ++g.followFrames == 300) inst->trimOutputs();
+    } else {
+      g.followFrames = 0;
     }
 
     // animation LOD: a far mesh owner refreshes its pose every 2nd frame
@@ -10976,7 +13319,7 @@ void TerrainGame::updateAndRenderAnimObjects() {
     bool allowSkin = !splitSecondPass;
     const float animLodDist =
         o.data.animLod < 0.0F ? ANIM_LOD_DISTANCE : o.data.animLod;
-    if (allowSkin && animLodDist > 0.0F && meshOwner == i &&
+    if (allowSkin && animLodDist > 0.0F && meshOwner == i && !trimmed &&
         g.animLastTick != 0 && animLodTick - g.animLastTick <= 4) {
       const float lod2 = animLodDist * animLodDist;
       if (va.dist2 > lod2 * 4.0F)
@@ -10990,14 +13333,16 @@ void TerrainGame::updateAndRenderAnimObjects() {
     SkelInstance* ownerInst = owner.animInst.get();
     // a tier switch always re-skins (the other tier's buffers hold an older
     // skin, or the bind pose before their first ever use)
-    const bool reskinned =
-        meshOwner == i && (allowSkin || inst->currentLod() != meshLod)
-            ? inst->ensurePose(meshLod)
-            : false;
+    bool reskinned = false;
+    if (meshOwner == i && (allowSkin || inst->currentLod() != meshLod)) {
+      if (!splitSecondPass) applyFootIk(i, o, g, *inst);
+      reskinned = inst->ensurePose(meshLod);
+    }
     fillAnimLightColors(i);
+    applyLook(i);
     for (size_t p = 0; p < g.animParts.size(); ++p) {
       ObjectGeometry::AnimPart& ap = g.animParts[p];
-      if (!ap.bag) continue;
+      if (!ap.bag || ap.hidden) continue;
       // bags may point at another frame's group leader or tier - re-aim
       const SkelInstance::LodArrays la = ownerInst->lodArrays(p, meshLod);
       ap.bag->vertices = la.vertices;
@@ -11758,6 +14103,7 @@ void TerrainGame::loadScene(int sceneIndex) {
   }
   for (int i = 0; i < SCENE_OBJECT_COUNT; ++i) {
     runtimeObjects[i].data = SCENE_OBJECTS[i];
+    runtimeObjects[i].data.animModel = effectiveAnimModel(i, SCENE_OBJECTS[i].animModel);
     // spawn points and the player are editor markers, not geometry; emitters
     // honor their Enabled flag (Show/Hide Object flips visible at runtime)
     runtimeObjects[i].visible =
@@ -11902,6 +14248,8 @@ void TerrainGame::loadScene(int sceneIndex) {
               ? SCENE_OBJECTS[P.objIndex].position[1]
               : fmaxf(SCENE_OBJECTS[P.objIndex].position[1],
                       terrainHeightAt(P.x, P.z));
+    P.visualY = P.y;
+    P.visualYReady = true;
     // Heading AND elevation from the authored rotation, read the way every
     // other object's is: the player's local forward (+Z, the axis
     // sin(yaw)/cos(yaw) walks along) through rotated(). Reading rotation[1]
@@ -11982,6 +14330,7 @@ void TerrainGame::loadScene(int sceneIndex) {
   dynamicReceiverGeneration_ = sceneGeneration;
 
   buildParticles();
+  buildCloths();
 
   // A sound bank lasts until the scene ends.
   for (int b = 0; b < soundbank::BANK_COUNT; ++b) soundbank::setBank(b, false);
@@ -12171,7 +14520,17 @@ void TerrainGame::updateSoundEmitters() {
     // the generated graphs, and a second cache would let the two clobber each
     // other's bits.
     engine->audio.reverb.setChannelSend(ch, o.data.sndReverb != 0);
-    engine->audio.adpcm.tryPlay(sndSamples[o.data.snd], ch);
+    if (engine->audio.adpcm.tryPlay(sndSamples[o.data.snd], ch) == ADPCM_OK)
+      // It really started: a Speaker (lip-sync) starts reading its envelope.
+      for (int k = 0; k < LIP_SYNC_COUNT; ++k) {
+        const LipSyncData& ls = LIP_SYNCS[k];
+        if (ls.scene != g_activeScene || ls.emitter != owner) continue;
+        if (ls.speaker < 0 || ls.speaker >= (int)objectGeometry.size()) continue;
+        ObjectGeometry& sg = objectGeometry[ls.speaker];
+        sg.lipEnv = &LIP_ENVELOPES[ls.first];
+        sg.lipLen = ls.count;
+        sg.lipT = 0.0F;
+      }
     sndTimers[owner] = everyFrames(o.data.sndInterval);
   }
 }
@@ -12633,6 +14992,495 @@ void TerrainGame::updateParticles() {
   }
 }
 
+// --- Cloth / soft bodies (type 23, docs/cloth.md) ----------------------
+// A numeric TWIN of src/cloth.cpp in the editor - same fixed step, same four
+// constraint batches, same gust - which is what makes the viewport's preview
+// a prediction of this rather than a separate animation. Change either side
+// and change the other.
+//
+// The arithmetic is Tyra::Vec4, i.e. COP2 macro mode: every line below that
+// looks like one vector operation IS one, issued to VU0. One particle is one
+// quadword; nothing in the hot path touches a component by name.
+//
+// Three properties hold it up, and each is load-bearing rather than tidy:
+//   ONE PARTICLE IS ONE QUADWORD, so the solver's instruction count is its
+//   line count.
+//   CONSTRAINTS RUN IN FOUR INDEPENDENT BATCHES (horizontal even columns,
+//   horizontal odd, vertical even rows, vertical odd). No particle appears
+//   twice inside a batch, so a batch has no internal ordering at all - which
+//   is exactly the shape a VU0 microprogram or any wider unit wants, and why
+//   moving this off the EE later is a port rather than a rewrite.
+//   THE STEP IS FIXED (CLOTH_STEP). Verlet with a varying dt changes its own
+//   stiffness every frame; a loading hitch would explode the sheet. Real time
+//   accumulates and whole steps run, at most CLOTH_MAX_STEPS per frame.
+//
+// 60 Hz is the FASTEST display this engine runs at, and that is why it is the
+// step rate. At the PAL field rate (1/50) the accumulator still keeps the
+// speed right on an NTSC console - 60 frames of 1/60 s is exactly 50 steps -
+// but the pattern over six frames is 0,1,1,1,1,1: one frame in six runs no
+// step, the mesh is not rebuilt, and the previous pose is shown twice, so the
+// cloth animates at 50 Hz on a 60 Hz screen. At 1/60 neither region ever
+// skips (NTSC 1 per frame, PAL 1,1,1,1,2). A CONSTANT rather than
+// 1/g_frameRate, so damping (per step) and stiffness (sweeps per second) do
+// not become region-dependent - see docs/cloth.md, "Frame rate and region".
+static const float CLOTH_STEP = 1.0F / 60.0F;
+static const int CLOTH_MAX_STEPS = 4;
+static const float CLOTH_GUST_RATE = 2.1F;
+static const float CLOTH_GUST_ROW_PHASE = 0.9F;
+static const float CLOTH_GUST_BASE = 0.65F;
+static const float CLOTH_GUST_SWING = 0.35F;
+// The player's body as the cloth sees it: a capsule between these fractions
+// of their own eye height - ankles to just over the head. Twin of
+// cloth::kBodyLo / kBodyHi.
+static const float CLOTH_BODY_LO = 0.08F;
+static const float CLOTH_BODY_HI = 1.00F;
+
+// Which particles are nailed. Twin of cloth::pinnedAt; the values ARE the
+// serialized ones, so this switch is append-only.
+static bool clothPinnedAt(int pin, int r, int c, int cols, int rows) {
+  switch (pin) {
+    case 0: return false;                                   // free
+    case 2: return r == 0 && (c == 0 || c == cols - 1);     // two hooks
+    case 3: return r == 0 || r == rows - 1;                 // laced
+    case 4: return c == 0;                                  // flagpole
+    case 5: return (r == 0 || r == rows - 1) && (c == 0 || c == cols - 1);
+    default: return r == 0;                                 // a rail
+  }
+}
+
+// Rest frame of a sheet: the top-left corner of the rectangle the object
+// describes, plus the two unit axes it spans (rotated local +X and -Y).
+// It reads the rotated axes out of areaBasis rather than rebuilding them, so
+// a cloth cannot disagree with the rest of the scene about what a rotation is.
+static void clothRestFrame(const SceneObjectData& d, int cols, int rows,
+                           float restX, float restY, Vec4* origin, Vec4* right,
+                           Vec4* down) {
+  const AreaBasis b = areaBasis(d);
+  right->set(b.ax[0], b.ax[1], b.ax[2], 0.0F);
+  down->set(-b.ay[0], -b.ay[1], -b.ay[2], 0.0F);
+  const float hw = 0.5F * (float)(cols - 1) * restX;
+  const float hh = 0.5F * (float)(rows - 1) * restY;
+  origin->set(d.position[0] - right->x * hw - down->x * hh,
+              d.position[1] - right->y * hw - down->y * hh,
+              d.position[2] - right->z * hw - down->z * hh, 0.0F);
+}
+
+// Re-place the PINNED particles on the object's live rest frame. Called every
+// step, which is what lets a curtain be carried: move (or rotate) the object
+// and its rail goes with it while the free part keeps swinging behind. Free
+// particles are never touched here - they follow through the constraints.
+static void clothAnchor(Vec4* pos, Vec4* prev, const unsigned char* pinned,
+                        const SceneObjectData& d, int cols, int rows,
+                        float restX, float restY) {
+  Vec4 origin, right, down;
+  clothRestFrame(d, cols, rows, restX, restY, &origin, &right, &down);
+  for (int r = 0; r < rows; ++r) {
+    const Vec4 rowOrigin = origin + down * ((float)r * restY);
+    for (int c = 0; c < cols; ++c) {
+      const int i = r * cols + c;
+      if (!pinned[i]) continue;
+      pos[i] = rowOrigin + right * ((float)c * restX);
+      prev[i] = pos[i];
+    }
+  }
+}
+
+// Verlet integration. The velocity IS (pos - prev), so damping is a scale on
+// it and the whole acceleration term reduces to ONE constant vector per row -
+// three vector operations per particle and no trig inside the loop.
+static void clothIntegrate(Vec4* pos, Vec4* prev, const unsigned char* pinned,
+                           int cols, int rows, float keep, float gravity,
+                           const Vec4& windAccel, const float* rowSin,
+                           const float* rowCos, float time) {
+  const float h2 = CLOTH_STEP * CLOTH_STEP;
+  // ONE sinf/cosf for the whole sheet: each row's gust is the angle-addition
+  // of the global phase with the offset baked into rowSin/rowCos, so rows
+  // ripple out of phase for two multiplies instead of a trig call apiece.
+  const float gs = sinf(time * CLOTH_GUST_RATE);
+  const float gc = cosf(time * CLOTH_GUST_RATE);
+  for (int r = 0; r < rows; ++r) {
+    const float gust = CLOTH_GUST_BASE +
+                       CLOTH_GUST_SWING * (gs * rowCos[r] + gc * rowSin[r]);
+    const Vec4 acc(windAccel.x * gust * h2,
+                   (-gravity + windAccel.y * gust) * h2,
+                   windAccel.z * gust * h2, 0.0F);
+    for (int c = 0; c < cols; ++c) {
+      const int i = r * cols + c;
+      if (pinned[i]) continue;
+      const Vec4 cur = pos[i];
+      const Vec4 vel = (cur - prev[i]) * keep;
+      prev[i] = cur;
+      pos[i] = cur + vel + acc;
+    }
+  }
+}
+
+// One distance constraint - the only division in the solver. `f` is the
+// FRACTION of the separation vector that has to disappear, so the correction
+// is a scale of a vector already in a register and needs no second root. A
+// pinned endpoint takes none of the correction and its partner takes all,
+// which is what makes a pinned row a rail rather than a heavy hem.
+static void clothSatisfy(Vec4* pos, const unsigned char* pinned, int ia, int ib,
+                         float rest) {
+  const Vec4 d = pos[ib] - pos[ia];
+  const float len2 = d.innerProduct(d);
+  if (len2 < 1e-12F) return;
+  const float len = Math::sqrtNonNegative(len2);
+  const float f = (len - rest) / len;
+  const bool pa = pinned[ia] != 0, pb = pinned[ib] != 0;
+  if (pa) {
+    if (!pb) pos[ib] -= d * f;
+    return;
+  }
+  if (pb) {
+    pos[ia] += d * f;
+    return;
+  }
+  const Vec4 half = d * (f * 0.5F);
+  pos[ia] += half;
+  pos[ib] -= half;
+}
+
+// The four independent batches, `iterations` times over.
+static void clothRelax(Vec4* pos, const unsigned char* pinned, int cols,
+                       int rows, float restX, float restY, int iterations) {
+  for (int it = 0; it < iterations; ++it) {
+    for (int parity = 0; parity < 2; ++parity)
+      for (int r = 0; r < rows; ++r)
+        for (int c = parity; c + 1 < cols; c += 2)
+          clothSatisfy(pos, pinned, r * cols + c, r * cols + c + 1, restX);
+    for (int parity = 0; parity < 2; ++parity)
+      for (int r = parity; r + 1 < rows; r += 2)
+        for (int c = 0; c < cols; ++c)
+          clothSatisfy(pos, pinned, r * cols + c, (r + 1) * cols + c, restY);
+  }
+}
+
+// Push every free particle out of one CAPSULE - the segment a..b swept by
+// `radius`, which is the whole model of the player's body. `prev` is
+// deliberately NOT moved: the displacement becomes velocity on the next step,
+// so a player walking through a curtain LIFTS it and leaves it swinging
+// instead of dragging a rigid hole through it.
+//
+// A capsule rather than a stack of spheres: pushing a particle out of one
+// sphere can push it INTO the next, so a single pass over stacked spheres
+// leaves particles inside the body (measured at 0.077 of a 0.9 radius). The
+// segment has no such seam, and it is one test instead of three.
+static void clothCollide(Vec4* pos, const unsigned char* pinned, int n,
+                         const Vec4& a, const Vec4& b, float radius) {
+  if (radius <= 0.0F) return;
+  const float r2 = radius * radius;
+  const Vec4 ab = b - a;
+  const float abLen2 = ab.innerProduct(ab);
+  const float invAb = abLen2 > 1e-12F ? 1.0F / abLen2 : 0.0F;
+  for (int i = 0; i < n; ++i) {
+    if (pinned[i]) continue;
+    float t = (pos[i] - a).innerProduct(ab) * invAb;
+    t = t < 0.0F ? 0.0F : (t > 1.0F ? 1.0F : t);
+    const Vec4 c = a + ab * t;
+    const Vec4 d = pos[i] - c;
+    const float l2 = d.innerProduct(d);
+    if (l2 >= r2) continue;
+    if (l2 < 1e-10F) {
+      pos[i].set(c.x, c.y + radius, c.z, 0.0F);
+      continue;
+    }
+    pos[i] = c + d * (radius / Math::sqrtNonNegative(l2));
+  }
+}
+
+// Smoothed per-particle normals from central differences, clamped at the
+// edges. cross(down, right) faces the sheet's front, because the grid runs
+// right along +X and down along -Y.
+static void clothNormals(const Vec4* pos, Vec4* nrm, int cols, int rows) {
+  for (int r = 0; r < rows; ++r) {
+    for (int c = 0; c < cols; ++c) {
+      const int cl = c > 0 ? c - 1 : c, cr = c + 1 < cols ? c + 1 : c;
+      const int ru = r > 0 ? r - 1 : r, rd = r + 1 < rows ? r + 1 : r;
+      const Vec4 tx = pos[r * cols + cr] - pos[r * cols + cl];
+      const Vec4 ty = pos[rd * cols + c] - pos[ru * cols + c];
+      Vec4 n = ty.cross(tx);
+      const float l2 = n.innerProduct(n);
+      if (l2 < 1e-20F) n.set(0.0F, 1.0F, 0.0F, 0.0F);
+      else n = n * (1.0F / Math::sqrtNonNegative(l2));
+      nrm[r * cols + c] = n;
+    }
+  }
+}
+
+// The wind acceleration a point feels: every ACTIVE source summed, each scaled
+// by 1 - d^2/r^2 clamped at zero - the engine's own point-light falloff rather
+// than a new curve, so a fan reaches the way a lamp lights. A source with no
+// radius reaches the whole scene with no falloff at all.
+//
+// Sampled ONCE PER SHEET, at its origin, not per particle: a sheet is small
+// against the distances a source works over, so per-particle sampling would
+// cost the whole grid a subtract, a dot and a compare per source to produce a
+// gradient nobody can see. Twin of cloth::windAt in the editor.
+//
+// The source's direction and position are read from its LIVE RuntimeObject,
+// not from the baked row, so a fan carried by a moving object blows where it
+// points now; `visible` is what Hide Object switches.
+Vec4 TerrainGame::clothWindAt(const Vec4& point) const {
+  Vec4 total(0.0F, 0.0F, 0.0F, 0.0F);
+  for (int k = 0; k < WIND_COUNT; ++k) {
+    const WindData& wd = WINDS[k];
+    if (wd.scene != currentScene || wd.strength == 0.0F) continue;
+    const int oi = wd.object;
+    if (oi < 0 || oi >= (int)runtimeObjects.size()) continue;
+    const RuntimeObject& o = runtimeObjects[oi];
+    if (!o.active || !o.visible) continue;  // Hide Object turns it off
+    float f = 1.0F;
+    if (wd.radius > 0.0F) {
+      const Vec4 d(point.x - o.data.position[0], point.y - o.data.position[1],
+                   point.z - o.data.position[2], 0.0F);
+      const float d2 = d.innerProduct(d);
+      const float r2 = wd.radius * wd.radius;
+      if (d2 >= r2) continue;  // out of reach
+      f = 1.0F - d2 / r2;
+    }
+    // Blows along the source's own +Z. areaBasis already resolves an object's
+    // rotated axes, so this cannot disagree with the rest of the scene about
+    // what a rotation means - the same reason clothRestFrame reads it.
+    const AreaBasis b = areaBasis(o.data);
+    const float k2 = wd.strength * f;
+    total.set(total.x + b.az[0] * k2, total.y + b.az[1] * k2,
+              total.z + b.az[2] * k2, 0.0F);
+  }
+  return total;
+}
+
+void TerrainGame::buildCloths() {
+  cloths.clear();
+  if (CLOTH_COUNT <= 0) return;
+  for (int k = 0; k < CLOTH_COUNT; ++k) {
+    const ClothData& cd = CLOTHS[k];
+    if (cd.scene != currentScene) continue;
+    const int oi = cd.object;
+    if (oi < 0 || oi >= (int)runtimeObjects.size()) continue;
+    // Built for every authored cloth in the scene, streamed out or not: the
+    // state is a few kilobytes and updateCloths skips an inactive one, which
+    // is what keeps this out of the streaming and spawn paths entirely.
+    const SceneObjectData& d = runtimeObjects[oi].data;
+    ClothSystem cs;
+    cs.objectIndex = oi;
+    cs.cols = cd.cols;
+    cs.rows = cd.rows;
+    cs.pin = cd.pin;
+    cs.iterations = cd.iterations;
+    cs.damping = cd.damping;
+    cs.gravity = cd.gravity;
+    cs.pushRadius = cd.push;
+    const float wa = cd.windDir * PI / 180.0F;
+    cs.ownWind.set(sinf(wa) * cd.wind, 0.0F, cosf(wa) * cd.wind, 0.0F);
+    cs.windAccel = cs.ownWind;
+    // The sheet spans the object's unit XY quad, so the rest spacing is the
+    // scale over the number of gaps: a wider curtain is a coarser grid, never
+    // a pre-stretched one.
+    cs.restX = fabsf(d.scale[0]) / (float)(cs.cols - 1);
+    cs.restY = fabsf(d.scale[1]) / (float)(cs.rows - 1);
+    const int n = cs.cols * cs.rows;
+    cs.pos.assign(n, Vec4(0.0F, 0.0F, 0.0F, 1.0F));
+    cs.prev.assign(n, Vec4(0.0F, 0.0F, 0.0F, 1.0F));
+    cs.nrm.assign(n, Vec4(0.0F, 1.0F, 0.0F, 0.0F));
+    cs.pinned.assign(n, 0);
+    cs.rowSin.assign(cs.rows, 0.0F);
+    cs.rowCos.assign(cs.rows, 0.0F);
+    Vec4 origin, right, down;
+    clothRestFrame(d, cs.cols, cs.rows, cs.restX, cs.restY, &origin, &right,
+                   &down);
+    for (int r = 0; r < cs.rows; ++r) {
+      cs.rowSin[r] = sinf((float)r * CLOTH_GUST_ROW_PHASE);
+      cs.rowCos[r] = cosf((float)r * CLOTH_GUST_ROW_PHASE);
+      const Vec4 rowOrigin = origin + down * ((float)r * cs.restY);
+      for (int c = 0; c < cs.cols; ++c) {
+        const int i = r * cs.cols + c;
+        cs.pos[i] = rowOrigin + right * ((float)c * cs.restX);
+        cs.prev[i] = cs.pos[i];  // a freshly laid sheet is at rest
+        cs.pinned[i] =
+            clothPinnedAt(cs.pin, r, c, cs.cols, cs.rows) ? (u8)1 : (u8)0;
+      }
+    }
+    // One triangle list, no indices - the PS2 has no index buffer. The STs
+    // never change, so they are filled ONCE here and the per-frame path only
+    // rewrites positions and colours.
+    const int tri = (cs.cols - 1) * (cs.rows - 1) * 2;
+    const int vcount = tri * 3;
+    cs.verts.assign(vcount, Vec4(0.0F, 0.0F, 0.0F, 1.0F));
+    cs.sts.assign(vcount, Vec4(0.0F, 0.0F, 1.0F, 0.0F));
+    cs.cols3.assign(vcount, Color(128.0F, 128.0F, 128.0F, 128.0F));
+    cs.pcols.assign(n, Color(128.0F, 128.0F, 128.0F, 128.0F));
+    const float du = cs.cols > 1 ? 1.0F / (float)(cs.cols - 1) : 1.0F;
+    const float dv = cs.rows > 1 ? 1.0F / (float)(cs.rows - 1) : 1.0F;
+    int w = 0;
+    for (int r = 0; r + 1 < cs.rows; ++r) {
+      for (int c = 0; c + 1 < cs.cols; ++c) {
+        const int rr[6] = {r, r + 1, r + 1, r, r + 1, r};
+        const int cc[6] = {c, c, c + 1, c, c + 1, c + 1};
+        for (int t = 0; t < 6; ++t)
+          cs.sts[w + t].set((float)cc[t] * du, (float)rr[t] * dv, 1.0F, 0.0F);
+        w += 6;
+      }
+    }
+    cs.infoBag = std::make_unique<StaPipInfoBag>();
+    cs.infoBag->model = &model;  // world-space vertices: identity transform
+    cs.infoBag->shadingType = TyraShadingGouraud;
+    cs.infoBag->frustumCulling = PipelineInfoBagFrustumCulling_Precise;
+    cs.infoBag->fullClipChecks = true;
+    cs.colorBag = std::make_unique<StaPipColorBag>();
+    cs.colorBag->many = cs.cols3.data();
+    cs.bag = std::make_unique<StaPipBag>();
+    cs.bag->info = cs.infoBag.get();
+    cs.bag->color = cs.colorBag.get();
+    cs.bag->lighting = nullptr;
+    cs.bag->vertices = cs.verts.data();
+    // Nothing is drawn until the first step has placed the vertices - the
+    // arrays are still all zeros here, which is a heap of degenerate triangles
+    // at the world origin.
+    cs.bag->count = 0;
+    // The texture bag always exists and is BOUND per frame (below), because
+    // a streaming layer can make the material resident after this runs and a
+    // texture hot-reload can replace it while the game is up.
+    cs.texBag = std::make_unique<StaPipTextureBag>();
+    cs.texBag->texture = nullptr;
+    cs.texBag->coordinates = cs.sts.data();
+    cs.bag->texture = nullptr;
+    cloths.push_back(std::move(cs));
+  }
+}
+
+void TerrainGame::updateCloths() {
+  if (cloths.empty()) return;
+  const u32 profCloth0 = DEBUG_SHOW_PROFILER ? profTicks() : 0;
+  struct ProfEnd {
+    u32 t0;
+    ~ProfEnd() {
+      if (DEBUG_SHOW_PROFILER) g_profCloth += profTicks() - t0;
+    }
+  } profEnd{profCloth0};
+  // Paused: leave every bag exactly as it was, so a curtain hangs frozen
+  // behind the menu with the rest of the world.
+  if (g_gameplayPaused) return;
+
+  // The collider. The walker has no body the cloth could ask about, so this
+  // is the whole model of them (docs/cloth.md): a CAPSULE from ankles to just
+  // over the head. One sphere at waist height was the first cut and it pushed
+  // a bulge through a curtain while the hem and the top stayed put; a capsule
+  // makes the whole body sweep the sheet aside, which is what walking through
+  // a curtain looks like. A game with no Player object falls back to the
+  // camera, which is what makes the feature visible in an orbit-template
+  // project too.
+  Vec4 bodyA, bodyB;
+  if (PLAYER_INDEX >= 0) {
+    const float h = PLAYER_EYE_HEIGHT;
+    bodyA.set(players[0].x, players[0].y + h * CLOTH_BODY_LO, players[0].z, 0.0F);
+    bodyB.set(players[0].x, players[0].y + h * CLOTH_BODY_HI, players[0].z, 0.0F);
+  } else {
+    bodyA.set(cameraPosition.x, cameraPosition.y - 1.6F, cameraPosition.z, 0.0F);
+    bodyB.set(cameraPosition.x, cameraPosition.y + 0.1F, cameraPosition.z, 0.0F);
+  }
+
+  for (ClothSystem& cs : cloths) {
+    const RuntimeObject& o = runtimeObjects[cs.objectIndex];
+    if (!o.active || !o.visible) {
+      cs.bag->count = 0;  // Hide Object takes the sheet with it
+      continue;
+    }
+    // Rebind the material every frame: streaming and the texture hot-reload
+    // both change what is resident under the game.
+    Texture* tex = nullptr;
+    const int matIndex = o.data.material;
+    if (matIndex >= 0 && matIndex < (int)gameMaterials.size())
+      tex = gameMaterials[matIndex].texture;
+    cs.texBag->texture = tex;
+    cs.bag->texture = tex ? cs.texBag.get() : nullptr;
+
+    // The wind this sheet feels this frame: its own draught plus every source
+    // that reaches it. Once per sheet, before the step loop - a source cannot
+    // move far enough inside one frame's worth of steps to matter.
+    cs.windAccel = cs.ownWind;
+    if (WIND_COUNT > 0) {
+      const Vec4 here(o.data.position[0], o.data.position[1],
+                      o.data.position[2], 0.0F);
+      const Vec4 w = clothWindAt(here);
+      cs.windAccel.set(cs.windAccel.x + w.x, cs.windAccel.y + w.y,
+                       cs.windAccel.z + w.z, 0.0F);
+    }
+
+    const int n = cs.cols * cs.rows;
+    const float keep = 1.0F - cs.damping;
+    float dt = g_frameDt;
+    const float cap = CLOTH_STEP * (float)CLOTH_MAX_STEPS;
+    if (dt > cap) dt = cap;  // a loading hitch is not a physics event
+    cs.carry += dt;
+    int ran = 0;
+    while (cs.carry >= CLOTH_STEP && ran < CLOTH_MAX_STEPS) {
+      cs.carry -= CLOTH_STEP;
+      cs.time += CLOTH_STEP;
+      clothAnchor(cs.pos.data(), cs.prev.data(), cs.pinned.data(), o.data,
+                  cs.cols, cs.rows, cs.restX, cs.restY);
+      clothIntegrate(cs.pos.data(), cs.prev.data(), cs.pinned.data(), cs.cols,
+                     cs.rows, keep, cs.gravity, cs.windAccel,
+                     cs.rowSin.data(), cs.rowCos.data(), cs.time);
+      clothRelax(cs.pos.data(), cs.pinned.data(), cs.cols, cs.rows, cs.restX,
+                 cs.restY, cs.iterations);
+      clothCollide(cs.pos.data(), cs.pinned.data(), n, bodyA, bodyB,
+                   cs.pushRadius);
+      ++ran;
+    }
+    // Nothing moved this frame: keep the vertex arrays the last step built
+    // rather than rebuilding an identical mesh.
+    if (ran == 0) continue;
+
+    clothNormals(cs.pos.data(), cs.nrm.data(), cs.cols, cs.rows);
+    // Shade is baked into the vertex colours, TWO-SIDED: nothing in this
+    // engine backface-culls and a curtain is looked at from both sides, so a
+    // normal pointing away from the light is flipped rather than clamped to
+    // black. The editor's preview bakes the same term.
+    const bool textured = cs.bag->texture != nullptr;
+    const float scale = textured ? 128.0F : 255.0F;
+    const float* kd = nullptr;
+    const int mi = o.data.material;
+    if (mi >= 0 && mi < (int)gameMaterials.size()) kd = gameMaterials[mi].kd;
+    const float tr = o.data.color[0] * (kd ? kd[0] : 1.0F);
+    const float tg = o.data.color[1] * (kd ? kd[1] : 1.0F);
+    const float tb = o.data.color[2] * (kd ? kd[2] : 1.0F);
+    for (int i = 0; i < n; ++i) {
+      V3 nn = {cs.nrm[i].x, cs.nrm[i].y, cs.nrm[i].z};
+      if (nn.x * SCENE_LIGHT_X + nn.y * SCENE_LIGHT_Y + nn.z * SCENE_LIGHT_Z <
+          0.0F)
+        nn = {-nn.x, -nn.y, -nn.z};
+      const V3 sh = shadeOf(nn);
+      const float cr = tr * sh.x * scale, cg = tg * sh.y * scale,
+                  cb = tb * sh.z * scale;
+      cs.pcols[i] = Color(cr > 255.0F ? 255.0F : cr, cg > 255.0F ? 255.0F : cg,
+                          cb > 255.0F ? 255.0F : cb, 128.0F);
+    }
+    int w = 0;
+    for (int r = 0; r + 1 < cs.rows; ++r) {
+      for (int c = 0; c + 1 < cs.cols; ++c) {
+        const int rr[6] = {r, r + 1, r + 1, r, r + 1, r};
+        const int cc[6] = {c, c, c + 1, c, c + 1, c + 1};
+        for (int t = 0; t < 6; ++t) {
+          const int i = rr[t] * cs.cols + cc[t];
+          // W IS WRITTEN EXPLICITLY, and that is not tidiness: Vec4's default
+          // constructor initialises nothing and its xyz operators leave w
+          // alone, so every position the solver produced carries whatever was
+          // on the stack there. The solver never reads w (innerProduct and
+          // cross are xyz), but VU1's MVP multiply does.
+          cs.verts[w + t].set(cs.pos[i].x, cs.pos[i].y, cs.pos[i].z, 1.0F);
+          cs.cols3[w + t] = cs.pcols[i];
+        }
+        w += 6;
+      }
+    }
+    cs.bag->count = (u32)w;
+    // The geometry moved, so the cached package bounding boxes must not be
+    // reused - they are keyed by (vertex pointer, bboxVersion).
+    cs.bag->bboxVersion = ++g_bboxStamp;
+  }
+}
+
 
 // Picks the nearest usable object the camera is close to and looking at
 // (thresholds in controls.hpp). BTN_USE on it -> scriptCtx.usedObject for
@@ -12666,7 +15514,8 @@ void TerrainGame::updateUseTarget() {
     if (o.data.type == 4 || o.data.type == 6 || o.data.type == 7 ||
         o.data.type == 8 || o.data.type == 9 || o.data.type == 11 ||
         o.data.type == 14 || o.data.type == 17 || o.data.type == 18 ||
-        o.data.type == 19 || o.data.type == 20)
+        o.data.type == 19 || o.data.type == 20 || o.data.type == 23 ||
+        o.data.type == 24)
       continue;
 
     const float dx = o.data.position[0] - cameraPosition.x;
@@ -13374,6 +16223,7 @@ void TerrainGame::captureState(SaveGameData& d) {
     for (int a = 0; a < 3; ++a) st.color[a] = runtimeObjects[i].data.color[a];
     st.visible = runtimeObjects[i].visible ? 1 : 0;
   }
+  for (int a = 0; a < 5; ++a) d.playerLook[a] = playerLook[a];
 }
 
 
@@ -13450,6 +16300,7 @@ void TerrainGame::applyState(SaveGameData& d) {
   scriptCtx.teleport = true;
   scriptCtx.teleportPos = Vec4(d.playerPos[0], d.playerPos[1], d.playerPos[2]);
   scriptCtx.teleportYaw = d.playerYaw;
+  for (int a = 0; a < 5; ++a) playerLook[a] = d.playerLook[a];
   if (d.scene != currentScene)
     scriptCtx.requestScene = d.scene;  // object state applies after the load
   else
@@ -13472,6 +16323,15 @@ void TerrainGame::applySavedObjects() {
   }
   pendingObjState.clear();
   pendingObjScene = -1;
+  // the body the save was made in (the creator's Body row): a load in the
+  // same scene changes into it in the background, like the creator does
+  if (PLAYER_INDEX >= 0) {
+    const int want = effectiveAnimModel(PLAYER_INDEX, SCENE_OBJECTS[PLAYER_INDEX].animModel);
+    if (want != runtimeObjects[PLAYER_INDEX].data.animModel) requestBody(PLAYER_INDEX, want);
+  }
+  // the creator's look on the player, when it was chosen in this model
+  if (PLAYER_INDEX >= 0 && playerLook[0] == runtimeObjects[PLAYER_INDEX].data.animModel)
+    for (int s = 0; s < 4; ++s) runtimeObjects[PLAYER_INDEX].look[s] = playerLook[1 + s];
 }
 
 
@@ -13700,6 +16560,10 @@ bool TerrainGame::updateGameMenu() {
       if (inputClicked(engine->pad, IA_ROLE_MENU_LEFT)) cycleValue(cur, -1);
       if (inputClicked(engine->pad, IA_ROLE_MENU_RIGHT)) cycleValue(cur, 1);
     }
+    if (cur.action == 14) {  // a Character Creator row (docs/character-generator.md)
+      if (inputClicked(engine->pad, IA_ROLE_MENU_LEFT)) creatorStep(creatorTarget(), cur.param, -1);
+      if (inputClicked(engine->pad, IA_ROLE_MENU_RIGHT)) creatorStep(creatorTarget(), cur.param, 1);
+    }
     // A rebind row also accepts "clear back to the preset binding" sideways,
     // so a player can undo an override without hunting for the same button.
     if (cur.action == 10 && cur.param >= 0 && cur.param < SAVE_VALUE_COUNT &&
@@ -13822,6 +16686,22 @@ bool TerrainGame::updateGameMenu() {
           gameMenuStackDepth = 0;
           credits::play(e.param);
         }
+        break;
+      case 14:  // creator row: Cross steps forward like Right
+        creatorStep(creatorTarget(), e.param, 1);
+        break;
+      case 15:  // creator undo: the look it opened with, then close (the
+        // creator sees its menu gone and ends)
+        if (creatorObj >= 0) {
+          for (int s = 0; s < 4; ++s) runtimeObjects[creatorObj].look[s] = creatorRestore[s];
+          requestBody(creatorObj, creatorRestoreModel);  // and the body it opened in
+        }
+        if (m.closeSec > 0.0F) {
+          gameMenuClosing = gameMenuIndex;
+          gameMenuCloseT = 0.0F;
+        }
+        gameMenuIndex = -1;
+        gameMenuStackDepth = 0;
         break;
       case 13:  // confirm a cutscene skip: end it and close the menu. Anything
         // that dismisses the menu instead (a Close row, "back") declines and
@@ -14297,10 +17177,14 @@ void TerrainGame::renderGameMenu() {
     const int last = m.rowsVisible > 0 ? first + m.rowsVisible : m.entryCount;
     for (int i = first; i < last && i < m.entryCount; ++i) {
       const MenuEntryData& e = m.entries[i];
-      if (e.action != 10) continue;
+      if (e.action != 10 && e.action != 14) continue;
       const char* txt = "PRESS...";
       char iconTok[40];
-      if (menuRebindRow != i) {
+      char creatorTxt[48];
+      if (e.action == 14) {  // the choice a Character Creator row shows
+        creatorValueText(creatorTarget(), e.param, creatorTxt, sizeof(creatorTxt));
+        txt = creatorTxt;
+      } else if (menuRebindRow != i) {
         // The LIVE pad binding (inputRebuild already folded the player's
         // override in), shown as the button's ICON when the project has one and
         // as its name otherwise. Never the word "Default" - the row should say
@@ -18294,6 +21178,8 @@ void TerrainGame::setFlashSpotOff(int obj, bool spot) {
       if (part.infoBag) part.infoBag->spotLit = lit;
     if (objectGeometry[i].animInfoBag)
       objectGeometry[i].animInfoBag->spotLit = lit;
+    if (objectGeometry[i].animClearInfoBag)
+      objectGeometry[i].animClearInfoBag->spotLit = lit;
     if (StaticBatch* sb = loneBatch(i)) {
       if (lit) {
         if (batchInfoBag) sb->bag->info = batchInfoBag.get();
@@ -18339,6 +21225,8 @@ void TerrainGame::setDynLightSkip(int obj, int slot) {
     if (part.infoBag) part.infoBag->dynLightSkipSlot = slot;
   if (objectGeometry[obj].animInfoBag)
     objectGeometry[obj].animInfoBag->dynLightSkipSlot = slot;
+  if (objectGeometry[obj].animClearInfoBag)
+    objectGeometry[obj].animClearInfoBag->dynLightSkipSlot = slot;
   if (obj < (int)objectBatchOf.size()) {
     const int bi = objectBatchOf[obj];
     if (bi >= 0 && bi < (int)staticBatches.size()) {
@@ -19159,7 +22047,8 @@ void TerrainGame::renderProjShadows() {
 #endif
     };
     if (anim) {
-      for (auto& ap : g.animParts) renderAtFloor(ap.bag.get());
+      for (auto& ap : g.animParts)
+        if (!ap.hidden) renderAtFloor(ap.bag.get());
     } else {
       for (GeoPart& part : g.parts)
         if (!part.lodHidden) renderAtFloor(casterBag(part));
@@ -19875,6 +22764,8 @@ bool TerrainGame::objectCollides(const SceneObjectData& d) {
     case 18:  // procedural volume (authoring only)
     case 19:  // scroller belt marker
     case 20:  // comment (an editor note)
+    case 23:  // cloth - a surface that MOVES, so no static box describes it
+    case 24:  // wind source - air, not a wall
       return false;
     default: return true;
   }
@@ -20864,6 +23755,28 @@ void TerrainGame::updatePlayerWalker(PlayerCtl& P, int pi, Tyra::Pad& pad) {
         P.velY = PP_JUMP_SPEED(pi);
     }
 
+    // A walkable step changes the collision capsule's y immediately.  Keep
+    // that safety property, but feed the avatar and camera a separate visual
+    // root so a 22 cm stair is crossed over several frames instead of one.
+    // Airborne motion follows physics exactly; the filter resumes on contact,
+    // including a landing onto a raised surface after a short gap.
+    if (!P.visualYReady) {
+      P.visualY = P.y;
+      P.visualYReady = true;
+    } else if (grounded) {
+      float rootBlend = g_frameDt * 8.0F;
+      if (rootBlend > 1.0F) rootBlend = 1.0F;
+      P.visualY += (P.y - P.visualY) * rootBlend;
+      if (fabsf(P.y - P.visualY) < 0.0005F) P.visualY = P.y;
+    } else {
+      P.visualY = P.y;
+    }
+    P.grounded = grounded;
+    if (FOOT_IK_TRACE && pi == 0)
+      TYRA_LOG("PLAYERIK,", (int)g_frameNumber, ",", pi, ",", ground,
+               ",", P.y, ",", P.visualY, ",", P.velY, ",",
+               grounded ? 1 : 0);
+
     // Turn the avatar (shortest-arc lerp): toward its movement direction, or
     // with face-camera (strafe) locomotion toward the camera yaw - sideways
     // and backward movement then keep the avatar oriented toward the camera
@@ -20894,7 +23807,7 @@ void TerrainGame::updatePlayerWalker(PlayerCtl& P, int pi, Tyra::Pad& pad) {
     // it hits so the camera never enters geometry or the terrain. Classic
     // spring behavior: pull IN instantly (a late pull-in means a visible clip
     // through a wall) and ease back OUT, so leaving cover doesn't snap.
-    const float headY = P.y + PP_CAM_HEIGHT(pi);
+    const float headY = P.visualY + PP_CAM_HEIGHT(pi);
     const float cp = cosf(P.pitch);
     const float boomX = sinf(P.yaw) * cp;
     const float boomZ = cosf(P.yaw) * cp;
@@ -20965,7 +23878,7 @@ void TerrainGame::updatePlayerWalker(PlayerCtl& P, int pi, Tyra::Pad& pad) {
     if (P.objIndex >= 0 && P.objIndex < (int)runtimeObjects.size()) {
       RuntimeObject& body = runtimeObjects[P.objIndex];
       body.data.position[0] = P.x;
-      body.data.position[1] = P.y;
+      body.data.position[1] = P.visualY;
       body.data.position[2] = P.z;
       body.data.rotation[1] = P.faceYaw * 180.0F / PI;
       // Locomotion clips are measured against the RUN speed - the top of the
@@ -21047,8 +23960,8 @@ void TerrainGame::updateSharedCamera() {
   PlayerCtl& B = players[1];
   const float midX = (A.x + B.x) * 0.5F;
   const float midZ = (A.z + B.z) * 0.5F;
-  const float midY = (A.y + B.y) * 0.5F + PP_CAM_HEIGHT(0);
-  const float dx = A.x - B.x, dy = A.y - B.y, dz = A.z - B.z;
+  const float midY = (A.visualY + B.visualY) * 0.5F + PP_CAM_HEIGHT(0);
+  const float dx = A.x - B.x, dy = A.visualY - B.visualY, dz = A.z - B.z;
   const float sep = sqrtf(dx * dx + dy * dy + dz * dz);
   const float dist = PP_CAM_DIST(0) + sep * 0.7F;
 
@@ -21171,7 +24084,25 @@ void TerrainGame::drivePlayerAnim(PlayerCtl& P, RuntimeObject& body,
       const float ratio = P.speeds[2] / P.speeds[1];
       if (ratio > 1e-6F) frac /= ratio;
     }
-    body.animSpeed = base * (frac < 0.6F ? 0.6F : frac);
+    float cadence = frac < 0.6F ? 0.6F : frac;
+    // Modified by TyraX (foot IK): when the clip carries a baked stride speed
+    // (.tskl v4), match playback to the real ground speed instead, so the
+    // feet don't skate whatever the walk/run/sprint speeds are set to.
+    if (body.data.animModel >= 0 &&
+        body.data.animModel < (int)gameAnimModels.size() && want >= 0 &&
+        want < (int)gameAnimModels[body.data.animModel].src->clips.size()) {
+      const float authored =
+          gameAnimModels[body.data.animModel].src->clips[want].gaitSpeed;
+      const float scale =
+          (fabsf(body.data.scale[0]) + fabsf(body.data.scale[2])) * 0.5F;
+      if (authored > 0.001F && scale > 0.001F) {
+        const float actualSpeed = speedFrac * P.speeds[1] * 50.0F;
+        cadence = actualSpeed / (authored * scale);
+        if (cadence < 0.35F) cadence = 0.35F;
+        if (cadence > 3.5F) cadence = 3.5F;
+      }
+    }
+    body.animSpeed = base * cadence;
   } else
     body.animSpeed = base;
 }
@@ -21686,6 +24617,8 @@ void TerrainGame::rebuildObjectGeometry(int index, bool localSpace) {
       case 18: break;  // scatter volume - editor authoring region only
       case 20: break;  // comment - an editor note, invisible here
       case 22: break;  // road - buildRoads tessellates it into procChunks
+      case 23: break;  // cloth - its mesh is built by updateCloths()
+      case 24: break;  // wind source - invisible, read by updateCloths()
       case 12: addPlane(p0.vertices, p0.colors, p0.sts, o.data); break;
       case 13: {
         // Projecting decal: a world-space mesh conforming to the receiver
@@ -22500,7 +25433,7 @@ bool TerrainGame::physObstacle(const SceneObjectData& d) {
   if (d.collision == 2) return false;
   const int t = d.type;
   return t != 4 && t != 6 && t != 7 && t != 8 && t != 9 && t != 11 &&
-         t != 13 && t != 14 && t != 17 && t != 20;
+         t != 13 && t != 14 && t != 17 && t != 20 && t != 23 && t != 24;
 }
 
 
@@ -23679,6 +26612,15 @@ void TerrainGame::procAddMergedObject(int owner, int instance,
       const GameModelPart& src = gm.parts[pi];
       if (src.verts.empty()) continue;
       ProcChunk& c = chunkFor(d.model, pi, -1);
+      // An unmasked first model emits exactly its flat-list vertex count.
+      // Reserve it once instead of rounding three large streams up to the
+      // next vector growth step. Later appends retain amortized growth.
+      if (faces == 63 && c.vertices.empty()) {
+        const size_t count = src.verts.size() / 8u;
+        c.vertices.reserve(count);
+        c.colors.reserve(count);
+        c.sts.reserve(count);
+      }
       const bool textured = src.texture != nullptr;
       const bool hasAo = src.vertexAo.size() * 8 == src.verts.size();
       // Whole triangles, so a dropped face takes all of its triangles with it.
@@ -24055,6 +26997,7 @@ void TerrainGame::procFinishChunks() {
       break;
     }
   for (ProcChunk& c : procChunks) {
+    if (c.packed) continue;
     if (c.vertices.empty()) {
       c.bag.reset();
       continue;
@@ -24343,6 +27286,9 @@ void TerrainGame::renderProcChunks() {
   stapip.core.setTelemetryProducer(Tyra::StaPipProducerProcedural);
 #endif
   if (procChunks.empty()) return;
+#if defined(TYRAX_QUANTIZED_PROCEDURAL) && TYRAX_QUANTIZED_PROCEDURAL
+  stapip.core.beginSubmissionBatch();
+#endif
 #if TYRA_STAPIP_RECORD_LISTS
   syncProcRecords(roadRecs, procRecs, false);
   Tyra::StaPipRecordView v;
@@ -24355,6 +27301,9 @@ void TerrainGame::renderProcChunks() {
     renderWorldBag(procRecs.bag(recVisible[k]), recVis(procRecs, recVisible[k]));
 #else
   renderProcChunksLegacy();
+#endif
+#if defined(TYRAX_QUANTIZED_PROCEDURAL) && TYRAX_QUANTIZED_PROCEDURAL
+  stapip.core.endSubmissionBatch();
 #endif
 }
 
@@ -25314,15 +28263,71 @@ void TerrainGame::procGenerateVolume(int volume, int seed) {
   procFinishChunks();
   if (V.drawMode == 1)
     procFinishInstances(volume, V.cell, V.drawDist, instFrom);
+
+#ifndef TYRAX_PACKED_PROCEDURAL
+#define TYRAX_PACKED_PROCEDURAL 1
+#endif
+#if TYRAX_PACKED_PROCEDURAL
+#ifndef TYRAX_QUANTIZED_PROCEDURAL
+#define TYRAX_QUANTIZED_PROCEDURAL 0
+#endif
+  // This volume replaces its chunks wholesale when regenerated. Roads,
+  // explicitly spawned prefabs and chunks that baked lamps can recolor keep
+  // their editable arrays.
+  if (!BAKE_STATIC_LAMPS) {
+    u32 packedCount = 0, packedBytes = 0, quantizedCount = 0;
+    for (auto& c : procChunks) {
+      if (c.owner != volume || !c.bag || c.packed ||
+          !stapip.core.canPackGeometry(*c.bag))
+        continue;
+      const auto& vertices = std::as_const(c.vertices);
+      const auto& colors = std::as_const(c.colors);
+      const auto& sts = std::as_const(c.sts);
+      c.packed = Tyra::StaPipPackedMesh::build(
+          vertices.data(), colors.data(), c.bag->texture ? sts.data() : nullptr,
+          c.bag->count, TYRAX_QUANTIZED_PROCEDURAL != 0);
+      if (!c.packed) continue;
+      if (c.packed->isQuantized()) {
+        ++quantizedCount;
+        // The procedural visibility pass also reads these bounds. Keep the
+        // union so rounding outward cannot hide a vertex at a culling plane.
+        const auto& bounds = c.packed->mainBounds();
+        for (int axis = 0; axis < 3; ++axis) {
+          c.aabbMin[axis] = std::min(c.aabbMin[axis], bounds[0].xyzw[axis]);
+          c.aabbMax[axis] = std::max(c.aabbMax[axis], bounds[7].xyzw[axis]);
+        }
+      }
+      c.bag->releaseImmutableStreams();
+      c.bag->immutableStreams = false;
+      c.bag->packedMesh = c.packed.get();
+      c.bag->vertices = nullptr;
+      c.bag->contentVersion = nullptr;
+      c.colorBag->many = nullptr;
+      c.colorBag->contentVersion = nullptr;
+      if (c.texBag) {
+        c.texBag->coordinates = nullptr;
+        c.texBag->contentVersion = nullptr;
+      }
+      c.vertices = BagArray<Vec4>();
+      c.colors = BagArray<Color>();
+      c.sts = BagArray<Vec4>();
+      ++packedCount;
+      packedBytes += c.packed->bytes();
+    }
+    if (packedCount)
+      TYRA_LOG("PROCPACK chunks=", packedCount, " bytes=", packedBytes,
+               " quantized=", quantizedCount);
+  }
+#endif
   {
     // How the merge came out: every chunk with geometry is one bag (one
     // submit when on screen), and switch groups multiply them.
     int chunks = 0, lodChunks = 0, verts = 0;
     for (const ProcChunk& pc : procChunks) {
-      if (pc.owner != volume || pc.vertices.empty()) continue;
+      if (pc.owner != volume || !pc.bag || !pc.bag->count) continue;
       ++chunks;
       if (pc.lodTier >= 0) ++lodChunks;
-      verts += (int)pc.vertices.size();
+      verts += (int)pc.bag->count;
     }
     TYRA_LOG("Procedural ", V.name, ": ", chunks, " chunks (", lodChunks,
              " switching), ", verts, " vertices");
@@ -25339,6 +28344,20 @@ int TerrainGame::spawnPrefabAt(int prefabIndex, float x, float y, float z,
                                       DrawEpochs::kMaskRoadChunk);  // stamp revision class
   if (PREFAB_COUNT <= 0) return -1;
   if (prefabIndex < 0 || prefabIndex >= PREFAB_COUNT) return -1;
+  const int first = PREFAB_FIRST[prefabIndex];
+  const int n = PREFAB_COUNTS[prefabIndex];
+  size_t bytes = pendingSpawnMemory();
+  for (int k = 0; k < n; ++k)
+    bytes += estimateObjectMemory(PREFAB_MEMBERS[first + k]);
+  if (mergeOwner >= 0 && lodModel >= 0 && lodDist > 0.0F && n > 0) {
+    SceneObjectData far = PREFAB_MEMBERS[first];
+    far.type = 5;
+    far.model = lodModel;
+    far.animModel = -1;
+    bytes += estimateObjectMemory(far);
+  }
+  if (!Tyra::Info::hasRuntimeMemory(bytes)) return -1;
+
   const float s = scale > 0.0001F ? scale : 1.0F;
   int handle = -1;
   for (int i = 0; i < (int)prefabInstances.size(); ++i)
@@ -25361,8 +28380,6 @@ int TerrainGame::spawnPrefabAt(int prefabIndex, float x, float y, float z,
 
   const float rad = yaw * 0.01745329F;
   const float ca = cosf(rad), sa = sinf(rad);
-  const int first = PREFAB_FIRST[prefabIndex];
-  const int n = PREFAB_COUNTS[prefabIndex];
   bool merged = false;
   // Distant version of a volume's pool row: the merged members are the near
   // side of one switch group, the far model (at the instance's origin, yaw
@@ -28886,6 +31903,11 @@ void TerrainGame::renderScene() {
   // around. The split's second half is the same case with ITS camera.
   // Centres are view-independent, so two Vec4 writes per system replace any
   // re-simulation (the portal through-view trick).
+  // Cloth before the particles (docs/cloth.md): opaque geometry that belongs
+  // with the scene; drawn after the alpha-blended quads a curtain would erase
+  // the smoke in front of it. World-space vertices, identity model matrix.
+  for (ClothSystem& cs : cloths)
+    if (cs.bag && cs.bag->count > 0) renderWorldBag(cs.bag.get());
   if (!particles.empty()) {
     Vec4 fwd = cameraLookAt - cameraPosition;
     const float fl = sqrtf(fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z);
@@ -29160,10 +32182,12 @@ void TerrainGame::renderMirroredObject(int index) {
     // target that skipped this frame's skinning reflects its held pose.
     mirrorAnimMat = mirrorMat * g.animMat;
     g.animInfoBag->model = &mirrorAnimMat;
+    if (g.animClearInfoBag) g.animClearInfoBag->model = &mirrorAnimMat;
     for (ObjectGeometry::AnimPart& ap : g.animParts)
-      if (ap.bag && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
+      if (ap.bag && !ap.hidden && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
     stapip.core.flushDeferred();  // see above
     g.animInfoBag->model = &g.animMat;
+    if (g.animClearInfoBag) g.animClearInfoBag->model = &g.animMat;
   }
 }
 
@@ -29550,7 +32574,7 @@ void TerrainGame::renderFeedObject(int index) {
     if (part.bag && !part.lodHidden) renderObjectBag(index, part.bag.get());
   if (og.animInfoBag && !og.animParts.empty())
     for (ObjectGeometry::AnimPart& ap : og.animParts)
-      if (ap.bag && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
+      if (ap.bag && !ap.hidden && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
 }
 
 
@@ -30251,7 +33275,7 @@ bool TerrainGame::renderOnePortalView(int pi) {
     }
     if (g.animInfoBag)
       for (ObjectGeometry::AnimPart& ap : g.animParts)
-        if (ap.bag && ap.bag->count > 0) renderObjectBag(ti, ap.bag.get());
+        if (ap.bag && !ap.hidden && ap.bag->count > 0) renderObjectBag(ti, ap.bag.get());
   };
   // Two-sided carry: if the object in the hands is passing through THIS
   // portal, its through-view draws it mapped to the FAR side - the half that

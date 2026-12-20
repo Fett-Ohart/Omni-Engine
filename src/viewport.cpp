@@ -13,6 +13,7 @@
 #include <filesystem>
 
 #include "animedit.hpp"
+#include "chargen.hpp"  // partsShownAsBuilt: creator options draw as they start
 #include "aobake.hpp"
 #include "gl_loader.h"
 #include "menubake.hpp"  // bakeFlareRGBA: the light pools' corona pixels
@@ -1523,6 +1524,22 @@ Viewport::Mesh Viewport::uploadMesh9(const std::vector<float>& interleaved) {
     return m;
 }
 
+// Refill an existing mesh's buffer instead of making a new one. uploadMesh()
+// generates a VAO and a VBO per call, which is right for geometry that is
+// built once and wrong for anything rebuilt every frame (the cloth preview) -
+// that would leak two GL objects per frame per sheet.
+void Viewport::refillMesh(Mesh& m, const std::vector<float>& interleaved) {
+    if (!m.vao) {
+        m = uploadMesh(interleaved);
+        return;
+    }
+    m.vertexCount = (int)(interleaved.size() / 8);
+    glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(interleaved.size() * sizeof(float)),
+                 interleaved.data(), GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
 void Viewport::destroyMesh(Mesh& m) {
     if (m.vbo) glDeleteBuffers(1, &m.vbo);
     if (m.vao) glDeleteVertexArrays(1, &m.vao);
@@ -2825,6 +2842,34 @@ void Viewport::ensureTreeFramebuffer(int width, int height) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
+void Viewport::ensureCharFramebuffer(int width, int height) {
+    if (charFbo_ && width == charFbW_ && height == charFbH_) return;
+    charFbW_ = width;
+    charFbH_ = height;
+
+    if (!charFbo_) glGenFramebuffers(1, &charFbo_);
+    if (!charTex_) glGenTextures(1, &charTex_);
+    if (!charDepth_) glGenRenderbuffers(1, &charDepth_);
+
+    glBindTexture(GL_TEXTURE_2D, charTex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    glBindRenderbuffer(GL_RENDERBUFFER, charDepth_);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, charFbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           charTex_, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                              GL_RENDERBUFFER, charDepth_);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        std::fprintf(stderr, "character preview framebuffer incomplete\n");
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
 namespace {
 
 // Forward euler rotation (X, then Y, then Z) - matches the generated game's
@@ -3360,7 +3405,8 @@ bool Viewport::placementRaycast(float u, float v,
         // An invisible wall draws as a wire box as well, and a prop dropped on
         // top of one would hang in the air in the game.
         if (o.type == PrimitiveType::Area || o.type == PrimitiveType::Scatter ||
-            o.type == PrimitiveType::Road || o.type == PrimitiveType::Comment || !o.procSource.empty() ||
+            o.type == PrimitiveType::Road || o.type == PrimitiveType::Comment ||
+            o.type == PrimitiveType::Cloth || !o.procSource.empty() ||
             (o.type == PrimitiveType::Box && o.collisionMode == 3))
             continue;
         float mn[3], mx[3];
@@ -6358,10 +6404,35 @@ uint32_t Viewport::render(int width, int height, const std::vector<SceneObject>&
         // An animated part's Kd rides in the tint below, not in its vertex
         // colours - uKd stays neutral or it would land twice.
         kdDraw[0] = kdDraw[1] = kdDraw[2] = 1.0f;
-        for (const AnimModelDraw::Part& part : ad.parts)
+        // A character with in-game creator options draws as it starts, not
+        // with every hat at once (docs/character-generator.md).
+        std::vector<std::string> materials;
+        for (const auto& bp : ad.baked.parts) materials.push_back(bp.material);
+        const std::vector<bool> shown = chargen::partsShownAsBuilt(materials);
+        for (size_t pi = 0; pi < ad.parts.size(); ++pi) {
+            if (pi < shown.size() && !shown[pi]) continue;
+            const AnimModelDraw::Part& part = ad.parts[pi];
+            uint32_t tex = asLines ? 0 : part.tex;
+            // A crowd member's palette variant (docs/character-generator.md,
+            // "Crowds"): the game draws the base's texels through the k-th
+            // palette; the preview draws the variant image it was fitted from.
+            if (tex && receiver.paletteVariant > 0 && pi < ad.baked.parts.size()) {
+                const int img = ad.baked.parts[pi].image;
+                if (img >= 0 && img < (int)ad.baked.images.size()) {
+                    std::string name = ad.baked.images[(size_t)img].name;
+                    if (const size_t dot = name.rfind('.'); dot != std::string::npos)
+                        name.resize(dot);
+                    const std::filesystem::path m(receiver.modelPath);
+                    const std::string rel =
+                        (m.parent_path() / (m.stem().string() + "_" + name + ".v" +
+                                            std::to_string(receiver.paletteVariant) + ".png"))
+                            .generic_string();
+                    if (const uint32_t v = glTexture(rel)) tex = v;
+                }
+            }
             draw(part.mesh, GL_TRIANGLES, mvp, shade * part.kd[0],
-                 shade * part.kd[1], shade * part.kd[2],
-                 asLines ? 0 : part.tex, model);
+                 shade * part.kd[1], shade * part.kd[2], tex, model);
+        }
         if (pointLightCount > 0) glUniform1i(uLightCount_, pointLightCount);
         glUniform4f(uGiReceiver_, 0, 0, 0, 0);
     };
@@ -6627,6 +6698,28 @@ uint32_t Viewport::render(int width, int height, const std::vector<SceneObject>&
             // draws the box outline (drawing them here would fill the volume
             // and hide whatever it encloses).
             if (o.type == PrimitiveType::Area) continue;
+            // A wind source is air. Its own pass below draws the arrow and the
+            // reach sphere; without this it falls through to meshFor's default
+            // and renders a solid box nobody asked for.
+            if (o.type == PrimitiveType::Wind) continue;
+            // Cloth: a world-space mesh the simulation rebuilt this frame, so
+            // it draws with an identity transform and its own baked shade -
+            // the projected-decal path. A wireframe view still gets the sheet
+            // (it is real geometry), just as lines.
+            if (o.type == PrimitiveType::Cloth) {
+                auto it = clothPreviews_.find((int)oi);
+                if (it == clothPreviews_.end() || it->second.mesh.vertexCount == 0)
+                    continue;
+                const MaterialDraw* cmat = materialDraw(o.materialPath);
+                emissive[0] = emissive[1] = emissive[2] = 0.0f;
+                kdDraw[0] = kdDraw[1] = kdDraw[2] = 1.0f;
+                prelitDraw = 1;  // the shade is already in the vertex colours
+                draw(it->second.mesh, GL_TRIANGLES, viewProj,
+                     tintScale, tintScale, tintScale,
+                     (asLines || !cmat) ? 0 : cmat->tex, nullptr);
+                prelitDraw = 0;
+                continue;
+            }
             Mat4 model = modelMatrix(o);
             // The bulb is a MARKER: small and constant, whatever the object
             // scale - a unit-sized bulb hid the very point it marks and made
@@ -6896,6 +6989,11 @@ uint32_t Viewport::render(int width, int height, const std::vector<SceneObject>&
         glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     };
 
+    // One simulation step per FRAME, not per pass: SolidWireframe draws the
+    // scene twice and a sheet that stepped twice would run at double speed in
+    // that view alone.
+    updateClothPreviews(objects);
+
     switch (viewMode_) {
         case ViewMode::Wireframe: scenePass(true, 1.0f); break;
         case ViewMode::SolidWireframe:
@@ -7105,6 +7203,37 @@ uint32_t Viewport::render(int width, int height, const std::vector<SceneObject>&
         draw(portalArrow_, GL_LINES, mul(viewProj, m),
              0.5f + 0.5f * p.color[0], 0.5f + 0.5f * p.color[1],
              0.5f + 0.5f * p.color[2]);
+    }
+    // Wind sources (docs/cloth.md): an arrow along the object's +Z - the
+    // direction it blows - plus a wire sphere at its reach when it has one.
+    // Nothing of this exists in the game; the arrow IS the rotation, so it is
+    // drawn at a fixed length and the object's scale is deliberately ignored.
+    for (size_t wi = 0; wi < objects.size(); ++wi) {
+        const SceneObject& w = objects[wi];
+        if (w.type != PrimitiveType::Wind || hiddenAt(wi)) continue;
+        const float d2r = kPi / 180.0f;
+        // Length grows with strength so a strong source reads as one at a
+        // glance, but only slowly and within bounds - this is a marker, not a
+        // chart, and an unbounded one would cross the map.
+        float len = 1.2f + 0.05f * w.windStrength;
+        if (len > 4.0f) len = 4.0f;
+        Mat4 m = scaleM(len, len, len);
+        m = mul(rotX(w.rotation[0] * d2r), m);
+        m = mul(rotY(w.rotation[1] * d2r), m);
+        m = mul(rotZ(w.rotation[2] * d2r), m);
+        m = mul(translation(w.position[0], w.position[1], w.position[2]), m);
+        // The object's own colour, unbrightened: unlike a portal arrow this
+        // one is not drawn over a tinted surface it has to beat, and the
+        // colour is how you tell two sources apart at a glance.
+        draw(portalArrow_, GL_LINES, mul(viewProj, m), w.color[0], w.color[1],
+             w.color[2]);
+        if (w.windRadius > 0.0f) {
+            const float r = w.windRadius;
+            Mat4 rm = mul(translation(w.position[0], w.position[1], w.position[2]),
+                          scaleM(r, r, r));
+            draw(wireSphere_, GL_LINES, mul(viewProj, rm), w.color[0] * 0.7f,
+                 w.color[1] * 0.7f, w.color[2] * 0.7f);
+        }
     }
     // Endless scroller previews: a small origin marker plus animated,
     // semi-transparent "ghost" clones of each segment's members sliding along
@@ -8046,7 +8175,119 @@ uint32_t Viewport::renderTreePreview(int width, int height,
         refresh(treePrevLeafTex_, d.leafRgba, d.leafW, d.leafH);
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, treeFbo_);
+    const PreviewDraw draws[2] = {{&treePrevBark_, treePrevBarkTex_, false},
+                                  {&treePrevLeaves_, treePrevLeafTex_, true}};
+    drawToolPreview(treeFbo_, width, height, draws, 2, d.center, d.minY, d.radius, d.angleDeg,
+                    d.pitchDeg, d.zoom, d.displayMode, d.panX, d.panY);
+    return treeTex_;
+}
+
+uint32_t Viewport::renderCharacterPreview(int width, int height, const CharPreviewDesc& d) {
+    if (!program_) return 0;
+    if (width < 1) width = 1;
+    if (height < 1) height = 1;
+    ensureCharFramebuffer(width, height);
+    ensurePreviewBackdrop();
+
+    if (!charPrevHasVersion_ || charPrevVersion_ != d.version) {
+        charPrevHasVersion_ = true;
+        charPrevVersion_ = d.version;
+        for (int i = 0; i < CharPreviewDesc::kMaxParts; ++i) {
+            destroyMesh(charPrevMesh_[i]);
+            const CharPreviewDesc::Part& p = d.parts[i];
+            if (i >= d.partCount || !p.tris || p.tris->empty()) continue;
+            // Same shade bake as the tree preview: the vertex colors carry the
+            // directional light so the preview matches what the .glb will look
+            // like once it is a scene object.
+            std::vector<float> il;
+            il.reserve(p.tris->size());
+            for (size_t k = 0; k + 7 < p.tris->size(); k += 8) {
+                const Vec3 s =
+                    shadeOf(normalize({(*p.tris)[k + 3], (*p.tris)[k + 4], (*p.tris)[k + 5]}));
+                il.insert(il.end(), {(*p.tris)[k], (*p.tris)[k + 1], (*p.tris)[k + 2], s.x, s.y,
+                                     s.z, (*p.tris)[k + 6], (*p.tris)[k + 7]});
+            }
+            charPrevMesh_[i] = uploadMesh(il);
+            if (p.rgba && p.texW > 0 && p.texH > 0) {
+                if (!charPrevTex_[i]) {
+                    GLuint id = 0;
+                    glGenTextures(1, &id);
+                    charPrevTex_[i] = id;
+                }
+                glBindTexture(GL_TEXTURE_2D, charPrevTex_[i]);
+                glUploadTexRgba(p.texW, p.texH, p.rgba);
+                glBindTexture(GL_TEXTURE_2D, 0);
+            }
+        }
+    }
+
+    PreviewDraw draws[CharPreviewDesc::kMaxParts];
+    int count = 0;
+    for (int i = 0; i < d.partCount && i < CharPreviewDesc::kMaxParts; ++i)
+        draws[count++] = {&charPrevMesh_[i], d.parts[i].rgba ? charPrevTex_[i] : 0,
+                          d.parts[i].cutout};
+    drawToolPreview(charFbo_, width, height, draws, count, d.center, d.minY, d.radius, d.angleDeg,
+                    d.pitchDeg, d.zoom, d.displayMode);
+    return charTex_;
+}
+
+uint32_t Viewport::renderCharacterIcon(int size, const CharPreviewDesc& d) {
+    if (!program_ || size < 8) return 0;
+    ensurePreviewBackdrop();
+    GLuint tex = 0, fbo = 0, depth = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glGenRenderbuffers(1, &depth);
+    glBindRenderbuffer(GL_RENDERBUFFER, depth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, size, size);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+
+    Mesh meshes[CharPreviewDesc::kMaxParts];
+    GLuint texs[CharPreviewDesc::kMaxParts] = {};
+    PreviewDraw draws[CharPreviewDesc::kMaxParts];
+    int count = 0;
+    for (int i = 0; i < d.partCount && i < CharPreviewDesc::kMaxParts; ++i) {
+        const CharPreviewDesc::Part& p = d.parts[i];
+        if (!p.tris || p.tris->empty()) continue;
+        std::vector<float> il;
+        il.reserve(p.tris->size());
+        for (size_t k = 0; k + 7 < p.tris->size(); k += 8) {
+            const Vec3 s =
+                shadeOf(normalize({(*p.tris)[k + 3], (*p.tris)[k + 4], (*p.tris)[k + 5]}));
+            il.insert(il.end(), {(*p.tris)[k], (*p.tris)[k + 1], (*p.tris)[k + 2], s.x, s.y, s.z,
+                                 (*p.tris)[k + 6], (*p.tris)[k + 7]});
+        }
+        meshes[i] = uploadMesh(il);
+        if (p.rgba && p.texW > 0 && p.texH > 0) {
+            glGenTextures(1, &texs[i]);
+            glBindTexture(GL_TEXTURE_2D, texs[i]);
+            glUploadTexRgba(p.texW, p.texH, p.rgba);
+        }
+        draws[count++] = {&meshes[i], texs[i], p.cutout};
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    drawToolPreview(fbo, size, size, draws, count, d.center, d.minY, d.radius, d.angleDeg,
+                    d.pitchDeg, d.zoom, 0);
+    for (int i = 0; i < CharPreviewDesc::kMaxParts; ++i) {
+        destroyMesh(meshes[i]);
+        if (texs[i]) glDeleteTextures(1, &texs[i]);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteRenderbuffers(1, &depth);
+    return tex;
+}
+
+void Viewport::drawToolPreview(uint32_t fbo, int width, int height, const PreviewDraw* draws,
+                               int count, const float center3[3], float minY, float radiusIn,
+                               float angleDeg, float pitchDeg, float zoomIn, int displayMode, float panX, float panY) {
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glViewport(0, 0, width, height);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glEnable(GL_DEPTH_TEST);
@@ -8083,18 +8324,18 @@ uint32_t Viewport::renderTreePreview(int width, int height,
 
     // camera framing from the mesh AABB (the model branch of the material
     // preview, with a slightly lower default pivot so the trunk base shows)
-    const Vec3 center{d.center[0], d.center[1], d.center[2]};
-    float radius = d.radius < 0.01f ? 0.01f : d.radius;
+    const Vec3 center{center3[0], center3[1], center3[2]};
+    float radius = radiusIn < 0.01f ? 0.01f : radiusIn;
     float baseDist = radius * 2.4f;
-    float zoom = d.zoom < 0.05f ? 0.05f : (d.zoom > 16.0f ? 16.0f : d.zoom);
+    float zoom = zoomIn < 0.05f ? 0.05f : (zoomIn > 16.0f ? 16.0f : zoomIn);
     const float dist = baseDist / zoom;
-    float pitch = d.pitchDeg;
+    float pitch = pitchDeg;
     if (pitch < -30.0f) pitch = -30.0f;
     if (pitch > 85.0f) pitch = 85.0f;
-    const float a = d.angleDeg * kPi / 180.0f;
+    const float a = angleDeg * kPi / 180.0f;
     const float p = pitch * kPi / 180.0f;
     const Vec3 orbit{dist * std::cos(p) * std::cos(a), dist * std::sin(p), dist * std::cos(p) * std::sin(a)};
-    const Vec3 target = pannedTarget(center, orbit, radius, d.panX, d.panY);
+    const Vec3 target = pannedTarget(center, orbit, radius, panX, panY);
     const Vec3 eye{target.x + orbit.x, target.y + orbit.y, target.z + orbit.z};
     const Mat4 view = lookAt(eye, target, {0, 1, 0});
     const float zFar = dist + radius * 4.0f + 50.0f;
@@ -8105,31 +8346,39 @@ uint32_t Viewport::renderTreePreview(int width, int height,
     const Mat4 viewProj = mul(proj, view);
 
     {
-        const Mat4 floorM = mul(translation(center.x, d.minY - radius * 0.002f,
+        const Mat4 floorM = mul(translation(center.x, minY - radius * 0.002f,
                                             center.z),
                                 scaleM(radius, 1.0f, radius));
         draw(prevFloor_, mul(viewProj, floorM), 1.0f, 1.0f, 1.0f, 0, false);
     }
 
-    if (d.displayMode == 1) {
+    if (displayMode == 1) {
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(1.0f, 1.0f);
     }
-    draw(treePrevBark_, viewProj, 1.0f, 1.0f, 1.0f, treePrevBarkTex_, false);
-    // leaves last: the alpha-cutout shader path discards transparent texels
-    draw(treePrevLeaves_, viewProj, 1.0f, 1.0f, 1.0f, treePrevLeafTex_, true);
-    if (d.displayMode == 1) {
+    for (int i = 0; i < count; ++i)
+        if (draws[i].mesh && !draws[i].cutout)
+            draw(*draws[i].mesh, viewProj, 1.0f, 1.0f, 1.0f, draws[i].texture, false);
+    // cutouts last: the alpha-cutout shader path discards transparent texels,
+    // and blends the rest - a character's "clear:" plastic is partly
+    // transparent (hair cards are 0/255, so blending leaves them as they were)
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    for (int i = 0; i < count; ++i)
+        if (draws[i].mesh && draws[i].cutout)
+            draw(*draws[i].mesh, viewProj, 1.0f, 1.0f, 1.0f, draws[i].texture, true);
+    glDisable(GL_BLEND);
+    if (displayMode == 1) {
         glDisable(GL_POLYGON_OFFSET_FILL);
         glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
-        draw(treePrevBark_, viewProj, 0.05f, 0.05f, 0.06f, 0, false);
-        draw(treePrevLeaves_, viewProj, 0.05f, 0.05f, 0.06f, 0, false);
+        for (int i = 0; i < count; ++i)
+            if (draws[i].mesh) draw(*draws[i].mesh, viewProj, 0.05f, 0.05f, 0.06f, 0, false);
         glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     }
 
     glUniform1i(uAlpha_, 0);
     glBindVertexArray(0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    return treeTex_;
 }
 
 void Viewport::clearImportPreview() {
@@ -9307,6 +9556,166 @@ void Viewport::drawLightBeams(const std::vector<SceneObject>& objects,
 // velocity / size / color-ramp formulas are copied from the generated game's
 // updateParticles() (templates.cpp, TPL_GAME_CPP_SCENE) with the PS2's 0-128
 // color scale mapped to 0-1 - when you change one side, change the other.
+// ---------------------------------------------------------------------------
+// Cloth preview (docs/cloth.md).
+//
+// This is NOT a second simulation: it calls src/cloth.cpp, the same solver the
+// generated game's `updateCloths` reproduces, with the same fixed step and the
+// same collider. What is authored here is what swings on the console - which
+// is the only reason authoring a curtain by eye works at all.
+//
+// The one honest difference is the collider: there is no running game, so the
+// scene's Player OBJECT stands in for the player. Walk the Player marker
+// through a curtain in the editor and it lifts, exactly as it will in game.
+// ---------------------------------------------------------------------------
+
+// The object's cloth parameters, minus the two the transform decides.
+static cloth::Params clothParamsOf(const SceneObject& o) {
+    cloth::Params p;
+    p.cols = cloth::clampSide(o.clothCols);
+    p.rows = cloth::clampSide(o.clothRows);
+    // The sheet spans the object's unit XY quad, so the rest spacing is the
+    // scale divided by the number of gaps. A wider curtain is a coarser grid,
+    // never a pre-stretched one.
+    p.restX = std::fabs(o.scale[0]) / (float)(p.cols - 1);
+    p.restY = std::fabs(o.scale[1]) / (float)(p.rows - 1);
+    p.iterations = o.clothIterations;
+    p.damping = o.clothDamping;
+    p.gravity = o.clothGravity;
+    const float a = o.clothWindDir * kPi / 180.0f;
+    p.windAccel = cloth::V4{std::sin(a) * o.clothWind, 0.0f,
+                            std::cos(a) * o.clothWind, 0.0f};
+    p.pin = (cloth::Pin)(o.clothPin >= 0 && o.clothPin <= 5 ? o.clothPin : 1);
+    return p;
+}
+
+// Where the sheet hangs from, and the two unit axes it spans - the object's
+// rotated local +X and -Y, starting at the quad's top-left corner. The
+// generated game builds the same three vectors from the same fields.
+static void clothRestFrame(const SceneObject& o, const cloth::Params& p,
+                           cloth::V4& origin, cloth::V4& right, cloth::V4& down) {
+    const Vec3 r = rotateEuler({1, 0, 0}, o.rotation);
+    const Vec3 d = rotateEuler({0, -1, 0}, o.rotation);
+    right = cloth::V4{r.x, r.y, r.z, 0.0f};
+    down = cloth::V4{d.x, d.y, d.z, 0.0f};
+    const float halfW = 0.5f * (float)(p.cols - 1) * p.restX;
+    const float halfH = 0.5f * (float)(p.rows - 1) * p.restY;
+    origin = cloth::V4{o.position[0] - r.x * halfW - d.x * halfH,
+                       o.position[1] - r.y * halfW - d.y * halfH,
+                       o.position[2] - r.z * halfW - d.z * halfH, 0.0f};
+}
+
+void Viewport::updateClothPreviews(const std::vector<SceneObject>& objects) {
+    // Drop the state of anything that stopped being a cloth (indices shift on
+    // delete, so a stale entry would simulate the wrong object).
+    std::erase_if(clothPreviews_, [&](auto& kv) {
+        const bool gone = kv.first >= (int)objects.size() ||
+                          objects[(size_t)kv.first].type != PrimitiveType::Cloth;
+        if (gone) destroyMesh(kv.second.mesh);
+        return gone;
+    });
+
+    float dt = (float)(animClock_ - clothClock_);
+    clothClock_ = animClock_;
+    if (dt < 0.0f) dt = 0.0f;
+    if (dt > 0.1f) dt = 0.1f;  // a modal dialog is not a physics event
+
+    // Wind entities. Collected once per frame and summed onto every sheet's
+    // own draught below - the same two steps the generated game takes, so a
+    // fan aimed at a curtain in the viewport aims at it on the console.
+    std::vector<cloth::Wind> winds;
+    for (size_t wi = 0; wi < objects.size(); ++wi) {
+        const SceneObject& w = objects[wi];
+        if (w.type != PrimitiveType::Wind || hiddenAt(wi)) continue;
+        if (w.windStrength == 0.0f) continue;
+        const Vec3 d = rotateEuler({0, 0, 1}, w.rotation);
+        cloth::Wind src;
+        src.pos = cloth::V4{w.position[0], w.position[1], w.position[2], 0.0f};
+        src.dir = cloth::V4{d.x, d.y, d.z, 0.0f};
+        src.strength = w.windStrength;
+        src.radius = w.windRadius;
+        winds.push_back(src);
+    }
+
+    // The editor's stand-in for the player: every Player object in the scene
+    // becomes the same capsule up its own eye height the game builds, so
+    // dragging a Player marker through a curtain in the viewport shows exactly
+    // what walking through it will.
+    std::vector<cloth::Capsule> players;
+    for (const SceneObject& o : objects) {
+        if (o.type != PrimitiveType::Player) continue;
+        const float h = o.playerEyeHeight > 0.1f ? o.playerEyeHeight : 1.8f;
+        cloth::Capsule cap;
+        cap.a = cloth::V4{o.position[0], o.position[1] + h * cloth::kBodyLo,
+                          o.position[2], 0.0f};
+        cap.b = cloth::V4{o.position[0], o.position[1] + h * cloth::kBodyHi,
+                          o.position[2], 0.0f};
+        cap.r = 0.0f;
+        players.push_back(cap);
+    }
+
+    for (size_t oi = 0; oi < objects.size(); ++oi) {
+        const SceneObject& o = objects[oi];
+        if (o.type != PrimitiveType::Cloth) continue;
+        ClothPreview& cp = clothPreviews_[(int)oi];
+        cloth::Params p = clothParamsOf(o);
+        // Own draught plus every source that reaches this sheet, sampled at
+        // its origin (cloth::windAt).
+        if (!winds.empty()) {
+            const cloth::V4 here{o.position[0], o.position[1], o.position[2], 0.0f};
+            p.windAccel = cloth::v4add(
+                p.windAccel, cloth::windAt(winds.data(), (int)winds.size(), here));
+        }
+        cloth::V4 origin, right, down;
+        clothRestFrame(o, p, origin, right, down);
+
+        // Re-lay the sheet only when its GRID changed - the resolution, the
+        // pinning, the rest spacing. Moving or rotating the object does NOT
+        // re-lay it: cloth::advance re-anchors the pinned particles on the
+        // live frame every step, so dragging a curtain across the scene drags
+        // the rail and the fabric swings behind it, exactly as it does in the
+        // game when a script moves the object.
+        const float sig[12] = {(float)p.cols, (float)p.rows, (float)o.clothPin,
+                               p.restX,       p.restY,       0, 0, 0, 0, 0, 0, 0};
+        bool relay = !cp.haveSig || (int)cp.state.pos.size() != cloth::particleCount(p);
+        for (int i = 0; i < 12 && !relay; ++i) relay = cp.sig[i] != sig[i];
+        if (relay) {
+            cloth::reset(p, origin, right, down, cp.state);
+            for (int i = 0; i < 12; ++i) cp.sig[i] = sig[i];
+            cp.haveSig = true;
+        }
+
+        for (cloth::Capsule& s : players) s.r = o.clothPushRadius;
+        cloth::advance(p, origin, right, down, dt,
+                       players.empty() ? nullptr : players.data(),
+                       (int)players.size(), cp.state);
+
+        // Bake the shade into the vertex colours, two-sided (nothing in this
+        // engine backface-culls, and a curtain is looked at from both sides),
+        // so the mesh draws unlit with an identity model matrix - the
+        // projected-decal path. The generated game bakes the same term.
+        std::vector<cloth::Vertex> verts;
+        cloth::buildMesh(p, cp.state, verts);
+        const MaterialDraw* mat = materialDraw(o.materialPath);
+        const float kr = mat ? mat->kd[0] : 1.0f;
+        const float kg = mat ? mat->kd[1] : 1.0f;
+        const float kb = mat ? mat->kd[2] : 1.0f;
+        cp.interleaved.clear();
+        cp.interleaved.reserve(verts.size() * 8);
+        for (const cloth::Vertex& v : verts) {
+            Vec3 n{v.nrm.x, v.nrm.y, v.nrm.z};
+            const float d = n.x * gLightDir[0] + n.y * gLightDir[1] + n.z * gLightDir[2];
+            if (d < 0.0f) n = {-n.x, -n.y, -n.z};
+            const Vec3 sh = shadeOf(n);
+            cp.interleaved.insert(
+                cp.interleaved.end(),
+                {v.pos.x, v.pos.y, v.pos.z, o.color[0] * kr * sh.x,
+                 o.color[1] * kg * sh.y, o.color[2] * kb * sh.z, v.u, v.v});
+        }
+        refillMesh(cp.mesh, cp.interleaved);
+    }
+}
+
 void Viewport::drawEmitterPreviews(const std::vector<SceneObject>& objects,
                                    const float* viewProj, const float* eyeP,
                                    const float* fwdP) {

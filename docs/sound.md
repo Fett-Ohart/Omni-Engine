@@ -157,6 +157,11 @@ ordinary ambience. Raise it for the one sound a scene cannot afford to drop —
 an alarm, a boss's loop, a hint the player is waiting on — and it keeps its
 voice even while quieter than the water feature next to the player.
 
+**Speaker** makes a character lip-sync the emitter: its jaw follows the
+sound's loudness while it plays, measured from the WAV at build time
+([character-generator.md](character-generator.md#a-living-face)). Any model
+can be picked; one without a Jaw bone simply does not move.
+
 Two details worth knowing, because they are audible:
 
 - **A challenger has to be clearly louder to take a channel** (10 volume units,
@@ -373,6 +378,7 @@ image, or keep the PC quiet while the game runs.
 | Music drags, stutters or pops while running over ps2link, and the log says "Music ring ran low" | The music streams from the PC and the IOP is busy with the network. From a disc it plays evenly. See *Music stutters over ps2link*. |
 | A sound plays in one scene and is silent in another, or is silent since it was moved into C++ | The game loads only the sounds each scene, layer and bank uses, so nothing loaded it there. Put it in a bank that you load, or tick **Always loaded** on the sound in **Project > Audio**. See *SPU2 sample RAM* above. |
 | A sound is silent the first time, right after Set Sound Bank Loaded | Bank sounds load one per frame. Load the bank a moment earlier. |
+| The game freezes a moment after its first "Music ring ran low" line, and PCSX2's log says `Vif1: Unknown VifCmd` | Fixed in 1.169.1. The warning is printed from the engine's audio thread, whose stack was too small for it, and the overflow corrupted a renderer packet. Rebuild with a current editor. A build since then reports `Audio thread stack overflow` instead of freezing if that thread ever outgrows its stack again. |
 | A Play Sound node does nothing, sometimes | Its priority is not above anything currently playing, so it is being dropped. Raise it, or pin it a channel. |
 | A pinned sound stopped layering over itself | That is the fix — pinning cuts off, as the parameter always claimed. Use auto if you want copies to overlap. |
 | Nothing plays at all, on hardware, but PCSX2 is fine | Not this page. See the EE cache write-back in the `tyra-engine-dev` skill's audio section. |

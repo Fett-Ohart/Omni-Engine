@@ -84,7 +84,7 @@ bool CollisionMesh::intersectTri(const float* t, const Vec4& origin,
 
 bool CollisionMesh::raycast(const Vec4& origin, const Vec4& dir, float maxDist,
                             float* outDist) const {
-  return raycast(origin, dir, maxDist, outDist, nullptr);
+  return raycast(origin, dir, maxDist, outDist, static_cast<float*>(nullptr));
 }
 
 bool CollisionMesh::raycast(const Vec4& origin, const Vec4& dir, float maxDist,

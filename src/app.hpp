@@ -19,13 +19,17 @@
 #include "aigen.hpp"
 #include "audiopreview.hpp"
 #include "camtake.hpp"
+#include "chargen.hpp"
 #include "dronegen.hpp"
+#include "gibake.hpp"
 #include "history.hpp"
 #include "phonecam.hpp"
+#include "posefilter.hpp"
 #include "gibake.hpp"
 #include "litbake.hpp"
 #include "shadowbake.hpp"
 #include "procbake.hpp"
+#include "visionpose.hpp"
 #include "matbake.hpp"
 #include "modelao.hpp"  // the automatic model-AO baker + its per-asset plan
 #include "menubake.hpp"  // CreditsLayout member (Credits Editor preview)
@@ -443,6 +447,8 @@ private:
     // An editor note pinned into the scene (docs/comments.md). Selects it and
     // puts the keyboard in the Properties field, because a note with no text
     // is the one object that is useless the moment it is created.
+    void addCloth();
+    void addWind();
     void addComment();
     void drawAddObjectMenu();
     // Area picker for a "catch area" reference (Mirror/Portal/feed Camera) or
@@ -583,6 +589,7 @@ private:
     // static .obj model only takes the mesh-LOD distance. Returns true when a
     // value changed (caller commits).
     bool drawLodOverrides(SceneObject& o, bool animated = true);
+    bool drawFootIk(SceneObject& o);
     // The static model's distant version (billboard impostor / hull proxy):
     // one kind, one Bake, the switch distance. Returns true on a change.
     bool drawDistantVersion(SceneObject& o);
@@ -891,6 +898,8 @@ private:
         bool ok = false;
         std::string error;
         std::vector<std::string> clips;
+        std::vector<std::string> bones;
+        std::vector<int> boneParents;
         int vertexCount = 0, frameCount = 0;
         // Frame-zero baked bounds, retained for the Asset Browser's Size
         // dialog so clicking it never triggers a second animation bake.
@@ -1272,6 +1281,44 @@ private:
     // so scrubbing stays cheap, and the release settles once.
     void droneSeek(double sec, bool settle = true);
 
+    // Tools > Character Generator: a rigged, skinned, PS2-budget human built
+    // from the MakeHuman CC0 data (chargen, docs/character-generator.md).
+    // "Add to scene" writes the .glb into res/models/characters and drops in a
+    // Model object - from there it is an ordinary animated model.
+    void drawCharacterGeneratorWindow();
+    // (Re)builds charSkel_ + the skin texture from charParams_ (the expensive
+    // half) and then poses it.
+    void rebuildCharacterPreview();
+    // Skins charSkel_ at charAnimTime_ of the selected clip into the preview's
+    // interleaved array and bumps charPreviewVersion_ so the viewport
+    // re-uploads. Cheap enough to run every frame while a clip plays.
+    void refreshCharacterPose();
+    void addCharacterToScene();
+    // The Crowd button (docs/character-generator.md, "Crowds"): the current
+    // character once, N palette variants beside it, `people` Model objects.
+    void addCrowdToScene(int people, int variants, float spread, bool wander);
+    void makeCreatorPlayer(bool asChoice = false);  // asChoice: add to the player's characters  // the generator's "Player creator..." popup
+    // Tools > Mocap (docs/character-generator.md): a performer's motion driving
+    // a character in the editor as it arrives. The source is either a recorded
+    // `.tmocap` played back or the live phone link - deliberately the same
+    // code path, because a stream that only works when a phone is present is a
+    // stream nobody can debug.
+    void drawMocapWindow();
+    // Binds the chosen character to the current source and starts from scratch.
+    void mocapRebind();
+    // One frame in: retarget it onto the character, and append it to the take
+    // when recording.
+    void mocapApplyFrame(const float* rot, const float* hips, bool haveHips, float t,
+                         const float* rootRot = nullptr,
+                         const phonecam::BodyFrame* vision = nullptr);
+    void mocapStopRecording();
+    // The two a performer triggers from the phone as well as from here.
+    void mocapZero();
+    void mocapBakeClip();
+    void mocapReadVisionResult();
+    void mocapLogVisionFrame(float t);
+    void mocapArmCalibration();
+    void mocapCalibrateFromPhone();
     // Tools > Animation Editor (docs/animated-models.md). Non-destructive:
     // every control writes an AnimClipEdit, never the source .glb/.fbx.
     void drawAnimEditorWindow();
@@ -1710,6 +1757,9 @@ private:
     void phoneCamTick();
     void startPhoneCam();
     void stopPhoneCam();
+    void drawPhoneLinkWindow();
+    // One status line + a way in, for a window that consumes the link.
+    void drawPhoneLinkSummary();
     void drawPhoneCamWindow();
     // Streams the frame the viewport just rendered. Called from
     // drawViewportWindow right after render(), so the phone sees exactly the
@@ -1840,6 +1890,9 @@ private:
     // existed. See docs/toolchain-image.md.
     std::string globalToolchainImage_;
     std::string globalBuildBackend_ = "native";
+    // FreeDVDBoot filesystem folder (docs/freedvdboot.md). Downloaded by the
+    // user, never shipped with the editor - the files carry no licence.
+    std::string globalFreeDvdBootDir_;
     // Parent folder proposed as the location for new projects (Edit >
     // Preferences). Empty = fall back to ~/TyraProjects.
     std::string globalDefaultProjectsDir_;
@@ -2776,6 +2829,141 @@ private:
     void droneScanTracks();
     std::string droneUniqueTrackName(const std::string& base) const;
 
+
+    // Character Generator (Tools > Character Generator). charSkel_ is the
+    // built character; charPrevTris_/charPrevRgba_ are the same thing in the
+    // interleaved form the viewport preview takes, rebuilt together so one
+    // version stamp covers both.
+    bool showCharGenerator_ = false;
+    chargen::Params charParams_ = chargen::presets().front().params;
+    int charPreset_ = 0;
+    glbparser::Skel charSkel_;
+    // One entry per generated part (body, clothes, shoes, hair): the posed
+    // triangles and the decoded texture that goes with them.
+    std::vector<std::vector<float>> charPrevTris_;  // pos3 + normal3 + uv2
+    struct CharPrevTex {
+        std::vector<unsigned char> rgba;
+        int w = 0, h = 0;
+    };
+    std::vector<CharPrevTex> charPrevTex_;
+    std::string charBuildError_;
+    std::vector<std::string> charWarnings_;
+    uint64_t charPreviewVersion_ = 0;
+    bool charPreviewDirty_ = true;
+    char charName_[64] = "character";
+    // The generator's thumbnails (item, hairstyle and preset cards): a worker
+    // builds the character, the main thread renders it into a texture
+    // (Viewport::renderCharacterIcon). Asked for by charIcon(), kept for the
+    // session. Key: "w:<item>", "h:<hair>", "p:<preset>".
+    struct CharIconJob;
+    static void buildCharIcon(CharIconJob& j);  // on a worker thread
+    std::map<std::string, uint32_t> charIcons_;
+    std::vector<std::string> charIconWanted_;
+    std::vector<std::shared_ptr<CharIconJob>> charIconJobs_;
+    uint32_t charIcon(const std::string& key);
+    void pumpCharIcons();
+    // Undo/redo inside the generator: every settled change (mouse up) is a step.
+    std::vector<chargen::Params> charHistory_;
+    int charHistoryAt_ = -1;
+    // What Randomize keeps.
+    bool charKeepBody_ = false, charKeepFace_ = false, charKeepOutfit_ = false,
+         charKeepColours_ = false;
+    int charCrowdPeople_ = 12;
+    int charCrowdVariants_ = 6;
+    float charCrowdSpread_ = 6.0f;
+    bool charCrowdWander_ = true;
+    bool charCrowdLight_ = true;  // build the crowd on the crowd body (Params::detail 0)
+    int charCreatorLooks_ = 3;  // colour looks the in-game creator offers
+    // Clip playback in the preview: which generated clip, where in it, and
+    // whether it is running. Editor state only - it never reaches the asset.
+    int charClip_ = 0;
+    float charAnimTime_ = 0.0f;
+    bool charPlaying_ = true;
+    unsigned charSeed_ = 1;   // the Randomize button's next seed
+    char charClipFilter_[48] = "";
+    // Mocap (Tools > Mocap). mocapSkel_ is the character being puppeted - its
+    // NODE transforms are overwritten every frame, which is what
+    // charanim::poseMesh reads when no clip is playing.
+    bool showMocap_ = false;
+    std::string mocapModel_;          // project-relative .glb driving the puppet
+    glbparser::Skel mocapSkel_;
+    charanim::LiveRetarget mocapBind_;
+    glbparser::Skel mocapSource_;     // file playback: the take as a source rig
+    int mocapSourceKind_ = 0;         // 0 none, 1 file, 2 live link
+    uint64_t mocapLiveSkelSeq_ = 0;   // the phone skeleton mocapBind_ was built from
+    int mocapLiveHips_ = -1;          // where the heading is composed in
+    bool mocapGround_ = true;         // plant the feet on the floor
+    bool mocapVision_ = true;         // drive head/wrists from the phone's Vision pass
+    visionpose::Tracker mocapVisionTracker_;
+    // The heading the stream started at; every later one is measured
+    // against it, exactly as the hips translation is.
+    float mocapHeadingBase_[4] = {0, 0, 0, 1};
+    bool mocapHaveHeadingBase_ = false;
+    // The performer's OWN rest pose, captured from a live frame while they
+    // stand in a T-pose. Replaces ARKit's neutral skeleton as the thing every
+    // later frame is a delta from - see mocapRebind.
+    std::vector<float> mocapCalibRot_;
+    bool mocapHaveCalib_ = false;
+    bool mocapCalibrated_ = false;   // did the live rig actually use it?
+    // Nobody can press a button and be in a T-pose at the same time, so the
+    // capture can be armed and fire on a countdown. Seconds, and the wall
+    // clock it fires at (<0 = not armed).
+    int mocapCalibDelay_ = 3;
+    double mocapCalibAt_ = -1.0;
+    std::vector<float> mocapLastFrameRot_;  // newest raw frame, for calibrating
+    bool mocapFilterEnabled_ = true;
+    posefilter::PoseFilter mocapFilter_;
+    // The live skeleton's names and tree, taken once at bind. Reading them
+    // from the link per frame copies 91 strings under a mutex, 30 times a
+    // second, for data that cannot change without a rebind.
+    std::vector<std::string> mocapLiveJoints_;
+    std::vector<int> mocapLiveParents_;
+    std::vector<float> mocapLiveRestRot_;
+    std::vector<std::string> mocapVisionNotes_;
+    int mocapVisionDriven_ = 0;
+    // The last raw observation, kept purely so the window can SHOW it. Three
+    // very different faults look identical on a character - Vision finding
+    // nothing, Vision found and the geometry wrong, geometry right and an axis
+    // convention flipped - and each is a different month of work. Numbers on
+    // screen tell them apart in a minute.
+    phonecam::BodyFrame mocapVisionLast_;
+    bool mocapHaveVisionLast_ = false;
+    float mocapVisionSolvedHead_[3] = {0, 0, 0};   // yaw, pitch, roll, degrees
+    float mocapVisionSolvedWrist_[2][3] = {{0, 0, 0}, {0, 0, 0}};
+    // Appends every observation to a file so a session can be picked apart
+    // offline instead of read off a screen.
+    // Where the last recording landed, so the window can offer to open it
+    // instead of leaving the operator to find it.
+    std::string mocapLastTakePath_;
+    bool mocapVisionLog_ = false;
+    std::string mocapVisionLogPath_;
+    std::vector<float> mocapFrameRot_;  // scratch: source rotations + the heading
+    std::string mocapTake_;           // the file being played back
+    float mocapTime_ = 0.0f;
+    bool mocapPlaying_ = false;
+    std::string mocapNote_;
+    std::vector<std::vector<float>> mocapPrevTris_;
+    std::vector<CharPrevTex> mocapPrevTex_;
+    uint64_t mocapPrevVersion_ = 0;
+    // Face-on, unlike the Character Generator's three-quarter view. There you
+    // are judging a silhouette; here you are watching somebody who is standing
+    // square to a camera, and the point is to compare them with the character.
+    // A quarter turn between the two is exactly the confusion to avoid.
+    float mocapAngle_ = 0.0f, mocapPitch_ = 6.0f, mocapZoom_ = 1.0f;
+    // Recording buffers the SOURCE frames, not the retargeted pose: a take is
+    // reusable on any character, a baked pose is not.
+    bool mocapRecording_ = false;
+    std::vector<float> mocapRecTimes_;
+    std::vector<float> mocapRecRot_;   // frames * joints * 4
+    std::vector<float> mocapRecHips_;
+    std::vector<float> mocapRecRoot_;
+    std::vector<float> mocapRecFrame_;   // scratch: what one recorded frame stores  // frames * 3
+    char mocapName_[64] = "take";
+
+    float charGenAngle_ = 76.0f, charGenPitch_ = 6.0f, charGenZoom_ = 1.0f;
+    float charGenPan_[3] = {0.0f, 0.0f, 0.0f};  // pivot offset from the body's centre (middle drag, Face)
+    bool charGenSpin_ = false;
+    int charGenDisplayMode_ = 0;
     int selectedHud_ = -1;
     int uiFxSel_ = 0;
     int selectedText_ = -1;
@@ -3189,6 +3377,7 @@ private:
 
     // --- Phone camera link state (see the method block above) ---------------
     phonecam::Link phoneCam_;
+    bool showPhoneLinkWindow_ = false;
     bool showPhoneCamWindow_ = false;
     // Machine-global settings (editor.ini).
     phonecam::PreviewPrefs phoneCamPrefs_;
@@ -3856,6 +4045,7 @@ private:
     // and folded back when the field loses focus.
     char prefTitleIdBuf_[32] = {};
     std::string prefTitleIdShown_;  // the model id the buffer was seeded from
+    std::string prefTitleIdProject_;  // ...and the projectId it belonged to
 
     // "Editor Preferences" modal edit buffers (Edit > Preferences). Every
     // change is applied and saved at once - the buffers only hold typing.
@@ -3876,6 +4066,7 @@ private:
     char prefDefaultProjectsDir_[512] = "";  // default parent folder for new projects
     char prefDisplayName_[48] = "";          // session display name (editor.ini)
     char prefSessionCacheDir_[512] = "";     // remote-project cache root override
+    char prefFreeDvdBootDir_[512] = "";      // FreeDVDBoot Filesystems/<version> folder
     int prefAiBackend_ = 0;            // index into aigen::backendIds()
     char prefAiModel_[128] = "";       // "" = the backend's default model
     // Model combo shows "Custom..." + a free-text field when the staged model
@@ -4370,8 +4561,12 @@ private:
     // its addresses on demand.
     struct DbgCrash {
         bool present = false;
+        bool fromPs2Link = false;  // raw TLB/IOP dump, no frame/scene metadata
         std::string raw;      // the whole report, for Copy
+        std::string code;     // stable TXE-EE/IOP-nnnn identifier
         std::string cause;    // decoded name
+        std::string description;  // short human diagnosis
+        int excCode = -1;
         uint32_t epc = 0, badvaddr = 0, frame = 0;
         int scene = -1;
         std::vector<uint32_t> trace;
@@ -4380,6 +4575,7 @@ private:
         bool resolving = false;
     };
     DbgCrash dbgCrash_;
+    size_t dbgPs2ExceptionScanSize_ = 0;  // ignore old cumulative-log lines
     size_t dbgCrashSize_ = 0;   // last seen size of crash.txt (change = new)
     double dbgCrashNextRead_ = 0.0;
     // VU1 packet capture (docs/devkit.md): "show me what the EE actually fed

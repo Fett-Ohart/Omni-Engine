@@ -620,6 +620,22 @@ inline const std::vector<FlowNodeType>& flowNodeTypes() {
                         "Flips whichever it currently is."},
          .desc = "Turns an object's rendering on and off. Read the state back "
                  "with the pure bool Is Visible."},
+        {.key = "SetFootIk", .title = "Set Foot IK",
+         .category = "Object", .strKind = FlowParamKind::ObjectName,
+         .strTip = "The animated object whose authored Foot IK solver to "
+                   "control. Empty = this graph's own object. Enabling an "
+                   "object that does not have Foot IK configured is a no-op.",
+         .idIn = true, .idOut = true, .execInCount = 3,
+         .execInLabels = {"enable", "disable", "toggle"},
+         .execInTips = {
+             "Runs the object's authored Foot IK solver.",
+             "Returns the object to its unmodified animation pose and clears "
+             "remembered foot contacts.",
+             "Flips the current runtime state. Useful for an in-motion A/B "
+             "comparison without rebuilding the game."},
+         .desc = "Enables, disables or toggles an animated object's Foot IK "
+                 "at runtime. The authored Foot IK checkbox remains the master "
+                 "capability; this node is the live switch."},
         {.key = "SetLight", .title = "Set Light", .category = "Object",
          .strKind = FlowParamKind::ObjectName,
          .strTip = "The Point Light object to drive. Empty = this graph's own "
@@ -1009,6 +1025,42 @@ inline const std::vector<FlowNodeType>& flowNodeTypes() {
          .desc = "Drives an animated .glb/.fbx model's clip playback. Nothing "
                  "else can be a target: a primitive or a static .obj has no "
                  "skeleton to pose."},
+        // A generated character's face (docs/character-generator.md, "A living
+        // face", "Expressions"): rotation overrides on top of any clip, so they
+        // combine with whatever the model is doing.
+        {.key = "Emote", .title = "Emote", .category = "Animation",
+         .numCount = 2, .numLabels = {"Expression", "Seconds"},
+         .numTips = {"The face to make. It eases in and back out; a new Emote "
+                     "replaces the one showing.",
+                     "How long it is held before the face relaxes to neutral. "
+                     "0 = until the next Emote."},
+         .numChoices = {"Neutral|Smile|Angry|Surprised|Sad", nullptr},
+         .idIn = true, .idOut = true,
+         .desc = "Puts an expression on a character from the Character "
+                 "Generator - brows, mouth corners, lids and jaw - on top of "
+                 "its animation. Models without face bones ignore it."},
+        {.key = "Talk", .title = "Talk", .category = "Animation",
+         .numCount = 1, .numLabels = {"Seconds"},
+         .numTips = {"How long the jaw moves in syllables. A sound emitter with "
+                     "this character as its Speaker lip-syncs instead."},
+         .idIn = true, .idOut = true, .execInCount = 2,
+         .execInLabels = {"talk", "stop"},
+         .execInTips = {"Starts talking for Seconds.", "Shuts the mouth now."},
+         .desc = "Makes a character from the Character Generator talk: its "
+                 "jaw moves in syllables over whatever clip plays. For a real "
+                 "voice, set the sound emitter's Speaker instead."},
+        {.key = "CharacterCreator", .title = "Character Creator", .category = "Animation",
+         .strKind = FlowParamKind::MenuName,
+         .strTip = "Optional: a menu (Project panel > Menus) to be its screen - "
+                   "rows of the \"Character creator option\" kind dress the "
+                   "character, styled like any menu. Empty = the built-in screen.",
+         .idIn = true, .idOut = true,
+         .desc = "Opens the in-game Character Creator on a character from the "
+                 "Character Generator built with creator options or colour "
+                 "variants (the player when the target is neither): the player "
+                 "picks colours, hair, hat and glasses with the D-pad, Cross "
+                 "keeps it, Circle undoes it. The player's choice survives scene "
+                 "changes and is saved with the game."},
         // AI (docs/navigation-ai.md). NPCs walk the nav grid baked at build
         // time (navmesh.cpp -> nav_data.gen.hpp); paths come from A* on the
         // EE (navigation.gen.cpp), agents snap to the terrain and turn to
@@ -2522,6 +2574,55 @@ inline const std::vector<FlowNodeType>& flowNodeTypes() {
                  "release build emits nothing). The printf of the graph."},
         // Logic gates: the bool input pin accepts several links - the gates
         // fold over all of them.
+        // IOP co-processor compute (docs/iop-compute.md). Its own category
+        // because the whole point of these two is that they are about WHERE
+        // work runs, not what it does - and because they are useless apart:
+        // nothing may call Run IOP Job without having asked IOP Available
+        // first, and having them next to each other in the add menu is what
+        // makes that obvious.
+        {.key = "IopAvailable", .title = "IOP Available", .category = "IOP",
+         .pure = true, .boolOut = true,
+         .desc = "True when this console's IOP - the R3000A that is a physical "
+                 "PS1 CPU in a fat PS2 - is actually usable for computing: the "
+                 "project's IOP module loaded, its RPC answered, AND it "
+                 "returned the right answer to a calibration sum. False on "
+                 "anything else, including a build with the IOP compute "
+                 "preference off, so a graph can be written once and simply "
+                 "take the EE path on hardware that cannot help. Note there is "
+                 "deliberately no \"am I a fat PS2\" node: console identity "
+                 "cannot be read honestly (the BIOS version says nothing under "
+                 "an emulator), so this reports a measured capability instead."},
+        {.key = "IopRunJob", .title = "Run IOP Job", .category = "IOP",
+         .strKind = FlowParamKind::VarName,
+         .strTip = "Flow variable the job's first result word is written to. "
+                   "Read it back with Get Int.",
+         .numCount = 4,
+         .numLabels = {"Job", "Arg 1", "Arg 2", "Arg 3"},
+         .numTips = {"Index into this project's job table - the order the "
+                     "functions appear in iop/user_jobs.c, counting from 0. "
+                     "Appending a job is safe; reordering them silently "
+                     "repoints every graph.",
+                     "First integer handed to the job. The IOP has no FPU, so "
+                     "these are rounded to whole numbers - pass fixed point if "
+                     "you need fractions.",
+                     "Second integer handed to the job.",
+                     "Third integer handed to the job."},
+         .execOutCount = 2,
+         .execOutLabels = {"done", "no IOP"},
+         .desc = "Runs one of this project's own IOP jobs (iop/user_jobs.c) and "
+                 "stores its first result word in a flow variable. Continues on "
+                 "\"done\" when the IOP answered, and on \"no IOP\" when the "
+                 "job did not run - so the fallback path is part of the graph "
+                 "rather than something to remember. This node BLOCKS until the "
+                 "job returns: one round trip costs 150-200us on top of the job "
+                 "itself, which is measurable against a 20ms frame, so keep jobs "
+                 "short here and use a script (txiop::submit / txiop::poll) when "
+                 "the work is long enough to want overlapping with the frame. "
+                 "Note the module serves ONE request at a time, so this node "
+                 "also takes its \"no IOP\" output when a script already has a "
+                 "job in flight - if a scene both scripts the IOP per frame and "
+                 "runs this node, they contend and the node is the one that "
+                 "loses."},
         {.key = "And", .title = "AND", .category = "Logic", .pure = true,
          .boolIn = true, .boolOut = true,
          .desc = "Pure bool gate: AND over all wired bool inputs."},

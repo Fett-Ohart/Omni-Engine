@@ -8,6 +8,7 @@
 #include "input_map.gen.hpp"  // On Action / Set Input Preset
 #include "facts.gen.hpp"  // World Facts store + save walks
 #include "sound_bank.gen.hpp"  // Play Sound, sound banks
+#include "txiop.gen.hpp"  // IOP Available / Run IOP Job
 #include "scripts/navigation.gen.hpp"  // AI nodes (Patrol/Chase/Flee/On Player Seen)
 #include "scripts/live_debug.gen.hpp"  // Live Debugger hits / halt / force-fire
 

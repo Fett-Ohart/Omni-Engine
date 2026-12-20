@@ -36,12 +36,16 @@ class Audio {
   /** Modified by TyraX: how long the audio thread sleeps between polls while
    * no song plays (ms). 0 restores the old 0.5 ms poll. */
   u32 idleSleepMs = 16;
+  /** Added by TyraX: reports (once) a write past the bottom of the audio
+   * thread's stack. Called by the audio thread after every work(). */
+  void checkStackGuard();
 
  private:
   ee_thread_t thread;
   int threadId;
-  static const u16 threadStackSize;
+  static const u32 threadStackSize;
   u8* threadStack;
+  bool stackGuardReported = false;
 
   void initAUDSRV();
   void initThread();

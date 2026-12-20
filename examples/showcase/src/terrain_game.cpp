@@ -336,6 +336,10 @@ void TerrainGame::loop() {
   const bool saveMenuActive = updateSaveMenu();
   const bool gameMenuWasOpen = gameMenuIndex >= 0;  // before updateGameMenu()
   const bool gameMenuPausing = updateGameMenu();  // false for overlay menus
+  // The in-game Character Creator owns the pad but not the clock: the world
+  // (and the character being dressed) keeps moving behind it.
+  const bool creatorWasOpen = creatorObj >= 0;
+  const bool creatorOwnsPad = updateCharCreator() || creatorWasOpen;
   // Live Debugger (docs/live-debugger.md): the pump runs before anything reads
   // the halt, and a halt then freezes the world exactly the way a pausing menu
   // does - scripts, walker, particles and animation stop while frames keep
@@ -345,14 +349,15 @@ void TerrainGame::loop() {
   // The renderer's two 0.5 ms frame sleeps only while the editor's Live
   // Debugger is attached (RendererCore::setFrameYield): -1.05 ms a frame
   // everywhere else, measured on a PS2.
-  engine->renderer.core.setFrameYield(livedbg::attached());
+  engine->renderer.core.setFrameYield(livedbg::needsFrameYield());
   const bool dbgHalted = livedbg::halted();
   const bool menuActive = saveMenuActive || gameMenuPausing || dbgHalted;
   // An open menu owns the pad even when it doesn't pause the world (overlay
   // menus, and the frame X closes a pausing menu): gameplay must not read that
   // same press too, or the X that drives the menu also makes the player jump.
   const bool menuOwnsPad =
-      saveMenuActive || gameMenuWasOpen || gameMenuIndex >= 0 || dbgHalted;
+      saveMenuActive || gameMenuWasOpen || gameMenuIndex >= 0 || dbgHalted ||
+      creatorOwnsPad;
   g_gameplayPaused = menuActive;  // freezes particles + animation playback
   // Option-block menu rows drive their bound engine settings every frame
   // (volume, deadzone, curve, display) - runs regardless of pause so a saved
@@ -664,6 +669,7 @@ void TerrainGame::loop() {
   } else {
     cameraUp = Tyra::Vec4(0.0F, 1.0F, 0.0F);  // a cutscene ending un-tilts
   }
+  creatorCamera();  // the Character Creator frames who it dresses
   // Visual shake must not move the terrain residency/LOD focus.
   terrainFocusX = cameraLookAt.x;
   terrainFocusZ = cameraLookAt.z;
@@ -960,6 +966,7 @@ void TerrainGame::loop() {
     // scene and HUD (texts included), under the pause menus (no-op unless a
     // cutscene draws).
     sequences::renderOverlay(engine, scriptCtx);
+    renderCharCreator();
     renderGameMenu();
     renderSaveMenu();
     drawDebugHud(engine, cameraPosition, cameraLookAt);
@@ -1948,11 +1955,51 @@ void TerrainGame::freeMaterialAsset(int i) {
 // PNGs next to the .tskl and link to each instance's materials by id.
 void TerrainGame::loadAnimModelAsset(int i) {
   if (i < 0 || i >= ANIM_MODEL_COUNT || animModelLoaded[i]) return;
+  adoptAnimModel(i, TsklLoader::load(ANIM_MODEL_PATHS[i]));
+}
+
+void TerrainGame::adoptAnimModel(int i, std::unique_ptr<SkelModel> model) {
+  if (i < 0 || i >= ANIM_MODEL_COUNT || animModelLoaded[i]) return;
   animModelLoaded[i] = 1;
-  auto model = TsklLoader::load(ANIM_MODEL_PATHS[i]);
   if (!model) return;  // stays empty - objects using it render nothing
   GameAnimModel& gam = gameAnimModels[i];
   gam.textures.assign(model->parts.size(), nullptr);
+  // Creator options: the generator names an option's part (material)
+  // "<kind>:opt-<slot>-<id>" - "optd-" = worn as built, "opth-" = a
+  // hairstyle's twin pressed under a hat, which comes after its plain part.
+  gam.optSlot.assign(model->parts.size(), 0);
+  gam.optIndex.assign(model->parts.size(), -1);
+  gam.optUnderHat.assign(model->parts.size(), 0);
+  for (size_t m = 0; m < model->parts.size(); ++m) {
+    const std::string& nm = model->parts[m].name;
+    size_t at = nm.find(":opt");
+    if (at == std::string::npos) continue;
+    at += 4;
+    const char kind = at < nm.size() ? nm[at] : 0;
+    if (kind == 'd' || kind == 'h') ++at;
+    if (at >= nm.size() || nm[at] != '-') continue;
+    const size_t dash = nm.find('-', at + 1);
+    if (dash == std::string::npos) continue;
+    const std::string slot = nm.substr(at + 1, dash - at - 1);
+    const std::string id = nm.substr(dash + 1);
+    const int s = slot == "hair" ? 1 : slot == "head" ? 2 : slot == "face" ? 3 : 0;
+    if (s == 0) continue;
+    if (kind == 'h') {
+      for (int k = 0; k < gam.optCount[s]; ++k)
+        if (gam.optIds[s][k] == id) {
+          gam.optSlot[m] = (s8)s;
+          gam.optIndex[m] = (s8)k;
+          gam.optUnderHat[m] = 1;
+          gam.hatHair = true;
+        }
+      continue;
+    }
+    gam.optSlot[m] = (s8)s;
+    gam.optIndex[m] = (s8)gam.optCount[s];
+    if (kind == 'd') gam.optDefault[s] = gam.optCount[s];
+    gam.optIds[s].push_back(id);
+    ++gam.optCount[s];
+  }
   for (size_t m = 0; m < model->parts.size(); ++m) {
     const std::string& path = model->parts[m].texturePath;
     if (path.empty()) continue;
@@ -1962,6 +2009,27 @@ void TerrainGame::loadAnimModelAsset(int i) {
       gam.textures[m] = t;
     else  // missing texture degrades the part to its plain color
       model->parts[m].texturePath.clear();
+  }
+  // Crowd palette variants: "<texture>.v<k>.pal" beside each palettized
+  // texture - a Texture that borrows the base's texels and brings only its
+  // CLUT (1 KB of VRAM per person; docs/character-generator.md, "Crowds").
+  for (int v = 1; v <= ANIM_MODEL_VARIANTS[i]; ++v) {
+    std::vector<Texture*> vt(model->parts.size(), nullptr);
+    for (size_t m = 0; m < model->parts.size(); ++m) {
+      Texture* base = gam.textures[m];
+      if (!base || !base->clut || base->clut->width == 0) continue;
+      const std::string& tp = model->parts[m].texturePath;
+      if (tp.size() < 4) continue;
+      const std::string pal =
+          tp.substr(0, tp.size() - 4) + ".v" + std::to_string(v) + ".pal";
+      unsigned char rgba[1024];
+      FILE* f = fopen(FileUtils::fromCwd(pal).c_str(), "rb");
+      if (!f) continue;
+      const size_t got = fread(rgba, 1, sizeof(rgba), f);
+      fclose(f);
+      if (got >= 64) vt[m] = new Texture(base, rgba, (int)(got / 4));
+    }
+    gam.variants.push_back(std::move(vt));
   }
   // Local-space cull box: the .tskl AABB is a union over every clip
   // (sampled by the baker), padded 10% per axis for pose positions
@@ -1990,6 +2058,14 @@ void TerrainGame::loadAnimModelAsset(int i) {
 void TerrainGame::freeAnimModelAsset(int i) {
   if (i < 0 || i >= ANIM_MODEL_COUNT || !animModelLoaded[i]) return;
   GameAnimModel& gam = gameAnimModels[i];
+  // variants first: each borrows its base's texels
+  for (auto& vt : gam.variants)
+    for (Texture* t : vt)
+      if (t) {
+        engine->renderer.core.texture.freeTextureBuffers(t->id);
+        delete t;
+      }
+  gam.variants.clear();
   for (const std::string& path : gam.texPaths) releaseTexture(path);
   gam = GameAnimModel();
   animModelLoaded[i] = 0;
@@ -2043,8 +2119,9 @@ void TerrainGame::applyLayerResidency() {
     for (int f = 0; f < (d.emitFrames > 1 ? d.emitFrames : 1); ++f)
       if (d.material >= 0 && d.material + f < (int)materialNeed.size())
         materialNeed[d.material + f] = 1;
-    if (d.animModel >= 0 && d.animModel < (int)animNeed.size())
-      animNeed[d.animModel] = 1;
+    // the player's chosen body (the creator's Body row), not the authored one
+    const int am = effectiveAnimModel(i, d.animModel);
+    if (am >= 0 && am < (int)animNeed.size()) animNeed[am] = 1;
   }
   // Active spawn-pool clones keep their template's assets resident even when
   // the template's own layer is out (a clone from a no-layer template must
@@ -2131,6 +2208,7 @@ void TerrainGame::applyLayerResidency() {
     if (!materialNeed[i] && materialLoaded[i]) freeMaterialAsset(i);
   for (int i = 0; i < (int)animNeed.size(); ++i)
     if (!animNeed[i] && animModelLoaded[i]) freeAnimModelAsset(i);
+  SkelInstance::clearOutputPool();  // the old crowd's skin buffers
   for (int i = 0; i < (int)texNeed.size(); ++i)
     if (!texNeed[i] && sceneTexLoaded[i]) freeSceneTexture(i);
 
@@ -2207,6 +2285,7 @@ void TerrainGame::activateObject(int i) {
   RuntimeObject& o = runtimeObjects[i];
   o = RuntimeObject();
   o.data = SCENE_OBJECTS[i];
+  o.data.animModel = effectiveAnimModel(i, o.data.animModel);  // the chosen body
   o.visible = o.data.type != 4 && o.data.type != 6 &&
               !(o.data.type == 7 && !o.data.emitEnabled);
   o.dirty = true;
@@ -2236,6 +2315,40 @@ void TerrainGame::deactivateObject(int i) {
 // pinned by applyLayerResidency while it lives, and a clone spawned before
 // its model streamed in re-arms its geometry when the asset lands
 // (processOneStreamJob).
+// Admission estimates cover per-instance geometry that can be built later
+// in the frame. Asset decoding and arbitrary script allocations have their
+// own working sets; these estimates are a guard, not a heap reservation.
+size_t TerrainGame::estimateObjectMemory(const SceneObjectData& d) const {
+  size_t bytes = 64u * 1024u;
+  if (d.animModel >= 0 && d.animModel < (int)gameAnimModels.size()) {
+    const auto& skeleton = gameAnimModels[d.animModel].src;
+    if (!skeleton) return bytes + 256u * 1024u;
+    for (const auto& part : skeleton->parts) {
+      bytes += size_t(part.vertexCount) * 128u;
+      for (const auto& lod : part.lods) bytes += size_t(lod.vertexCount) * 128u;
+    }
+  } else if (d.type == 5 && d.model >= 0 && d.model < (int)gameModels.size()) {
+    if (!modelLoaded[d.model]) return bytes + 256u * 1024u;
+    for (const auto& part : gameModels[d.model].parts) {
+      bytes += part.verts.size() / 8u * 192u;
+      for (const auto& lod : part.lodVerts) bytes += lod.size() / 8u * 192u;
+    }
+  } else if (d.type == 7 && d.emitCount > 0) {
+    bytes += size_t(d.emitCount) * 256u;
+  }
+  return bytes;
+}
+
+size_t TerrainGame::pendingSpawnMemory() const {
+  size_t bytes = 0;
+  for (int i = SCENE_OBJECT_COUNT; i < (int)runtimeObjects.size(); ++i) {
+    const auto& obj = runtimeObjects[i];
+    if (obj.active && obj.visible && obj.dirty)
+      bytes += estimateObjectMemory(obj.data);
+  }
+  return bytes;
+}
+
 int TerrainGame::spawnObjectAt(int templateIndex, float x, float y, float z,
                                float yaw) {
   if (templateIndex < 0 || templateIndex >= SCENE_OBJECT_COUNT) return -1;
@@ -2246,6 +2359,9 @@ int TerrainGame::spawnObjectAt(int templateIndex, float x, float y, float z,
       break;
     }
   if (slot < 0) return -1;  // MAX_SPAWNED_OBJECTS clones already live
+  if (!Tyra::Info::hasRuntimeMemory(
+          pendingSpawnMemory() + estimateObjectMemory(SCENE_OBJECTS[templateIndex])))
+    return -1;  // Leave the slot free; the caller may retry after despawning.
   RuntimeObject& o = runtimeObjects[slot];
   o = RuntimeObject();
   o.data = SCENE_OBJECTS[templateIndex];
@@ -2392,8 +2508,11 @@ void TerrainGame::updateLayerStreaming() {
   }
 
   if (!streamQueue.empty()) {
-    processOneStreamJob();  // one asset per frame - the streaming budget
-    return;                 // activation starts once everything is resident
+    // Keep the job queued under pressure. Unloads above still run, so the
+    // pending layer can be cancelled or resume after memory is released.
+    if (Tyra::Info::hasRuntimeMemory(pendingSpawnMemory() + 256u * 1024u))
+      processOneStreamJob();
+    return;
   }
 
   // All assets in: activate a few objects per frame until each loading
@@ -2402,12 +2521,16 @@ void TerrainGame::updateLayerStreaming() {
   for (int l = 0; l < lc; ++l) anyLoading |= (layerState[l] == 1);
   if (!anyLoading) return;
   int budget = 4;
+  size_t pendingBytes = pendingSpawnMemory();
   // Authored objects only: spawn-pool slots activate through spawnObjectAt.
   for (int i = 0; i < SCENE_OBJECT_COUNT && budget > 0; ++i) {
     const int l = SCENE_OBJECTS[i].layer;
     if (l < 0 || l >= lc || layerState[l] != 1 || runtimeObjects[i].active)
       continue;
+    const size_t bytes = estimateObjectMemory(SCENE_OBJECTS[i]);
+    if (!Tyra::Info::hasRuntimeMemory(pendingBytes + bytes)) continue;
     activateObject(i);
+    pendingBytes += bytes;
     --budget;
   }
   bool completed = false;

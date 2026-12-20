@@ -14,6 +14,7 @@
 
 #include "animmerge.hpp"
 #include "aobake.hpp"
+#include "cloth.hpp"
 #include "gibake.hpp"
 #include "glbparser.hpp"
 #include "navmesh.hpp"
@@ -612,6 +613,39 @@ public:
     };
     uint32_t renderTreePreview(int width, int height, const TreePreviewDesc& d);
 
+    // Character Generator live preview (Tools > Character Generator): the
+    // generated body in bind pose with its baked-down skin texture, straight
+    // from chargen - like the tree preview, nothing touches disk or the shared
+    // asset caches, and it renders into its OWN framebuffer so both tools can
+    // be open at once.
+    struct CharPreviewDesc {
+        // One entry per generated mesh part - body, clothes, shoes, hair -
+        // because each carries its own texture. Hair is drawn with the
+        // alpha-cutout path, the same one the tree preview's leaf cards use.
+        static constexpr int kMaxParts = 4;
+        struct Part {
+            const std::vector<float>* tris = nullptr;  // pos3+normal3+uv2
+            const unsigned char* rgba = nullptr;
+            int texW = 0, texH = 0;
+            bool cutout = false;
+        };
+
+        uint64_t version = 0;
+        Part parts[kMaxParts];
+        int partCount = 0;
+        float center[3] = {0, 0, 0};
+        float minY = 0.0f;
+        float radius = 1.0f;
+        float angleDeg = 0.0f;
+        float pitchDeg = 8.0f;
+        float zoom = 1.0f;
+        int displayMode = 0;  // 0 solid, 1 solid + wireframe overlay
+    };
+    uint32_t renderCharacterPreview(int width, int height, const CharPreviewDesc& d);
+    // A one-off render of `d` into a NEW size x size texture the caller owns
+    // (glDeleteTextures when done) - the Character Generator's item and preset
+    // thumbnails. Same backdrop, floor and shading as the live preview.
+    uint32_t renderCharacterIcon(int size, const CharPreviewDesc& d);
     // Model import window preview (docs/model-import.md): the planned models
     // straight from modelimport, before anything is written - nothing touches
     // disk or the shared asset caches. Own framebuffer (the rule above); the
@@ -1532,6 +1566,30 @@ private:
     void drawEmitterPreviews(const std::vector<SceneObject>& objects,
                              const float* viewProj, const float* eye,
                              const float* fwd);
+    // Cloth (docs/cloth.md): the SAME solver the generated game runs
+    // (src/cloth.cpp), one state per Cloth object keyed by object index. The
+    // mesh it produces is world-space, so it draws with an identity model
+    // matrix like a projected decal's baked mesh. `sig` is the rest-shape
+    // signature - transform plus grid plus pin - and a change re-lays the
+    // sheet; everything else (wind, gravity, damping, stiffness) is read live,
+    // so dragging those sliders adjusts a hanging curtain instead of dropping
+    // a new one.
+    struct ClothPreview {
+        cloth::State state;
+        Mesh mesh;
+        std::vector<float> interleaved;  // pos3 + color3 + uv2, uploadMesh's
+        float sig[12] = {};
+        bool haveSig = false;
+    };
+    std::map<int, ClothPreview> clothPreviews_;
+    double clothClock_ = 0.0;  // last sim time (advances with animClock_)
+    // Steps every Cloth object's simulation and refreshes its mesh. Called
+    // once per render, before the object pass that draws them.
+    void updateClothPreviews(const std::vector<SceneObject>& objects);
+    // Re-fills an already-uploaded mesh in place (creates it on first use).
+    // uploadMesh() allocates a new VAO/VBO per call, which a per-frame rebuild
+    // cannot use.
+    void refillMesh(Mesh& m, const std::vector<float>& interleaved);
     std::string terrainTexture_;  // resolved map_Kd of the terrain material
     float terrainTile_[2] = {1.0f, 1.0f};  // map_Kd -s: repeats per world unit
     float terrainKd_[3] = {1.0f, 1.0f, 1.0f};  // terrain material Kd tint
@@ -1628,6 +1686,27 @@ private:
     uint32_t treeFbo_ = 0, treeTex_ = 0, treeDepth_ = 0;
     int treeFbW_ = 0, treeFbH_ = 0;
 
+    // Character Generator preview target - its own, for the same reason.
+    void ensureCharFramebuffer(int width, int height);
+    uint32_t charFbo_ = 0, charTex_ = 0, charDepth_ = 0;
+    int charFbW_ = 0, charFbH_ = 0;
+    Mesh charPrevMesh_[CharPreviewDesc::kMaxParts];
+    uint32_t charPrevTex_[CharPreviewDesc::kMaxParts] = {};
+    uint64_t charPrevVersion_ = 0;
+    bool charPrevHasVersion_ = false;
+
+    // Shared body of the tool previews (tree, character): backdrop, checker
+    // floor and a list of meshes framed on an AABB. Only the framebuffer and
+    // what is drawn differ between the two, so the camera/framing math lives
+    // here once. Cutout meshes are drawn last, after every solid one.
+    struct PreviewDraw {
+        const Mesh* mesh = nullptr;
+        uint32_t texture = 0;
+        bool cutout = false;
+    };
+    void drawToolPreview(uint32_t fbo, int width, int height, const PreviewDraw* draws, int count,
+                         const float center[3], float minY, float radius, float angleDeg,
+                         float pitchDeg, float zoom, int displayMode, float panX = 0, float panY = 0);
     // Model import preview target + its uploaded meshes (renderImportPreview).
     uint32_t importFbo_ = 0, importTex_ = 0, importDepth_ = 0;
     int importFbW_ = 0, importFbH_ = 0;

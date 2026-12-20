@@ -459,6 +459,22 @@ If the ps2dev project ever states an explicit license, this entry should be
 replaced with it.
 
 ## The macOS app's host tools — GNU make, GMP, MPFR, MPC, zstd
+## FreeDVDBoot — no license, and therefore NOT redistributed
+
+[CTurt/FreeDVDBoot](https://github.com/CTurt/FreeDVDBoot) declares no license
+file at all. Unlike ps2client above — where an unlicensed homebrew *tool* is
+redistributed in the spirit of the ps2dev SDK — nothing of FreeDVDBoot ships
+here, in source or binary form: no `VIDEO_TS.IFO`, no `VTS_01_0.IFO`, no
+payloads, no prebuilt ISOs. `Project > Export FreeDVDBoot ISO` reads a copy the
+**user** downloaded to their own machine and points the editor at
+(`Edit > Preferences`), and writes it into an image on that user's disk.
+
+This is a deliberate design constraint, not an oversight — it is why the feature
+has a configuration step instead of working out of the box. Do not "simplify" it
+by vendoring the files. If upstream ever states a license, this entry is where
+that changes. See [docs/freedvdboot.md](docs/freedvdboot.md).
+
+## PS2SDK `audsrv` — Academic Free License v2.0
 
 `TyraX.app` (installer/build-macos.sh) carries, in
 `Contents/Resources/tools/macos/`, what the macOS build of the PS2DEV toolchain
@@ -513,12 +529,49 @@ PS2SDK repository.
 
 ---
 
+## The Character Generator kit
+
+`resources/chargen-kit.bin` is **redistributed**: it is committed here, linked
+into the editor binary, and parts of it (a body, its textures, garments, clips)
+end up inside every game that uses a generated character. It is built by
+[`tools/chargen-kit/`](tools/chargen-kit/README.md) with original studio artwork and these third-party sources released under
+[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/):
+
+| Source | What the kit derives from it |
+| --- | --- |
+| [MakeHuman](http://www.makehumancommunity.org/) — the `data/` directory of [makehuman](https://github.com/makehumancommunity/makehuman) (base mesh, macro and detail targets, skeleton, vertex weights) | the body's morph targets as deltas on its own vertices, the rig's joints and skin weights, the face-paint masks |
+| MakeHuman *system assets* pack (`makehuman_system_assets_cc0.zip`) | reference proxies for transferring morphs and weights, retained head/hand/foot geometry, eyes, eyebrows, eyelashes and 18 skin layers |
+| [Quaternius — Universal Animation Library 1 + 2 \[Standard\]](https://quaternius.com/packs/universalanimationlibrary.html) | 87 motion clips, retargeted onto the rig |
+
+The custom torso and limb meshes, studio wardrobe, face treatments and hair textures are project artwork.
+The clothing and portrait sheets use ImageGen. The yard jacket, boots and
+chignon incorporate meshes adapted from the example's Blender-authored
+Night Warden. Their build sources are in [studio](tools/chargen-kit/studio).
+
+**The distinction that matters: MakeHuman's data is CC0, the MakeHuman
+*program* is AGPL-3.0, and none of the program is used.** Nothing from the
+`makehuman` application's source tree is read, linked, copied or translated -
+TyraX implements the morph blending, the proxy fit, the rig collapse, the
+garment conversion and the glTF export itself. The assets were relicensed to
+CC0 in 2020 by Data Collection AB, Joel Palmius and Jonas Hauquier, with
+original work by Manuel Bastioni. MakeHuman also states that it claims nothing
+over characters made from that data.
+
+CC0 is a public-domain dedication and **requires no attribution**. MakeHuman
+and Quaternius are credited in [`README.md`](README.md) anyway, because this
+feature would not exist without them. A character exported by the generator is
+a derivative of CC0 data and carries no third-party obligation of its own.
+
+---
+
 ## A note on assets
 
-Everything above is **code**. Assets are a separate problem and the rules are
-not the same: a permissive code license on a project says nothing about the
-license on the models, textures or sounds it ships, and asset collections are
-routinely *mixed* — most files under one license, a long tail under another.
+Everything above is **code**, except the Character Generator kit directly above.
+Assets are a separate problem and the rules are not the same: a permissive code license
+on a project says nothing about the license on the models, textures or sounds it
+ships, and asset collections are routinely *mixed* — most files under one
+license, a long tail under another. MakeHuman is the exact illustration: its
+assets are CC0 while the application around them is AGPL.
 
 The policy: an asset pack is verified file-by-file, not project-by-project,
 before anything from it is committed here, and anything that cannot be

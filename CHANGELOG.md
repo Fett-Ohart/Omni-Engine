@@ -8,6 +8,15 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.16.1
+
+- **Exporting a disc image no longer collides with another export.** The export wrote two helper files under fixed names in your temp folder, so a second editor exporting at the same time - or the *Disc Layout* window refreshing during an export - could put the wrong file map on the disc, and the game then booted with no assets. Both are now built in memory.
+- **A disc whose file map cannot be read says so.** The game prints a line on the console instead of silently starting without its assets, and tries the read again first.
+- **The disc file map uses less memory on the console** and loads before the audio threads start.
+- **Title ID:** *Suggest* only appears while the field is empty, so one click cannot move an existing save folder. The save folder follows the region of a Sony-style prefix (`BESLES-...` for `SLES`, `BISLPS-...` for Japanese codes), and the field no longer carries half-typed text from one project to another.
+- **The `.iso` file name** keeps only the project name's own characters, so a project name with `/` or `..` cannot write the image outside the project folder.
+- **Exporting no longer crashes** when the project's ELF is not a file inside `bin/` (a project name with `..` in it, or one starting with a dot); it stops with a message instead.
+
 ## 2.16.0
 
 - **Exported PS2 ISOs work again.** A disc made with *Project > Export PS2 ISO* booted, but the game came up without most of its models, textures and materials. The PS2's own CD driver only looks at the first ~40 files of a folder, and a project's asset folders hold far more than that. The export now stores files under short names in small folders and writes a map the game reads at start-up, so nothing changes in your project or your code. The export also refuses to write an image the console could not read. Rebuild the game before exporting, so it knows how to read the map. See `docs/disc-image.md`.
@@ -30,6 +39,32 @@ under it as that release's notes, and the release's own page carries the date.
 - **`--capture-frame` and `--profile-frame` work against a real PS2 again.** Since the Live Debugger moved to the I/O processor, a command written from a shell never reached a console game. The process that deployed the game now forwards it, so both commands work as they do in PCSX2 - about two seconds per picture.
 - **The editor now knows when a game on a PS2 has crashed or frozen.** The console's I/O processor keeps running when the main CPU dies and tells the editor: "the console's IOP reports the game silent for N s - it crashed or hung". Before, a frozen game and a console that dropped off the network looked the same.
 - **A null or wild pointer on a real PS2 now gets a crash report.** With the EE crash handler on (debug builds), the most common crash there is - touching memory through a null or garbage pointer - used to skip the handler entirely: no `bin/crash.txt`, no TYRAX screen, only ps2link's register dump. It is now reported like every other crash, and the console log says `TYRAX EE CRASH` the moment it happens. Crash backtraces also stop listing stack addresses as code. See `docs/devkit.md`, "A null pointer is reported too".
+## 2.18.1
+
+- Small VU1-decoded procedural meshes can share a VIF1 submission. The
+  renderer reuses their cull commands within the existing EE cache budget.
+
+## 2.18.0
+
+- Eligible quantized procedural meshes now unpack on VU1. The renderer keeps
+  bounded EE decoding for unsupported draws and removes the experimental
+  masked VIF route for 32-bit packed meshes.
+
+## 2.17.0
+
+- Added opt-in 16-bit positions and UVs with 8-bit RGB for generated
+  procedural meshes. The runtime decodes one draw slice at a time. Packed
+  32-bit meshes now use that bounded path by default as well.
+
+## 2.16.0
+
+- Procedural triangle-list chunks can store packed vertex streams in EE RAM.
+  TyraX2 sends those streams directly through VIF, which restores constant
+  vertex components on the way into VU1.
+
+## 2.15.0
+
+- Runtime spawns check live EE memory before taking a slot. Streamed layers wait when memory is tight and resume after memory is released. The TyraX2 renderer gives up optional baked draw streams under pressure, and procedural mesh chunks reserve less vertex storage.
 
 ## 2.14.0
 
@@ -80,6 +115,30 @@ under it as that release's notes, and the release's own page carries the date.
 - Fading skid marks no longer re-upload every frame: after a crash they cost ~0.3 ms a frame on a PS2 instead of ~1 ms.
 - **Lite shine on other vehicles** (*Preferences > Graphics*, off by default): cars you are not driving reflect only on the panels that face the sky (roof, bonnet, boot, front and rear glass), with a steady sheen instead of the rim and highlight that follow the camera. On a PS2 a car-on-car crash then misses about 15% fewer frames. Re-import is not needed: the next build re-bakes the cars. Projects are saved as format 127.
 - A vehicle turned around with the rotate gizmo no longer starts the game (or the editor's test drive) facing the other way: its heading now comes from where the body points, not from the Y angle alone.
+## 2.16.0
+
+- A cyberpunk set in the Character Generator: Neon tech top, Strap cargos, Tech boots, a **Clear PVC jacket** and a **Neon visor**. Clear items are see-through on the PS2: the game draws them blended over the clothes underneath.
+- Character Creator: switching bodies uses much less memory (the file is parsed as it is read, hidden options release their buffers, and when memory is short the old body is freed first). A creator hero with many heavy options can still run out of memory while cycling bodies.
+
+## 2.15.0
+
+- All six Character Generator hairstyles (side crop, choppy pixie, rain bob, curtain shag, tide knot, low ponytail) are remodelled like the layered lob: layered hair cards with a real strand texture, a crown whorl, a bun coiled from the head and a ponytail that swings. Recipes keep their ids and get the new hair. The earlier versions stay in the Hair tab as "(old)".
+
+## 2.14.0
+
+- New hairstyle: **Layered lob**, a chin-to-collarbone cut with a deep side part and a fringe swept across the forehead. It is modelled from layered hair cards with a strand texture rendered from real hair, at all three detail levels, and takes any hair colour and both studio hats.
+
+## 2.13.0
+
+- Hair keeps its shape when fitting to the head, with opaque scalp coverage beneath loose strands and gentler secondary motion. Adds Choppy pixie, Curtain shag and Low ponytail at all three detail levels.
+
+## 2.12.0
+
+- Choose Classic, Freckled, Defined or Weathered face textures in the Character Generator. Bare Man and Woman presets provide a starting body. The wardrobe adds a ribbed top, button cardigan, A-line skirt and moss dress.
+
+## 2.11.0
+
+- The Character Generator builds custom torsos, arms and legs for both body presets at all three detail levels. Existing sliders, hairstyles, clothing and animations fit the new mesh.
 
 ## 2.10.0
 

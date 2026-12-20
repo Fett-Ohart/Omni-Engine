@@ -5619,7 +5619,22 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 16
-#define TYRAX_VERSION_PATCH 0
+#define TYRAX_VERSION_PATCH 1
+// 2.16.1: review fixes to the disc image path. SYSTEM.CNF and TYRAFS.MAP are
+// embedded from memory (iso9660::FileEntry::inMemory) - the fixed temp-file
+// names raced a concurrent export / Disc Layout preview (plan() deleted the
+// map under a running build) and were a symlink target on a shared /tmp.
+// disc_map.cpp: ps2sdk's real _libcglue_fdman_path_ops_t (no mirror struct),
+// the map preloaded by Engine::initAll before other threads exist (the
+// g_loading bypass let other threads open untranslated), a failed read is
+// retried and printed instead of leaving a silent empty map, keys/values in
+// one blob + binary search instead of an unordered_map of std::string, ".."
+// and "." resolved, comment = no tab (a '#'-first file name was dropped).
+// The .iso name drops path characters from the project name, and an ELF the
+// bin/ scan cannot see is an error instead of autoOrder.front() on an empty
+// vector (segfault). The map's header comment lost its literal tab. Title ID:
+// Suggest only fills an empty id, the save folder's region letter follows
+// the prefix (BESLES-, BISLPS-), the field re-seeds per project.
 // 2.16.0: exported ISOs boot with every asset - the BIOS's cdvdman reads one
 // sector of a directory (64 entries) and keeps names in 16 bytes, so bin/'s
 // 100+-file folders were invisible past their first ~35 files on a disc.
@@ -6622,7 +6637,12 @@ inline constexpr const char* kEditorVersion = TYRAX_EDITOR_VERSION;
 // Missing = no title id: the boot file keeps the ELF's own name and saves stay
 // in TYRA-<NAME>, which is what every older project did. Additive; no
 // migration.
-inline constexpr int kFormatVersion = 130;
+// v131 (docs/animated-models.md, "Foot IK"; docs/cloth.md): SceneObject::
+// footIk ("footIk" on an animated object, written only when enabled or a bone
+// is mapped), plus the Cloth (23) and Wind (24) object types with their
+// cloth*/wind* fields (ported from upstream PRs #215 and #272 in the GoBox
+// fork). Missing = no foot IK and no cloth, as before. Additive; no migration.
+inline constexpr int kFormatVersion = 131;
 
 // The OLDEST format this editor reads. v0 is "saved before versioning existed"
 // - a handful of shapes that were renamed or moved on their way to v1 (objects

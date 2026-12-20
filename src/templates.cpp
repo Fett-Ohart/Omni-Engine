@@ -1,5 +1,6 @@
 #include "templates.hpp"
 #include "../vendor/tyra/engine/inc/physics/triangle_bvh.hpp"
+#include "audiopreview.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,6 +21,8 @@
 #include <map>
 
 #include "animedit.hpp"
+#include "cloth.hpp"
+#include "chargen.hpp"  // creator option labels
 #include "aobake.hpp"
 #include "gibake.hpp"
 #include "decalproj.hpp"
@@ -304,6 +307,15 @@ static bool hasAnimBody(const SceneObject& o) {
 // models.md), so the PAIR is the identity: the same .glb with two different
 // overrides bakes to two distinct .tskl files (see animBakedTsklRel). Empty
 // override = the model's own (built-in) materials.
+// "res/.../hero.glb" -> "res/.../hero-alt.glb" (chargen::altModelPath, kept
+// generic-slashed for the key); "" for anything that cannot have one.
+static std::string altModelRel(const std::string& rel) {
+    const size_t dot = rel.rfind('.');
+    if (dot == std::string::npos || rel.compare(dot, std::string::npos, ".glb") != 0) return "";
+    if (dot >= 4 && rel.compare(dot - 4, 4, "-alt") == 0) return "";  // an alt has no alt
+    return rel.substr(0, dot) + "-alt.glb";
+}
+
 static std::vector<std::pair<std::string, std::string>> collectAnimModelKeys(
     const Project& p) {
     std::vector<std::pair<std::string, std::string>> keys;
@@ -316,6 +328,34 @@ static std::vector<std::pair<std::string, std::string>> collectAnimModelKeys(
             for (const auto& e : keys) seen |= (e == key);
             if (!seen) keys.push_back(key);
         }
+    // The Character Creator's choices (docs/character-generator.md,
+    // "Choosing a character"): a Player's other characters, and a generated
+    // character's other body beside it ("<stem>-alt.glb", the generator's Man
+    // or woman). No object names them, but the creator swaps the player to
+    // them - so they are baked and listed too, AFTER every placed model (their
+    // indices stay what the scene table says).
+    for (const SceneData& sc : p.scenes)
+        for (const SceneObject& o : sc.objects) {
+            if (!hasAnimBody(o)) continue;
+            for (const std::string& c : o.playerCharacters) {
+                if (c.empty()) continue;
+                const std::pair<std::string, std::string> key{c, std::string()};
+                bool seen = false;
+                for (const auto& e : keys) seen |= (e == key);
+                if (!seen) keys.push_back(key);
+            }
+        }
+    const size_t placed = keys.size();
+    for (size_t i = 0; i < placed; ++i) {
+        const std::string alt = altModelRel(keys[i].first);
+        if (alt.empty()) continue;
+        std::error_code ec;
+        if (!std::filesystem::exists(std::filesystem::path(p.dir) / alt, ec)) continue;
+        const std::pair<std::string, std::string> key{alt, keys[i].second};
+        bool seen = false;
+        for (const auto& e : keys) seen |= (e == key);
+        if (!seen) keys.push_back(key);
+    }
     return keys;
 }
 
@@ -565,7 +605,7 @@ CFLAGS      += $(TYRAX_ATTR_FLAG)
 # change does.
 -include user.mk
 $(OBJECTS) $(OUTPUT): $(wildcard user.mk)
-)";
+{{IOP_RULES}})";
 
 // Per-project container (no fixed container_name - avoids conflicts between
 // projects). The Tyra engine sources are maintained inside the editor repo
@@ -640,6 +680,7 @@ static const char* TPL_MAIN_CPP = R"(#include <tyra>
 #include <cstring>
 #include <graph.h>  // graph_get_region - the PAL-picture promotion below
 #include "terrain_game.hpp"
+#include "txiop.gen.hpp"
 
 int main(int argc, char** argv) {
   // "Run on PS2" launches this game over the network (ps2client execee).
@@ -734,6 +775,13 @@ int main(int argc, char** argv) {
   // Tools > Loading Screens > Boot sequence: the engine's logo on or off.
   options.showBanner = {{SHOW_ENGINE_LOGO}};
   Tyra::Engine engine(options);
+  // IOP co-processor compute (docs/iop-compute.md). Must come AFTER the Engine
+  // is built: its IrxLoader is what resets the IOP and applies the SBV patch
+  // that makes loading a module from a buffer possible at all. Doing it here
+  // rather than in a frame is deliberate - init() loads the module and spends
+  // ~10 ms calibrating the IOP, which belongs in the boot. With the preference
+  // off this is an inline no-op, so the line is emitted unconditionally.
+  {{NAME_UPPER_NS}}::txiop::init();
   {{NAME_UPPER_NS}}::TerrainGame game(&engine);
   engine.run(&game);
   SleepThread();
@@ -1669,12 +1717,98 @@ class TerrainGame : public Tyra::Game {
       std::unique_ptr<Tyra::PipelineDirLightsBag> animLights;
       Tyra::Vec4 litColors[4];
       Tyra::Vec4 litDirs[3];
+      // A creator option this object is not wearing (applyLook): skinned
+      // with the rest, never drawn.
+      bool hidden = false;
     };
     std::vector<AnimPart> animParts;
+    // What applyLook last applied: the palette variant the texture bags point
+    // at, and RuntimeObject::look as of then (-9 = apply on the next frame).
+    int animVariant = 0;
+    u16 followFrames = 0;  // frames drawing another's shared pose (trimOutputs at 300)
+    int lookShown[4] = {-9, -9, -9, -9};
     std::unique_ptr<Tyra::StaPipInfoBag> animInfoBag;
+    // The parts named "clear:" (translucent plastic): blended, no z write.
+    std::unique_ptr<Tyra::StaPipInfoBag> animClearInfoBag;
     Tyra::M4x4 animMat;
     Tyra::M4x4 animLightMat;  // rotation/reflection only; scale is not light gain
     u32 animLastTick = 0;  // animLodTick of the last in-view frame; 0 = never
+    // A generated character's living face (updateFace): rig nodes found by
+    // name at setup (-1 = this rig has no such bone - any .glb works, a rig
+    // without them simply keeps a still face), plus the smoothed state.
+    s16 faceHead = -1, faceJaw = -1;
+    s16 faceEye[2] = {-1, -1}, faceLid[2] = {-1, -1};
+    s16 faceBrow[2] = {-1, -1}, faceCorner[2] = {-1, -1};  // expressions
+    float emoteW[5] = {1.0F, 0.0F, 0.0F, 0.0F, 0.0F};       // eased weights
+    bool faceLive = false;  // overrides set on animInst right now
+    u32 faceSeed = 1;       // per-object LCG: blinks never synchronise
+    float blinkIn = 2.0F;   // seconds to the next blink
+    float blinkT = -1.0F;   // seconds into the current blink, < 0 = open
+    float lookYaw = 0.0F, lookPitch = 0.0F;  // where the head+eyes point (rad)
+    float jawOpen = 0.0F;   // 0 = closed, 1 = fully open (smoothed)
+    float talkPhase = 0.0F; // the syllable clock while talking
+    const unsigned char* lipEnv = nullptr;  // a speaking sound's envelope
+    int lipLen = 0;         // its length, LIP_SYNC_RATE samples a second
+    float lipT = 0.0F;      // seconds since that sound started
+    // Spring bones (updateSprings): a ponytail's two links, a skirt's four
+    // panels. Each swings a TIP point in world space - so walking, turning
+    // and the clip's own motion all set it going - and the bone is turned to
+    // point at it. -1 = this rig has no such bone.
+    struct Spring {
+      s16 node = -1, parent = -1;
+      float rest[3] = {0.0F, -0.15F, 0.0F};  // tip offset in the bone's frame
+      float tip[3] = {0.0F, 0.0F, 0.0F};     // world
+      float vel[3] = {0.0F, 0.0F, 0.0F};
+      bool live = false;
+    };
+    Spring springs[6];
+    s16 legNode[4] = {-1, -1, -1, -1};  // LeftUpLeg, LeftLeg, RightUpLeg, RightLeg
+    struct FootState {
+      Tyra::Vec4 previousWorld;
+      Tyra::Vec4 lockedWorld;
+      Tyra::Vec4 lockedNormal = Tyra::Vec4(0.0F, 1.0F, 0.0F, 0.0F);
+      Tyra::Vec4 plannedWorld;
+      Tyra::Vec4 plannedNormal = Tyra::Vec4(0.0F, 1.0F, 0.0F, 0.0F);
+      Tyra::Vec4 filteredKnee;
+      bool ready = false;
+      bool kneeReady = false;
+      bool locked = false;
+      bool restLocked = false;
+      bool releasing = false;
+      bool planReady = false;
+      float contactTime = 0.0F;
+      float plantCandidateTime = 0.0F;
+      float releaseTime = 0.0F;
+      float releaseStartWeight = 0.0F;
+      float weight = 0.0F;
+      float previousVy = 0.0F;
+      float clearance = 0.0F;
+      float downReach = 0.0F;
+      float filteredGap = 0.0F;
+      float filteredVy = 0.0F;
+      float lipMemory = 0.0F;
+      float swingTime = 0.0F;
+      float planScore = -1000.0F;
+      float planWeight = 0.0F;
+      float previousDirX = 0.0F;
+      float previousDirZ = 1.0F;
+    };
+    struct FootIkRuntime {
+      bool resolved = false;
+      bool valid = false;
+      bool objectReady = false;
+      int pelvis = -1;
+      int hip[2] = {-1, -1};
+      int knee[2] = {-1, -1};
+      int ankle[2] = {-1, -1};
+      Tyra::Vec4 previousObject;
+      float objectStillTime = 0.0F;
+      float pelvisWorld = 0.0F;
+      Tyra::Vec4 pelvisOffsetWorld = Tyra::Vec4(0.0F, 0.0F, 0.0F, 0.0F);
+      float bodyPitch = 0.0F;
+      float bodyRoll = 0.0F;
+      FootState foot[2];
+    } footIk;
     // Usable-object highlight: terrain-hugging glow ring around the base,
     // built when first highlighted, cleared whenever the object rebuilds
     // (see buildHighlightApron)
@@ -1774,12 +1908,76 @@ class TerrainGame : public Tyra::Game {
     std::unique_ptr<Tyra::SkelModel> src;   // skeleton + mesh + clip tracks
     std::vector<Tyra::Texture*> textures;   // per part, nullptr = untextured
     std::vector<std::string> texPaths;      // texture-cache refs held
+    // Crowd palette variants: [k - 1][part] = textures[part]'s texels through
+    // the k-th .pal (nullptr = that part has none). Owned here.
+    std::vector<std::vector<Tyra::Texture*>> variants;
     Tyra::CoreBBox cullBox;  // local AABB over all clips + margin (see load)
+    // In-game creator options (the generator's "opt-<slot>-<id>" parts;
+    // docs/character-generator.md, "In-game character creator"): per part
+    // its slot (0 = always drawn, 1 hair, 2 hat, 3 glasses) and its index in
+    // that slot; per slot the option count, the one worn as built (-1 =
+    // none) and each option's kit id.
+    std::vector<s8> optSlot, optIndex;
+    std::vector<s8> optUnderHat;  // the part is a hairstyle pressed under a hat
+    bool hatHair = false;         // the model has such twins
+    int optCount[4] = {0, 0, 0, 0};
+    int optDefault[4] = {-1, -1, -1, -1};
+    std::vector<std::string> optIds[4];
   };
   std::vector<GameAnimModel> gameAnimModels;
   void loadAnimModelAsset(int index);
+  // The rest of a load once the .tskl is parsed: options, textures, palette
+  // variants, cull box (loadAnimModelAsset reads the file in one go; the
+  // creator's Body row reads it a slice per frame and calls this).
+  void adoptAnimModel(int index, std::unique_ptr<Tyra::SkelModel> model);
   void freeAnimModelAsset(int index);
   void setupAnimObject(int index);  // per-object instance + playback state
+  void updateFace(int index, float dist2);  // blinks, look-at, talking jaw
+  void updateSprings(int index, float dist2);  // ponytails and skirts swing
+  // In-game Character Creator (the Character Creator flow node).
+  void applyLook(int index);    // RuntimeObject::look -> hidden parts + palette
+  bool updateCharCreator();     // true while the creator screen owns the pad
+  void creatorCamera();         // frames the character while it is open
+  void renderCharCreator();
+  int creatorRows(int index, int* rows) const;  // the rows it offers
+  int creatorTarget() const;  // who creator menu rows dress (the player if none)
+  void creatorStep(int index, int slot, int dir);  // one Left/Right on a row
+  void creatorValueText(int index, int slot, char* out, int size) const;
+  int creatorMenu = -1;       // the menu that is the creator's screen, -1 = built in
+  int creatorMenuWait = 0;    // frames until that menu must have opened
+  bool creatorMenuSeen = false;
+  int creatorObj = -1;          // the object being dressed, -1 = closed
+  int creatorRow = 0;
+  int creatorRestore[4] = {-1, -2, -2, -2};  // its look when it opened (Circle)
+  // The Character row (docs/character-generator.md, "Choosing a character"): the model a
+  // character is swapped to - read a slice per frame while they keep moving,
+  // then adopted, set up, and the old body freed. bodyWant = the model asked
+  // for (-1 = none pending); creatorRestoreModel = the body when it opened.
+  struct BodyLoad {
+    int model = -1;   // being loaded
+    int target = -1;  // the object that changes into it
+    int stage = 0;    // 0 reading, 1 parse, 2 textures, 3 adopt, 4 swap
+    FILE* file = nullptr;
+    // stage 0 reads the file into 64 KB blocks (fseek is unreliable over
+    // host:, so its size is unknown): a growing vector doubled to 4 MB for a
+    // 2.2 MB hero body while the old 2 MB copy was still alive
+    std::vector<std::vector<u8>> blocks;
+    size_t total = 0;
+    std::unique_ptr<Tyra::SkelModel> parsed;
+    size_t texNext = 0;              // stage 2: the next part's texture
+    std::vector<std::string> held;   // textures acquired ahead (released after adopt)
+  } bodyLoad;
+  int bodyWant = -1;
+  int creatorRestoreModel = -1;
+  int bodySpin = 0;  // frames spent loading: the row's spinner
+  int effectiveAnimModel(int index, int authored) const;
+  void stepBodyLoad();
+  void swapBody(int index, int model);
+  void requestBody(int index, int model);
+  float creatorYaw = 0.0F;      // the camera's turn around them, radians
+  // The PLAYER's look, kept across scene loads and saved with the game:
+  // [0] = the animated model it belongs to (-1 = none chosen), [1..4] = look.
+  int playerLook[5] = {-1, -1, -2, -2, -2};
   void updateAndRenderAnimObjects();
   // Dynamic lighting (docs/global-illumination.md): refills the light bag
   // of every opt-in object from the probe grid, once per frame.
@@ -1796,12 +1994,15 @@ class TerrainGame : public Tyra::Game {
   Tyra::Vec4 animLightDirs[3];
   Tyra::PipelineDirLightsBag animDirLights{true};
   u32 animLodTick = 0;  // frame counter for the ANIM_LOD_DISTANCE stagger
+  float animClock = 0.0F;  // seconds of unpaused animation (RuntimeObject::animSync)
 
  public:
   // Clip-name lookup for scripts/flow graph (ScriptContext::resolveClip).
   int resolveClipIndex(int objectIndex, const char* clipName) const;
   // Dynamic spawning for scripts/flow graph (ScriptContext::spawnObject /
   // despawnObject): clone an authored object into the spawn pool / free it.
+  size_t estimateObjectMemory(const SceneObjectData& data) const;
+  size_t pendingSpawnMemory() const;
   int spawnObjectAt(int templateIndex, float x, float y, float z, float yaw);
   // Prefabs and runtime procedural volumes reach the graphs the same way, so
   // their verbs live next to the spawn pool's: public because ScriptContext's
@@ -2008,6 +2209,7 @@ class TerrainGame : public Tyra::Game {
     BagArray<Tyra::Vec4> vertices;
     BagArray<Tyra::Color> colors;
     BagArray<Tyra::Vec4> sts;
+    std::unique_ptr<Tyra::StaPipPackedMesh> packed;
     std::unique_ptr<Tyra::StaPipBag> bag;
     std::unique_ptr<Tyra::StaPipColorBag> colorBag;
     std::unique_ptr<Tyra::StaPipTextureBag> texBag;
@@ -2620,6 +2822,12 @@ class TerrainGame : public Tyra::Game {
   struct PlayerCtl {
     int objIndex = -1;  // scene object index, -1 = this player doesn't exist
     float x = 0, y = 0, z = 0, velY = 0, yaw = 0, pitch = 0;
+    // Collision owns y and may step it up in one frame.  visualY is the
+    // presentation root used by the avatar/camera, eased across walkable
+    // ledges while the physical capsule is already safely on top.
+    float visualY = 0;
+    bool visualYReady = false;
+    bool grounded = false;
     // Third-person only: yaw/pitch orbit the camera, faceYaw is the avatar's
     // own facing (turns toward the walk direction). Clip indices are resolved
     // from the model's clip table at scene load; -1 = unmapped.
@@ -2686,6 +2894,10 @@ class TerrainGame : public Tyra::Game {
   // facing (moveLocal, radians, 0 = straight ahead), cross-fading on change.
   void drivePlayerAnim(PlayerCtl& P, RuntimeObject& body, float speedFrac,
                        bool grounded, float moveLocal, bool sprinting);
+  void applyFootIk(int objectIndex, RuntimeObject& object,
+                   ObjectGeometry& geometry, Tyra::SkelInstance& instance);
+  bool footGroundAt(float x, float z, float top, float bottom, int skipIndex,
+                    float* y, Tyra::Vec4* normal = nullptr) const;
   // Spring arm: the distance down the boom (from the head, along d) at which
   // the camera would enter geometry or the terrain. camBoom is the smoothed
   // boom length actually used - whisker casts ease it in ahead of a hit, a
@@ -2855,6 +3067,59 @@ class TerrainGame : public Tyra::Game {
     int layer = -1;
   };
   std::vector<ParticleSystem> particles;
+  // Cloth / soft bodies (type 23, docs/cloth.md). The one SURFACE in this
+  // engine that moves: a grid of particles integrated every frame (Verlet,
+  // four independent constraint batches) with the player's own body as a
+  // collider, so walking into a curtain lifts it. Positions live in world
+  // space and the bag draws under the shared identity model matrix, like a
+  // projected decal's baked mesh - there is nothing to transform, the
+  // simulation already put every vertex where it belongs.
+  //
+  // Everything here is a numeric TWIN of src/cloth.cpp in the editor, which
+  // is what the viewport preview runs: same fixed step, same batch order,
+  // same gust. Change one and change the other, or what an author lays out
+  // stops being what the console swings.
+  //
+  // The arithmetic is Tyra::Vec4, i.e. COP2 macro mode - VU0. One particle is
+  // one quadword and every line below is one vector operation on it.
+  struct ClothSystem {
+    int objectIndex = -1;
+    int cols = 0, rows = 0, iterations = 2, pin = 1;
+    float restX = 0.25F, restY = 0.25F;
+    float damping = 0.03F, gravity = 9.8F, pushRadius = 0.9F;
+    // The sheet's OWN draught, baked. The wind it actually feels is this plus
+    // every Wind entity in reach, resolved into windAccel once per frame.
+    Tyra::Vec4 ownWind, windAccel;
+    float time = 0.0F, carry = 0.0F;
+    std::vector<Tyra::Vec4> pos, prev, nrm;
+    std::vector<unsigned char> pinned;
+    std::vector<float> rowSin, rowCos;  // baked gust phase, one per row
+    std::vector<Tyra::Vec4> verts, sts;
+    std::vector<Tyra::Color> cols3;     // one per emitted vertex
+    // Shade per PARTICLE, not per emitted vertex. Every vertex a particle
+    // appears in shares its normal, and a particle appears in up to six of
+    // them, so shading per vertex did the same arithmetic six times over. The
+    // result is identical by construction - which is what makes this free
+    // rather than a trade-off - and it is worth 25 %: measured on the CLOTH
+    // profiler phase over two sheets / 242 particles in PCSX2, 1.51 -> 1.13 ms
+    // (three samples each, +-0.02). Note what that also says: shading was a
+    // quarter of the bill and not most of it, so what is left IS the solver's
+    // arithmetic - which is the half a VU0 microprogram would fuse
+    // (docs/backlog.md).
+    std::vector<Tyra::Color> pcols;
+    std::unique_ptr<Tyra::StaPipBag> bag;
+    std::unique_ptr<Tyra::StaPipInfoBag> infoBag;
+    std::unique_ptr<Tyra::StaPipColorBag> colorBag;
+    std::unique_ptr<Tyra::StaPipTextureBag> texBag;
+  };
+  std::vector<ClothSystem> cloths;
+  void buildCloths();
+  void updateCloths();
+  // Wind sources (type 24): the acceleration a point feels, summed over every
+  // active source. Reads their LIVE transforms, so a carried fan blows where
+  // it points now.
+  Tyra::Vec4 clothWindAt(const Tyra::Vec4& point) const;
+
   void buildParticles();
   void buildParticleSystem(int objectIndex, int layer);  // layer -1 = own
   void updateParticles();
@@ -3886,12 +4151,98 @@ class TerrainGame : public Tyra::Game {
       std::unique_ptr<Tyra::PipelineDirLightsBag> animLights;
       Tyra::Vec4 litColors[4];
       Tyra::Vec4 litDirs[3];
+      // A creator option this object is not wearing (applyLook): skinned
+      // with the rest, never drawn.
+      bool hidden = false;
     };
     std::vector<AnimPart> animParts;
+    // What applyLook last applied: the palette variant the texture bags point
+    // at, and RuntimeObject::look as of then (-9 = apply on the next frame).
+    int animVariant = 0;
+    u16 followFrames = 0;  // frames drawing another's shared pose (trimOutputs at 300)
+    int lookShown[4] = {-9, -9, -9, -9};
     std::unique_ptr<Tyra::StaPipInfoBag> animInfoBag;
+    // The parts named "clear:" (translucent plastic): blended, no z write.
+    std::unique_ptr<Tyra::StaPipInfoBag> animClearInfoBag;
     Tyra::M4x4 animMat;
     Tyra::M4x4 animLightMat;  // rotation/reflection only; scale is not light gain
     u32 animLastTick = 0;  // animLodTick of the last in-view frame; 0 = never
+    struct FootState {
+      Tyra::Vec4 previousWorld;
+      Tyra::Vec4 lockedWorld;
+      Tyra::Vec4 lockedNormal = Tyra::Vec4(0.0F, 1.0F, 0.0F, 0.0F);
+      Tyra::Vec4 plannedWorld;
+      Tyra::Vec4 plannedNormal = Tyra::Vec4(0.0F, 1.0F, 0.0F, 0.0F);
+      Tyra::Vec4 filteredKnee;
+      bool ready = false;
+      bool kneeReady = false;
+      bool locked = false;
+      bool restLocked = false;
+      bool releasing = false;
+      bool planReady = false;
+      float contactTime = 0.0F;
+      float plantCandidateTime = 0.0F;
+      float releaseTime = 0.0F;
+      float releaseStartWeight = 0.0F;
+      float weight = 0.0F;
+      float previousVy = 0.0F;
+      float clearance = 0.0F;
+      float downReach = 0.0F;
+      float filteredGap = 0.0F;
+      float filteredVy = 0.0F;
+      float lipMemory = 0.0F;
+      float swingTime = 0.0F;
+      float planScore = -1000.0F;
+      float planWeight = 0.0F;
+      float previousDirX = 0.0F;
+      float previousDirZ = 1.0F;
+    };
+    struct FootIkRuntime {
+      bool resolved = false;
+      bool valid = false;
+      bool objectReady = false;
+      int pelvis = -1;
+      int hip[2] = {-1, -1};
+      int knee[2] = {-1, -1};
+      int ankle[2] = {-1, -1};
+      Tyra::Vec4 previousObject;
+      float objectStillTime = 0.0F;
+      float pelvisWorld = 0.0F;
+      Tyra::Vec4 pelvisOffsetWorld = Tyra::Vec4(0.0F, 0.0F, 0.0F, 0.0F);
+      float bodyPitch = 0.0F;
+      float bodyRoll = 0.0F;
+      FootState foot[2];
+    } footIk;
+    // A generated character's living face (updateFace): rig nodes found by
+    // name at setup (-1 = this rig has no such bone - any .glb works, a rig
+    // without them simply keeps a still face), plus the smoothed state.
+    s16 faceHead = -1, faceJaw = -1;
+    s16 faceEye[2] = {-1, -1}, faceLid[2] = {-1, -1};
+    s16 faceBrow[2] = {-1, -1}, faceCorner[2] = {-1, -1};  // expressions
+    float emoteW[5] = {1.0F, 0.0F, 0.0F, 0.0F, 0.0F};       // eased weights
+    bool faceLive = false;  // overrides set on animInst right now
+    u32 faceSeed = 1;       // per-object LCG: blinks never synchronise
+    float blinkIn = 2.0F;   // seconds to the next blink
+    float blinkT = -1.0F;   // seconds into the current blink, < 0 = open
+    float lookYaw = 0.0F, lookPitch = 0.0F;  // where the head+eyes point (rad)
+    float jawOpen = 0.0F;   // 0 = closed, 1 = fully open (smoothed)
+    float talkPhase = 0.0F; // the syllable clock while talking
+    const unsigned char* lipEnv = nullptr;  // a speaking sound's envelope
+    int lipLen = 0;         // its length, LIP_SYNC_RATE samples a second
+    float lipT = 0.0F;      // seconds since that sound started
+    // Spring bones (updateSprings): a ponytail's two links, a skirt's four
+    // panels. Each swings a TIP point in world space - so walking, turning
+    // and the clip's own motion all set it going - and the bone is turned to
+    // point at it. -1 = this rig has no such bone.
+    struct Spring {
+      s16 node = -1, parent = -1;
+      float rest[3] = {0.0F, -0.15F, 0.0F};  // tip offset in the bone's frame
+      float tip[3] = {0.0F, 0.0F, 0.0F};     // world
+      float vel[3] = {0.0F, 0.0F, 0.0F};
+      bool live = false;
+    };
+    Spring springs[6];
+    s16 legNode[4] = {-1, -1, -1, -1};  // LeftUpLeg, LeftLeg, RightUpLeg, RightLeg
     // Usable-object highlight: terrain-hugging glow ring around the base,
     // built when first highlighted, cleared whenever the object rebuilds
     // (see buildHighlightApron)
@@ -3991,12 +4342,76 @@ class TerrainGame : public Tyra::Game {
     std::unique_ptr<Tyra::SkelModel> src;   // skeleton + mesh + clip tracks
     std::vector<Tyra::Texture*> textures;   // per part, nullptr = untextured
     std::vector<std::string> texPaths;      // texture-cache refs held
+    // Crowd palette variants: [k - 1][part] = textures[part]'s texels through
+    // the k-th .pal (nullptr = that part has none). Owned here.
+    std::vector<std::vector<Tyra::Texture*>> variants;
     Tyra::CoreBBox cullBox;  // local AABB over all clips + margin (see load)
+    // In-game creator options (the generator's "opt-<slot>-<id>" parts;
+    // docs/character-generator.md, "In-game character creator"): per part
+    // its slot (0 = always drawn, 1 hair, 2 hat, 3 glasses) and its index in
+    // that slot; per slot the option count, the one worn as built (-1 =
+    // none) and each option's kit id.
+    std::vector<s8> optSlot, optIndex;
+    std::vector<s8> optUnderHat;  // the part is a hairstyle pressed under a hat
+    bool hatHair = false;         // the model has such twins
+    int optCount[4] = {0, 0, 0, 0};
+    int optDefault[4] = {-1, -1, -1, -1};
+    std::vector<std::string> optIds[4];
   };
   std::vector<GameAnimModel> gameAnimModels;
   void loadAnimModelAsset(int index);
+  // The rest of a load once the .tskl is parsed: options, textures, palette
+  // variants, cull box (loadAnimModelAsset reads the file in one go; the
+  // creator's Body row reads it a slice per frame and calls this).
+  void adoptAnimModel(int index, std::unique_ptr<Tyra::SkelModel> model);
   void freeAnimModelAsset(int index);
   void setupAnimObject(int index);  // per-object instance + playback state
+  void updateFace(int index, float dist2);  // blinks, look-at, talking jaw
+  void updateSprings(int index, float dist2);  // ponytails and skirts swing
+  // In-game Character Creator (the Character Creator flow node).
+  void applyLook(int index);    // RuntimeObject::look -> hidden parts + palette
+  bool updateCharCreator();     // true while the creator screen owns the pad
+  void creatorCamera();         // frames the character while it is open
+  void renderCharCreator();
+  int creatorRows(int index, int* rows) const;  // the rows it offers
+  int creatorTarget() const;  // who creator menu rows dress (the player if none)
+  void creatorStep(int index, int slot, int dir);  // one Left/Right on a row
+  void creatorValueText(int index, int slot, char* out, int size) const;
+  int creatorMenu = -1;       // the menu that is the creator's screen, -1 = built in
+  int creatorMenuWait = 0;    // frames until that menu must have opened
+  bool creatorMenuSeen = false;
+  int creatorObj = -1;          // the object being dressed, -1 = closed
+  int creatorRow = 0;
+  int creatorRestore[4] = {-1, -2, -2, -2};  // its look when it opened (Circle)
+  // The Character row (docs/character-generator.md, "Choosing a character"): the model a
+  // character is swapped to - read a slice per frame while they keep moving,
+  // then adopted, set up, and the old body freed. bodyWant = the model asked
+  // for (-1 = none pending); creatorRestoreModel = the body when it opened.
+  struct BodyLoad {
+    int model = -1;   // being loaded
+    int target = -1;  // the object that changes into it
+    int stage = 0;    // 0 reading, 1 parse, 2 textures, 3 adopt, 4 swap
+    FILE* file = nullptr;
+    // stage 0 reads the file into 64 KB blocks (fseek is unreliable over
+    // host:, so its size is unknown): a growing vector doubled to 4 MB for a
+    // 2.2 MB hero body while the old 2 MB copy was still alive
+    std::vector<std::vector<u8>> blocks;
+    size_t total = 0;
+    std::unique_ptr<Tyra::SkelModel> parsed;
+    size_t texNext = 0;              // stage 2: the next part's texture
+    std::vector<std::string> held;   // textures acquired ahead (released after adopt)
+  } bodyLoad;
+  int bodyWant = -1;
+  int creatorRestoreModel = -1;
+  int bodySpin = 0;  // frames spent loading: the row's spinner
+  int effectiveAnimModel(int index, int authored) const;
+  void stepBodyLoad();
+  void swapBody(int index, int model);
+  void requestBody(int index, int model);
+  float creatorYaw = 0.0F;      // the camera's turn around them, radians
+  // The PLAYER's look, kept across scene loads and saved with the game:
+  // [0] = the animated model it belongs to (-1 = none chosen), [1..4] = look.
+  int playerLook[5] = {-1, -1, -2, -2, -2};
   void updateAndRenderAnimObjects();
   // Dynamic lighting (docs/global-illumination.md): refills the light bag
   // of every opt-in object from the probe grid, once per frame.
@@ -4013,12 +4428,15 @@ class TerrainGame : public Tyra::Game {
   Tyra::Vec4 animLightDirs[3];
   Tyra::PipelineDirLightsBag animDirLights{true};
   u32 animLodTick = 0;  // frame counter for the ANIM_LOD_DISTANCE stagger
+  float animClock = 0.0F;  // seconds of unpaused animation (RuntimeObject::animSync)
 
  public:
   // Clip-name lookup for scripts/flow graph (ScriptContext::resolveClip).
   int resolveClipIndex(int objectIndex, const char* clipName) const;
   // Dynamic spawning for scripts/flow graph (ScriptContext::spawnObject /
   // despawnObject): clone an authored object into the spawn pool / free it.
+  size_t estimateObjectMemory(const SceneObjectData& data) const;
+  size_t pendingSpawnMemory() const;
   int spawnObjectAt(int templateIndex, float x, float y, float z, float yaw);
   // Prefabs and runtime procedural volumes reach the graphs the same way, so
   // their verbs live next to the spawn pool's: public because ScriptContext's
@@ -4225,6 +4643,7 @@ class TerrainGame : public Tyra::Game {
     BagArray<Tyra::Vec4> vertices;
     BagArray<Tyra::Color> colors;
     BagArray<Tyra::Vec4> sts;
+    std::unique_ptr<Tyra::StaPipPackedMesh> packed;
     std::unique_ptr<Tyra::StaPipBag> bag;
     std::unique_ptr<Tyra::StaPipColorBag> colorBag;
     std::unique_ptr<Tyra::StaPipTextureBag> texBag;
@@ -4837,6 +5256,12 @@ class TerrainGame : public Tyra::Game {
   struct PlayerCtl {
     int objIndex = -1;  // scene object index, -1 = this player doesn't exist
     float x = 0, y = 0, z = 0, velY = 0, yaw = 0, pitch = 0;
+    // Collision owns y and may step it up in one frame.  visualY is the
+    // presentation root used by the avatar/camera, eased across walkable
+    // ledges while the physical capsule is already safely on top.
+    float visualY = 0;
+    bool visualYReady = false;
+    bool grounded = false;
     // Third-person only: yaw/pitch orbit the camera, faceYaw is the avatar's
     // own facing (turns toward the walk direction). Clip indices are resolved
     // from the model's clip table at scene load; -1 = unmapped.
@@ -4903,6 +5328,10 @@ class TerrainGame : public Tyra::Game {
   // facing (moveLocal, radians, 0 = straight ahead), cross-fading on change.
   void drivePlayerAnim(PlayerCtl& P, RuntimeObject& body, float speedFrac,
                        bool grounded, float moveLocal, bool sprinting);
+  void applyFootIk(int objectIndex, RuntimeObject& object,
+                   ObjectGeometry& geometry, Tyra::SkelInstance& instance);
+  bool footGroundAt(float x, float z, float top, float bottom, int skipIndex,
+                    float* y, Tyra::Vec4* normal = nullptr) const;
   // Spring arm: the distance down the boom (from the head, along d) at which
   // the camera would enter geometry or the terrain. camBoom is the smoothed
   // boom length actually used - whisker casts ease it in ahead of a hit, a
@@ -5072,6 +5501,59 @@ class TerrainGame : public Tyra::Game {
     int layer = -1;
   };
   std::vector<ParticleSystem> particles;
+  // Cloth / soft bodies (type 23, docs/cloth.md). The one SURFACE in this
+  // engine that moves: a grid of particles integrated every frame (Verlet,
+  // four independent constraint batches) with the player's own body as a
+  // collider, so walking into a curtain lifts it. Positions live in world
+  // space and the bag draws under the shared identity model matrix, like a
+  // projected decal's baked mesh - there is nothing to transform, the
+  // simulation already put every vertex where it belongs.
+  //
+  // Everything here is a numeric TWIN of src/cloth.cpp in the editor, which
+  // is what the viewport preview runs: same fixed step, same batch order,
+  // same gust. Change one and change the other, or what an author lays out
+  // stops being what the console swings.
+  //
+  // The arithmetic is Tyra::Vec4, i.e. COP2 macro mode - VU0. One particle is
+  // one quadword and every line below is one vector operation on it.
+  struct ClothSystem {
+    int objectIndex = -1;
+    int cols = 0, rows = 0, iterations = 2, pin = 1;
+    float restX = 0.25F, restY = 0.25F;
+    float damping = 0.03F, gravity = 9.8F, pushRadius = 0.9F;
+    // The sheet's OWN draught, baked. The wind it actually feels is this plus
+    // every Wind entity in reach, resolved into windAccel once per frame.
+    Tyra::Vec4 ownWind, windAccel;
+    float time = 0.0F, carry = 0.0F;
+    std::vector<Tyra::Vec4> pos, prev, nrm;
+    std::vector<unsigned char> pinned;
+    std::vector<float> rowSin, rowCos;  // baked gust phase, one per row
+    std::vector<Tyra::Vec4> verts, sts;
+    std::vector<Tyra::Color> cols3;     // one per emitted vertex
+    // Shade per PARTICLE, not per emitted vertex. Every vertex a particle
+    // appears in shares its normal, and a particle appears in up to six of
+    // them, so shading per vertex did the same arithmetic six times over. The
+    // result is identical by construction - which is what makes this free
+    // rather than a trade-off - and it is worth 25 %: measured on the CLOTH
+    // profiler phase over two sheets / 242 particles in PCSX2, 1.51 -> 1.13 ms
+    // (three samples each, +-0.02). Note what that also says: shading was a
+    // quarter of the bill and not most of it, so what is left IS the solver's
+    // arithmetic - which is the half a VU0 microprogram would fuse
+    // (docs/backlog.md).
+    std::vector<Tyra::Color> pcols;
+    std::unique_ptr<Tyra::StaPipBag> bag;
+    std::unique_ptr<Tyra::StaPipInfoBag> infoBag;
+    std::unique_ptr<Tyra::StaPipColorBag> colorBag;
+    std::unique_ptr<Tyra::StaPipTextureBag> texBag;
+  };
+  std::vector<ClothSystem> cloths;
+  void buildCloths();
+  void updateCloths();
+  // Wind sources (type 24): the acceleration a point feels, summed over every
+  // active source. Reads their LIVE transforms, so a carried fan blows where
+  // it points now.
+  Tyra::Vec4 clothWindAt(const Tyra::Vec4& point) const;
+
   void buildParticles();
   void buildParticleSystem(int objectIndex, int layer);  // layer -1 = own
   void updateParticles();
@@ -6201,6 +6683,11 @@ constexpr short PHYS_ASLEEP = 0x7FFF;
 struct RuntimeObject {
   SceneObjectData data;
   bool visible = true;
+  // Runtime gate for an object's AUTHORED Foot IK capability. Scripts may
+  // write it directly; the Set Foot IK flow node exposes the same switch.
+  // Turning it back on starts from a fresh contact history because the game
+  // clears the solver cache while this is false.
+  bool footIkEnabled = true;
   // Object physics state (data.physics). Velocities are per-frame
   // displacements (like the player's), spin is degrees/frame. After writing
   // them from a script set restFrames = 0 too - a body at PHYS_ASLEEP is
@@ -6255,8 +6742,26 @@ struct RuntimeObject {
   float animSpeed = 1.0F;    // multiplier on the authored playback speed
   bool animRestart = false;  // (re)start animClip on the next frame
   float animFade = 0.0F;     // crossfade seconds for that restart (0 = pop)
+  // Phase lock (pedestrians): >= 0 puts the playing clip at the shared
+  // animation clock * speed + this fraction of the clip, every frame - so
+  // walkers of one model in one phase group share a single skinned pose.
+  float animSync = -1.0F;
   bool animFinished = false; // one frame: the clip reached its last frame
                              // (one-shots: once; looping: every wrap)
+  // Seconds of talking left: a generated character's jaw moves in syllables
+  // while > 0 (the talk() helper below). A playing clip whose name contains
+  // "Talk" talks by itself; a sound emitter with a Speaker lip-syncs it.
+  float talkTime = 0.0F;
+  // An expression on a generated character's face (the Emote node, the
+  // emote() helper): 0 neutral, 1 smile, 2 angry, 3 surprised, 4 sad - held
+  // for emoteTime seconds (< 0 = until changed), then back to neutral.
+  int emote = 0;
+  float emoteTime = 0.0F;
+  // A generated character's look (the in-game Character Creator, setLook()):
+  // look[0] = palette variant (-1 = as authored), look[1..3] = the hair /
+  // hat / glasses option worn (-2 = as built, -1 = none, k = the slot's k-th
+  // option). docs/character-generator.md, "In-game character creator".
+  int look[4] = {-1, -2, -2, -2};
 };
 
 inline bool physAsleep(const RuntimeObject& o) {
@@ -6535,6 +7040,12 @@ struct ScriptContext {
   // drives the "On Menu Event" trigger.
   int openMenu = -1;
   int menuEvent = -1;
+  // The in-game Character Creator: write an object index into openCreator
+  // to open it on that character (the game applies and clears it);
+  // creatorOpen reads true while it is up.
+  int openCreator = -1;
+  int openCreatorMenu = -1;  // with openCreator: the menu that is its screen
+  bool creatorOpen = false;
   // A flow event queued from OUTSIDE a menu row - today a credits roll whose
   // finish action is "fire a flow event". updateGameMenu promotes it into
   // menuEvent (the one place that clears it), so the trigger side needs to
@@ -6632,6 +7143,41 @@ inline void playAnimation(ScriptContext& ctx, int objectIndex,
   o.animFade = fade > 0.0F ? fade : 0.0F;
   o.animPlaying = true;
   o.animRestart = true;
+}
+
+/** Makes a generated character talk for `seconds`: its jaw moves in
+ * syllables over whatever clip plays (docs/character-generator.md). Models
+ * without a Jaw bone ignore it. 0 stops. */
+inline void talk(ScriptContext& ctx, int objectIndex, float seconds) {
+  if (objectIndex < 0 || objectIndex >= ctx.objectCount) return;
+  ctx.objects[objectIndex].talkTime = seconds > 0.0F ? seconds : 0.0F;
+}
+
+/** Puts an expression on a generated character's face: 0 neutral, 1 smile,
+ * 2 angry, 3 surprised, 4 sad, for `seconds` (<= 0 = until the next one).
+ * It eases in and out. Models without face bones ignore it. */
+inline void emote(ScriptContext& ctx, int objectIndex, int expression, float seconds) {
+  if (objectIndex < 0 || objectIndex >= ctx.objectCount) return;
+  RuntimeObject& o = ctx.objects[objectIndex];
+  o.emote = expression < 0 || expression > 4 ? 0 : expression;
+  o.emoteTime = seconds > 0.0F ? seconds : -1.0F;
+}
+
+/** A generated character's look: slot 0 = palette variant (-1 = as
+ * authored), 1 hair, 2 hat, 3 glasses (-2 = as built, -1 = none, k = the
+ * slot's k-th creator option). docs/character-generator.md. */
+inline void setLook(ScriptContext& ctx, int objectIndex, int slot, int value) {
+  if (objectIndex < 0 || objectIndex >= ctx.objectCount || slot < 0 || slot > 3) return;
+  ctx.objects[objectIndex].look[slot] = value;
+}
+
+/** Opens the in-game Character Creator on a generated character (one built
+ * with creator options or colour variants; the player when the object is
+ * neither). `menu` (a menu_data index) makes that menu its screen - rows of
+ * the Character creator option kind - instead of the built-in one. */
+inline void openCharacterCreator(ScriptContext& ctx, int objectIndex, int menu = -1) {
+  ctx.openCreator = objectIndex < 0 ? 0x7fffffff : objectIndex;
+  ctx.openCreatorMenu = menu;  // a menu (menu_data order) as its screen, -1 = built in
 }
 
 /** Freezes an animated model object on its current pose. */
@@ -7309,11 +7855,22 @@ static const char* TPL_RES_GITIGNORE =
 /credits/pages/
 
 # Baked model output - the .glb/.obj next to it is the source, these are
-# regenerated on every build (docs/model-pipeline.md).
-/models/*.tskl
-/models/*.tanm
-/models/*.tmdl
-/models/*.tmdl.tcol
+# regenerated on every build (docs/model-pipeline.md). Matched at ANY depth:
+# the Character Generator writes into models/characters/, and a rule anchored
+# to /models/ would quietly commit a megabyte of bake per character.
+*.tskl
+*.tanm
+*.tmdl
+
+# The Character Generator's folder: only the .glb is a source there, and it
+# EMBEDS its textures - the loose PNGs beside it are unpacked from the .glb by
+# the bake (docs/character-generator.md).
+/models/characters/*.png
+# ...except a crowd's colour variants: SOURCES the generator wrote, which
+# texbake fits into palettes (docs/character-generator.md, "Crowds").
+!/models/characters/*.v[0-9].png
+!/models/characters/*.v[0-9][0-9].png
+*.tmdl.tcol
 )";
 
 // The attribution a shipped game owes to the code inside it, written into every
@@ -8132,7 +8689,24 @@ static void writeObjectDataRow(std::ostringstream& out, const Project& p,
         // for a static model would turn its collision box away from its mesh,
         // because the box honors modelYaw and the static render does not.
         << floatLit(animModelIndexOf(p, o) >= 0 ? o.modelYawOffset : 0.0f)
-        << ", " << clampPrimDetail(o.type, o.primDetail) << ", "
+        << ", " << (o.footIk.enabled ? 1 : 0) << ", "
+        << (o.footIk.neuralAssist ? 1 : 0) << ", "
+        << floatLit(o.footIk.neuralStrength) << ", \""
+        << escapeCString(o.footIk.leftHip) << "\", \""
+        << escapeCString(o.footIk.leftKnee) << "\", \""
+        << escapeCString(o.footIk.leftAnkle) << "\", \""
+        << escapeCString(o.footIk.rightHip) << "\", \""
+        << escapeCString(o.footIk.rightKnee) << "\", \""
+        << escapeCString(o.footIk.rightAnkle) << "\", "
+        << floatLit(o.footIk.soleOffset) << ", "
+        << floatLit(o.footIk.probeUp) << ", "
+        << floatLit(o.footIk.probeDown) << ", "
+        << floatLit(o.footIk.plantDistance) << ", "
+        << floatLit(o.footIk.releaseDistance) << ", "
+        << floatLit(o.footIk.maxPelvis) << ", "
+        << floatLit(o.footIk.maxFootAngle) << ", "
+        << floatLit(o.footIk.toeClearance) << ", "
+        << clampPrimDetail(o.type, o.primDetail) << ", "
         << (o.primRings ? 1 : 0) << ", " << layerIdx
         << ", " << batchStatic << ", {" << floatLit(o.vuParams[0]) << ", "
         << floatLit(o.vuParams[1]) << ", " << floatLit(o.vuParams[2]) << ", "
@@ -9443,6 +10017,10 @@ static std::string sceneDataContent(const Project& p, const std::string& ns,
            "             //    baked clone objects via SCROLLERS/SCROLLER_CLONES)\n"
            "             // 20=comment (an editor-only note: no geometry, no\n"
            "             //    collision, and its text never leaves the editor)\n"
+           "             // 23=cloth (a simulated sheet: its mesh is rebuilt\n"
+           "             //    every frame by updateCloths - see CLOTHS below)\n"
+           "             // 24=wind (a source that blows cloth along its own\n"
+           "             //    +Z; invisible, no geometry - see WINDS below)\n"
            "  float position[3];\n"
            "  float rotation[3];  // degrees\n"
            "  float scale[3];\n"
@@ -9529,6 +10107,13 @@ static std::string sceneDataContent(const Project& p, const std::string& ns,
            "  float modelYaw; // content-forward correction (deg around model Y),\n"
            "                  // between scale and rotation - X-forward-authored models\n"
            "                  // set +-90; runtime facing (faceYaw/AI) stays pure\n"
+           "  int footIk;     // terrain-aware post-animation two-leg solver\n"
+           "  int ikNeural;   // learned VU0 landing predictor (raycast-gated)\n"
+           "  float ikNeuralStrength; // 0..1 residual influence\n"
+           "  const char *ikLeftHip, *ikLeftKnee, *ikLeftAnkle;\n"
+           "  const char *ikRightHip, *ikRightKnee, *ikRightAnkle;\n"
+           "  float ikSole, ikProbeUp, ikProbeDown, ikPlant, ikRelease, ikPelvis;\n"
+           "  float ikMaxFootAngle, ikToeClearance;\n"
            "  int primDetail;        // segments (curved) or box subdivisions/edge\n"
            "  int primRings;  // cylinders: 1 = also subdivide the side along\n"
            "                  // the axis (one ring per four segments), which is\n"
@@ -9904,6 +10489,71 @@ static std::string sceneDataContent(const Project& p, const std::string& ns,
         if (n) out << rows.str();
         else writeObjectDataRow(out, p, SceneObject{}, -1, -1, 0);
         out << "};\n\n";
+    }
+
+    // Lip-sync (docs/character-generator.md): a sound emitter with a Speaker
+    // moves that character's jaw with the sound's loudness. The envelope is
+    // measured HERE from the WAV (30 per second, 0..255); the game starts
+    // reading it the frame the emitter's sample really starts (tryPlay OK).
+    // Keyed by authored (scene, object) index, like EMITTER_LAYERS.
+    {
+        std::ostringstream rows, env;
+        std::map<std::string, std::pair<int, int>> cache;  // sound -> first, count
+        int n = 0, total = 0;
+        for (int si = 0; si < sceneCount; ++si) {
+            const auto& objs = p.scenes[(size_t)si].objects;
+            for (size_t oi = 0; oi < objs.size(); ++oi) {
+                const SceneObject& o = objs[oi];
+                if (o.type != PrimitiveType::SoundEmitter || o.soundSpeaker.empty() ||
+                    o.soundPath.empty())
+                    continue;
+                int speaker = -1;
+                for (size_t k = 0; k < objs.size(); ++k)
+                    if (objs[k].name == o.soundSpeaker) { speaker = (int)k; break; }
+                if (speaker < 0) continue;  // a dangling name talks to nobody
+                auto it = cache.find(o.soundPath);
+                if (it == cache.end()) {
+                    std::vector<unsigned char> e;
+                    audiopreview::speechEnvelope(
+                        (std::filesystem::path(p.dir) / o.soundPath).string(), 30, e);
+                    for (size_t k = 0; k < e.size(); ++k)
+                        env << ((total + k) ? "," : "") << ((total + k) % 32 ? "" : "\n    ")
+                            << (int)e[k];
+                    it = cache.emplace(o.soundPath, std::make_pair(total, (int)e.size())).first;
+                    total += (int)e.size();
+                }
+                rows << (n ? ",\n" : "") << "    {" << si << ", " << oi << ", " << speaker
+                     << ", " << it->second.first << ", " << it->second.second << "}";
+                ++n;
+            }
+        }
+        out << "struct LipSyncData { int scene; int emitter; int speaker; int first; int count; };\n"
+            << "constexpr int LIP_SYNC_RATE = 30;  // envelope samples per second\n"
+            << "constexpr int LIP_SYNC_COUNT = " << n << ";\n"
+            << "constexpr LipSyncData LIP_SYNCS[" << (n ? n : 1) << "] = {\n"
+            << (n ? rows.str() : std::string("    {-1, -1, -1, 0, 0}")) << "\n};\n"
+            << "constexpr unsigned char LIP_ENVELOPES[" << (total ? total : 1) << "] = {"
+            << (total ? env.str() : std::string("0")) << "\n};\n\n";
+    }
+
+    // Crowd palette variants (docs/character-generator.md, "Crowds"): which
+    // authored objects draw their model through palette k instead of its own.
+    {
+        std::ostringstream rows;
+        int n = 0;
+        for (int si = 0; si < sceneCount; ++si) {
+            const auto& objs = p.scenes[(size_t)si].objects;
+            for (size_t oi = 0; oi < objs.size(); ++oi)
+                if (objs[oi].paletteVariant > 0 && objs[oi].type == PrimitiveType::Model) {
+                    rows << (n ? ",\n" : "") << "    {" << si << ", " << oi << ", "
+                         << objs[oi].paletteVariant << "}";
+                    ++n;
+                }
+        }
+        out << "struct ObjectPaletteData { int scene; int object; int variant; };\n"
+            << "constexpr int OBJECT_PALETTE_COUNT = " << n << ";\n"
+            << "constexpr ObjectPaletteData OBJECT_PALETTES[" << (n ? n : 1) << "] = {\n"
+            << (n ? rows.str() : std::string("    {-1, -1, 0}")) << "\n};\n\n";
     }
 
     // Stable per-object identity for Live Link (docs/live-link.md): FNV-1a 64
@@ -11155,6 +11805,97 @@ static std::string sceneDataContent(const Project& p, const std::string& ns,
             << "constexpr ReverbZoneData REVERB_ZONES["
             << (zoneCount ? zoneCount : 1) << "] = {\n"
             << (zoneCount ? rows.str() : "    {0, -1, 0, 0, 0, 0, 0}")
+            << "\n};\n\n";
+    }
+
+    // Cloth / soft bodies (docs/cloth.md). A side table keyed by (scene,
+    // object) rather than fields on SceneObjectData, the MIRRORS/SCROLLERS/
+    // REVERB_ZONES pattern: only a cloth needs these nine numbers and every
+    // object in every scene would otherwise carry them. The sheet's EXTENT is
+    // not here at all - it is the object's own transform, read live, so a
+    // curtain carried by a moving object moves with it.
+    {
+        std::ostringstream rows;
+        int clothCount = 0;
+        for (int si = 0; si < sceneCount; ++si) {
+            const auto& objs = p.scenes[si].objects;
+            for (size_t oi = 0; oi < objs.size(); ++oi) {
+                const SceneObject& o = objs[oi];
+                if (o.type != PrimitiveType::Cloth) continue;
+                rows << (clothCount ? ",\n" : "") << "    {" << si << ", "
+                     << (int)oi << ", " << cloth::clampSide(o.clothCols) << ", "
+                     << cloth::clampSide(o.clothRows) << ", "
+                     << (o.clothPin >= 0 && o.clothPin <= 5 ? o.clothPin : 1)
+                     << ", "
+                     << (o.clothIterations < 1
+                             ? 1
+                             : (o.clothIterations > 4 ? 4 : o.clothIterations))
+                     << ", " << floatLit(o.clothDamping) << ", "
+                     << floatLit(o.clothGravity) << ", " << floatLit(o.clothWind)
+                     << ", " << floatLit(o.clothWindDir) << ", "
+                     << floatLit(o.clothPushRadius) << "}";
+                ++clothCount;
+            }
+        }
+        out << "// A simulated sheet (type 23). The grid is integrated every\n"
+               "// frame on VU0 (COP2 macro mode) and the player is a collider,\n"
+               "// so walking into a curtain lifts it. What is NOT here is the\n"
+               "// sheet's size or place: that is the object's own transform,\n"
+               "// read live every step.\n"
+               "struct ClothData {\n"
+               "  int scene;       // scene index\n"
+               "  int object;      // the cloth's index in its scene table\n"
+               "  int cols, rows;  // particles across and down\n"
+               "  int pin;         // 0 none, 1 top edge, 2 top corners,\n"
+               "                   // 3 top+bottom, 4 left edge, 5 four corners\n"
+               "  int iterations;  // relaxation sweeps per step (stiffness)\n"
+               "  float damping;   // velocity lost per step, 0..1\n"
+               "  float gravity;   // units/s^2 down\n"
+               "  float wind;      // gust acceleration amplitude\n"
+               "  float windDir;   // gust bearing, degrees around world Y\n"
+               "  float push;      // the player's radius to this cloth\n"
+               "};\n"
+            << "constexpr int CLOTH_COUNT = " << clothCount << ";\n"
+            << "constexpr ClothData CLOTHS[" << (clothCount ? clothCount : 1)
+            << "] = {\n"
+            << (clothCount ? rows.str()
+                           : "    {0, -1, 2, 2, 1, 2, 0.03F, 9.8F, 0.0F, 0.0F, 0.9F}")
+            << "\n};\n\n";
+    }
+
+    // Wind sources (docs/cloth.md, "Wind entities"). Same (scene, object) side
+    // table as CLOTHS: only a wind source needs these two numbers. Its
+    // DIRECTION and POSITION are deliberately not here - they are the object's
+    // own transform, read live every step, so a fan carried by a moving object
+    // blows where it is pointing now rather than where it was at build.
+    {
+        std::ostringstream rows;
+        int windCount = 0;
+        for (int si = 0; si < sceneCount; ++si) {
+            const auto& objs = p.scenes[si].objects;
+            for (size_t oi = 0; oi < objs.size(); ++oi) {
+                const SceneObject& o = objs[oi];
+                if (o.type != PrimitiveType::Wind) continue;
+                rows << (windCount ? ",\n" : "") << "    {" << si << ", "
+                     << (int)oi << ", " << floatLit(o.windStrength) << ", "
+                     << floatLit(o.windRadius < 0.0f ? 0.0f : o.windRadius)
+                     << "}";
+                ++windCount;
+            }
+        }
+        out << "// A placed source of wind. It blows every Cloth within reach\n"
+               "// along its own local +Z, and sources ADD UP on each sheet.\n"
+               "// Hiding the object switches it off.\n"
+               "struct WindData {\n"
+               "  int scene;       // scene index\n"
+               "  int object;      // the source's index in its scene table\n"
+               "  float strength;  // acceleration at the source, units/s^2\n"
+               "  float radius;    // reach; 0 = the whole scene, no falloff\n"
+               "};\n"
+            << "constexpr int WIND_COUNT = " << windCount << ";\n"
+            << "constexpr WindData WINDS[" << (windCount ? windCount : 1)
+            << "] = {\n"
+            << (windCount ? rows.str() : "    {0, -1, 0.0F, 0.0F}")
             << "\n};\n\n";
     }
 
@@ -21556,6 +22297,11 @@ static std::string blssSceneRender(const Project& p) {
            "      engine->renderer.core.blss.endScene();\n"
            "      engine->renderer.core.blss.composite();\n";
 }
+// Defined further down with the rest of the IOP co-processor section
+// (docs/iop-compute.md): the Makefile fragment that builds the project's own
+// IRX. Emitted only when the preference is on, so a project that does not use
+// the feature never invokes the IOP compiler.
+static std::string iopMakeRules(const Project& p);
 
 static std::string fillTemplate(const Project& p, const char* tpl) {
     // docker compose project name: lowercase, must start with letter/digit,
@@ -21635,6 +22381,16 @@ static std::string fillTemplate(const Project& p, const char* tpl) {
     s = replaceAll(s, "{{BUILD_PROFILE}}", dbgProfile ? "debug" : "release");
     s = replaceAll(s, "{{KEEPSYM}}", dbgProfile ? "1" : "0");
     s = replaceAll(s, "{{BUILD_LIBS}}", dbgProfile ? " -leedebug" : "");
+    const char* footIkTrace = std::getenv("TYRAX_FOOT_IK_TRACE");
+    const bool footIkTraceOn = footIkTrace && footIkTrace[0] &&
+                               std::string(footIkTrace) != "0";
+    s = replaceAll(s, "{{FOOT_IK_TRACE}}", footIkTraceOn ? "true" : "false");
+    const char* footNeuralEe = std::getenv("TYRAX_FOOT_NEURAL_EE");
+    const bool footNeuralEeOn = footNeuralEe && footNeuralEe[0] &&
+                                std::string(footNeuralEe) != "0";
+    s = replaceAll(s, "{{FOOT_NEURAL_FORCE_EE}}",
+                   footNeuralEeOn ? "true" : "false");
+    s = replaceAll(s, "{{IOP_RULES}}", iopMakeRules(p));
     s = replaceAll(s, "{{DETAIL}}", std::to_string(st.terrainDetail));
     s = replaceAll(s, "{{TERRAIN_VIEW_DISTANCE}}", floatLit(st.terrainViewDistance));
     s = replaceAll(s, "{{TERRAIN_LOD_DISTANCE}}", floatLit(st.terrainLodDistance));
@@ -23100,7 +23856,8 @@ void collectFlowVars(const Project& p, std::vector<std::string>& intVars,
                 // arrays - a type listed here and not there shifts every index
                 // in a patched graph. Keep the two lists identical.
                 if (n.type == "SetVarInt" || n.type == "VarAtLeast" ||
-                    n.type == "GetVarIntText" || n.type == "GetVarInt")
+                    n.type == "GetVarIntText" || n.type == "GetVarInt" ||
+                    n.type == "IopRunJob")
                     collect(intVars, n.str);
                 else if (n.type == "SetVarBool" || n.type == "GetVarBool")
                     collect(boolVars, n.str);
@@ -24233,6 +24990,13 @@ std::string flowGraphScript(const Project& p) {
     }
     if (uses("PlaySound") || uses("SetSoundBankLoaded"))
         out << "#include \"sound_bank.gen.hpp\"  // Play Sound, sound banks\n";
+           "#include \"input_map.gen.hpp\"  // On Action / Set Input Preset\n";
+    // Unconditional on purpose: with IOP compute off the header's available()
+    // is a compile-time false and every entry point is an inline no-op, so a
+    // graph carrying an IOP node still compiles - it just always takes the
+    // "no IOP" branch. Gating the include instead would make the same graph
+    // fail to build depending on a preference.
+    out << "#include \"txiop.gen.hpp\"  // IOP Available / Run IOP Job\n";
     if (anyRaycast || anyTerrainQuery)
         out << "#include \"terrain_heights.gen.hpp\"  // Raycast / Snap To "
                "Terrain\n";
@@ -24381,8 +25145,8 @@ static void flowRaycast(ScriptContext& ctx, float maxDist, int* hitObj,
     if (!o.active || !o.visible || i == player) continue;
     const int ty = o.data.type;
     if (ty == 4 || ty == 6 || ty == 7 || ty == 8 || ty == 9 || ty == 11 ||
-        ty == 14 || ty == 17 || ty == 18 || ty == 20)
-      continue;  // markers/emitters/areas/notes, not geometry
+        ty == 14 || ty == 17 || ty == 18 || ty == 20 || ty == 23 || ty == 24)
+      continue;  // markers/emitters/areas/notes/cloth/wind, not geometry
     // bounding sphere: half the largest scale axis (matches the USE picker)
     float half = o.data.scale[0];
     if (o.data.scale[1] > half) half = o.data.scale[1];
@@ -25836,6 +26600,13 @@ static bool flowInArea(const ScriptContext& ctx, int idx, int who) {
                 return "boolOut" + std::to_string(n.id);
             if (n.type == "GetFramePipeline")
                 return "(ctx.engine && ctx.engine->renderer.core.getFramePipeline())";
+            if (n.type == "IopAvailable") {
+                // The gate itself (docs/iop-compute.md): the runtime already
+                // loaded the module, bound the RPC and checked that the IOP
+                // computes correctly, so this is a flag read rather than a
+                // probe. Folds to a compile-time false when the feature is off.
+                return "txiop::available()";
+            }
             if (n.type == "IsVisible") {
                 const std::string dyn = targetExpr(n);
                 if (!dyn.empty())
@@ -26253,6 +27024,14 @@ static bool flowInArea(const ScriptContext& ctx, int idx, int who) {
                       << "] = " << (pin == 1 ? 0 : 1) << ";  // \""
                       << n.str << "\"\n";
                 }
+            } else if (n.type == "SetFootIk") {
+                if (pin == 1)
+                    c << pad << obj << ".footIkEnabled = false;\n";
+                else if (pin == 2)
+                    c << pad << obj << ".footIkEnabled = !" << obj
+                      << ".footIkEnabled;\n";
+                else
+                    c << pad << obj << ".footIkEnabled = true;\n";
             } else if (n.type == "SetGrading") {
                 if (n.str.empty()) {
                     c << pad << "ctx.engine->renderer.core.postFx.clearGrading();\n";
@@ -27009,6 +27788,21 @@ static bool flowInArea(const ScriptContext& ctx, int idx, int who) {
                     c << pad << "ctx.openMenu = " << mi << ";  // \"" << n.str
                       << "\"\n";
                 }
+            } else if (n.type == "Emote") {
+                // num[0] = expression (0 neutral .. 4 sad), num[1] = seconds
+                // (0 = until the next Emote)
+                c << pad << "emote(ctx, " << objIdx << ", " << (int)n.num[0] << ", "
+                  << floatLit(n.num[1]) << ");\n";
+            } else if (n.type == "CharacterCreator") {
+                // the target is the character; an object that is not one
+                // (self on a trigger) falls back to the player at runtime.
+                // str = a menu to use as its screen ("" = the built-in one)
+                const int mi = n.str.empty() ? -1 : menuIndexOf(n.str);
+                c << pad << "openCharacterCreator(ctx, " << objIdx << ", " << mi << ");"
+                  << (n.str.empty() ? "" : "  // menu \"" + n.str + "\"") << "\n";
+            } else if (n.type == "Talk") {
+                c << pad << "talk(ctx, " << objIdx << ", "
+                  << (pin == 1 ? std::string("0.0F") : floatLit(n.num[0])) << ");\n";
             } else if (n.type == "Animation") {
                 if (pin == 1) {
                     c << pad << "stopAnimation(ctx, " << objIdx << ");\n";
@@ -27127,6 +27921,30 @@ static bool flowInArea(const ScriptContext& ctx, int idx, int who) {
             // construct is ordinary C++ control flow with no dispatch cost.
             // Their state members are declared in the per-node state pass
             // below (one place, so the time machine's walk sees them).
+            } else if (n.type == "IopRunJob") {
+                // Blocking call, then one of two exec outputs - "no IOP" is a
+                // real branch of the graph rather than an error, because a
+                // console whose IOP cannot help is an ordinary state.
+                const int vi = varIndex(intVars, n.str);
+                const std::string ok = branch(0, pad + "  ");
+                const std::string fail = branch(1, pad + "  ");
+                c << pad << "{\n"
+                  << pad << "  const int iopArgs" << n.id << "[3] = {"
+                  << intLit(n.num[1]) << ", " << intLit(n.num[2]) << ", "
+                  << intLit(n.num[3]) << "};\n"
+                  << pad << "  int iopOut" << n.id << "[txiop::MAX_WORDS];\n"
+                  << pad << "  const int iopN" << n.id << " = txiop::call("
+                  << intLit(n.num[0]) << ", iopArgs" << n.id
+                  << ", 3, iopOut" << n.id << ", txiop::MAX_WORDS);\n"
+                  << pad << "  if (iopN" << n.id << " > 0) {\n";
+                if (vi >= 0)
+                    c << pad << "    flowInt[" << vi << "] = iopOut" << n.id
+                      << "[0];  // \"" << n.str << "\"\n";
+                else
+                    c << pad << "    // node " << n.id
+                      << " (IopRunJob): no variable named, result discarded\n";
+                c << ok << pad << "  } else {\n" << fail << pad << "  }\n"
+                  << pad << "}\n";
             } else if (n.type == "Branch") {
                 std::string cond = boolInputsOr(n);
                 if (cond.empty()) cond = "false";  // nothing wired
@@ -28609,6 +29427,11 @@ static const std::vector<std::pair<std::string, std::string>>& liveLogicOpBodies
          "      if (in.pin == 1) o->visible = false;\n"
          "      else if (in.pin == 2) o->visible = !o->visible;\n"
          "      else o->visible = true;\n"},
+        {"OP_SetFootIk",
+         "      if (!o) break;\n"
+         "      if (in.pin == 1) o->footIkEnabled = false;\n"
+         "      else if (in.pin == 2) o->footIkEnabled = !o->footIkEnabled;\n"
+         "      else o->footIkEnabled = true;\n"},
         {"OP_MoveObjectBy",
          "      if (!o) break;\n"
          "      for (int a = 0; a < 3; ++a) o->data.position[a] += in.num[a];\n"
@@ -33133,6 +33956,829 @@ static std::string inputReplaySource(const Project& p) {
     return s;
 }
 
+// ---------------------------------------------------------------------------
+// IOP co-processor compute (docs/iop-compute.md).
+//
+// The IOP is the R3000A that exists so a PS2 can be a PS1: a physical PS1 CPU
+// in a fat console, an emulation on a Deckard PowerPC in the late slims. Sony's
+// documentation says it is an I/O processor and game code has no business on
+// it; this feature is the "and yet" - a project builds its OWN IRX module, the
+// module runs the project's own C, and the EE hands it integer work over SIF
+// RPC while it gets on with the frame.
+//
+// Four things this arrangement is built around, each of them measured rather
+// than assumed (the numbers are in the doc):
+//
+//  1. THE GATE IS A MEASUREMENT, NOT AN IDENTITY. There is no honest way to ask
+//     a console "are you a fat" - rom0:ROMVER reports whatever BIOS is loaded,
+//     which under PCSX2 says nothing about the IOP being emulated. So init()
+//     loads the module, binds the RPC, and makes the IOP compute a known
+//     integer hash: available() is true only when that hash comes back CORRECT.
+//     The measured throughput is reported next to it as a number so game code
+//     can make its own call, and never gates anything by itself.
+//
+//  2. sbv_patch_enable_lmb() IS LOAD-BEARING. The BIOS loadfile RPC refuses
+//     LoadModuleBuffer until that patch is applied - without it
+//     SifExecModuleBuffer allocates the IOP buffer, returns an address that
+//     looks like a module id and loads NOTHING, silently. The engine's
+//     IrxLoader::applyRpcPatches already does it, which is the only reason
+//     this works with no engine change; if a future engine drops that call,
+//     this feature dies with no diagnostic.
+//
+//  3. THE IOP IS NOT IDLE. It polls the pad, streams audsrv audio and serves
+//     the host: filesystem in dev builds. The module's worker thread therefore
+//     runs at a LOW priority on purpose - a compute thread that outranks the
+//     things a console cannot do without buys frame rate and pays for it in
+//     crackling audio.
+//
+//  4. A CALL COSTS ~110 us ROUND TRIP. That is measurable against a 20 ms
+//     frame, so the API is asynchronous first (submit/pending/poll) and the
+//     blocking call() exists for boot-time work only.
+// ---------------------------------------------------------------------------
+
+// Whether the feature is compiled into this build at all. Unlike the devkit
+// layers this is NOT gated on the debug profile: IOP compute is a game
+// feature and ships in release.
+static bool iopComputeOn(const Project& p) { return p.settings.iopCompute; }
+
+// Payload words a job gets in each direction. Single-sourced into BOTH sides of
+// the wire (iop/txiop.h and inc/txiop.gen.hpp) so the two cannot disagree - the
+// packet is one 256-byte DMA, and the IOP is meant to chew on a little data for
+// a long time rather than be fed a lot of it.
+static constexpr int kIopMaxWords = 60;
+
+// iop/txiop.h - the protocol, shared by the module and the user's jobs.
+static const char* TPL_IOP_H =
+    R"(// Generated by TyraX. Do not edit - regenerated on every build.
+//
+// The wire contract between the EE and this project's IOP module. Both sides
+// include their own copy of these numbers, so changing one means changing the
+// twin in inc/txiop.gen.hpp - they are generated together from templates.cpp
+// and must never be edited apart.
+#ifndef TXIOP_H
+#define TXIOP_H
+
+#define TXIOP_RPC_ID 0x54584950 /* 'TXIP' */
+
+/* RPC function numbers. The built-ins are the framework's; every job the
+ * project writes lives behind TXIOP_FNO_JOB and is addressed by index, so a
+ * user job number is entirely the project's own namespace. */
+#define TXIOP_FNO_INFO 1
+#define TXIOP_FNO_BENCH 2
+#define TXIOP_FNO_JOB 3
+
+/* Payload words available to a job, in each direction. The whole packet is
+ * one 256-byte DMA - small on purpose: the point of the IOP is to chew on a
+ * little data for a long time, not to be fed a lot of it. */
+#define TXIOP_MAX_WORDS {{MAX_WORDS}}
+
+#define TXIOP_STATUS_OK 0
+#define TXIOP_STATUS_BAD_JOB 1  /* no such job index */
+#define TXIOP_STATUS_BAD_ARGS 2 /* inCount out of range */
+
+/* The packet. Words travel in on `data` and the job's results travel back out
+ * in the same array - one buffer, so there is one DMA each way. */
+typedef struct {
+  unsigned int job;
+  unsigned int inCount;
+  unsigned int outCount;
+  unsigned int status;
+  int data[TXIOP_MAX_WORDS];
+} TxiopPacket;
+
+/* A job: read inCount words from `in`, write at most outMax words to `out`,
+ * return how many were written. Runs on the IOP's worker thread.
+ *
+ * The IOP has NO FPU - a float here is a software-emulated crawl and the whole
+ * point of the offload is lost. Keep jobs integer. */
+typedef int (*TxiopJobFn)(const int* in, int inCount, int* out, int outMax);
+
+/* Defined by iop/user_jobs.c - the project's job table. */
+extern TxiopJobFn txiopJobs[];
+extern int txiopJobCount;
+
+#endif
+)";
+
+// iop/txiop.c - the module: an RPC server that dispatches into the job table.
+static const char* TPL_IOP_C =
+    R"(// Generated by TyraX. Do not edit - regenerated on every build.
+//
+// This project's IOP module. Loaded from the game's own ELF at boot (see
+// txiop::init in src/gen/txiop.gen.cpp), it registers one SIF RPC server and
+// answers three things: what kind of IOP this is, how fast it is, and "run
+// job N". The jobs themselves are yours - iop/user_jobs.c.
+#include <loadcore.h>
+#include <thbase.h>
+#include <sifcmd.h>
+#include <sysmem.h>
+
+#include "txiop.h"
+
+IRX_ID("txiop_{{NS}}", 1, 1);
+
+/* PS1-era memory-control register, still there on the IOP: reported to the
+ * editor as an identity HINT. Never used as a gate - see the header. */
+#define IOP_RAM_SIZE_REG 0xBF801060
+
+static SifRpcDataQueue_t g_queue __attribute__((aligned(64)));
+static SifRpcServerData_t g_server __attribute__((aligned(64)));
+static TxiopPacket g_packet __attribute__((aligned(64)));
+
+/* The calibration workload. Pure integer, one register's worth of state, no
+ * memory traffic - so what it measures is the CPU rather than the bus, and it
+ * is identical arithmetic on the EE. The EE runs the same loop and compares
+ * BOTH the timing and the result; a mismatched hash is what makes
+ * txiop::available() false. */
+unsigned int txiopCalibrate(unsigned int iters) {
+  unsigned int h = 2166136261u;
+  unsigned int i;
+  for (i = 0; i < iters; i++) {
+    h ^= i;
+    h *= 16777619u;
+    h += (h << 3);
+    h ^= (h >> 11);
+  }
+  return h;
+}
+
+static void* rpcHandler(int fno, void* buf, int size) {
+  TxiopPacket* pk = (TxiopPacket*)buf;
+  (void)size;
+  pk->status = TXIOP_STATUS_OK;
+  pk->outCount = 0;
+
+  switch (fno) {
+    case TXIOP_FNO_INFO:
+      pk->data[0] = (int)(*(volatile unsigned int*)IOP_RAM_SIZE_REG);
+      pk->data[1] = (int)QueryTotalFreeMemSize();
+      pk->data[2] = 0x00010001; /* module version, mirrors IRX_ID */
+      pk->data[3] = (int)TXIOP_RPC_ID;
+      pk->data[4] = txiopJobCount;
+      pk->outCount = 5;
+      break;
+
+    case TXIOP_FNO_BENCH: {
+      iop_sys_clock_t t0, t1;
+      unsigned int iters = (unsigned int)pk->data[0];
+      unsigned int result;
+      GetSystemTime(&t0);
+      result = txiopCalibrate(iters);
+      GetSystemTime(&t1);
+      /* Raw ticks of the 36.864 MHz system clock; the EE converts, so the
+       * conversion exists once. */
+      pk->data[0] = (int)(t1.lo - t0.lo);
+      pk->data[1] = (int)result;
+      pk->outCount = 2;
+      break;
+    }
+
+    case TXIOP_FNO_JOB: {
+      unsigned int job = pk->job;
+      if (pk->inCount > TXIOP_MAX_WORDS) {
+        pk->status = TXIOP_STATUS_BAD_ARGS;
+        break;
+      }
+      if (job >= (unsigned int)txiopJobCount || txiopJobs[job] == 0) {
+        pk->status = TXIOP_STATUS_BAD_JOB;
+        break;
+      }
+      {
+        int n = txiopJobs[job](pk->data, (int)pk->inCount, pk->data,
+                               TXIOP_MAX_WORDS);
+        if (n < 0) n = 0;
+        if (n > TXIOP_MAX_WORDS) n = TXIOP_MAX_WORDS;
+        pk->outCount = (unsigned int)n;
+      }
+      break;
+    }
+
+    default:
+      pk->status = TXIOP_STATUS_BAD_JOB;
+      break;
+  }
+  return buf;
+}
+
+static void serverThread(void* arg) {
+  (void)arg;
+  SifInitRpc(0);
+  SifSetRpcQueue(&g_queue, GetThreadId());
+  SifRegisterRpc(&g_server, TXIOP_RPC_ID, rpcHandler, &g_packet, NULL, NULL,
+                 &g_queue);
+  SifRpcLoop(&g_queue);
+}
+
+int _start(int argc, char** argv) {
+  iop_thread_t th;
+  int tid;
+  (void)argc;
+  (void)argv;
+
+  th.attr = TH_C;
+  th.option = 0;
+  th.thread = serverThread;
+  th.stacksize = 0x2000;
+  /* Deliberately LOW priority (a bigger number is a lower priority here). The
+   * IOP still owns pad polling, audsrv streaming and the host: filesystem; a
+   * compute thread that outranks them trades frame rate for crackling audio
+   * and stalled asset loads. Jobs are expected to be long, so they must yield
+   * the CPU rather than outrank the console's own work. */
+  th.priority = 0x50;
+
+  tid = CreateThread(&th);
+  if (tid <= 0) return MODULE_NO_RESIDENT_END;
+  StartThread(tid, NULL);
+
+  return MODULE_RESIDENT_END;
+}
+)";
+
+// iop/imports.lst - the IOP import tables the module links against.
+static const char* TPL_IOP_IMPORTS =
+    R"(// Generated by TyraX. Do not edit - regenerated on every build.
+//
+// IOP kernel functions this module imports. A job that needs more (memory
+// allocation, semaphores) adds the matching block here - but note the file is
+// regenerated, so a project that needs its own set takes ownership of the
+// generated Makefile rule instead. See docs/iop-compute.md.
+//
+// C++ comments, not '#': the Makefile pastes this file into a .c after an
+// #include line, so the C preprocessor reads every line here - a '#' comment
+// arrives as an unknown directive and the module fails to compile.
+#include <loadcore.h>
+loadcore_IMPORTS_start
+I_FlushDcache
+loadcore_IMPORTS_end
+
+#include <thbase.h>
+thbase_IMPORTS_start
+I_CreateThread
+I_StartThread
+I_GetThreadId
+I_GetSystemTime
+I_DelayThread
+thbase_IMPORTS_end
+
+#include <sifcmd.h>
+sifcmd_IMPORTS_start
+I_sceSifInitRpc
+I_sceSifSetRpcQueue
+I_sceSifRegisterRpc
+I_sceSifRpcLoop
+sifcmd_IMPORTS_end
+
+#include <sysmem.h>
+sysmem_IMPORTS_start
+I_QueryTotalFreeMemSize
+I_Kprintf
+sysmem_IMPORTS_end
+)";
+
+// iop/user_jobs.c - USER-OWNABLE. This is the file the feature exists for.
+static const char* TPL_IOP_USER_JOBS =
+    R"(// Generated by TyraX. Delete this line to take ownership of this file.
+//
+// Your code, running on the IOP. Add a function, add it to the table at the
+// bottom, and the EE can call it by index - from a script (txiop::call /
+// txiop::submit) or from the "Run IOP Job" flow node.
+//
+// Three rules, all of them consequences of what the IOP is:
+//
+//   * INTEGER ONLY. The IOP has no FPU, so a float here is a software-emulated
+//     crawl. Pass fixed point if you need fractions (the example below does).
+//   * NO libc. This is a bare IRX: no malloc, no printf, no memcpy unless you
+//     import it in iop/imports.lst. Static arrays and plain loops.
+//   * BE WORTH THE TRIP. One call costs ~110 us round trip, so a job that
+//     takes 10 us is slower than doing it on the EE. Jobs should be chunky and
+//     their results should be awaited asynchronously.
+//
+// The IOP is also not yours alone - it runs the pad, the audio and the dev
+// filesystem. A job that spins for a whole frame will be felt elsewhere.
+#include "txiop.h"
+
+// Job 0: sum of squares of the inputs. The "hello world" - it proves the round
+// trip carries data both ways and that the arithmetic happened over there.
+static int jobSumSquares(const int* in, int inCount, int* out, int outMax) {
+  int i;
+  int acc = 0;
+  if (outMax < 1) return 0;
+  for (i = 0; i < inCount; i++) acc += in[i] * in[i];
+  out[0] = acc;
+  return 1;
+}
+
+// Job 1: an integer Mandelbrot escape count in 16.16 fixed point - a real
+// workload rather than a toy. in[0]=cx, in[1]=cy (16.16), in[2]=max
+// iterations; out[0] = the escape iteration. Chunky enough to be worth the
+// round trip and a fair demonstration of what the IOP costs: it is the same
+// arithmetic the EE would do, just on a CPU that is several times slower and
+// otherwise idle.
+static int jobMandelIter(const int* in, int inCount, int* out, int outMax) {
+  int cx, cy, maxIter, i;
+  int zx = 0, zy = 0;
+  if (inCount < 3 || outMax < 1) return 0;
+  cx = in[0];
+  cy = in[1];
+  maxIter = in[2];
+  if (maxIter > 100000) maxIter = 100000;
+  for (i = 0; i < maxIter; i++) {
+    /* 16.16 multiply: (a*b) >> 16, kept in 32 bits, so the orbit is clamped
+     * rather than wrapped when it escapes. */
+    int zx2 = (int)(((long long)zx * zx) >> 16);
+    int zy2 = (int)(((long long)zy * zy) >> 16);
+    if (zx2 + zy2 > (4 << 16)) break;
+    {
+      int nzx = zx2 - zy2 + cx;
+      int nzy = (int)(((long long)zx * zy) >> 15) + cy;
+      zx = nzx;
+      zy = nzy;
+    }
+  }
+  out[0] = i;
+  return 1;
+}
+
+// The table the module dispatches through. The index IS the job number game
+// code and the flow node use, so appending is safe and reordering is not.
+TxiopJobFn txiopJobs[] = {
+    jobSumSquares,
+    jobMandelIter,
+};
+int txiopJobCount = (int)(sizeof(txiopJobs) / sizeof(txiopJobs[0]));
+)";
+
+// The Makefile fragment that builds the module. Lives in the generated project
+// Makefile rather than in the engine's Makefile.base for two reasons: the
+// engine needs no change at all, and a project with the feature off pays
+// nothing - no IOP compiler is invoked and no rules exist.
+static const char* TPL_IOP_MAKE_RULES =
+    R"(
+#--- IOP co-processor module (Project > Preferences > Build; docs/iop-compute.md)
+# AFTER the include, and that is not cosmetic: GNU make takes the FIRST target
+# it sees as the default goal, so with this block above the include the
+# dependency line below became the default goal and `make` stopped building the
+# ELF at all - it answered "obj/gen/txiop.o is up to date" and exited 0.
+# Built with the IOP toolchain in the same container as the game, then embedded
+# into the ELF by the .irx-em rule in Makefile.base (bin2s). obj/gen/txiop.o is
+# that embedding step, so it is what has to wait for the module.
+#
+# The built .irx lands in $(BUILDDIR), NOT in iop/: the editor's Runner rsyncs
+# the project sources into the container and only syncs bin/ back, so a build
+# artefact sitting in the source tree is one the next sync can wipe - which
+# would quietly rebuild the module on every build.
+IOPCC       := mipsel-ps2-irx-gcc
+IOPDIR      := iop
+# -fno-builtin: the IOP kernel is not libc and GCC must not assume it is.
+# -msoft-float / -mno-explicit-relocs: required by the IOP ABI - the latter
+# because the kernel's loader cannot deal with the multiple LO relocs newer
+# GCC emits after one HI reloc.
+IOP_CFLAGS  := -D_IOP -fno-builtin -G0 -O2 -Wall -msoft-float \
+               -mno-explicit-relocs -I$(IOPDIR) \
+               -I$(PS2SDK)/iop/include -I$(PS2SDK)/common/include
+IOP_MODOBJS := $(BUILDDIR)/iop/txiop.$(OBJEXT) \
+               $(BUILDDIR)/iop/user_jobs.$(OBJEXT) \
+               $(BUILDDIR)/iop/imports.$(OBJEXT)
+
+$(BUILDDIR)/gen/txiop.$(OBJEXT): $(BUILDDIR)/iop/txiop.irx
+
+$(BUILDDIR)/iop/txiop.irx: $(IOP_MODOBJS)
+	$(IOPCC) -nostdlib -s -o $@ $^
+
+# -fno-toplevel-reorder for the import table only: GCC's reordering breaks the
+# table apart and the module then fails to resolve at load time.
+$(BUILDDIR)/iop/imports.c: $(IOPDIR)/imports.lst
+	@mkdir -p $(dir $@)
+	@echo '#include "irx.h"' > $@
+	@cat $< >> $@
+
+$(BUILDDIR)/iop/imports.$(OBJEXT): $(BUILDDIR)/iop/imports.c
+	@mkdir -p $(dir $@)
+	$(IOPCC) $(IOP_CFLAGS) -fno-toplevel-reorder -c $< -o $@
+
+$(BUILDDIR)/iop/%.$(OBJEXT): $(IOPDIR)/%.c $(IOPDIR)/txiop.h
+	@mkdir -p $(dir $@)
+	$(IOPCC) $(IOP_CFLAGS) -c $< -o $@
+)";
+
+// inc/txiop.gen.hpp, ON - the EE-side API. Always emitted; this is the seam
+// that makes a call site compile whether or not the feature is on.
+static const char* TPL_IOP_HPP_ON =
+    R"(// Generated by TyraX. Do not edit - regenerated on every build.
+//
+// IOP co-processor compute (docs/iop-compute.md). Hand integer work to the
+// R3000A that is a PS1 CPU in a fat PS2, and get on with the frame.
+//
+// ALWAYS ASK available() FIRST. It is false whenever the module did not load,
+// the RPC did not bind, or the IOP got the calibration arithmetic wrong - and
+// every entry point below is a no-op in that state, so a caller that forgets
+// the check gets nothing done rather than wrong answers. There is no path in
+// which this blocks waiting for a console that cannot answer.
+#pragma once
+
+namespace {{NS}} {
+namespace txiop {
+
+// Compile-time seam. With the feature off this is false, available() folds to
+// false, and the runtime is an empty translation unit.
+constexpr bool ENABLED = true;
+
+// Keep in step with iop/txiop.h - the two are generated together.
+constexpr int MAX_WORDS = {{MAX_WORDS}};
+constexpr int STATUS_OK = 0;
+constexpr int STATUS_BAD_JOB = 1;
+constexpr int STATUS_BAD_ARGS = 2;
+
+// What init() found. Reported for the editor's Debug window and for game code
+// that wants to decide for itself; only `verified` gates anything.
+struct Info {
+  bool loaded;           // the module reached the IOP and stayed resident
+  bool bound;            // its RPC server answered
+  bool verified;         // and it computed the calibration hash CORRECTLY
+  int moduleId;
+  unsigned ramSizeReg;   // IOP memory-control register - an identity hint only
+  unsigned freeMem;      // free IOP RAM, bytes: what a job's arrays must fit in
+  unsigned moduleVersion;
+  int jobCount;          // entries in the project's iop/user_jobs.c table
+  unsigned iopUs;        // calibration workload, measured on the IOP
+  unsigned eeUs;         // the same workload, measured on the EE
+  float ratio;           // iopUs / eeUs - above 1 means the IOP is slower
+  unsigned roundTripUs;  // cost of one empty RPC round trip
+};
+
+// Loads the module and calibrates. Called once from main.cpp before the game
+// runs, so the ~10 ms calibration lands in the boot rather than in a frame.
+// Calling it again does nothing.
+void init();
+
+// The gate. Cheap - init() already did the work.
+bool available();
+
+const Info& info();
+
+// Blocking: submit, wait, return the number of words written to `out`, or -1
+// when unavailable or the job was rejected. Costs the full round trip, so this
+// is for load-time work - never call it from a frame.
+int call(int job, const int* in, int inCount, int* out, int outMax);
+
+// Asynchronous, which is how a frame should use the IOP: submit() hands the
+// work over and returns immediately, poll() picks the answer up in some later
+// frame. One job is in flight at a time; submit() returns false while another
+// is still pending (or when unavailable).
+bool submit(int job, const int* in, int inCount);
+bool pending();
+// True exactly once per completed job, when its results have been copied out.
+bool poll(int* out, int outMax, int* outCount);
+
+}  // namespace txiop
+}  // namespace {{NS}}
+)";
+
+// inc/txiop.gen.hpp, OFF - the same names, all folding to nothing.
+static const char* TPL_IOP_HPP_OFF =
+    R"(// Generated by TyraX. Do not edit - regenerated on every build.
+//
+// IOP co-processor compute is OFF for this project (Project > Preferences >
+// Build; docs/iop-compute.md), so this header is the inert half of the seam:
+// available() is a compile-time false and every entry point folds away, which
+// is what lets game code and flow graphs call it unconditionally.
+#pragma once
+
+namespace {{NS}} {
+namespace txiop {
+
+constexpr bool ENABLED = false;
+constexpr int MAX_WORDS = {{MAX_WORDS}};
+constexpr int STATUS_OK = 0;
+constexpr int STATUS_BAD_JOB = 1;
+constexpr int STATUS_BAD_ARGS = 2;
+
+struct Info {
+  bool loaded;
+  bool bound;
+  bool verified;
+  int moduleId;
+  unsigned ramSizeReg;
+  unsigned freeMem;
+  unsigned moduleVersion;
+  int jobCount;
+  unsigned iopUs;
+  unsigned eeUs;
+  float ratio;
+  unsigned roundTripUs;
+};
+
+inline void init() {}
+inline bool available() { return false; }
+inline const Info& info() {
+  static const Info none = {false, false, false, -1, 0, 0, 0, 0, 0, 0, 0.0F, 0};
+  return none;
+}
+inline int call(int, const int*, int, int*, int) { return -1; }
+inline bool submit(int, const int*, int) { return false; }
+inline bool pending() { return false; }
+inline bool poll(int*, int, int*) { return false; }
+
+}  // namespace txiop
+}  // namespace {{NS}}
+)";
+
+// src/gen/txiop.gen.cpp, ON.
+static const char* TPL_IOP_CPP =
+    R"(// Generated by TyraX. Do not edit - regenerated on every build.
+//
+// IOP co-processor runtime (docs/iop-compute.md). Loads this project's own IRX
+// out of the game ELF, binds its RPC server, proves the IOP computes correctly,
+// and brokers jobs.
+#include <kernel.h>
+#include <loadfile.h>
+#include <sbv_patches.h>
+#include <sifrpc.h>
+#include <tyra>
+
+#include "txiop.gen.hpp"
+
+// bin2s embeds iop/txiop.irx into the ELF under these two C symbols (the
+// .irx-em rule in Makefile.base). They are C, so they need the linkage spelt
+// out here.
+extern "C" {
+extern unsigned char txiop_irx[];
+extern int size_txiop_irx;
+}
+
+namespace {{NS}} {
+namespace txiop {
+
+namespace {
+
+// Mirrors TxiopPacket in iop/txiop.h. 64-byte aligned because that is what the
+// SIF DMA wants either side of the bus.
+struct Packet {
+  unsigned int job;
+  unsigned int inCount;
+  unsigned int outCount;
+  unsigned int status;
+  int data[MAX_WORDS];
+};
+
+Packet g_packet __attribute__((aligned(64)));
+SifRpcClientData_t g_client __attribute__((aligned(64)));
+
+Info g_info = {false, false, false, -1, 0, 0, 0, 0, 0, 0, 0.0F, 0};
+bool g_inited = false;
+bool g_pending = false;
+
+// RPC function numbers - keep in step with iop/txiop.h.
+constexpr unsigned RPC_ID = 0x54584950u;  // 'TXIP'
+constexpr int FNO_INFO = 1;
+constexpr int FNO_BENCH = 2;
+constexpr int FNO_JOB = 3;
+
+// Iterations of the calibration loop. Small enough that the boot cost is a few
+// milliseconds, large enough that the measurement is not dominated by the
+// round trip.
+constexpr unsigned CALIBRATE_ITERS = 20000;
+
+// The EE's COP0 cycle counter runs at half the 294.912 MHz core clock.
+constexpr unsigned EE_TICKS_PER_US = 147;
+// The IOP's system clock, as reported by GetSystemTime.
+constexpr unsigned IOP_TICKS_PER_US = 36;
+
+inline unsigned eeCount() {
+  unsigned c;
+  __asm__ __volatile__("mfc0 %0, $9" : "=r"(c));
+  return c;
+}
+
+// The twin of txiopCalibrate() in iop/txiop.c - the same arithmetic, so a
+// matching result proves the IOP ran OUR code and got it right. Change one and
+// the check starts failing, which is the intended alarm.
+unsigned calibrateEe(unsigned iters) {
+  unsigned h = 2166136261u;
+  for (unsigned i = 0; i < iters; i++) {
+    h ^= i;
+    h *= 16777619u;
+    h += (h << 3);
+    h ^= (h >> 11);
+  }
+  return h;
+}
+
+// A packet crosses the bus by DMA, which does not see the EE's data cache.
+// PCSX2 does not model that, so skipping this looks fine in the emulator and
+// hands the IOP stale words on a console.
+inline void flushPacket() { FlushCache(0); }
+
+bool bindServer() {
+  for (int tries = 0; tries < 64; tries++) {
+    if (SifBindRpc(&g_client, RPC_ID, 0) >= 0 &&
+        g_client.server != nullptr)
+      return true;
+    // The module's server thread is low priority on purpose, so give the IOP
+    // room to get there. A bounded wait, never a spin forever: "there is no
+    // IOP compute" has to be an answer, not a hang.
+    for (volatile int i = 0; i < 200000; i++) {
+    }
+  }
+  return false;
+}
+
+int callSync(int fno, Packet* pk) {
+  flushPacket();
+  if (SifCallRpc(&g_client, fno, 0, pk, sizeof(Packet), pk, sizeof(Packet),
+                 nullptr, nullptr) < 0)
+    return -1;
+  return 0;
+}
+
+}  // namespace
+
+void init() {
+  if (g_inited) return;
+  g_inited = true;
+
+  // The BIOS loadfile RPC refuses LoadModuleBuffer until this patch is
+  // applied: without it SifExecModuleBuffer allocates an IOP buffer, returns
+  // something that looks like a module id and loads NOTHING, with no error.
+  // The engine's IrxLoader already applies it; doing it again is harmless and
+  // makes this runtime self-contained if that ever changes.
+  sbv_patch_enable_lmb();
+
+  int modres = 0;
+  const int id = SifExecModuleBuffer(txiop_irx, size_txiop_irx, 0, nullptr,
+                                     &modres);
+  g_info.moduleId = id;
+  g_info.loaded = (id >= 0 && modres == 0);
+  if (!g_info.loaded) {
+    TYRA_WARN("IOP compute: module did not load (id ", id, ", res ", modres,
+              ") - running everything on the EE.");
+    return;
+  }
+
+  g_info.bound = bindServer();
+  if (!g_info.bound) {
+    TYRA_WARN("IOP compute: module loaded but its RPC never answered.");
+    return;
+  }
+
+  // What is over there.
+  g_packet.job = 0;
+  g_packet.inCount = 0;
+  if (callSync(FNO_INFO, &g_packet) == 0 && g_packet.outCount >= 5) {
+    g_info.ramSizeReg = (unsigned)g_packet.data[0];
+    g_info.freeMem = (unsigned)g_packet.data[1];
+    g_info.moduleVersion = (unsigned)g_packet.data[2];
+    g_info.jobCount = g_packet.data[4];
+  }
+
+  // One empty round trip, measured - the number that decides whether a job is
+  // worth sending at all.
+  {
+    const unsigned t0 = eeCount();
+    callSync(FNO_INFO, &g_packet);
+    const unsigned t1 = eeCount();
+    g_info.roundTripUs = (t1 - t0) / EE_TICKS_PER_US;
+  }
+
+  // The gate: make the IOP compute a known hash, and time the same loop here.
+  {
+    g_packet.data[0] = (int)CALIBRATE_ITERS;
+    g_packet.inCount = 1;
+    const unsigned t0 = eeCount();
+    const int rc = callSync(FNO_BENCH, &g_packet);
+    const unsigned t1 = eeCount();
+    const unsigned iopTicks = (unsigned)g_packet.data[0];
+    const unsigned iopHash = (unsigned)g_packet.data[1];
+
+    const unsigned e0 = eeCount();
+    const unsigned eeHash = calibrateEe(CALIBRATE_ITERS);
+    const unsigned e1 = eeCount();
+
+    g_info.iopUs = iopTicks / IOP_TICKS_PER_US;
+    g_info.eeUs = (e1 - e0) / EE_TICKS_PER_US;
+    g_info.ratio = g_info.eeUs ? (float)g_info.iopUs / (float)g_info.eeUs : 0.0F;
+    (void)t0;
+    (void)t1;
+
+    // Identity is not checkable (rom0:ROMVER reports the BIOS, which says
+    // nothing under an emulator), so correctness is the gate instead: an IOP
+    // that returns our hash ran our code properly.
+    g_info.verified = (rc == 0 && iopHash == eeHash);
+    if (!g_info.verified)
+      TYRA_WARN("IOP compute: calibration mismatch (iop ", iopHash, " vs ee ",
+                eeHash, ") - refusing to use the IOP.");
+  }
+
+  if (g_info.verified)
+    TYRA_LOG("IOP compute: ready. ", g_info.jobCount, " job(s), ",
+             g_info.freeMem, " bytes free on the IOP, round trip ",
+             g_info.roundTripUs, "us, calibration ", g_info.iopUs, "us vs ",
+             g_info.eeUs, "us on the EE.");
+}
+
+bool available() { return g_info.verified; }
+
+const Info& info() { return g_info; }
+
+int call(int job, const int* in, int inCount, int* out, int outMax) {
+  if (!available() || g_pending) return -1;
+  if (inCount < 0 || inCount > MAX_WORDS) return -1;
+
+  g_packet.job = (unsigned)job;
+  g_packet.inCount = (unsigned)inCount;
+  g_packet.outCount = 0;
+  g_packet.status = STATUS_OK;
+  for (int i = 0; i < inCount; i++) g_packet.data[i] = in[i];
+
+  if (callSync(FNO_JOB, &g_packet) != 0) return -1;
+  if (g_packet.status != STATUS_OK) return -1;
+
+  int n = (int)g_packet.outCount;
+  if (n > outMax) n = outMax;
+  for (int i = 0; i < n; i++) out[i] = g_packet.data[i];
+  return n;
+}
+
+bool submit(int job, const int* in, int inCount) {
+  if (!available() || g_pending) return false;
+  if (inCount < 0 || inCount > MAX_WORDS) return false;
+
+  g_packet.job = (unsigned)job;
+  g_packet.inCount = (unsigned)inCount;
+  g_packet.outCount = 0;
+  g_packet.status = STATUS_OK;
+  for (int i = 0; i < inCount; i++) g_packet.data[i] = in[i];
+
+  flushPacket();
+  if (SifCallRpc(&g_client, FNO_JOB, SIF_RPC_M_NOWAIT, &g_packet,
+                 sizeof(Packet), &g_packet, sizeof(Packet), nullptr,
+                 nullptr) < 0)
+    return false;
+  g_pending = true;
+  return true;
+}
+
+bool pending() { return g_pending; }
+
+bool poll(int* out, int outMax, int* outCount) {
+  if (!g_pending) return false;
+  // Non-zero while the request is still in flight.
+  if (SifCheckStatRpc(&g_client)) return false;
+
+  g_pending = false;
+  int n = (g_packet.status == STATUS_OK) ? (int)g_packet.outCount : 0;
+  if (n > outMax) n = outMax;
+  for (int i = 0; i < n; i++) out[i] = g_packet.data[i];
+  if (outCount) *outCount = n;
+  return true;
+}
+
+}  // namespace txiop
+}  // namespace {{NS}}
+)";
+
+
+static std::string iopHeader(const Project& p) {
+    std::string s = iopComputeOn(p) ? TPL_IOP_HPP_ON : TPL_IOP_HPP_OFF;
+    s = replaceAll(s, "{{NS}}", sanitizeNamespace(p.name));
+    s = replaceAll(s, "{{MAX_WORDS}}", std::to_string(kIopMaxWords));
+    return s;
+}
+
+static std::string iopSource(const Project& p) {
+    if (!iopComputeOn(p))
+        return "// Generated by TyraX. Do not edit - regenerated on every "
+               "build.\n// IOP compute: nothing to compile here - the \"IOP "
+               "compute\" preference is\n// off (Project > Preferences > "
+               "Build). The header's available() is a\n// compile-time false, "
+               "so call sites fold away. See docs/iop-compute.md.\n";
+    std::string s = TPL_IOP_CPP;
+    s = replaceAll(s, "{{NS}}", sanitizeNamespace(p.name));
+    return s;
+}
+
+static std::string iopModuleSource(const Project& p) {
+    return replaceAll(TPL_IOP_C, "{{NS}}", sanitizeNamespace(p.name));
+}
+
+static std::string iopProtocolHeader(const Project& p) {
+    (void)p;
+    return replaceAll(TPL_IOP_H, "{{MAX_WORDS}}", std::to_string(kIopMaxWords));
+}
+
+// src/gen/txiop.irx-em - the two-line file Makefile.base's bin2s rule reads:
+// line 1 is the module to embed, line 2 the symbol prefix it gets in the ELF
+// (txiop_irx / size_txiop_irx, which src/gen/txiop.gen.cpp declares extern
+// "C"). No comment header is possible - the format IS those two lines.
+static std::string iopIrxEmbedFile(const Project& p) {
+    (void)p;
+    return "obj/iop/txiop.irx\ntxiop_irx\n";
+}
+
+static std::string iopMakeRules(const Project& p) {
+    return iopComputeOn(p) ? TPL_IOP_MAKE_RULES : "";
+}
+
 // src/gen/live_tex.gen.cpp - texture hot reload (docs/live-link.md), the
 // Live Link sibling: the editor re-bakes a repainted texture into bin/ and
 // announces it in bin/livetex.bin; this poller re-decodes the PNG and
@@ -33598,8 +35244,170 @@ static std::string modelDataHeader(const Project& p) {
             out << "    \"" << binPathOf(animBakedTsklRel(key.first, key.second))
                 << "\",\n";
     }
-    out << "};\n\n"
-        << "// .mtl libraries assigned to primitives (first material = surface)\n"
+    // Crowd palette variants per animated model (loadAnimModelAsset reads
+    // "<texture>.v<k>.pal" for k = 1..n; docs/character-generator.md).
+    out << "};\n"
+        << "inline const int ANIM_MODEL_VARIANTS[ANIM_MODEL_COUNT > 0 ? "
+           "ANIM_MODEL_COUNT : 1] = {";
+    if (animKeys.empty()) {
+        out << "0";
+    } else {
+        bool first = true;
+        for (const auto& key : animKeys) {
+            out << (first ? "" : ", ") << project::paletteVariantCount(p, key.first);
+            first = false;
+        }
+    }
+    out << "};\n\n";
+    // The creator's CHARACTER row (docs/character-generator.md, "Choosing a
+    // character"): GROUPS of models one character may switch between - a
+    // Player's own model, its player.characters, and each one's generated
+    // "-alt" body; and for any other model with an "-alt" beside it, that
+    // pair. ANIM_MODEL_GROUP[m] = its group (-1 none; the first wins), the
+    // members in ANIM_GROUP_MEMBERS[FIRST..FIRST+SIZE), and a label per model
+    // for the row ("Man"/"Woman" for a lone generated pair, else the file's
+    // name). Emitted only when some group has two members.
+    {
+        auto indexOf = [&](const std::string& path, const std::string& mtl) {
+            for (size_t j = 0; j < animKeys.size(); ++j)
+                if (animKeys[j].first == path && animKeys[j].second == mtl) return (int)j;
+            return -1;
+        };
+        auto genderOf = [&](const std::string& glbRel) -> float {
+            const std::string recipe = glbRel.substr(0, glbRel.size() - 4) + ".chargen.json";
+            std::ifstream f(std::filesystem::path(p.dir) / recipe, std::ios::binary);
+            if (!f) return -1.0f;
+            std::stringstream ss;
+            ss << f.rdbuf();
+            chargen::Params cp;
+            std::string err;
+            if (!chargen::fromJson(ss.str(), cp, err)) return -1.0f;
+            return cp.gender;
+        };
+        std::vector<std::vector<int>> groups;
+        std::vector<int> groupOf(animKeys.size(), -1);
+        auto addGroup = [&](const std::vector<std::pair<std::string, std::string>>& bases) {
+            std::vector<int> g;
+            auto put = [&](int k) {
+                if (k >= 0 && std::find(g.begin(), g.end(), k) == g.end()) g.push_back(k);
+            };
+            for (const auto& b : bases) {
+                put(indexOf(b.first, b.second));
+                const std::string a = altModelRel(b.first);
+                if (!a.empty()) put(indexOf(a, b.second));
+            }
+            if (g.size() < 2) return;
+            for (const auto& have : groups)
+                if (have == g) return;  // the same player in another scene
+            const int id = (int)groups.size();
+            for (int k : g)
+                if (groupOf[(size_t)k] < 0) groupOf[(size_t)k] = id;
+            groups.push_back(std::move(g));
+        };
+        for (const SceneData& sc : p.scenes)
+            for (const SceneObject& o : sc.objects) {
+                if (!hasAnimBody(o) || o.type != PrimitiveType::Player) continue;
+                std::vector<std::pair<std::string, std::string>> bases{{o.modelPath, o.materialPath}};
+                for (const std::string& c : o.playerCharacters) bases.push_back({c, std::string()});
+                addGroup(bases);
+            }
+        for (size_t i = 0; i < animKeys.size(); ++i)
+            if (groupOf[i] < 0) addGroup({animKeys[i]});
+        if (!groups.empty()) {
+            // labels
+            std::vector<std::string> label(animKeys.size());
+            for (size_t i = 0; i < animKeys.size(); ++i) {
+                const std::string& path = animKeys[i].first;
+                std::string stem = std::filesystem::path(path).stem().string();
+                const bool isAlt = stem.size() > 4 && stem.compare(stem.size() - 4, 4, "-alt") == 0;
+                const std::string base = isAlt ? stem.substr(0, stem.size() - 4) : stem;
+                std::string nice = base;
+                for (char& c : nice)
+                    if (c == '_' || c == '-') c = ' ';
+                if (!nice.empty()) nice[0] = (char)std::toupper((unsigned char)nice[0]);
+                const std::string baseGlb = std::filesystem::path(path).parent_path().generic_string() +
+                                            (std::filesystem::path(path).has_parent_path() ? "/" : "") +
+                                            base + ".glb";
+                const float g = genderOf(baseGlb);
+                const bool woman = g >= 0.0f && ((g < 0.5f) != isAlt);
+                // "(woman)" / "(man)" only tells apart the two bodies of one person
+                std::error_code ec;
+                const bool generated =
+                    g >= 0.0f && (isAlt || (!altModelRel(path).empty() &&
+                                            std::filesystem::exists(
+                                                std::filesystem::path(p.dir) / altModelRel(path), ec)));
+                const int gi = groupOf[i];
+                const bool lonePair = gi >= 0 && groups[(size_t)gi].size() == 2 && generated &&
+                                      altModelRel(animKeys[(size_t)groups[(size_t)gi][0]].first) ==
+                                          animKeys[(size_t)groups[(size_t)gi][1]].first;
+                label[i] = lonePair ? (woman ? "Woman" : "Man")
+                           : generated ? nice + (woman ? " (woman)" : " (man)")
+                                       : nice;
+            }
+            out << "#define ANIM_MODEL_GROUPS_USED 1\n"
+                << "inline const int ANIM_MODEL_GROUP[ANIM_MODEL_COUNT] = {";
+            for (size_t i = 0; i < groupOf.size(); ++i) out << (i ? ", " : "") << groupOf[i];
+            out << "};\nconstexpr int ANIM_GROUP_COUNT = " << groups.size() << ";\n"
+                << "inline const int ANIM_GROUP_FIRST[ANIM_GROUP_COUNT] = {";
+            int at = 0;
+            for (size_t g = 0; g < groups.size(); ++g) {
+                out << (g ? ", " : "") << at;
+                at += (int)groups[g].size();
+            }
+            out << "};\ninline const int ANIM_GROUP_SIZE[ANIM_GROUP_COUNT] = {";
+            for (size_t g = 0; g < groups.size(); ++g) out << (g ? ", " : "") << groups[g].size();
+            out << "};\ninline const int ANIM_GROUP_MEMBERS[" << at << "] = {";
+            bool first = true;
+            for (const auto& g : groups)
+                for (int k : g) {
+                    out << (first ? "" : ", ") << k;
+                    first = false;
+                }
+            out << "};\ninline const char* ANIM_MODEL_LABEL[ANIM_MODEL_COUNT] = {";
+            for (size_t i = 0; i < label.size(); ++i)
+                out << (i ? ", " : "") << "\"" << escapeCString(label[i]) << "\"";
+            out << "};\n\n";
+        }
+    }
+    // In-game creator option labels (kit id -> what the creator screen shows),
+    // for the kit items some character in this project was built with as an
+    // option ("<stem>_opt-<slot>-<id>.png" beside its .glb).
+    {
+        std::set<std::string> ids;
+        for (const auto& key : animKeys) {
+            const std::filesystem::path glb = std::filesystem::path(p.dir) / key.first;
+            const std::string prefix = glb.stem().string() + "_opt";
+            std::error_code ec;
+            for (const auto& e : std::filesystem::directory_iterator(glb.parent_path(), ec)) {
+                std::string n = e.path().filename().string();
+                if (n.rfind(prefix, 0) != 0 || e.path().extension() != ".png") continue;
+                n = n.substr(prefix.size());
+                if (!n.empty() && n[0] == 'd') n = n.substr(1);
+                const size_t a = n.find('-', 1), b = n.find('.');
+                if (n.empty() || n[0] != '-' || a == std::string::npos || b == std::string::npos || b <= a)
+                    continue;
+                ids.insert(n.substr(a + 1, b - a - 1));
+            }
+        }
+        out << "struct CreatorLabel {\n  const char* id;\n  const char* label;\n};\n"
+            << "constexpr int CREATOR_LABEL_COUNT = " << ids.size() << ";\n"
+            << "inline const CreatorLabel CREATOR_LABELS[CREATOR_LABEL_COUNT > 0 ? "
+               "CREATOR_LABEL_COUNT : 1] = {";
+        if (ids.empty()) out << "{\"\", \"\"}";
+        bool first = true;
+        for (const std::string& id : ids) {
+            std::string label = id;
+            for (const chargen::Item& it : chargen::wardrobe())
+                if (it.id == id) label = it.label;
+            for (const chargen::Item& it : chargen::hairstyles())
+                if (it.id == id) label = it.label;
+            out << (first ? "\n" : ",\n") << "    {\"" << escapeCString(id) << "\", \""
+                << escapeCString(label) << "\"}";
+            first = false;
+        }
+        out << "};\n\n";
+    }
+    out << "// .mtl libraries assigned to primitives (first material = surface)\n"
         << "constexpr int MATERIAL_COUNT = " << materials.size() << ";\n"
         << "inline const char* MATERIAL_PATHS[MATERIAL_COUNT > 0 ? MATERIAL_COUNT : 1] = {\n";
     if (materials.empty()) {
@@ -33791,6 +35599,10 @@ static bool anyNavAiNode(const Project& p) {
                     n.type == "FleePlayer" || n.type == "StopAi" ||
                     n.type == "OnPlayerSeen")
                     return true;
+    // ...or a pedestrian: Wander is an object property, not a node
+    for (const SceneData& sc : p.scenes)
+        for (const SceneObject& o : sc.objects)
+            if (o.wanderRadius > 0.0f && o.type == PrimitiveType::Model) return true;
     return false;
 }
 
@@ -34162,6 +35974,10 @@ void navChase(ScriptContext& ctx, int obj, float speed, float stopDist,
               float giveUpDist);
 void navFlee(ScriptContext& ctx, int obj, float speed, float safeDist);
 void navStop(ScriptContext& ctx, int obj);
+// A pedestrian: walks to random spots within `radius` of where it stands now,
+// "walk" while moving, "idle" while it pauses, yielding to anyone in front.
+// Objects with the Wander property start it by themselves (WANDERERS).
+void navWander(ScriptContext& ctx, int obj, float radius, float speed);
 
 // True while `obj` sees the player: within range, inside the vision cone of
 // fovDeg around the object's facing (+Z rotated by its Y rotation), and with
@@ -34191,6 +36007,23 @@ static std::string navigationSource(const Project& p) {
            "#include <string.h>\n\n"
            "namespace "
         << ns << " {\n";
+    // Pedestrians (the Wander property): started by the tick on scene load.
+    {
+        std::ostringstream rows;
+        int n = 0;
+        for (size_t si = 0; si < p.scenes.size(); ++si)
+            for (size_t oi = 0; oi < p.scenes[si].objects.size(); ++oi) {
+                const SceneObject& o = p.scenes[si].objects[oi];
+                if (o.wanderRadius <= 0.0f || o.type != PrimitiveType::Model) continue;
+                rows << (n ? ",\n" : "") << "    {" << si << ", " << oi << ", "
+                     << floatLit(o.wanderRadius) << ", " << floatLit(o.wanderSpeed) << "}";
+                ++n;
+            }
+        out << "\nstruct WandererData { int scene; int object; float radius; float speed; };\n"
+            << "constexpr int WANDERER_COUNT = " << n << ";\n"
+            << "constexpr WandererData WANDERERS[" << (n ? n : 1) << "] = {\n"
+            << (n ? rows.str() : std::string("    {-1, -1, 0.0F, 0.0F}")) << "\n};\n";
+    }
     out << R"(
 namespace {
 
@@ -34311,7 +36144,7 @@ inline unsigned short navHeuristic(int x0, int z0, int x1, int z1) {
 // One AI agent per runtime object. The flow-node commands fill this in; the
 // per-frame tick below moves the object along its path.
 struct NavAgent {
-  unsigned char mode = 0;  // 0 idle, 1 patrol, 2 chase, 3 flee
+  unsigned char mode = 0;  // 0 idle, 1 patrol, 2 chase, 3 flee, 4 wander
   unsigned char wantPath = 0;
   unsigned char once = 0;      // patrol: stop after the last waypoint
   unsigned char pathLen = 0, pathPos = 0;
@@ -34325,8 +36158,14 @@ struct NavAgent {
   float pauseLeft = 0.0F;
   float yOff = 0.0F;           // authored height above the terrain
   float repathLeft = 0.0F;     // seconds until the next repath (chase/flee)
+  // wander: home and radius, the clip it is showing, its own dice
+  float homeX = 0.0F, homeZ = 0.0F, radius = 0.0F;
+  unsigned char walking = 0;   // 1 = "walk" is playing, 0 = "idle"
+  unsigned int seed = 1;
+  float stuck = 0.0F;          // seconds spent giving way
   unsigned short path[NAV_PATH_MAX];
 };
+unsigned int navWanderGeneration = 0xFFFFFFFFu;
 
 NavAgent navAgents[NAV_MAX_AGENTS];
 unsigned int navGeneration = 0xFFFFFFFFu;
@@ -34507,6 +36346,24 @@ void navFlee(ScriptContext& ctx, int obj, float speed, float safeDist) {
   a->p0 = safeDist > 0.01F ? safeDist : 15.0F;
 }
 
+void navWander(ScriptContext& ctx, int obj, float radius, float speed) {
+  NavAgent* a = navBegin(ctx, obj, 4, speed > 0.05F ? speed : 1.3F);
+  if (!a) return;
+  a->homeX = ctx.objects[obj].data.position[0];
+  a->homeZ = ctx.objects[obj].data.position[2];
+  a->radius = radius > 0.5F ? radius : 0.5F;
+  a->seed = 2654435761u * (unsigned int)(obj + 1);
+  // a first pause of 0-3 s, so a crowd does not set off in step
+  a->pauseLeft = (float)((a->seed >> 20) & 1023) * (3.0F / 1023.0F);
+  a->walking = 1;  // forces the idle clip on the first tick
+  // Phase lock: every walker of a model walks (and idles) in step, so they
+  // share one skinned pose per clip and mesh-LOD tier (animSync). Measured
+  // with 30 pedestrians: three phase groups split them into too many
+  // (model x clip x phase x tier) to share at all - 66.8 ms; one phase,
+  // 50.9 ms. Random pauses and headings keep it from reading as a march.
+  ctx.objects[obj].animSync = 0.0F;
+}
+
 void navStop(ScriptContext& ctx, int obj) {
   navSyncGeneration(ctx);
   if (obj < 0 || obj >= ctx.objectCount || obj >= NAV_MAX_AGENTS) return;
@@ -34601,6 +36458,13 @@ class NavAiScript : public Script {
  public:
   void update(ScriptContext& ctx) override {
     navSyncGeneration(ctx);
+    // pedestrians of this scene start walking once per scene (re)load
+    if (navWanderGeneration != ctx.sceneGeneration) {
+      navWanderGeneration = ctx.sceneGeneration;
+      for (int k = 0; k < WANDERER_COUNT; ++k)
+        if (WANDERERS[k].scene == ctx.scene)
+          navWander(ctx, WANDERERS[k].object, WANDERERS[k].radius, WANDERERS[k].speed);
+    }
     float px, py, pz;
     navPlayerPos(ctx, &px, &py, &pz);
     const int count =
@@ -34677,6 +36541,96 @@ class NavAiScript : public Script {
           }
           a.repathLeft = 1.0F;
         }
+        navMoveAgent(ctx, i);
+      } else if (a.mode == 4) {  // wander: a pedestrian
+        auto rnd = [&a]() {
+          a.seed = a.seed * 1664525u + 1013904223u;
+          return (float)((a.seed >> 8) & 0xFFFF) / 65535.0F;
+        };
+        auto show = [&](bool walk) {  // switch clips on the transitions only
+          if ((a.walking != 0) == walk) return;
+          a.walking = walk ? 1 : 0;
+          playAnimation(ctx, i, walk ? "walk" : "idle", true,
+                        walk ? a.speed / 1.3F : 1.0F, 0.25F);
+        };
+        if (a.pauseLeft > 0.0F) {
+          a.pauseLeft -= g_frameDt;
+          show(false);
+          continue;
+        }
+        if (a.pathPos >= a.pathLen && !a.wantPath) {
+          if (a.goalCell >= 0) {
+            // arrived: stand a while (now and then a long one)
+            a.goalCell = -1;
+            a.pauseLeft = rnd() < 0.2F ? 5.0F + rnd() * 6.0F : 1.0F + rnd() * 3.0F;
+            show(false);
+            continue;
+          }
+          // somewhere new within the radius of home, on walkable ground
+          for (int tries = 0; tries < 4; ++tries) {
+            const float ang = rnd() * 2.0F * NAV_PI;
+            const float r = a.radius * sqrtf(rnd());
+            int gx = navCellX(a.homeX + sinf(ang) * r);
+            int gz = navCellZ(a.homeZ + cosf(ang) * r);
+            if (navNearestWalkable(&gx, &gz, 2)) {
+              a.goalCell = gz * navW() + gx;
+              a.wantPath = 1;
+              break;
+            }
+          }
+          if (!a.wantPath) a.pauseLeft = 2.0F;  // nowhere to go: wait, retry
+          continue;
+        }
+        // Give way: someone within ~1 unit ahead (another walker, the
+        // player) - stop and let them pass rather than walk through them.
+        bool blocked = false;
+        {
+          const float yaw = o.data.rotation[1] * NAV_PI / 180.0F;
+          const float fx = sinf(yaw), fz = cosf(yaw);
+          auto ahead = [&](float x, float z) {
+            const float dx = x - o.data.position[0], dz = z - o.data.position[2];
+            const float d2 = dx * dx + dz * dz;
+            return d2 < 1.0F && d2 > 1e-6F && (dx * fx + dz * fz) > 0.5F * sqrtf(d2);
+          };
+          blocked = ahead(px, pz);
+          for (int j = 0; j < count && !blocked; ++j)
+            if (j != i && navAgents[j].mode != 0 && ctx.objects[j].active)
+              blocked = ahead(ctx.objects[j].data.position[0],
+                              ctx.objects[j].data.position[2]);
+        }
+        if (blocked) {
+          // Pass them on the right, slowing down: two walkers meeting head
+          // on both step right and slide past - stopping instead (the first
+          // version) left a knot of people each waiting for the other.
+          a.stuck += g_frameDt;
+          const float yaw = o.data.rotation[1] * NAV_PI / 180.0F;
+          const float rx = -cosf(yaw), rz = sinf(yaw);  // the walker's right
+          const float side = a.speed * 0.7F * g_frameDt;
+          const float nx = o.data.position[0] + rx * side;
+          const float nz = o.data.position[2] + rz * side;
+          if (navWalkableCell(navCellX(nx), navCellZ(nz))) {
+            o.data.position[0] = nx;
+            o.data.position[2] = nz;
+            o.dirty = true;
+          }
+          if (a.stuck > 4.0F) {  // wedged for good: somewhere else
+            a.stuck = 0.0F;
+            a.pathLen = a.pathPos = 0;
+            a.goalCell = -1;
+            a.pauseLeft = 0.3F + rnd();
+            show(false);
+            continue;
+          }
+          const float full = a.speed;
+          a.speed = full * 0.35F;
+          show(true);
+          navMoveAgent(ctx, i);
+          a.speed = full;
+          continue;
+        }
+        if (a.stuck > 0.0F) a.stuck -= g_frameDt * 0.5F;
+        if (a.stuck < 0.0F) a.stuck = 0.0F;
+        show(true);
         navMoveAgent(ctx, i);
       } else if (a.mode == 1) {  // patrol
         if (!a.wps || a.wpCount <= 0) { a.mode = 0; continue; }
@@ -36491,6 +38445,16 @@ static std::string menuDataHeader(const Project& p) {
                     // override code (docs/input-bindings.md).
                     case MenuEntry::RebindKey: param = valueIndexOf(en.param); break;
                     case MenuEntry::PlayCredits: param = creditsIndexOf(en.param); break;
+                    // Creator rows: param = the look slot (0 colours, 1 hair,
+                    // 2 hat, 3 glasses), what RuntimeObject::look indexes -
+                    // or 4, the Character row (the model itself, ANIM_MODEL_GROUP).
+                    case MenuEntry::CreatorOption:
+                        param = en.param == "hair"      ? 1
+                                : en.param == "hat"     ? 2
+                                : en.param == "glasses" ? 3
+                                : en.param == "body"    ? 4
+                                                        : 0;
+                        break;
                     default: break;
                 }
                 // Which input action a rebind row drives (-1 = none/unknown).
@@ -36735,10 +38699,11 @@ SaveSizeInfo saveSizeInfo(const Project& p) {
         if (flagged > maxObjects) maxObjects = flagged;
     }
     s.objectSlots = (int)maxObjects;
-    // magic + version + scene + playerPos[3] + playerYaw + the 4 counters
+    // magic + version + scene + playerPos[3] + playerYaw + playerLook[5] +
+    // the 4 counters
     // (the fourth is factCount - keep this in step with SaveGameData in
     // saveSystemHeader below, which is the whole reason this function exists).
-    s.headerBytes = 4 + 4 + 4 + 12 + 4 + 4 + 4 + 4 + 4;
+    s.headerBytes = 4 + 4 + 4 + 12 + 4 + 20 + 4 + 4 + 4 + 4;
     s.valuesBytes = 4 * (s.values > 0 ? s.values : 1);
     s.textsBytes = 32 * (s.texts > 0 ? s.texts : 1);  // SAVE_TEXT_LEN
     s.objectsBytes = 32 * s.objectSlots;
@@ -36829,7 +38794,9 @@ static std::string saveSystemHeader(const Project& p) {
            "// renaming, reordering or deleting a fact leaves an existing\n"
            "// card readable - the rows that still match are restored and the\n"
            "// rest are ignored (docs/world-facts.md \"Saving\").\n"
-           "constexpr int SAVE_VERSION = 4;\n"
+           "// v5: playerLook - the look the in-game Character Creator gave\n"
+           "// the player (docs/character-generator.md).\n"
+           "constexpr int SAVE_VERSION = 5;\n"
            "\n"
            "// Runtime state of one save-flagged object (SceneObjectData.saveState).\n"
            "struct SaveObjectState {\n"
@@ -36847,6 +38814,7 @@ static std::string saveSystemHeader(const Project& p) {
            "  int scene;\n"
            "  float playerPos[3];  // feet position\n"
            "  float playerYaw;     // degrees\n"
+           "  int playerLook[5];   // TerrainGame::playerLook\n"
            "  int valueCount;\n"
            "  float values[SAVE_VALUE_COUNT > 0 ? SAVE_VALUE_COUNT : 1];\n"
            "  int textCount;\n"
@@ -37991,13 +39959,21 @@ std::vector<File> bakeAnimAssets(const Project& p,
         // Distance LODs ride in the .tskl only when something uses them -
         // the engine keeps every loaded LOD (plus per-instance skinning
         // buffers) in the PS2's 32 MB, so an unused chain is pure waste.
-        // "Uses" = the project preference, or any object referencing this
-        // model with a per-object mesh-LOD override > 0.
-        bool lodWanted = p.settings.meshLodDistance > 0.0f;
+        // "Uses" = an object referencing this model with a per-object
+        // mesh-LOD override > 0, or with the project preference (override
+        // < 0) when that is on - but not a Player object: the camera rides
+        // a few metres behind it, so its chain would never be drawn, and a
+        // hero character's chain is megabytes (a creator hero on the dense
+        // body ran the EE out of memory with one).
+        bool lodWanted = false;
         for (const SceneData& sc : p.scenes)
-            for (const SceneObject& obj : sc.objects)
-                if (obj.meshLodOverride > 0.0f && obj.modelPath == relPath)
+            for (const SceneObject& obj : sc.objects) {
+                if (obj.modelPath != relPath) continue;
+                if (obj.meshLodOverride > 0.0f) lodWanted = true;
+                if (obj.meshLodOverride < 0.0f && p.settings.meshLodDistance > 0.0f &&
+                    obj.type != PrimitiveType::Player)
                     lodWanted = true;
+            }
         if (lodWanted) glbparser::generateSkelLods(skel);
 
         // Non-destructive clip edits (Tools > Animation Editor) + the
@@ -39339,6 +41315,8 @@ std::vector<File> generate(const Project& source) {
         {"src\\gen\\live_debug.gen.cpp", liveDebugSource(p)},
         {"src\\gen\\livedbg.sym", liveDebugSymFile(p)},
         {"src\\gen\\live_time.gen.cpp", liveTimeSource(p)},
+        {"inc\\txiop.gen.hpp", iopHeader(p)},
+        {"src\\gen\\txiop.gen.cpp", iopSource(p)},
         {"inc\\live_pad.gen.hpp", livePadHeader(p)},
         {"src\\gen\\live_pad.gen.cpp", livePadSource(p)},
         {"inc\\input_replay.gen.hpp", inputReplayHeader(p)},
@@ -39467,6 +41445,21 @@ std::vector<File> generate(const Project& source) {
         }
     }
     for (const File& f : vuBuild.files) files.push_back(f);
+
+    // The IOP module's own sources are the one part of a project that is
+    // emitted CONDITIONALLY (docs/iop-compute.md). It has to be: the .irx-em
+    // file is what makes Makefile.base run bin2s and the Makefile rules build
+    // an IRX, so leaving it on disk for a project with the feature off would
+    // invoke the IOP toolchain on every build for nothing. project::
+    // refreshGenerated deletes a stale .irx-em for exactly that reason -
+    // iop/user_jobs.c is left alone, because that file is the user's code.
+    if (iopComputeOn(p)) {
+        files.push_back({"iop\\txiop.h", iopProtocolHeader(p)});
+        files.push_back({"iop\\txiop.c", iopModuleSource(p)});
+        files.push_back({"iop\\imports.lst", TPL_IOP_IMPORTS});
+        files.push_back({"iop\\user_jobs.c", TPL_IOP_USER_JOBS});
+        files.push_back({"src\\gen\\txiop.irx-em", iopIrxEmbedFile(p)});
+    }
     return files;
 }
 

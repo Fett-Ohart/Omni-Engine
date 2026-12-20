@@ -50,6 +50,7 @@ static void putPadded(uint8_t* p, size_t len, const std::string& s) {
 
 struct File {
     fs::path source;
+    const FileEntry* entry = nullptr;  // the caller's entry (inMemory data)
     std::string isoPath;   // as passed in
     std::string id;        // "USE.PNG;1"
     int dir = 0;           // owning directory index
@@ -126,7 +127,8 @@ static std::vector<uint8_t> renderDir(const Prepared& img, const Dir& d) {
     return out;
 }
 
-static std::string prepare(const std::vector<FileEntry>& files, Prepared& img) {
+static std::string prepare(const std::vector<FileEntry>& files, Prepared& img,
+                           const Options& opt) {
     if (files.empty()) return "no files to write";
 
     // --- Build the directory tree --------------------------------------
@@ -136,7 +138,7 @@ static std::string prepare(const std::vector<FileEntry>& files, Prepared& img) {
 
     for (const auto& fe : files) {
         std::error_code ec;
-        if (!fs::is_regular_file(fe.source, ec))
+        if (!fe.inMemory && !fs::is_regular_file(fe.source, ec))
             return "source file missing: " + fe.source.string();
 
         int cur = 0;
@@ -151,11 +153,13 @@ static std::string prepare(const std::vector<FileEntry>& files, Prepared& img) {
             if (slash == std::string::npos) {
                 File f;
                 f.source = fe.source;
+                f.entry = &fe;
                 f.isoPath = p;
                 f.id = part + ";1";
                 f.dir = cur;
                 std::error_code sec;
-                f.size = (uint32_t)fs::file_size(fe.source, sec);
+                f.size = fe.inMemory ? (uint32_t)fe.data.size()
+                                     : (uint32_t)fs::file_size(fe.source, sec);
                 fileNodes.push_back(f);
                 dirs[cur].files.push_back((int)fileNodes.size() - 1);
                 break;
@@ -225,7 +229,10 @@ static std::string prepare(const std::vector<FileEntry>& files, Prepared& img) {
     img.now = *std::localtime(&nowT);
 #endif
 
-    uint32_t lba = 16 + 2;  // system area + PVD + terminator
+    // System area + PVD + terminator, unless the caller reserved a bigger head
+    // for a second filesystem's volume structures.
+    uint32_t lba = 16 + 2;
+    if (opt.firstDataLba > lba) lba = opt.firstDataLba;
     img.ptL = lba;
     img.ptM = lba + img.ptSectors;
     lba = img.ptM + img.ptSectors;
@@ -265,13 +272,14 @@ static std::string prepare(const std::vector<FileEntry>& files, Prepared& img) {
         lba += (f.size + SECTOR - 1) / SECTOR;
         if (f.size == 0) lba += 1;  // give empty files a real (zeroed) sector
     }
-    img.totalSectors = lba;
+    img.totalSectors = lba + opt.tailReserveSectors;
     return "";
 }
 
-std::string plan(const std::vector<FileEntry>& files, PlannedImage* out) {
+std::string plan(const std::vector<FileEntry>& files, PlannedImage* out,
+                 const Options& opt) {
     Prepared img;
-    std::string err = prepare(files, img);
+    std::string err = prepare(files, img, opt);
     if (!err.empty()) return err;
     out->files.clear();
     for (const auto& f : img.files) out->files.push_back({f.isoPath, f.lba, f.size});
@@ -281,9 +289,10 @@ std::string plan(const std::vector<FileEntry>& files, PlannedImage* out) {
 }
 
 std::string write(const fs::path& isoFile, const std::string& volumeId,
-                  const std::vector<FileEntry>& files, std::vector<PlacedFile>* outPlacement) {
+                  const std::vector<FileEntry>& files, std::vector<PlacedFile>* outPlacement,
+                  const Options& opt) {
     Prepared img;
-    std::string err = prepare(files, img);
+    std::string err = prepare(files, img, opt);
     if (!err.empty()) return err;
     std::vector<Dir>& dirs = img.dirs;
     std::vector<File>& fileNodes = img.files;
@@ -354,6 +363,10 @@ std::string write(const fs::path& isoFile, const std::string& volumeId,
         out.write((const char*)term.data(), SECTOR);
     }
 
+    // Head reserved for another filesystem's volume structures (udf.hpp fills
+    // these in afterwards); zeroed here so the image is contiguous either way.
+    for (uint32_t lba = 18; lba < ptL; ++lba) out.write((const char*)zeros.data(), SECTOR);
+
     // Path tables (L: little-endian fields, M: big-endian)
     auto writePathTable = [&](bool bigEndian) {
         std::vector<uint8_t> pt;
@@ -386,6 +399,14 @@ std::string write(const fs::path& isoFile, const std::string& volumeId,
 
     // File data, sector-padded, in the caller's order
     for (const auto& f : fileNodes) {
+        if (f.entry && f.entry->inMemory) {
+            const std::string& d = f.entry->data;
+            out.write(d.data(), (std::streamsize)d.size());
+            const uint32_t n = (uint32_t)d.size();
+            out.write((const char*)zeros.data(),
+                      (SECTOR - n % SECTOR) % SECTOR + (n == 0 ? SECTOR : 0));
+            continue;
+        }
         std::ifstream in(f.source, std::ios::binary);
         if (!in) return "cannot read " + f.source.string();
         char buf[65536];
@@ -398,6 +419,11 @@ std::string write(const fs::path& isoFile, const std::string& volumeId,
         const uint32_t pad = (SECTOR - written % SECTOR) % SECTOR + (written == 0 ? SECTOR : 0);
         out.write((const char*)zeros.data(), pad);
     }
+
+    // Tail reserved for another filesystem's metadata, counted in the PVD's
+    // volume space size so the image length matches what the descriptors claim.
+    for (uint32_t i = 0; i < opt.tailReserveSectors; ++i)
+        out.write((const char*)zeros.data(), SECTOR);
 
     out.flush();
     if (!out) return "write failed: " + isoFile.string();

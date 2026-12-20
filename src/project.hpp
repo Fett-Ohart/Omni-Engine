@@ -171,11 +171,26 @@ enum class PrimitiveType {
     // road costs a handful of floats in the .tyra and ONE tiled texture in
     // VRAM. The editor can also flatten the terrain to the road's line.
     Road = 22,
+    // Cloth / soft body: a simulated sheet (docs/cloth.md). The object's quad
+    // - the unit XY square facing +Z, like a Decal - is the sheet AT REST; in
+    // the game a grid of particles hanging in it is integrated every frame
+    // (Verlet, four independent constraint batches, run through VU0's macro
+    // mode) and the player's own body is a collider, so walking into a curtain
+    // lifts it and leaves it swinging. It never collides with anything itself
+    // and casts no baked light or shadow: it is a surface that moves, which is
+    // the one thing this engine's static bakes cannot describe.
+    Cloth = 23,
+    // Wind source (docs/cloth.md, "Wind entities"): an arrow marker in the
+    // editor, nothing at all in the game, that blows every Cloth within its
+    // reach along its local +Z. It exists so wind is a thing you PLACE - a
+    // draught down a corridor, a fan, a storm front - instead of a number
+    // every sheet carries privately and nothing can move or switch off.
+    Wind = 24,
 };
 
 // One past the last PrimitiveType value - loops over "every object type" (the
 // multi-select tally) bound on this instead of a hardcoded member.
-constexpr int kPrimitiveTypeCount = (int)PrimitiveType::Road + 1;
+constexpr int kPrimitiveTypeCount = (int)PrimitiveType::Wind + 1;
 
 // Tessellation detail for the geometry primitives, stored per object in
 // SceneObject::primDetail. Its meaning depends on the shape: for the curved
@@ -290,6 +305,41 @@ struct ScrollSegment {
     float length = 0.0f;  // belt units; <= 0 = auto from member extent
     std::vector<ScrollMember> objects;
 };
+
+// Per-object terrain-aware post-animation leg placement. Bone names are kept
+// instead of node indices so re-exporting a model may reorder its hierarchy
+// without silently retargeting the solver to unrelated joints. The .tskl bake
+// carries node names and the generated game resolves these once when the
+// skeletal instance is created.
+struct FootIkConfig {
+    bool enabled = false;
+    bool neuralAssist = false;       // learned VU0 landing-point residual
+    float neuralStrength = 0.65f;    // 0 = observe only, 1 = full safe residual
+    std::string leftHip, leftKnee, leftAnkle;
+    std::string rightHip, rightKnee, rightAnkle;
+    float soleOffset = 0.08f;    // model-local ankle -> sole distance
+    float probeUp = 0.35f;       // world units above the previous sole
+    float probeDown = 0.75f;     // world units below the previous sole
+    float plantDistance = 0.12f; // distance at which a descending foot locks
+    float releaseDistance = 0.22f;
+    float maxPelvis = 0.35f;     // maximum world-space pelvis correction
+    float maxFootAngle = 35.0f;  // maximum sole-to-surface tilt, degrees
+    float toeClearance = 0.10f;  // swing lift above an upcoming obstacle
+};
+
+inline bool operator==(const FootIkConfig& a, const FootIkConfig& b) {
+    return a.enabled == b.enabled && a.neuralAssist == b.neuralAssist &&
+           a.neuralStrength == b.neuralStrength && a.leftHip == b.leftHip &&
+           a.leftKnee == b.leftKnee && a.leftAnkle == b.leftAnkle &&
+           a.rightHip == b.rightHip && a.rightKnee == b.rightKnee &&
+           a.rightAnkle == b.rightAnkle && a.soleOffset == b.soleOffset &&
+           a.probeUp == b.probeUp && a.probeDown == b.probeDown &&
+           a.plantDistance == b.plantDistance &&
+           a.releaseDistance == b.releaseDistance &&
+           a.maxPelvis == b.maxPelvis &&
+           a.maxFootAngle == b.maxFootAngle &&
+           a.toeClearance == b.toeClearance;
+}
 
 inline bool operator==(const ScrollSegment& a, const ScrollSegment& b) {
     return a.name == b.name && a.length == b.length && a.objects == b.objects;
@@ -550,6 +600,12 @@ struct SceneObject {
     float playerRunSpeed = 0.0f;    // 0 = same as walk (no ramp)
     float playerSprintSpeed = 0.0f; // 0 = run x settings.sprintMultiplier
     float playerLookSpeed = 1.0f;  // multiplier
+    // The Character Creator's CHARACTER row (docs/character-generator.md,
+    // "Choosing a character"): the other animated models (.glb, project-
+    // relative) the player may become, besides its own modelPath - generated
+    // presets or a model of your own. A generated model's "-alt" body (the
+    // generator's Also as a woman) joins the choice by itself.
+    std::vector<std::string> playerCharacters;
     float playerEyeHeight = 1.8f;
     float playerJumpSpeed = 4.5f;  // units/s (walk mode, X button)
     bool playerCanJump = true;     // walk mode: X jumps
@@ -674,6 +730,45 @@ struct SceneObject {
     int emitterFrames = 1;
     float emitterFps = 12.0f;
 
+    // Cloth / soft body parameters (used when type == Cloth, docs/cloth.md).
+    // The sheet's EXTENT is the object's transform - the unit XY quad under
+    // position/rotation/scale, exactly the rectangle the editor draws - so
+    // these are only about how it is discretized and how it behaves. The
+    // material (materialPath) supplies the texture and tint like any other
+    // primitive; `color` tints it.
+    int clothCols = 9;       // particles across the sheet (local +X)
+    int clothRows = 7;       // particles down the sheet (local -Y)
+    int clothPin = 1;        // cloth::Pin - 0 none, 1 top edge, 2 top corners,
+                             // 3 top+bottom, 4 left edge, 5 four corners
+    int clothIterations = 2; // relaxation sweeps per step: stiffness, 1..4
+    float clothDamping = 0.03f;  // fraction of the velocity lost per step
+    float clothGravity = 9.8f;   // units/s^2 down; 0 = a sheet in freefall
+    float clothWind = 0.0f;      // gust amplitude, units/s^2; 0 = still air
+    // Gust direction, degrees around world Y (0 = +Z). A compass bearing
+    // rather than a vector because a curtain is authored by eye and "which way
+    // does the draught come from" is the only question worth a control.
+    float clothWindDir = 0.0f;
+    // How fat the player is to this cloth, world units. The player is a
+    // CAPSULE - three spheres of this radius up their own height
+    // (docs/cloth.md, "What the player is") - so the whole body sweeps the
+    // sheet aside rather than a waist-high bulge pushing through it. Wide
+    // enough and a curtain billows off both shoulders; 0 and they walk
+    // straight through with the cloth unmoved.
+    float clothPushRadius = 0.9f;
+
+    // Wind source parameters (used when type == Wind, docs/cloth.md). The
+    // DIRECTION is the object's rotation - it blows along its local +Z, which
+    // is what the arrow gizmo in the viewport draws - and the reach is a
+    // sphere around its position. Everything else about a wind source is its
+    // transform, so a fan can be carried by a moving object and a draught can
+    // be aimed with the ordinary rotate gizmo.
+    float windStrength = 12.0f;  // acceleration at the source, units/s^2
+    // Reach, world units. 0 = the WHOLE SCENE with no falloff at all, which is
+    // what a prevailing wind is; a positive radius falls off as 1 - d^2/r^2,
+    // the same curve the engine's point lights use.
+    float windRadius = 0.0f;
+
+
     // Sound emitter parameters (used when type == SoundEmitter)
     std::string soundPath;      // one of Project::sounds ("res/sfx/x.wav")
     bool soundAuto = true;      // play automatically while the player is in range
@@ -693,6 +788,11 @@ struct SceneObject {
     // for the one sound a scene cannot afford to drop (an alarm, a boss's
     // loop, a hint the player is waiting on).
     int soundPriority = 0;
+    // Lip-sync (docs/character-generator.md, "A living face"): the NAME of the
+    // character whose jaw moves with this sound's loudness while it plays -
+    // the envelope is measured from the WAV at build time. Renames remap.
+    // "" = nobody; a speaker without a Jaw bone simply does not move.
+    std::string soundSpeaker;
 
     // Point light parameters (used when type == PointLight). The light color
     // is the shared `color` field above.
@@ -881,6 +981,17 @@ struct SceneObject {
     bool animAutoplay = true;   // play the starting clip at scene start
     bool animLoop = true;       // starting clip loops
     float animSpeed = 1.0f;     // playback speed multiplier
+    // Crowd palette variant (docs/character-generator.md, "Crowds"): 0 = the
+    // model's own colours, k > 0 = draw its textures through the k-th
+    // "<texture>.v<k>.png" palette the Character Generator wrote beside it -
+    // a recoloured person sharing the mesh, the pose and the texels.
+    int paletteVariant = 0;
+    // A pedestrian (docs/navigation-ai.md, "Wandering"): > 0 = the animated
+    // model walks the nav grid by itself - to random spots within this many
+    // units of where it was placed, its "walk" clip while moving, "idle" while
+    // it stands a while, giving way to whoever is in front. 0 = it stays put.
+    float wanderRadius = 0.0f;
+    float wanderSpeed = 1.3f;  // units per second
     // Per-object LOD overrides (animated models, incl. player avatars - each
     // of the two Player objects of a two-player scene carries its own set).
     // -1 = use the project preference (Preferences > Graphics), 0 = LOD off
@@ -893,6 +1004,7 @@ struct SceneObject {
     // +-90 and the runtime facing (walker faceYaw, NPC turn-to-face) stays
     // pure logic while the mesh renders turned. Applies to animated models.
     float modelYawOffset = 0.0f;
+    FootIkConfig footIk;
 
     // Per-object logic. Object-referencing nodes default to this object
     // ("self"), so a copied object brings a working copy of its behavior.
@@ -1623,6 +1735,7 @@ inline bool operator==(const SceneObject& a, const SceneObject& b) {
            a.playerRunSpeed == b.playerRunSpeed &&
            a.playerSprintSpeed == b.playerSprintSpeed &&
            a.playerLookSpeed == b.playerLookSpeed &&
+           a.playerCharacters == b.playerCharacters &&
            a.playerEyeHeight == b.playerEyeHeight &&
            a.playerJumpSpeed == b.playerJumpSpeed &&
            a.playerCanJump == b.playerCanJump &&
@@ -1661,13 +1774,22 @@ inline bool operator==(const SceneObject& a, const SceneObject& b) {
            a.emitterWeight == b.emitterWeight && a.emitterLife == b.emitterLife &&
            a.emitterGrow == b.emitterGrow && a.emitterOpacity == b.emitterOpacity &&
            a.emitterDieOnGround == b.emitterDieOnGround &&
+           a.clothCols == b.clothCols && a.clothRows == b.clothRows &&
+           a.clothPin == b.clothPin &&
+           a.clothIterations == b.clothIterations &&
+           a.clothDamping == b.clothDamping &&
+           a.clothGravity == b.clothGravity && a.clothWind == b.clothWind &&
+           a.clothWindDir == b.clothWindDir &&
+           a.clothPushRadius == b.clothPushRadius &&
+           a.windStrength == b.windStrength &&
+           a.windRadius == b.windRadius &&
            a.emitterAdditive == b.emitterAdditive &&
            a.particleEffect == b.particleEffect &&
            a.emitterFrames == b.emitterFrames && a.emitterFps == b.emitterFps &&
            a.soundPath == b.soundPath && a.soundAuto == b.soundAuto &&
            a.soundRange == b.soundRange && a.soundInterval == b.soundInterval &&
            a.soundOnPlayer == b.soundOnPlayer && a.soundReverb == b.soundReverb &&
-           a.soundPriority == b.soundPriority &&
+           a.soundPriority == b.soundPriority && a.soundSpeaker == b.soundSpeaker &&
            a.lightBright == b.lightBright && a.lightRadius == b.lightRadius &&
            a.lightSpot == b.lightSpot && a.lightSpotAngle == b.lightSpotAngle &&
            a.lightShadowVolumes == b.lightShadowVolumes &&
@@ -1704,10 +1826,13 @@ inline bool operator==(const SceneObject& a, const SceneObject& b) {
            a.scrollOverlap == b.scrollOverlap &&
            a.scrollVarySeed == b.scrollVarySeed &&
            a.animClip == b.animClip && a.animAutoplay == b.animAutoplay &&
+           a.paletteVariant == b.paletteVariant && a.wanderRadius == b.wanderRadius &&
+           a.wanderSpeed == b.wanderSpeed &&
            a.animLoop == b.animLoop && a.animSpeed == b.animSpeed &&
            a.animLodOverride == b.animLodOverride &&
            a.meshLodOverride == b.meshLodOverride &&
            a.modelYawOffset == b.modelYawOffset &&
+           a.footIk == b.footIk &&
            a.flowGraph == b.flowGraph && a.scripts == b.scripts &&
            a.scriptProps == b.scriptProps &&
            a.procGraph == b.procGraph && a.procSource == b.procSource &&
@@ -1956,6 +2081,15 @@ struct ProjectSettings {
     // unlike the other four: a recording is a file that GROWS while the game
     // runs, so it is opt-in rather than something a build quietly starts doing.
     bool inputRecorder = false;
+    // IOP co-processor compute (docs/iop-compute.md): build the project's own
+    // IRX module and let game code hand integer work to the IOP - the R3000A
+    // that is a physical PS1 CPU in a fat PS2 and an emulation on a Deckard
+    // slim. NOT a devkit layer: it ships in release builds like any other game
+    // feature. Off by default because it is opt-in per project and the
+    // throughput it buys is hardware-dependent - the runtime measures the IOP
+    // it actually landed on and reports `available() == false` rather than
+    // guessing (a wrong guess would run gameplay work on the wrong CPU).
+    bool iopCompute = false;
 
     // Debug profile only, EXPERIMENTAL and off by default: install the engine's
     // EE crash handler, which turns a real CPU exception (bad pointer, address
@@ -2622,6 +2756,7 @@ inline bool operator==(const ProjectSettings& a, const ProjectSettings& b) {
            a.timeMachineFrames == b.timeMachineFrames &&
            a.remotePad == b.remotePad &&
            a.inputRecorder == b.inputRecorder &&
+           a.remotePad == b.remotePad && a.iopCompute == b.iopCompute &&
            a.eeCrashHandler == b.eeCrashHandler &&
            a.scriptDebugger == b.scriptDebugger &&
            a.keyboardMouse == b.keyboardMouse &&
@@ -3415,7 +3550,9 @@ inline bool operator==(const CreditsRoll& a, const CreditsRoll& b) {
 struct WindowLayout {
     std::string name;
     std::string ini;                       // ImGui docking dump; empty = use recipe
-    int recipe = -1;                       // -1 none, 0 default, 1 director, 2 material
+    int recipe = -1;                       // -1 none, 0 default, 1 director, 2 material,
+                                           // 3 debugger, 4 procedural, 5 menu designer,
+                                           // 6 mocap
     std::vector<std::string> openWindows;  // optional-window keys (see App::layoutWindowKeys)
     // The side panels slid away in this layout (App::leftCollapsed_ /
     // rightCollapsed_): captured and applied with openWindows.
@@ -3432,7 +3569,11 @@ enum class LayoutRecipe {
     Material = 2,
     Debugger = 3,
     Procedural = 4,
-    MenuDesigner = 5
+    MenuDesigner = 5,
+    // 6: main's Debugger took 3, its Procedural layout 4 and its Menu Designer
+    // 5 while this branch was out, and the id is written into every .tyra file.
+    // Whoever lands second renumbers, or old projects open the wrong layout.
+    Mocap = 6
 };
 
 // Whether a built-in recipe starts with the Project panel slid away (seeding,
@@ -3638,6 +3779,17 @@ struct MenuEntry {
         // GameMenu::skipMenu); elsewhere it is a Stop Sequence with no
         // graph - harmless, and a no-op when nothing is playing.
         SkipCutscene = 13,
+        // In-game Character Creator rows (docs/character-generator.md, "The
+        // creator as a menu"). param = "look", "hair", "hat", "glasses" or
+        // "body" (man or woman: the model's other body, chargen bodyChoice):
+        // Left/Right (and Cross) change that part of the look of the
+        // character being dressed - the player when the menu was opened some
+        // other way - and the row draws the current choice as runtime text
+        // from the menu's font, like a Rebind key row.
+        CreatorOption = 14,
+        // Puts back the look the character had when the creator opened, then
+        // closes the menu. Any other way out of the menu keeps the new look.
+        CreatorUndo = 15,
     };
     int action = Close;
     std::string param;
@@ -4597,6 +4749,11 @@ void seedBuiltinLayouts(Project& p);
 // keys on it. See SceneObject::id.
 std::string newObjectId();
 
+// How many crowd palette variants sit beside an animated model: the highest k
+// with a "<model stem>_*.v<k>.png" next to it (0 = none). The Character
+// Generator's Crowd button writes them; texbake fits them into .pal files.
+int paletteVariantCount(const Project& p, const std::string& modelRel);
+
 // Assigns a stable id to every scene object that lacks one (empty id, e.g. an
 // object from a pre-id project or a fresh paste), and repairs any accidental
 // duplicate so ids stay unique project-wide. Idempotent - a no-op once every
@@ -4682,8 +4839,11 @@ void renameFactQueryRefs(Project& p, const std::string& from,
 std::string normalizeTitleId(std::string s);
 
 // A fresh project's title id: "TYRA_<3 digits>.<2 digits>", the five digits
-// derived from the project's stable projectId so two projects on one machine
-// cannot collide. The prefix is deliberately NOT a Sony publisher code
+// hashed from the project's stable projectId. Five digits are 100 000 ids, so
+// two projects CAN collide (birthday odds pass 1 % at ~45 projects) - and two
+// games with one id share an OPL/PCSX2 profile and a memory card folder, so a
+// project meant for release should get an id checked against its siblings.
+// The prefix is deliberately NOT a Sony publisher code
 // (SLUS/SLES/SCUS/SCES/SLPS/SLPM/SCPS...): those are assigned per retail game,
 // and squatting on one makes OPL and PCSX2 hand this project that game's
 // per-title configuration and share its memory card folder. Empty projectId
@@ -4706,8 +4866,9 @@ std::string discBootFileName(const std::string& titleId, const std::string& elfN
 std::string discBootFileName(const Project& p);
 
 // The game's memory card folder, card-root-relative with the leading '/'
-// ("/BASLUS-21345" from title id SLUS_213.45 - retail's own derivation, 'BA' +
-// the id with its separators flattened). Falls back to "/TYRA-<NAME>" (the
+// ("/BASLUS-21345" from title id SLUS_213.45 - retail's own derivation, 'B' +
+// a region letter (A for SLUS/SCUS and TYRA_, E for SLES/SCES, I for the
+// Japanese prefixes, K for Korean) + the id with its separators flattened). Falls back to "/TYRA-<NAME>" (the
 // pre-title-id name) when the project has no title id. Codegen bakes it as
 // SAVE_MC_DIR; changing it orphans saves already on the card, which is why the
 // title id is the stable half of the project rather than its NAME.

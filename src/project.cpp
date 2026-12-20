@@ -1,4 +1,5 @@
 #include "project.hpp"
+#include "cloth.hpp"  // cloth::clampSide - the grid caps the reader clamps to
 #include "hudanim.hpp"
 #include "vugen.hpp"  // vugen::classTitle - VU material-class labels
 
@@ -50,6 +51,8 @@ const char* primitiveTypeName(PrimitiveType t) {
         case PrimitiveType::Area: return "area";
         case PrimitiveType::Scatter: return "scatter";
         case PrimitiveType::Road: return "road";
+        case PrimitiveType::Cloth: return "cloth";
+        case PrimitiveType::Wind: return "wind";
         case PrimitiveType::Scroller: return "scroller";
         case PrimitiveType::Vehicle: return "vehicle";
         case PrimitiveType::Comment: return "comment";
@@ -76,6 +79,8 @@ static PrimitiveType primitiveTypeFromName(const std::string& s) {
     if (s == "portal") return PrimitiveType::Portal;
     if (s == "area") return PrimitiveType::Area;
     if (s == "road") return PrimitiveType::Road;
+    if (s == "cloth") return PrimitiveType::Cloth;
+    if (s == "wind") return PrimitiveType::Wind;
     if (s == "scatter") return PrimitiveType::Scatter;
     if (s == "scroller") return PrimitiveType::Scroller;
     if (s == "vehicle") return PrimitiveType::Vehicle;
@@ -102,8 +107,8 @@ std::vector<int> Project::atlasFontIndices() const {
     // docs/input-bindings.md), so that menu's font needs an atlas too.
     for (const GameMenu& m : menus)
         for (const MenuEntry& e : m.entries)
-            if (e.action == MenuEntry::RebindKey) {
-                want(m.font);
+            if (e.action == MenuEntry::RebindKey || e.action == MenuEntry::CreatorOption) {
+                want(m.font);  // a creator row draws its choice as runtime text too
                 break;
             }
     // The save menu ALWAYS draws runtime text - its rows are "SLOT n" and the
@@ -738,6 +743,16 @@ static void readFlowGraph(const json::Value& jg, FlowGraph& fg) {
     }
 }
 
+// A Player's "characters" (the Character Creator's choice), only when set -
+// a project that never used it resaves byte for byte.
+static std::string playerCharactersJson(const SceneObject& o) {
+    if (o.playerCharacters.empty()) return std::string();
+    std::string s = ", \"characters\": [";
+    for (size_t i = 0; i < o.playerCharacters.size(); ++i)
+        s += (i ? ", \"" : "\"") + jsonEscape(o.playerCharacters[i]) + "\"";
+    return s + "]";
+}
+
 std::string objectJson(const SceneObject& o) {
     std::string json =
         "{ \"id\": \"" + jsonEscape(o.id) + "\", \"name\": \"" + jsonEscape(o.name) +
@@ -846,6 +861,7 @@ std::string objectJson(const SceneObject& o) {
                 "\", \"walkSpeed\": " + fmtFloat(o.playerWalkSpeed) +
                 speedTiers +
                 ", \"lookSpeed\": " + fmtFloat(o.playerLookSpeed) +
+                playerCharactersJson(o) +
                 ", \"eyeHeight\": " + fmtFloat(o.playerEyeHeight) +
                 ", \"jumpSpeed\": " + fmtFloat(o.playerJumpSpeed) +
                 ", \"canJump\": " + (o.playerCanJump ? "true" : "false") +
@@ -938,6 +954,28 @@ std::string objectJson(const SceneObject& o) {
                     ", \"fps\": " + fmtFloat(o.emitterFps);
         json += " }";
     }
+    if (o.type == PrimitiveType::Cloth) {
+        static const char* pins[] = {"none",       "top",  "top-corners",
+                                     "top-bottom", "left", "corners"};
+        const int pi = (o.clothPin >= 0 && o.clothPin < 6) ? o.clothPin : 1;
+        json += ", \"cloth\": { \"cols\": " + std::to_string(o.clothCols) +
+                ", \"rows\": " + std::to_string(o.clothRows) +
+                ", \"pin\": \"" + std::string(pins[pi]) +
+                "\", \"iterations\": " + std::to_string(o.clothIterations) +
+                ", \"damping\": " + fmtFloat(o.clothDamping) +
+                ", \"gravity\": " + fmtFloat(o.clothGravity) +
+                ", \"push\": " + fmtFloat(o.clothPushRadius);
+        // Still air is the common case, so the two gust keys are written only
+        // when there IS a gust - a curtain in a corridor resaves without them.
+        if (o.clothWind != 0.0f)
+            json += ", \"wind\": " + fmtFloat(o.clothWind) +
+                    ", \"windDir\": " + fmtFloat(o.clothWindDir);
+        json += " }";
+    }
+    if (o.type == PrimitiveType::Wind) {
+        json += ", \"wind\": { \"strength\": " + fmtFloat(o.windStrength) +
+                ", \"radius\": " + fmtFloat(o.windRadius) + " }";
+    }
     if (o.type == PrimitiveType::SoundEmitter) {
         json += ", \"sound\": { \"path\": \"" + jsonEscape(o.soundPath) +
                 "\", \"autoplay\": " + (o.soundAuto ? "true" : "false") +
@@ -947,6 +985,9 @@ std::string objectJson(const SceneObject& o) {
                 ", \"reverb\": " + (o.soundReverb ? "true" : "false") +
                 (o.soundPriority != 0
                      ? ", \"priority\": " + std::to_string(o.soundPriority)
+                     : std::string()) +
+                (!o.soundSpeaker.empty()
+                     ? ", \"speaker\": \"" + jsonEscape(o.soundSpeaker) + "\""
                      : std::string()) +
                 " }";
     }
@@ -1060,7 +1101,15 @@ std::string objectJson(const SceneObject& o) {
         json += ", \"anim\": { \"clip\": \"" + jsonEscape(o.animClip) +
                 "\", \"autoplay\": " + (o.animAutoplay ? "true" : "false") +
                 ", \"loop\": " + (o.animLoop ? "true" : "false") +
-                ", \"speed\": " + fmtFloat(o.animSpeed) + " }";
+                ", \"speed\": " + fmtFloat(o.animSpeed) +
+                (o.paletteVariant > 0
+                     ? ", \"paletteVariant\": " + std::to_string(o.paletteVariant)
+                     : std::string()) +
+                (o.wanderRadius > 0.0f
+                     ? ", \"wander\": { \"radius\": " + fmtFloat(o.wanderRadius) +
+                           ", \"speed\": " + fmtFloat(o.wanderSpeed) + " }"
+                     : std::string()) +
+                " }";
     }
     // Per-object LOD overrides (animated models + player avatars); omitted at
     // the -1 default = "use the project preference".
@@ -1076,6 +1125,30 @@ std::string objectJson(const SceneObject& o) {
     }
     if (o.modelYawOffset != 0.0f)
         json += ", \"modelYaw\": " + fmtFloat(o.modelYawOffset);
+    const FootIkConfig& ik = o.footIk;
+    if (ik.enabled || !ik.leftHip.empty() || !ik.leftKnee.empty() ||
+        !ik.leftAnkle.empty() || !ik.rightHip.empty() ||
+        !ik.rightKnee.empty() || !ik.rightAnkle.empty()) {
+        json += ", \"footIk\": { \"enabled\": " +
+                std::string(ik.enabled ? "true" : "false") +
+                ", \"neural\": " +
+                std::string(ik.neuralAssist ? "true" : "false") +
+                ", \"neuralStrength\": " + fmtFloat(ik.neuralStrength) +
+                ", \"leftHip\": \"" + jsonEscape(ik.leftHip) +
+                "\", \"leftKnee\": \"" + jsonEscape(ik.leftKnee) +
+                "\", \"leftAnkle\": \"" + jsonEscape(ik.leftAnkle) +
+                "\", \"rightHip\": \"" + jsonEscape(ik.rightHip) +
+                "\", \"rightKnee\": \"" + jsonEscape(ik.rightKnee) +
+                "\", \"rightAnkle\": \"" + jsonEscape(ik.rightAnkle) +
+                "\", \"sole\": " + fmtFloat(ik.soleOffset) +
+                ", \"probeUp\": " + fmtFloat(ik.probeUp) +
+                ", \"probeDown\": " + fmtFloat(ik.probeDown) +
+                ", \"plant\": " + fmtFloat(ik.plantDistance) +
+                ", \"release\": " + fmtFloat(ik.releaseDistance) +
+                ", \"pelvis\": " + fmtFloat(ik.maxPelvis) +
+                ", \"maxFootAngle\": " + fmtFloat(ik.maxFootAngle) +
+                ", \"toeClearance\": " + fmtFloat(ik.toeClearance) + " }";
+    }
     if (!o.scripts.empty()) {
         json += ", \"scripts\": [";
         for (size_t i = 0; i < o.scripts.size(); ++i)
@@ -1856,7 +1929,7 @@ static void writeSettingsSection(std::ostream& json, const Project& p) {
          // loading as one (the ELF's own boot name, the TYRA-<NAME> save dir).
          << (p.settings.titleId.empty()
                  ? std::string()
-                 : "    \"titleId\": \"" + p.settings.titleId + "\",\n")
+                 : "    \"titleId\": \"" + jsonEscape(p.settings.titleId) + "\",\n")
          << "    \"textureQuant\": \"" << p.settings.textureQuant << "\",\n"
          << "    \"textureAtlas\": " << (p.settings.textureAtlas ? "true" : "false")
          << ",\n"
@@ -1892,6 +1965,8 @@ static void writeSettingsSection(std::ostream& json, const Project& p) {
          << "    \"inputRecorder\": "
          << (p.settings.inputRecorder ? "true" : "false") << ",\n"
          << (p.settings.scriptDebugger ? "    \"scriptDebugger\": true,\n" : "")
+         << "    \"iopCompute\": " << (p.settings.iopCompute ? "true" : "false")
+         << ",\n"
          << "    \"keyboardMouse\": "
          << (p.settings.keyboardMouse ? "true" : "false") << ",\n"
          << "    \"keyboardMousePs2Link\": "
@@ -2906,7 +2981,8 @@ static void writeMenusSection(std::ostream& json, const Project& p) {
                                          "menu",      "set-value", "add-value",
                                          "event",     "toggle",    "choice",
                                          "apply-video", "rebind", "credits",
-                                         "label",     "skip-cutscene"};
+                                         "label",     "skip-cutscene",
+                                         "creator",   "creator-undo"};
     for (size_t i = 0; i < p.menus.size(); ++i) {
         const GameMenu& m = p.menus[i];
         json << (i ? ",\n    " : "\n    ") << "{ \"name\": \"" << m.name
@@ -2951,7 +3027,7 @@ static void writeMenusSection(std::ostream& json, const Project& p) {
         for (size_t e = 0; e < m.entries.size(); ++e) {
             const MenuEntry& en = m.entries[e];
             const int a =
-                (en.action >= 0 && en.action <= MenuEntry::SkipCutscene)
+                (en.action >= 0 && en.action <= MenuEntry::CreatorUndo)
                     ? en.action
                     : 0;
             json << (e ? ",\n        " : "\n        ") << "{ \"label\": \""
@@ -4303,6 +4379,31 @@ std::string save(const Project& p) {
     return writeFile(projectPath(p), manifestJson(p));
 }
 
+int paletteVariantCount(const Project& p, const std::string& modelRel) {
+    namespace fs = std::filesystem;
+    if (modelRel.empty()) return 0;
+    const fs::path model = fs::path(p.dir) / modelRel;
+    const std::string prefix = model.stem().string() + "_";
+    std::error_code ec;
+    int best = 0;
+    for (const auto& e : fs::directory_iterator(model.parent_path(), ec)) {
+        const std::string n = e.path().filename().string();
+        if (n.rfind(prefix, 0) != 0 || n.size() < 8 ||
+            n.compare(n.size() - 4, 4, ".png") != 0)
+            continue;
+        const size_t dot = n.rfind(".v", n.size() - 4);
+        if (dot == std::string::npos) continue;
+        int k = 0;
+        bool digits = dot + 2 < n.size() - 4;
+        for (size_t i = dot + 2; i < n.size() - 4; ++i) {
+            if (n[i] < '0' || n[i] > '9') { digits = false; break; }
+            k = k * 10 + (n[i] - '0');
+        }
+        if (digits && k > best && k < 100) best = k;
+    }
+    return best;
+}
+
 std::string newObjectId() {
     // 64 bits of randomness rendered as 16 hex chars. Seeded once from the
     // platform entropy source; the sequence is process-global, which is all we
@@ -4722,8 +4823,21 @@ std::string discBootFileName(const Project& p) {
 std::string saveGameDirName(const std::string& titleId, const std::string& projectName) {
     const std::string id = normalizeTitleId(titleId);
     if (!id.empty()) {
-        // Retail's own derivation: 'BA' + the id with '_' as '-' and no dot.
-        std::string dir = "/BA";
+        // Retail's own derivation: 'B' + the region letter + the id with '_'
+        // as '-' and no dot. The region comes from a Sony prefix's third
+        // letter (SLUS/SCUS -> A, SLES/SCES -> E, SLPS/SLPM/SCPS/SCAJ -> I,
+        // SLKA/SCKA -> K); anything else - TYRA_ included - files as 'A'.
+        char region = 'A';
+        if (id[0] == 'S' && (id[1] == 'L' || id[1] == 'C')) {
+            switch (id[2]) {
+                case 'E': region = 'E'; break;
+                case 'P':
+                case 'A': region = 'I'; break;
+                case 'K': region = 'K'; break;
+                default: break;
+            }
+        }
+        std::string dir = std::string("/B") + region;
         for (char c : id)
             if (c == '_')
                 dir += '-';
@@ -4955,7 +5069,8 @@ void ensureObjectIds(Project& p) {
 static std::vector<WindowLayout> builtinLayouts() {
     std::vector<WindowLayout> v = {
         {"Default", "", (int)LayoutRecipe::Default, {"debugger"}},
-        {"Director", "", (int)LayoutRecipe::Director, {"cutscene"}},
+        {"Director", "", (int)LayoutRecipe::Director, {"cutscene", "phonecam", "phonelink"}},
+        {"Mocap", "", (int)LayoutRecipe::Mocap, {"mocap", "phonelink"}},
         {"Material Designer", "", (int)LayoutRecipe::Material, {"material"}},
         {"Debugger", "", (int)LayoutRecipe::Debugger, {"debugger"}},
         {"Procedural", "", (int)LayoutRecipe::Procedural, {"proc", "prefabs"}},
@@ -5990,6 +6105,10 @@ static void readObjectsArray(const json::Value& arr, std::vector<SceneObject>& o
                 o.playerSprintSpeed = (float)v->numberOr(0.0);
             if (const auto* v = pl->find("lookSpeed"))
                 o.playerLookSpeed = (float)v->numberOr(1.0);
+            o.playerCharacters.clear();
+            if (const auto* v = pl->find("characters"); v && v->type == json::Value::Type::Array)
+                for (const auto& c : v->arr)
+                    if (!c.stringOr("").empty()) o.playerCharacters.push_back(c.stringOr(""));
             if (const auto* v = pl->find("eyeHeight"))
                 o.playerEyeHeight = (float)v->numberOr(1.8);
             if (const auto* v = pl->find("jumpSpeed"))
@@ -6068,6 +6187,45 @@ static void readObjectsArray(const json::Value& arr, std::vector<SceneObject>& o
                 o.emitterFrames = 1;
             if (const auto* v = em->find("fps")) o.emitterFps = (float)v->numberOr(12);
         }
+        if (const auto* cl = jo.find("cloth")) {
+            if (const auto* v = cl->find("cols")) o.clothCols = (int)v->numberOr(9);
+            if (const auto* v = cl->find("rows")) o.clothRows = (int)v->numberOr(7);
+            o.clothCols = cloth::clampSide(o.clothCols);
+            o.clothRows = cloth::clampSide(o.clothRows);
+            if (const auto* v = cl->find("pin")) {
+                const std::string k = v->stringOr("top");
+                o.clothPin = k == "none"          ? 0
+                             : k == "top-corners" ? 2
+                             : k == "top-bottom"  ? 3
+                             : k == "left"        ? 4
+                             : k == "corners"     ? 5
+                                                  : 1;
+            }
+            if (const auto* v = cl->find("iterations"))
+                o.clothIterations = (int)v->numberOr(2);
+            if (o.clothIterations < 1) o.clothIterations = 1;
+            if (o.clothIterations > 4) o.clothIterations = 4;
+            if (const auto* v = cl->find("damping"))
+                o.clothDamping = (float)v->numberOr(0.03);
+            if (o.clothDamping < 0.0f) o.clothDamping = 0.0f;
+            if (o.clothDamping > 1.0f) o.clothDamping = 1.0f;
+            if (const auto* v = cl->find("gravity"))
+                o.clothGravity = (float)v->numberOr(9.8);
+            if (const auto* v = cl->find("wind")) o.clothWind = (float)v->numberOr(0.0);
+            if (o.clothWind < 0.0f) o.clothWind = 0.0f;
+            if (const auto* v = cl->find("windDir"))
+                o.clothWindDir = (float)v->numberOr(0.0);
+            if (const auto* v = cl->find("push"))
+                o.clothPushRadius = (float)v->numberOr(0.9);
+            if (o.clothPushRadius < 0.0f) o.clothPushRadius = 0.0f;
+        }
+        if (const auto* wd = jo.find("wind")) {
+            if (const auto* v = wd->find("strength"))
+                o.windStrength = (float)v->numberOr(12.0);
+            if (const auto* v = wd->find("radius"))
+                o.windRadius = (float)v->numberOr(0.0);
+            if (o.windRadius < 0.0f) o.windRadius = 0.0f;
+        }
         if (const auto* sn = jo.find("sound")) {
             if (const auto* v = sn->find("path")) o.soundPath = v->stringOr("");
             if (const auto* v = sn->find("autoplay"))
@@ -6083,6 +6241,7 @@ static void readObjectsArray(const json::Value& arr, std::vector<SceneObject>& o
                 o.soundReverb = !(v->type == json::Value::Type::Bool && !v->boolean);
             if (const auto* v = sn->find("priority"))
                 o.soundPriority = (int)v->numberOr(0.0);
+            if (const auto* v = sn->find("speaker")) o.soundSpeaker = v->stringOr("");
         }
         // Reverb zone (Area). The key only exists on a zone, so its presence
         // IS the flag - an area saved before this feature simply isn't one.
@@ -6258,6 +6417,14 @@ static void readObjectsArray(const json::Value& arr, std::vector<SceneObject>& o
             if (const auto* v = an->find("speed")) o.animSpeed = (float)v->numberOr(1.0);
             if (o.animSpeed < 0.05f) o.animSpeed = 0.05f;
             if (o.animSpeed > 10.0f) o.animSpeed = 10.0f;
+            if (const auto* v = an->find("paletteVariant"))
+                o.paletteVariant = std::max(0, (int)v->numberOr(0.0));
+            if (const auto* wv = an->find("wander"); wv && wv->type == json::Value::Type::Object) {
+                if (const auto* v = wv->find("radius"))
+                    o.wanderRadius = std::max(0.0f, (float)v->numberOr(0.0));
+                if (const auto* v = wv->find("speed"))
+                    o.wanderSpeed = std::clamp((float)v->numberOr(1.3), 0.2f, 6.0f);
+            }
         }
         if (const auto* v = jo.find("animLod")) {
             o.animLodOverride = (float)v->numberOr(-1.0);
@@ -6269,6 +6436,54 @@ static void readObjectsArray(const json::Value& arr, std::vector<SceneObject>& o
         }
         if (const auto* v = jo.find("modelYaw")) {
             o.modelYawOffset = (float)v->numberOr(0.0);
+        }
+        if (const auto* ik = jo.find("footIk")) {
+            if (const auto* v = ik->find("enabled"))
+                o.footIk.enabled = v->boolOr(false);
+            if (const auto* v = ik->find("neural"))
+                o.footIk.neuralAssist = v->boolOr(false);
+            if (const auto* v = ik->find("neuralStrength"))
+                o.footIk.neuralStrength = (float)v->numberOr(0.65);
+            if (const auto* v = ik->find("leftHip"))
+                o.footIk.leftHip = v->stringOr("");
+            if (const auto* v = ik->find("leftKnee"))
+                o.footIk.leftKnee = v->stringOr("");
+            if (const auto* v = ik->find("leftAnkle"))
+                o.footIk.leftAnkle = v->stringOr("");
+            if (const auto* v = ik->find("rightHip"))
+                o.footIk.rightHip = v->stringOr("");
+            if (const auto* v = ik->find("rightKnee"))
+                o.footIk.rightKnee = v->stringOr("");
+            if (const auto* v = ik->find("rightAnkle"))
+                o.footIk.rightAnkle = v->stringOr("");
+            if (const auto* v = ik->find("sole"))
+                o.footIk.soleOffset = (float)v->numberOr(0.08);
+            if (const auto* v = ik->find("probeUp"))
+                o.footIk.probeUp = (float)v->numberOr(0.35);
+            if (const auto* v = ik->find("probeDown"))
+                o.footIk.probeDown = (float)v->numberOr(0.75);
+            if (const auto* v = ik->find("plant"))
+                o.footIk.plantDistance = (float)v->numberOr(0.12);
+            if (const auto* v = ik->find("release"))
+                o.footIk.releaseDistance = (float)v->numberOr(0.22);
+            if (const auto* v = ik->find("pelvis"))
+                o.footIk.maxPelvis = (float)v->numberOr(0.35);
+            if (const auto* v = ik->find("maxFootAngle"))
+                o.footIk.maxFootAngle = (float)v->numberOr(35.0);
+            if (const auto* v = ik->find("toeClearance"))
+                o.footIk.toeClearance = (float)v->numberOr(0.10);
+            if (o.footIk.soleOffset < 0.0f) o.footIk.soleOffset = 0.0f;
+            if (o.footIk.probeUp < 0.01f) o.footIk.probeUp = 0.01f;
+            if (o.footIk.probeDown < 0.01f) o.footIk.probeDown = 0.01f;
+            if (o.footIk.plantDistance < 0.0f) o.footIk.plantDistance = 0.0f;
+            if (o.footIk.releaseDistance < o.footIk.plantDistance)
+                o.footIk.releaseDistance = o.footIk.plantDistance;
+            if (o.footIk.maxPelvis < 0.0f) o.footIk.maxPelvis = 0.0f;
+            if (o.footIk.maxFootAngle < 0.0f) o.footIk.maxFootAngle = 0.0f;
+            if (o.footIk.maxFootAngle > 80.0f) o.footIk.maxFootAngle = 80.0f;
+            if (o.footIk.toeClearance < 0.0f) o.footIk.toeClearance = 0.0f;
+            if (o.footIk.neuralStrength < 0.0f) o.footIk.neuralStrength = 0.0f;
+            if (o.footIk.neuralStrength > 1.0f) o.footIk.neuralStrength = 1.0f;
         }
         if (const auto* sc = jo.find("scripts");
             sc && sc->type == json::Value::Type::Array) {
@@ -6515,6 +6730,8 @@ static void readSettingsSection(const json::Value& root, Project& out) {
         // silently switches on for everybody.
         if (const auto* v = s->find("inputRecorder"))
             st.inputRecorder = v->boolOr(false);
+        if (const auto* v = s->find("iopCompute"))
+            st.iopCompute = v->boolOr(false);
         if (const auto* v = s->find("eeCrashHandler"))
             st.eeCrashHandler = v->boolOr(false);
         if (const auto* v = s->find("scriptDebugger"))
@@ -7998,6 +8215,8 @@ static void readMenusSection(const json::Value& root, Project& out) {
                                     : a == "label"     ? MenuEntry::Label
                                     : a == "skip-cutscene"
                                         ? MenuEntry::SkipCutscene
+                                    : a == "creator" ? MenuEntry::CreatorOption
+                                    : a == "creator-undo" ? MenuEntry::CreatorUndo
                                                        : MenuEntry::Close;
                     }
                     if (const auto* v = je.find("param")) en.param = v->stringOr("");
@@ -8439,6 +8658,27 @@ std::string load(Project& out, const std::string& projectDir) {
         }
         if (const auto* v = root.find("activeLayout"))
             out.activeLayout = (int)v->numberOr(0);
+        // A project saved before a built-in layout existed has no way to learn
+        // about it: `seedBuiltinLayouts` only runs for new projects, so without
+        // this the Mocap arrangement would be visible to nobody who already had
+        // a project open. Appended rather than merged, so a renamed or rearranged
+        // layout of the user's own is never touched. Delete it and it comes back
+        // next load - the cost of having no schema version to remember by, and
+        // cheaper than the feature being invisible.
+        // A project saved while Mocap still carried recipe 3 would now open that
+        // layout as the Debugger, main having taken 3 first. The name is the
+        // only evidence left of what it was meant to be, and it is enough:
+        // nothing else writes a layout called Mocap.
+        for (WindowLayout& L : out.windowLayouts)
+            if (L.name == "Mocap" && L.recipe == (int)LayoutRecipe::Debugger)
+                L.recipe = (int)LayoutRecipe::Mocap;
+
+        bool haveMocap = false;
+        for (const WindowLayout& L : out.windowLayouts)
+            if (L.recipe == (int)LayoutRecipe::Mocap) haveMocap = true;
+        if (!haveMocap)
+            out.windowLayouts.push_back(
+                {"Mocap", "", (int)LayoutRecipe::Mocap, {"mocap", "phonelink"}});
     } else {
         seedBuiltinLayouts(out);
     }
@@ -8696,6 +8936,7 @@ uint64_t liveLinkRecipeHash(const SceneObject& o) {
     // (record v3), so a speed edit updates the running game instead of
     // flipping the chip amber. Look speed stays baked.
     fnvMixF(h, o.playerLookSpeed);
+    for (const std::string& c : o.playerCharacters) fnvMixS(h, c);
     fnvMixF(h, o.playerEyeHeight), fnvMixF(h, o.playerJumpSpeed);
     fnvMix(h, o.playerCanJump ? 1 : 0);
     fnvMixS(h, o.playerIdleClip), fnvMixS(h, o.playerWalkClip);
@@ -8725,11 +8966,26 @@ uint64_t liveLinkRecipeHash(const SceneObject& o) {
     fnvMixF(h, o.emitterGravity), fnvMixF(h, o.emitterWeight);
     fnvMixF(h, o.emitterLife), fnvMixF(h, o.emitterGrow);
     fnvMixF(h, o.emitterOpacity);
+    // Cloth: the whole set is baked into the scene table, and the GRID shape
+    // decides how many vertices the runtime allocates - so every one of these
+    // is a rebuild, not a Live Link edit.
+    fnvMix(h, (uint64_t)o.clothCols);
+    fnvMix(h, (uint64_t)o.clothRows);
+    fnvMix(h, (uint64_t)o.clothPin);
+    fnvMix(h, (uint64_t)o.clothIterations);
+    fnvMixF(h, o.clothDamping), fnvMixF(h, o.clothGravity);
+    fnvMixF(h, o.clothWind), fnvMixF(h, o.clothWindDir);
+    fnvMixF(h, o.clothPushRadius);
+    // A wind source is baked into the WINDS table, so its strength and reach
+    // are a rebuild. Its transform is NOT - the runtime reads that live, which
+    // is what lets a fan be carried by a moving object.
+    fnvMixF(h, o.windStrength), fnvMixF(h, o.windRadius);
     fnvMixS(h, o.soundPath);
     fnvMix(h, (o.soundAuto ? 1 : 0) | (o.soundOnPlayer ? 2 : 0) |
                   (o.soundReverb ? 4 : 0));
     fnvMixF(h, o.soundRange), fnvMixF(h, o.soundInterval);
     fnvMix(h, (unsigned)o.soundPriority);
+    fnvMixS(h, o.soundSpeaker);
     fnvMixF(h, o.cameraFov);
     // Texture feeds bake into side tables (CAM_FEEDS / OBJECT_FEEDS).
     fnvMix(h, (o.camFeed ? 1 : 0) | (o.camFeedTerrain ? 2 : 0));
@@ -8748,9 +9004,21 @@ uint64_t liveLinkRecipeHash(const SceneObject& o) {
                   ((uint64_t)(o.reverbPriority & 0xFFFF) << 16));
     fnvMixS(h, o.animClip);
     fnvMix(h, (o.animAutoplay ? 1 : 0) | (o.animLoop ? 2 : 0));
+    fnvMix(h, (unsigned)o.paletteVariant);
+    fnvMixF(h, o.wanderRadius), fnvMixF(h, o.wanderSpeed);
     fnvMixF(h, o.animSpeed);
     fnvMixF(h, o.animLodOverride), fnvMixF(h, o.meshLodOverride);
     fnvMixF(h, o.modelYawOffset);
+    fnvMix(h, o.footIk.enabled ? 1 : 0);
+    fnvMix(h, o.footIk.neuralAssist ? 1 : 0);
+    fnvMixF(h, o.footIk.neuralStrength);
+    fnvMixS(h, o.footIk.leftHip), fnvMixS(h, o.footIk.leftKnee);
+    fnvMixS(h, o.footIk.leftAnkle), fnvMixS(h, o.footIk.rightHip);
+    fnvMixS(h, o.footIk.rightKnee), fnvMixS(h, o.footIk.rightAnkle);
+    fnvMixF(h, o.footIk.soleOffset), fnvMixF(h, o.footIk.probeUp);
+    fnvMixF(h, o.footIk.probeDown), fnvMixF(h, o.footIk.plantDistance);
+    fnvMixF(h, o.footIk.releaseDistance), fnvMixF(h, o.footIk.maxPelvis);
+    fnvMixF(h, o.footIk.maxFootAngle), fnvMixF(h, o.footIk.toeClearance);
     // Mirror parameters live in a baked side table (MIRRORS/MIRROR_TARGETS).
     for (const auto& n : o.mirrorObjects) fnvMixS(h, n);
     fnvMix(h, (o.mirrorReflectPlayer ? 1 : 0) | (o.mirrorRaytraced ? 2 : 0));
@@ -8832,6 +9100,13 @@ bool liveLinkCanSpawnLive(const SceneObject& o) {
     if (o.type == PrimitiveType::Decal && o.decalProject) return false;
     if (o.type == PrimitiveType::Mirror) return false;
     if (o.type == PrimitiveType::Portal) return false;  // baked PORTALS side table
+    // Cloth: its particle pool and vertex arrays are sized from the baked
+    // CLOTHS row at scene load, so an instance that never had a row simulates
+    // nothing and draws nothing.
+    if (o.type == PrimitiveType::Cloth) return false;
+    // A wind source is addressed by its row in the baked WINDS table, so a
+    // live-spawned one would blow nothing.
+    if (o.type == PrimitiveType::Wind) return false;
     // Areas are referenced BY NAME from baked tables (layer zones, catch-area
     // expansions) that only exist for authored objects - a spawned clone would
     // be a volume nothing points at.
@@ -9288,12 +9563,27 @@ std::string refreshGenerated(const Project& p) {
             // stale one still LINKS (Makefile.base globs src/**.vclpp), which
             // is why the sweep below deletes the ones a rebuild did not
             // produce (docs/vu-authoring.md).
-            isVuGenerated(f.relativePath)) {
+            isVuGenerated(f.relativePath) ||
+            // IOP co-processor compute (docs/iop-compute.md). The EE pair is
+            // always emitted (the header is the on/off seam, and src/main.cpp
+            // includes it unconditionally - so a project scaffolded before this
+            // feature existed regenerates that include and MUST get the header
+            // with it, the same trap the scroller pair above documents). The
+            // iop/ sources only appear while the preference is on; iop/
+            // user_jobs.c is deliberately absent from this list - it is the
+            // user's own code and lives in the ownable group below.
+            f.relativePath == "inc\\txiop.gen.hpp" ||
+            f.relativePath == "src\\gen\\txiop.gen.cpp" ||
+            f.relativePath == "iop\\txiop.h" ||
+            f.relativePath == "iop\\txiop.c" ||
+            f.relativePath == "iop\\imports.lst" ||
+            f.relativePath == "src\\gen\\txiop.irx-em") {
             write = true;  // editor-owned, always in sync with project data
         } else if (f.relativePath == "src\\terrain_game.cpp" ||
                    f.relativePath == "inc\\terrain_game.hpp" ||
                    f.relativePath == "inc\\controls.hpp" ||
                    f.relativePath == "inc\\scripts\\script.hpp" ||
+                   f.relativePath == "iop\\user_jobs.c" ||
                    f.relativePath == "inc\\scripts\\flow_nodes.hpp") {
             // Regenerate only while the ownership marker is present: the user
             // deletes that line to take the file over.
@@ -9469,6 +9759,17 @@ std::string refreshGenerated(const Project& p) {
         }
     }
 
+    // IOP compute turned OFF: remove the embed stub. It is the one generated
+    // file whose mere EXISTENCE does something - Makefile.base finds every
+    // src/**/*.irx-em and runs bin2s on it - so leaving a stale one behind
+    // would keep building (and embedding) an IRX for a project that no longer
+    // wants one. iop/ itself is left in place on purpose: user_jobs.c is the
+    // author's code and turning the preference off must not delete it.
+    if (!p.settings.iopCompute) {
+        std::error_code ec;
+        fs::remove(fs::path(p.dir) / "src" / "gen" / "txiop.irx-em", ec);
+    }
+
     // Migration: res/.gitignore is written at project creation only (the user
     // may have added rules), but static models now bake to res/models/*.tmdl -
     // a few hundred KB per model, regenerated on every build. A project made
@@ -9596,6 +9897,31 @@ std::string refreshGenerated(const Project& p) {
                     std::string(dir) + "\\" + e.path().filename().string();
                 if (isVuGenerated(rel) && wanted.find(rel) == wanted.end())
                     fs::remove(e.path(), ec);
+            }
+        }
+    }
+
+    // Migration: the bake rules used to be anchored to /models/, but the
+    // Character Generator writes into models/characters/ - so an older
+    // project would start tracking a megabyte of .tskl per character, plus
+    // the textures the bake unpacks from the .glb that already embeds them.
+    {
+        const fs::path ignore = fs::path(p.dir) / "res" / ".gitignore";
+        std::error_code ec;
+        if (fs::exists(ignore, ec)) {
+            std::ifstream in(ignore, std::ios::binary);
+            std::stringstream content;
+            content << in.rdbuf();
+            in.close();
+            if (content.str().find("/models/characters/*.png") == std::string::npos) {
+                std::string text = content.str();
+                if (!text.empty() && text.back() != '\n') text += '\n';
+                text +=
+                    "\n# Baked model output at ANY depth, and the Character "
+                    "Generator's\n# folder - only the .glb is a source there, and it "
+                    "EMBEDS its\n# textures (docs/character-generator.md).\n"
+                    "*.tskl\n*.tanm\n*.tmdl\n/models/characters/*.png\n";
+                if (auto err = writeFile(ignore, text); !err.empty()) return err;
             }
         }
     }

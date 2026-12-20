@@ -183,7 +183,10 @@ void TerrainGame::broadPhaseRefresh() const {
     bpCache.assign((size_t)n, BroadPhaseCache());
     bpGen = sceneGeneration;
     changed = true;
+    ++bpVersion;  // a new object table (scene, spawn-pool growth, backend)
+    ++physWorldVersion;
   }
+  bpMovingList.clear();
   const bool trackWorld = worldBroadPhase.initialized();
   if (trackWorld) worldBroadPhase.begin(n, kind);
   // Boxes that moved on objects already moving - the common case, a few bodies
@@ -222,10 +225,17 @@ void TerrainGame::broadPhaseRefresh() const {
   auto visit = [&](int i) {
     const RuntimeObject& o = runtimeObjects[i];
     BroadPhaseCache& e = bpCache[(size_t)i];
+    // The physics pair cache keeps sleeper lists filtered by data.physics.
+    if (e.physics != (o.data.physics != 0)) {
+      e.physics = o.data.physics != 0;
+      ++bpVersion;
+      ++physWorldVersion;  // it joined or left the static obstacles
+    }
     // physObstacle is the widest "can be touched" list (the walker's and the
     // sweep's objectCollides is a subset): every consumer re-applies its own.
     if (!o.active || !physObstacle(o.data)) {
       if (trackWorld) worldBroadPhase.remove(i);
+      if (e.present && !o.data.physics) ++physWorldVersion;  // a static left
       changed = changed || e.present;
       e.present = false;
       bpMovingNow[(size_t)i] = 0;
@@ -239,6 +249,32 @@ void TerrainGame::broadPhaseRefresh() const {
                            (float)o.data.model, (float)o.data.collision};
     bool same = e.valid;
     for (int k = 0; k < 12 && same; ++k) same = e.key[k] == key[k];
+    // Box keep (TYRA_PHYS_WORLD_REUSE, docs/physics.md): an awake body in the
+    // moving index keeps its box while its key drifted less than the
+    // tolerance from the key the box was built from - the box carries
+    // kBroadPhaseMargin of padding, and the drift bound (position plus the
+    // Euler change times the farthest box corner) stays inside half of it.
+    // No box, no updateMoving. Awake bodies' boxes never enter bpVersion:
+    // the pair cache filters awake partners by their own step bounds, and a
+    // body that falls asleep is re-boxed by its next visit (key differs).
+    if (!same && TYRA_PHYS_WORLD_REUSE && PHYS_LEAN_BOOKKEEPING && !kBroadPhaseVerify &&
+        !bpVerifyAll && o.data.physics && !physAsleep(o) && e.valid && e.present &&
+        e.moving && !e.stale) {
+      bool keep = true;
+      for (int k = 6; k < 12 && keep; ++k) keep = e.key[k] == key[k];
+      float dp = 0.0F, da = 0.0F, reach2 = 0.0F;
+      for (int k = 0; k < 3 && keep; ++k) {
+        const float p = fabsf(key[k] - e.key[k]), a = fabsf(key[k + 3] - e.key[k + 3]);
+        keep = p <= PHYS_BP_KEEP_POS && a <= PHYS_BP_KEEP_DEG;
+        dp = fmaxf(dp, p);
+        da += a;
+        const float r = fmaxf(fabsf(e.box.mn[k] - e.key[k]), fabsf(e.box.mx[k] - e.key[k]));
+        reach2 += r * r;
+      }
+      // Rotation by Euler steps a, b, c turns no point by more than a+b+c.
+      if (keep && 1.7321F * dp + da * (PI / 180.0F) * sqrtf(reach2) <= 0.5F * kBroadPhaseMargin)
+        same = true;
+    }
     if (!same) {
       // A first sighting is not a move: "moved" two frames ago, i.e. never.
       e.movedAt = e.valid ? g_frameStamp : g_frameStamp - 2u;
@@ -265,10 +301,15 @@ void TerrainGame::broadPhaseRefresh() const {
       if (PHYS_LEAN_BOOKKEEPING && e.present && e.moving && moving) {
         movedIdx.push_back(i);
         movedBox.push_back(e.box);
-      } else if (!promote) {
-        changed = true;
+      } else {
+        // A static obstacle's box changed outside the moving index (a
+        // moving one is named by bpMovingList, which world reuse checks).
+        if (!o.data.physics) ++physWorldVersion;
+        if (!promote) changed = true;
       }
     }
+    // A static obstacle appeared, or joined / left the moving index.
+    if (!o.data.physics && (!e.present || moving != e.moving)) ++physWorldVersion;
     if (promote) {
       promoteIdx.push_back(i);
       promoteBox.push_back(e.box);
@@ -277,6 +318,7 @@ void TerrainGame::broadPhaseRefresh() const {
     e.present = true;
     e.moving = moving;
     bpMovingNow[(size_t)i] = moving ? 1 : 0;
+    if (moving) bpMovingList.push_back(i);
     if (trackWorld) {
       if (o.data.physics) worldBroadPhase.remove(i);
       else worldBroadPhase.set(i, e.box, moving, changedBox);
@@ -296,15 +338,20 @@ void TerrainGame::broadPhaseRefresh() const {
   bpPendingSettle = pendingNow;
   // Wakes join the moving index; if the backend cannot, the rebuild below
   // takes them (their entries already say moving).
-  if (!changed && !promoteIdx.empty() &&
-      !broadPhase.promoteMoving(promoteIdx.data(), promoteBox.data(),
-                                (int)promoteIdx.size()))
-    changed = true;
+  if (!changed && !promoteIdx.empty()) {
+    if (broadPhase.promoteMoving(promoteIdx.data(), promoteBox.data(),
+                                 (int)promoteIdx.size()))
+      ++bpVersion;  // static entries left the grid for the moving index
+    else
+      changed = true;
+  }
   if (!changed) {
+    // Only moving entries' boxes: no bpVersion bump (see bpMovingList).
     if (!movedIdx.empty())
       broadPhase.updateMoving(movedIdx.data(), movedBox.data(), (int)movedIdx.size());
     return;
   }
+  ++bpVersion;  // a rebuild: static boxes, presence, moving flags, always-entries
   broadPhase.begin(n);
   for (int i = 0; i < n; ++i) {
     const BroadPhaseCache& e = bpCache[(size_t)i];
@@ -2620,6 +2667,7 @@ bool TerrainGame::physObstacle(const SceneObjectData& d) {
 // districts would defeat the engine's whole-bag frustum cut, the same reason
 // terrain is chunked.
 void TerrainGame::buildStaticBatchList() {
+  DrawEpochs::ClassWriter epochWriter(DrawEpochs::kMaskStaticBatch);  // stamp revision class
   staticBatches.clear();
   bodyBatchHome.clear();  // batch indices of the scene being replaced
   bodyAsleepAt.clear();
@@ -2936,6 +2984,7 @@ static void collectRetiredBatchStreams() {
 // is keyed by (pointer, version), so the bboxVersion bump below is what
 // keeps reused pointers from resurrecting stale boxes.
 void TerrainGame::rebuildStaticBatch(StaticBatch& b) {
+  DrawEpochs::ClassWriter epochWriter(DrawEpochs::kMaskStaticBatch);  // stamp revision class
   const bool wasDirty = b.dirty;
   b.dirty = false;
   const int bi = (int)(&b - staticBatches.data());
@@ -3499,6 +3548,63 @@ void TerrainGame::renderStaticBatches() {
         stale = true, bp.full = true;
     }
     if (stale) rebuildStaticBatch(b);
+  }
+#if TYRA_STAPIP_RECORD_LISTS
+  syncBatchRecords(batchRecs, false);
+  Tyra::StaPipRecordView v;
+  recordViewBase(v);
+  const unsigned int n = cullRecords(batchRecs, v);
+#if TYRA_STAPIP_RECORD_LIST_VERIFY
+  recVerify(1, batchRecs, n, &TerrainGame::cullStaticBatchesLegacy);
+#endif
+  for (unsigned int k = 0; k < n; ++k)
+    submitHeavy(batchRecs.bag(recVisible[k]), recVis(batchRecs, recVisible[k]));
+#else
+  cullStaticBatchesLegacy();
+#endif
+}
+
+void TerrainGame::syncBatchRecords(Tyra::StaPipRecordList& L, bool force) {
+  const unsigned int tok = DrawEpochs::g.cls[DrawEpochs::kClassStaticBatch];
+  if (!force && L.synced && L.syncToken == tok &&
+      L.size() == staticBatches.size())
+    return;
+  L.clear();
+  L.resize((unsigned int)staticBatches.size());
+  for (size_t bi = 0; bi < staticBatches.size(); ++bi) {
+    StaticBatch& b = staticBatches[bi];
+    if (!b.bag || b.bag->count == 0) continue;
+    Tyra::StaPipRecordList::Record r;
+    r.bag = b.bag.get();
+    for (int k = 0; k < 3; ++k) {
+      r.mn[k] = b.aabbMin[k];
+      r.mx[k] = b.aabbMax[k];
+    }
+    r.rules = Tyra::StaPipRecordList::kRuleFrustum |
+              Tyra::StaPipRecordList::kRuleSplit;
+    if (b.drawDistance > 0.0F) {
+      r.rules |= Tyra::StaPipRecordList::kRuleDistBox;
+      for (int k = 0; k < 3; ++k) {
+        r.auxMn[k] = b.ddMin[k];
+        r.auxMx[k] = b.ddMax[k];
+      }
+      r.dist = b.drawDistance;
+    }
+    bool ownsOccluder = false;
+    for (const StaticBatchMember& m : b.members)
+      if (occlusionObjectIsOccluder(m.object)) { ownsOccluder = true; break; }
+    if (!ownsOccluder) r.rules |= Tyra::StaPipRecordList::kRuleOcclude;
+    // Revision class (docs/dod-submission.md, phase 3): every writer of a
+    // static batch's info / colour / texture bag bumps kClassStaticBatch.
+    b.bag->revisionClass = DrawEpochs::kClassStaticBatch;
+    L.set((unsigned int)bi, r);
+  }
+  L.syncToken = tok;
+  L.synced = true;
+}
+
+void TerrainGame::cullStaticBatchesLegacy() {
+  for (StaticBatch& b : staticBatches) {
     if (!b.bag || b.bag->count == 0) continue;
     // Draw distance, applied to the batch rather than to each member - the
     // per-frame analogue of beyondDrawDistance() and deliberately NOT routed
@@ -3540,7 +3646,10 @@ void TerrainGame::renderStaticBatches() {
     for (const StaticBatchMember& m : b.members)
       if (occlusionObjectIsOccluder(m.object)) { ownsOccluder = true; break; }
     if (!ownsOccluder && occlusionHiddenAabb(b.aabbMin, b.aabbMax)) continue;
-    submitHeavy(b.bag.get());
+    // Revision class (docs/dod-submission.md, phase 3): every writer of a
+    // static batch's info / colour / texture bag bumps kClassStaticBatch.
+    b.bag->revisionClass = DrawEpochs::kClassStaticBatch;
+    recEmitHeavy(b.bag.get());
   }
 }
 
@@ -3722,6 +3831,15 @@ void TerrainGame::procAddMergedObject(int owner, int instance,
       const GameModelPart& src = gm.parts[pi];
       if (src.verts.empty()) continue;
       ProcChunk& c = chunkFor(d.model, pi, -1);
+      // An unmasked first model emits exactly its flat-list vertex count.
+      // Reserve it once instead of rounding three large streams up to the
+      // next vector growth step. Later appends retain amortized growth.
+      if (faces == 63 && c.vertices.empty()) {
+        const size_t count = src.verts.size() / 8u;
+        c.vertices.reserve(count);
+        c.colors.reserve(count);
+        c.sts.reserve(count);
+      }
       const bool textured = src.texture != nullptr;
       const bool hasAo = src.vertexAo.size() * 8 == src.verts.size();
       // Whole triangles, so a dropped face takes all of its triangles with it.
@@ -3783,6 +3901,7 @@ void TerrainGame::procAddMergedObject(int owner, int instance,
 // own at bake time, so probe GI, ambient occlusion and point/baked lamps are
 // not on instanced copies (the price the Output tooltip states).
 int TerrainGame::procInstGeoRange(int model, int* count) {
+  DrawEpochs::ClassWriter epochWriter(DrawEpochs::kMaskRoadChunk);  // stamp revision class
   *count = 0;
   if (model < 0 || model >= (int)gameModels.size()) return -1;
   if (procInstGeoFirst.size() < gameModels.size()) {
@@ -4072,6 +4191,7 @@ void TerrainGame::renderProcInstances() {
 // at a vector that is still growing is a dangling pointer the moment it
 // reallocates.
 void TerrainGame::procFinishChunks() {
+  DrawEpochs::ClassWriter epochWriter(DrawEpochs::kMaskStaticBatch | DrawEpochs::kMaskRoadChunk);  // stamp revision class
   g_giProbeShade = false;
   // The batch info bag is shared with the static batcher, but that one is only
   // built when static batching is on - generated geometry needs it either way.
@@ -4096,6 +4216,7 @@ void TerrainGame::procFinishChunks() {
       break;
     }
   for (ProcChunk& c : procChunks) {
+    if (c.packed) continue;
     if (c.vertices.empty()) {
       c.bag.reset();
       continue;
@@ -4218,6 +4339,7 @@ static inline bool lampTouchesBox(const BakedLampRt& L, const float* mn,
 // chunk from them. `force` = re-derive even though the builder did not touch
 // the colours since the last time (the lamps changed).
 void TerrainGame::applyBakedLampsToChunk(ProcChunk& c, bool force) {
+  DrawEpochs::ClassWriter epochWriter(DrawEpochs::kMaskAll);  // stamp revision class
   if (!BAKE_STATIC_LAMPS || c.vertices.empty() ||
       c.colors.size() != c.vertices.size())
     return;
@@ -4330,11 +4452,81 @@ void TerrainGame::rebakeLampLight() {
 
 /*  */
 /*  */
+void TerrainGame::syncProcRecords(Tyra::StaPipRecordList& roads,
+                                  Tyra::StaPipRecordList& procs, bool force) {
+  const unsigned int tok = DrawEpochs::g.cls[DrawEpochs::kClassRoadChunk];
+  if (!force && roads.synced && roads.syncToken == tok &&
+      roads.size() == procChunks.size() && procs.synced &&
+      procs.syncToken == tok && procs.size() == procChunks.size())
+    return;
+  roads.clear();
+  procs.clear();
+  roads.resize((unsigned int)procChunks.size());
+  procs.resize((unsigned int)procChunks.size());
+  for (size_t ci = 0; ci < procChunks.size(); ++ci) {
+    ProcChunk& c = procChunks[ci];
+    if (!c.bag || c.bag->count == 0) continue;
+    Tyra::StaPipRecordList::Record r;
+    r.bag = c.bag.get();
+    for (int k = 0; k < 3; ++k) {
+      r.mn[k] = c.aabbMin[k];
+      r.mx[k] = c.aabbMax[k];
+      r.point0[k] = c.centre[k];
+      r.point1[k] = c.lodRef[k];
+    }
+    r.rules = Tyra::StaPipRecordList::kRuleFrustum |
+              Tyra::StaPipRecordList::kRuleSplit;
+    if (c.drawDist > 0.0F) {
+      r.rules |= Tyra::StaPipRecordList::kRuleDistCentre;
+      r.dist = c.drawDist;
+    }
+    if (c.owner == -3) {
+      // renderRoadChunksLegacy: no LOD switch, no occlusion, the reflection
+      // probe's ground radius.
+      r.rules |= Tyra::StaPipRecordList::kRuleGround;
+      c.bag->revisionClass = DrawEpochs::kClassRoadChunk;  // see static batches
+      roads.set((unsigned int)ci, r);
+      continue;
+    }
+    if (c.lodTier >= 0) {
+      r.rules |= Tyra::StaPipRecordList::kRuleLod;
+      r.lodTier = (signed char)c.lodTier;
+      r.lodDist = c.lodDist;
+    }
+    r.rules |= Tyra::StaPipRecordList::kRuleOcclude;
+    procs.set((unsigned int)ci, r);
+  }
+  roads.syncToken = procs.syncToken = tok;
+  roads.synced = procs.synced = true;
+}
+
 void TerrainGame::renderProcChunks() {
 #if TYRA_FRAME_PROFILE
   stapip.core.setTelemetryProducer(Tyra::StaPipProducerProcedural);
 #endif
   if (procChunks.empty()) return;
+#if defined(TYRAX_QUANTIZED_PROCEDURAL) && TYRAX_QUANTIZED_PROCEDURAL
+  stapip.core.beginSubmissionBatch();
+#endif
+#if TYRA_STAPIP_RECORD_LISTS
+  syncProcRecords(roadRecs, procRecs, false);
+  Tyra::StaPipRecordView v;
+  recordViewBase(v);
+  const unsigned int n = cullRecords(procRecs, v);
+#if TYRA_STAPIP_RECORD_LIST_VERIFY
+  recVerify(3, procRecs, n, &TerrainGame::renderProcChunksLegacy);
+#endif
+  for (unsigned int k = 0; k < n; ++k)
+    renderWorldBag(procRecs.bag(recVisible[k]), recVis(procRecs, recVisible[k]));
+#else
+  renderProcChunksLegacy();
+#endif
+#if defined(TYRAX_QUANTIZED_PROCEDURAL) && TYRAX_QUANTIZED_PROCEDURAL
+  stapip.core.endSubmissionBatch();
+#endif
+}
+
+void TerrainGame::renderProcChunksLegacy() {
   for (ProcChunk& c : procChunks) {
     // Roads have their own phase and profiler row. Keeping them here as well
     // used to make "Procedural" mean "mostly asphalt" and would double-draw
@@ -4371,7 +4563,7 @@ void TerrainGame::renderProcChunks() {
     }
     if (splitBandActive && outsideSplitBand(c.aabbMin, c.aabbMax)) continue;
     if (occlusionHiddenAabb(c.aabbMin, c.aabbMax)) continue;
-    renderWorldBag(c.bag.get());
+    recEmitWorld(c.bag.get());
   }
 }
 }
