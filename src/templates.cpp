@@ -1112,6 +1112,10 @@ constexpr bool LOADING_SCREEN = {{LOADING_SCREEN}};
 // wait before the flip - continuous frame rate, screen tearing possible.
 constexpr bool FRAME_LIMIT = {{FRAME_LIMIT}};
 
+// Project Settings > World detail mipmaps (docs/world-detail.md): build a
+// mip chain for every static texture so Set World Detail can blur the world.
+constexpr bool WORLD_DETAIL_MIPS = {{WORLD_DETAIL_MIPS}};
+
 // Experimental (Preferences > Display > Frame delivery,
 // docs/frame-extrapolation.md): present one SYNTHESISED frame after each
 // rendered one, by re-drawing it under the camera extrapolated from its own
@@ -7018,6 +7022,9 @@ struct ScriptContext {
   // applies and resets.
   int fog = -1;
   int bloom = -1;
+  // World detail dial (Set World Detail flow node, docs/world-detail.md):
+  // < 0 = leave, else 0 (full) .. 3 (1/8 resolution) for static meshes.
+  float worldDetail = -1.0F;
   int grain = -1;
   // Motion blur (Set Motion Blur flow node): -1 = leave, else a 0..128 weight
   // for the previous frame (0 = off). The game applies and resets it.
@@ -22621,6 +22628,8 @@ static std::string fillTemplate(const Project& p, const char* tpl) {
     s = replaceAll(s, "{{JUMP_SPEED}}", floatLit(st.jumpSpeed));
     s = replaceAll(s, "{{LOADING_SCREEN}}", st.loadingScreen ? "true" : "false");
     s = replaceAll(s, "{{FRAME_LIMIT}}", st.disableVsync ? "false" : "true");
+    s = replaceAll(s, "{{WORLD_DETAIL_MIPS}}",
+                   st.worldDetailMips ? "true" : "false");
     s = replaceAll(s, "{{FRAME_EXTRAPOLATION}}",
                    st.frameExtrapolation ? "true" : "false");
     s = replaceAll(s, "{{FRAME_EXTRAPOLATION_PLANE}}",
@@ -27494,6 +27503,12 @@ static bool flowInArea(const ScriptContext& ctx, int idx, int who) {
                 c << pad << "ctx.fog = " << (n.num[0] != 0.0f ? "1" : "0") << ";\n";
             } else if (n.type == "SetParticles") {
                 c << pad << "ctx.particles = " << (n.num[0] != 0.0f ? "1" : "0")
+                  << ";\n";
+            } else if (n.type == "SetWorldDetail") {
+                const std::string wired = numInput(n);
+                c << pad << "ctx.worldDetail = "
+                  << (wired.empty() ? floatLit(n.num[0] < 0.0f ? 0.0f : n.num[0])
+                                    : "(float)(" + wired + ")")
                   << ";\n";
             } else if (n.type == "SetBloom" || n.type == "SetGrain" ||
                        n.type == "SetFlare" || n.type == "SetGodRays" ||
@@ -41371,6 +41386,13 @@ std::vector<File> bakeStaticModels(const Project& p,
     // the UV rects folded in here are exactly the pages that shipped.
     const texatlas::Plan atlas = texatlas::plan(p);
 
+    // Modified by TyraX: Project Settings > Smooth model normals.
+    struct NormalsScope {
+        bool saved = objparser::useFileNormals;
+        ~NormalsScope() { objparser::useFileNormals = saved; }
+    } normalsScope;
+    objparser::useFileNormals = p.settings.smoothModelNormals;
+
     for (const auto& key : collectModelKeys(p)) {
         // Distance LOD tiers ride in the .tmdl only when something uses them -
         // every tier is more RAM per instance in the PS2's 32 MB, so an unused
@@ -41540,7 +41562,8 @@ std::vector<File> bakeStaticModels(const Project& p,
             } else if (lodWanted) {
                 // Decimated AFTER the fold, so a tier's surviving corners keep
                 // the atlas rect they were baked with.
-                for (std::vector<float>& tier : meshlod::generateTiers(part.verts))
+                for (std::vector<float>& tier :
+                     meshlod::generateTiers(part.verts, objparser::useFileNormals))
                     part.lods.push_back({std::move(tier), {}});
             }
 
@@ -41582,6 +41605,13 @@ std::vector<File> bakeStaticModels(const Project& p,
             if (meshstrip::build(part.verts, part.ao, meshstrip::kRun,
                                  part.stripVerts, part.stripAo))
                 part.stripRun = meshstrip::kRun;
+            // Modified by TyraX: with smooth normals a decimated tier welds
+            // too, so it gets its strip twin (the runtime already draws a
+            // tier's strip when one is there - GeoPart::Lod, tierStrip).
+            if (part.stripRun != 0 && objparser::useFileNormals)
+                for (tmdl::Lod& lod : part.lods)
+                    meshstrip::build(lod.verts, lod.ao, meshstrip::kRun,
+                                     lod.stripVerts, lod.stripAo);
         }
 
         // Shadow proxy: with the flashlight's shadow volumes on, a model

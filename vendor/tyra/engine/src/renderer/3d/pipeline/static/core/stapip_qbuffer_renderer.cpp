@@ -36,6 +36,7 @@
 #include "info/info.hpp"
 #include "debug/hardware_trace.hpp"
 #include "renderer/3d/pipeline/static/core/stapip_qbuffer_renderer.hpp"
+#include "renderer/core/texture/world_detail.hpp"  // Modified by TyraX
 #include "renderer/3d/pipeline/static/core/stapip_baked_body.hpp"
 #include "renderer/3d/pipeline/static/core/programs/stapip_vu1_shared_defines.h"
 #include "renderer/core/gs/renderer_core_depth.hpp"
@@ -1824,6 +1825,28 @@ void StaPipQBufferRenderer::sendObjectData(
       q.dw[0] = GS_SET_TEX1(lod->calculation, lod->max_level, magFilter,
                             minFilter, lod->mipmap_select, lod->l,
                             (int)(lod->k * 16.0F));
+      // Modified by TyraX: the world detail dial (world_detail.hpp). A bag
+      // whose texture went up with a mip chain reads the level the dial
+      // names: fixed LOD (LCM = 1, LOD = K), MXL = the chain's depth, and
+      // automatic level addresses (MTBA = 1) - the TEX0 written after this
+      // qword is what makes the GS compute MIPTBP1 from TBP0. An integer
+      // dial samples one level; a fractional one blends the two around it.
+      if (texBuffers != nullptr && texBuffers->mipLevels > 0 &&
+          WorldDetail::lod > 0.0F) {
+        float k = WorldDetail::lod;
+        if (k > static_cast<float>(texBuffers->mipLevels))
+          k = static_cast<float>(texBuffers->mipLevels);
+        const int k16 = static_cast<int>(k * 16.0F + 0.5F);
+        const bool blend = (k16 & 15) != 0;
+        const bool nearest =
+            WorldDetail::pixelated || minFilter == LOD_MIN_NEAREST;
+        // GS MMIN: 2 NEAREST_MIPMAP_NEAREST, 3 NEAREST_MIPMAP_LINEAR,
+        // 4 LINEAR_MIPMAP_NEAREST, 5 LINEAR_MIPMAP_LINEAR.
+        const int mmin = nearest ? (blend ? 3 : 2) : (blend ? 5 : 4);
+        q.dw[0] = GS_SET_TEX1(1, texBuffers->mipLevels,
+                              nearest ? LOD_MAG_NEAREST : magFilter, mmin, 1, 0,
+                              k16);
+      }
       q.dw[1] = GS_REG_TEX1;
     }
 
@@ -4292,6 +4315,7 @@ int StaPipQBufferRenderer::replayRecord(StampEntry* s, StaPipBag* bag,
     ensureProgramSet(false);
     if (tex != nullptr) {
       if (needT) {
+        WorldDetail::prepare(tex);  // Modified by TyraX
         auto temp = T.useTexture(tex);
         T.updateClutBuffer(temp.clut);
         temp.core->info.function = bag->texture->textureFunction;
@@ -4716,7 +4740,8 @@ __attribute__((noinline)) texbuffer_t* StaPipQBufferRenderer::stampPassTexUse(
     const Texture* tex, u8 func, u32* ca, u32* cp, u32* cl, bool dry) {
   RendererCoreTexture& T = rendererCore->texture;
   if (!dry) {
-    auto temp = T.useTexture(tex);
+    WorldDetail::prepare(tex);  // Modified by TyraX
+        auto temp = T.useTexture(tex);
     T.updateClutBuffer(temp.clut);
     temp.core->info.function = func;
     *ca = T.clut.address;
@@ -6031,6 +6056,7 @@ bool StaPipQBufferRenderer::tryStamp(StaPipBag* bag, const M4x4& viewProj,
   ensureProgramSet(false);
   texbuffer_t* tb = nullptr;
   if (tex != nullptr) {
+    WorldDetail::prepare(tex);  // Modified by TyraX
     auto temp = rendererCore->texture.useTexture(tex);
     rendererCore->texture.updateClutBuffer(temp.clut);
     temp.core->info.function = bag->texture->textureFunction;

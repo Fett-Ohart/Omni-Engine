@@ -1425,6 +1425,17 @@ inline const std::vector<FlowNodeType>& flowNodeTypes() {
                      "wired number replaces it, so a Tween ramps the glow."},
          .numIn = true,
          .desc = "Controls the bloom pass."},
+        {.key = "SetWorldDetail", .title = "Set World Detail",
+         .category = "Scene",
+         .numCount = 1, .numLabels = {"Level"},
+         .numTips = {"0 = full detail, 1 = half, 2 = quarter, 3 = eighth "
+                     "resolution. In between blends the two levels. A wired "
+                     "number replaces it, so a Tween or a sanity value can "
+                     "drive it."},
+         .numIn = true,
+         .desc = "Sharpens or degrades every static (world) texture at "
+                 "once; characters stay sharp. Needs Project Settings > "
+                 "World detail mipmaps (docs/world-detail.md)."},
         {.key = "SetGrain", .title = "Set Grain", .category = "Scene",
          .numCount = 1, .numLabels = {"Amount"},
          .numTips = {"Grain strength, 0 off to 1 heavy. A wired number "

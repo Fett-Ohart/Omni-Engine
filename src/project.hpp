@@ -2167,6 +2167,16 @@ struct ProjectSettings {
     // generated game measures real frame time (see updateFrameClock).
     bool disableVsync = false;
 
+    // Build a mip chain for every static (world) texture so the Set World
+    // Detail flow node can lower the world's texture resolution at runtime
+    // (docs/world-detail.md). Costs about a third more VRAM per texture.
+    bool worldDetailMips = false;
+
+    // Static .obj models keep the normals their file carries (smooth
+    // shading; corners weld, so they triangle-strip) instead of flat face
+    // normals. Models without `vn` lines stay flat either way.
+    bool smoothModelNormals = false;
+
     // "precise": real per-triangle clipping - no holes at screen edges, but
     // costs EE time. "fast": VU1 cull only - fastest, may drop triangles
     // that extend far beyond the screen.
@@ -2727,9 +2737,9 @@ struct ProjectSettings {
 // std::string against libstdc++'s 32, so both are listed - update BOTH when a
 // field lands (a Mac build prints the libc++ one in the same message).
 #if defined(_LIBCPP_VERSION)
-static_assert(sizeof(ProjectSettings) == 912,
+static_assert(sizeof(ProjectSettings) == 920,
 #else
-static_assert(sizeof(ProjectSettings) == 1040,
+static_assert(sizeof(ProjectSettings) == 1048,
 #endif
               "ProjectSettings changed size - a field was added or removed. "
               "Add it to operator== below as well, or its Preferences widget "
@@ -2792,6 +2802,8 @@ inline bool operator==(const ProjectSettings& a, const ProjectSettings& b) {
            a.keyboardMouse == b.keyboardMouse &&
            a.keyboardMousePs2Link == b.keyboardMousePs2Link &&
            a.disableVsync == b.disableVsync &&
+           a.worldDetailMips == b.worldDetailMips &&
+           a.smoothModelNormals == b.smoothModelNormals &&
            a.clipping == b.clipping && a.animLodDistance == b.animLodDistance &&
            a.meshLodDistance == b.meshLodDistance &&
            a.animSourceFps == b.animSourceFps &&

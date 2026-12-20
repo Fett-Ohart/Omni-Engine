@@ -21,6 +21,8 @@
 
 namespace Tyra {
 
+class Texture;
+
 /**
  * GS VRAM allocator.
  *
@@ -71,6 +73,18 @@ class RendererCoreGSVRam {
   /** Words a texture's pixel data needs: its real swizzled GS footprint
    * (see getSize) rounded up to block alignment. */
   int getSizeWords(const TextureData& texData);
+
+  /** Modified by TyraX: words a texture needs WITH its world detail mip
+   * chain, laid out the way GS automatic mip addressing (TEX1.MTBA) places
+   * levels 1..3; equals getSizeWords(*core) when it has no chain.
+   * `offsetsBlocks` (optional, 3 entries) receives each level's block
+   * offset from TBP0 and `widths` its buffer width in pixels (TBWn * 64). */
+  int getMipChainWords(const Texture& texture, int* offsetsBlocks = nullptr,
+                       int* widths = nullptr);
+
+  /** Modified by TyraX: a texture heap allocation of `words` (block
+   * aligned); -1 when it does not fit. */
+  int allocateWords(int words);
 
   /** True when the heap can serve one block of `words`. */
   bool canAllocate(const int& words) const;

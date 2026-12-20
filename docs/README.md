@@ -111,6 +111,7 @@ a Mac) finds any command, object or window by name.
 - [Live texture feeds (CCTV + mirror streams)](texture-feeds.md) — any surface
   showing a live camera render or a mirror's image.
 - [Portals](portals.md) — the linkable surface that shows a live through-view
+- [World detail dial](world-detail.md) — one number blurs or sharpens every world texture at runtime (GS automatic mipmaps); characters stay sharp
   and teleports whatever walks in, velocity included.
 - [Baked ambient occlusion (contact shadows)](ambient-occlusion.md) — soft
   shadows where geometry meets, and the knobs; plus **Model AO**, each `.obj`
