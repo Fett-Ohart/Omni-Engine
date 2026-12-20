@@ -1,4 +1,5 @@
 #include "isoexport.hpp"
+#include "esrudf.hpp"
 
 #include <algorithm>
 #include <array>
@@ -339,7 +340,10 @@ std::string plan(const Project& p, Plan* out, const LogFn& log) {
     return err;
 }
 
-std::string build(const Project& p, const LogFn& log) {
+// Shared core for build() and buildEsr() (ESR port from TyraX PR #133). With
+// esr = true the data sits above the UDF reserved area, the image gets a -esr
+// suffix, and the ESR UDF bridge + patch are layered on after writing.
+static std::string writeImage(const Project& p, bool esr, const LogFn& log) {
     std::vector<OrderedFile> ordered;
     bool manual = false;
     std::string err = orderFiles(p, ordered, &manual, log);
@@ -353,6 +357,7 @@ std::string build(const Project& p, const LogFn& log) {
 
     fs::path iso;
     std::vector<iso9660::PlacedFile> placed;
+    uint32_t totalSectors = 0;
     if (err.empty()) {
         std::string volume = upper(p.name).substr(0, 32);
         for (char& c : volume)
@@ -361,7 +366,16 @@ std::string build(const Project& p, const LogFn& log) {
                 c = '_';
         for (size_t i = 0; i < entries.size(); ++i) byIso[entries[i].isoPath] = owners[i];
         iso = fs::path(p.dir) / isoFileName(p.name);
-        err = iso9660::write(iso, volume, entries, &placed);
+        iso9660::Options opt;
+        if (esr) {
+            iso.replace_filename(iso.stem().string() + "-esr.iso");
+            opt.firstDataLba = esrudf::kFirstDataLba;
+            opt.tailReserveSectors = esrudf::kTailReserveSectors;
+            iso9660::PlannedImage img;
+            err = iso9660::plan(entries, &img, opt);
+            totalSectors = img.totalSectors;
+        }
+        if (err.empty()) err = iso9660::write(iso, volume, entries, &placed, opt);
     }
     std::error_code ec;
     if (!err.empty()) return err;
@@ -385,15 +399,26 @@ std::string build(const Project& p, const LogFn& log) {
              ? " - no title id set, so the ELF's own name; Project "
                "Preferences > Build & debug assigns one."
              : ", saves in mc0:" + project::saveGameDirName(p)));
+    if (esr) {
+        if (err = esrudf::makeEsrCompatible(iso, totalSectors, log); !err.empty()) return err;
+    }
     char sum[256];
     snprintf(sum, sizeof(sum), "[editor] ISO written: %s (%.1f MB, %zu files)",
              iso.string().c_str(), (double)fs::file_size(iso, ec) / (1024.0 * 1024.0),
              placed.size());
     log(sum);
-    log("[editor] Boot it in PCSX2 (System > Start File) or burn to DVD-R. Tip: "
-        "Project > Disc Layout... reorders files on the disc.");
+    if (esr)
+        log("[editor] ESR-compatible image: burn to DVD-R and boot via ESR on a "
+            "modded PS2. (PCSX2 still runs it as a plain disc - ESR itself is not "
+            "emulated.)");
+    else
+        log("[editor] Boot it in PCSX2 (System > Start File) or burn to DVD-R. Tip: "
+            "Project > Disc Layout... reorders files on the disc.");
     return "";
 }
+
+std::string build(const Project& p, const LogFn& log) { return writeImage(p, false, log); }
+std::string buildEsr(const Project& p, const LogFn& log) { return writeImage(p, true, log); }
 
 // --- FreeDVDBoot -----------------------------------------------------------
 //

@@ -1309,6 +1309,26 @@ static int exportIsoFromCli(int argc, char** argv) {
     return 0;
 }
 
+// --export-esr <projectDir>: Project > Export ESR ISO, headless (PR #133).
+static int exportEsrFromCli(int argc, char** argv) {
+    if (argc < 3) {
+        std::fprintf(stderr, "usage: tyrax-editor --export-esr <projectDir>\n");
+        return 2;
+    }
+    Project p;
+    if (std::string err = project::load(p, argv[2]); !err.empty()) {
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+        return 1;
+    }
+    const std::string err = isoexport::buildEsr(
+        p, [](const std::string& line) { std::printf("%s\n", line.c_str()); });
+    if (!err.empty()) {
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+        return 1;
+    }
+    return 0;
+}
+
 // Bakes the scene's light INTO one object's texture (docs/prelit-models.md):
 // the only way a TEXTURED surface gets per-pixel static light on this hardware,
 // because the lightmap atlas is additive and the GS cannot multiply a texture
@@ -5345,6 +5365,8 @@ int main(int argc, char** argv) {
         return bakeModelAoFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--export-iso") == 0)
         return exportIsoFromCli(argc, argv);
+    if (argc > 1 && std::strcmp(argv[1], "--export-esr") == 0)
+        return exportEsrFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--ai-graph") == 0)
         return aiGraphFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--add-ai-support") == 0)

@@ -1924,6 +1924,11 @@ void App::drawMainMenus() {
         ImGui::Separator();
         if (menuact::MenuItem("Export PS2 ISO", nullptr, false, !busy))
             runner_.exportIso(projectForBuild());
+        if (menuact::MenuItem("Export ESR ISO", nullptr, false, !busy))
+            runner_.exportEsrIso(projectForBuild());
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("The same disc, made bootable through ESR on a modded PS2\n"
+                              "(burn to DVD-R). PCSX2 runs it as a plain disc.");
         // Greyed out until the FreeDVDBoot folder is set (docs/freedvdboot.md).
         {
             const bool haveFdvdb = isoexport::isFreeDvdBootDir(globalFreeDvdBootDir_);

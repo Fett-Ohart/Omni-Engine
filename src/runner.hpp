@@ -64,6 +64,8 @@ public:
     // exploit. exploitDir is the user's downloaded FreeDVDBoot filesystem
     // folder (docs/freedvdboot.md).
     void exportFreeDvdBoot(const Project& p, const std::string& exploitDir);
+    // <project>/<name>-esr.iso: the same disc made ESR-compatible (PR #133).
+    void exportEsrIso(const Project& p);
     // VS-style Clean: wipes the build products - obj/ and bin/ in the
     // container's game volume plus the host bin/ mirror. The next build
     // recompiles the game from scratch (the shared engine volume stays).

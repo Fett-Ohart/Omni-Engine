@@ -58,6 +58,11 @@ std::string build(const Project& p, const LogFn& log);
 // all-rights-reserved, so the editor reads them and never ships them. It must
 // contain VIDEO_TS/VIDEO_TS.IFO and VIDEO_TS/VTS_01_0.IFO; the third file, the
 // program to launch, is this project's ELF. See docs/freedvdboot.md.
+// Writes an ESR-compatible image (<name>-esr.iso): the same ISO9660 disc plus
+// a minimal UDF bridge patched to a fake DVD-Video structure, so a modded PS2
+// running the ESR loader boots the DVD-R backup (esrudf.hpp; from PR #133).
+std::string buildEsr(const Project& p, const LogFn& log);
+
 std::string buildFreeDvdBoot(const Project& p, const std::string& exploitDir,
                              const LogFn& log);
 
