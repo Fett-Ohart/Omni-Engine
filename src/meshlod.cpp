@@ -281,7 +281,8 @@ void decimate(Mesh& w, size_t targetVerts, bool lockBorders) {
     w.tris.swap(tris);
 }
 
-std::vector<std::vector<float>> generateTiers(const std::vector<float>& verts) {
+std::vector<std::vector<float>> generateTiers(const std::vector<float>& verts,
+                                              bool keepNormals) {
     std::vector<std::vector<float>> tiers;
     const size_t corners = verts.size() / 8;
     if (corners < kMinCorners) return tiers;
@@ -293,7 +294,7 @@ std::vector<std::vector<float>> generateTiers(const std::vector<float>& verts) {
         const size_t target = (size_t)(w.vertexCount() * ratio + 0.5f);
         decimate(w, target < 3 ? 3 : target);
         std::vector<float> tier = unweldInterleaved(w);
-        recomputeFaceNormals(tier);
+        if (!keepNormals) recomputeFaceNormals(tier);
         // The target is in welded vertices while this check is in corners -
         // sound because a collapse removes triangles roughly in proportion.
         const size_t tierCorners = tier.size() / 8;
