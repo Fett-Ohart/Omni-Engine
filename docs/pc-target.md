@@ -143,6 +143,12 @@ route, so it is a separate engine issue to look at.
 
 ## Design rules
 
+- **The Xbox target reuses this layer.** `vendor/tyra/xbox`
+  ([docs/xbox-target.md](xbox-target.md)) compiles every file here except
+  `pc_platform.cpp` and `pc_pad.cpp`, with `NXDK` defined: keep anything
+  GLFW- or OpenGL-3.3-specific in those two files, and the rest portable to a
+  32-bit, exception-free nxdk build.
+
 - **The PS2 build does not change.** Every engine edit for the PC is either
   behind `TYRA_PC` or an `#if defined(_EE)` split whose PS2 half is the
   original code. Check it the way this page describes: build the engine for

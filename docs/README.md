@@ -246,6 +246,11 @@ a Mac) finds any command, object or window by name.
   Windows/Linux/macOS with OpenGL and GLFW under it: what runs on PC today,
   how to build the hello sample, the keyboard map, and the rule that the PS2
   build's machine code does not change.
+- [The Xbox target (proof of concept)](xbox-target.md) — the same engine
+  built for the original Xbox with nxdk (never the XDK) and pbGL: how it reuses
+  the PC layer, how to build the bootable ISO, what is still missing, and the
+  shared plans for per-platform button prompts and an optional hard-drive
+  install.
 
 **Iterating on a running game**
 

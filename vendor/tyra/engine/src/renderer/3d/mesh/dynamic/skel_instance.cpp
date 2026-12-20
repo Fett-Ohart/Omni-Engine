@@ -960,8 +960,8 @@ void SkelInstance::skinParts(u8 lod) {
     pl.outN = pl.ownNormals.data();
   }
 #if defined(_EE)
-  float bmin[4] alignas(16) = {FLT_MAX, FLT_MAX, FLT_MAX, 1e-12F};
-  float bmax[4] alignas(16) = {-FLT_MAX, -FLT_MAX, -FLT_MAX, 0.0F};
+  alignas(16) float bmin[4] = {FLT_MAX, FLT_MAX, FLT_MAX, 1e-12F};
+  alignas(16) float bmax[4] = {-FLT_MAX, -FLT_MAX, -FLT_MAX, 0.0F};
   asm volatile(
       "lqc2         $vf20, 0x00(%[bmin])     \n\t"
       "lqc2         $vf21, 0x00(%[bmax])     \n\t"
@@ -1137,8 +1137,8 @@ void SkelInstance::skinParts(u8 lod) {
 #else
   // Portable (Modified by TyraX, PC target): the VU0 loop above in C++ -
   // the same blend, the same eps-guarded normalize, the same AABB fold.
-  float bmin[4] alignas(16) = {FLT_MAX, FLT_MAX, FLT_MAX, 1e-12F};
-  float bmax[4] alignas(16) = {-FLT_MAX, -FLT_MAX, -FLT_MAX, 0.0F};
+  alignas(16) float bmin[4] = {FLT_MAX, FLT_MAX, FLT_MAX, 1e-12F};
+  alignas(16) float bmax[4] = {-FLT_MAX, -FLT_MAX, -FLT_MAX, 0.0F};
   const M4x4* pal = palette.data();
   for (size_t pi = 0; pi < partLods.size(); pi++) {
     if (pi < partSkipped.size() && partSkipped[pi]) continue;  // not drawn

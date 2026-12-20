@@ -178,6 +178,8 @@ tools/toolchain/*
 !tools/toolchain/bin2s/bin2s.c
 !tools/toolchain/bin2s/LICENSE
 tools/toolchain/.cache/
+# The Xbox target's toolchain fetcher (docs/xbox-target.md).
+!tools/xbox/
 
 # Vendored dependencies are fetched separately (see README)...
 vendor/*
@@ -208,6 +210,9 @@ vendor/tyra/devlink/.work/
 !vendor/tyra/pc/
 vendor/tyra/pc/samples/*/obj/
 vendor/tyra/pc/samples/*/bin/
+# ...and the Xbox target (TyraX original - docs/xbox-target.md), which builds
+# on the PC target's layer with nxdk.
+!vendor/tyra/xbox/
 
 # ...but not its build work tree: a pinned ps2sdk clone the build script
 # overlays our sources onto. The sources and the built module are committed;

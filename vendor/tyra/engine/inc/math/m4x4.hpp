@@ -14,6 +14,15 @@
 #include "math/math.hpp"
 #include <string>
 
+// alignas(16) on an M4x4 (whose own alignment is 64) is ill-formed C++: GCC,
+// the PS2 compiler, accepts it and lays the object out at 16, clang refuses
+// it. The PS2 code relies on GCC's layout, so it keeps the alignas there.
+#if defined(__clang__)
+#define TYRA_M4X4_ALIGN16
+#else
+#define TYRA_M4X4_ALIGN16 alignas(16)
+#endif
+
 namespace Tyra {
 
 class M4x4 {
@@ -110,8 +119,8 @@ class M4x4 {
   std::string getPrint(const char* name = nullptr) const;
 
  private:
-  static float upVec[4] alignas(sizeof(float) * 4);
-  static float viewVec[4] alignas(sizeof(float) * 4);
+  alignas(sizeof(float) * 4) static float upVec[4];
+  alignas(sizeof(float) * 4) static float viewVec[4];
 
   static void cross(float res[16], const float a[16], const float b[16]);
   void rotationX(const float& v);

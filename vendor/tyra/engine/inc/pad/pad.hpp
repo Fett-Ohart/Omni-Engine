@@ -108,7 +108,7 @@ class Pad {
    * usable pad - and then the game boots without one instead of hanging. */
   static const int PAD_READY_POLLS = 3000;
 
-  char padBuf[256] alignas(sizeof(char) * 256);
+  alignas(sizeof(char) * 256) char padBuf[256];
   char actAlign[6];
   int actuators, ret, port, slot;
   padButtonStatus buttons;
