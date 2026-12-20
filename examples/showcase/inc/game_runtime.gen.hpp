@@ -86,6 +86,28 @@
 #ifndef TYRA_VEH_SUBSTEP_REUSE
 #define TYRA_VEH_SUBSTEP_REUSE 1
 #endif
+// TERRAIN_CHUNK_BUDGET_US: the EE time, in microseconds, a frame may spend
+// building terrain chunks (geometry + pre-bake) before beginFrame
+// (docs/terrain.md, "Built to a time budget"). A chunk is built a few rows a
+// frame into a slot nobody draws and goes live only when complete; a missing
+// chunk inside the view, or a stale one under the camera, is finished at once
+// and counted as forced. 0 = the old behaviour: whole chunks, one or two a
+// frame, built in place.
+#ifndef TERRAIN_CHUNK_BUDGET_US
+#define TERRAIN_CHUNK_BUDGET_US 700
+#endif
+// How far ahead (in frames of the focus' current travel, at most one chunk)
+// the ring builds the chunks it is about to need.
+#ifndef TERRAIN_CHUNK_LEAD_FRAMES
+#define TERRAIN_CHUNK_LEAD_FRAMES 60
+#endif
+// TERRAIN_CHUNK_BUDGET_REPORT: log a TERRAINBUDGET line every 300 settled
+// frames (chunks gone live, forced completions, frames that hit the budget,
+// aborted jobs, the worst budgeted and forced settle in us). The counters in
+// g_terrainBudgetStats are kept either way, for a rig to read.
+#ifndef TERRAIN_CHUNK_BUDGET_REPORT
+#define TERRAIN_CHUNK_BUDGET_REPORT 0
+#endif
 // Its oracle: every reused gather is re-done by the full walk and compared,
 // logged as VEHSUBSTEP. Costs more than it saves - never on when measuring.
 #ifndef TYRA_VEH_SUBSTEP_VERIFY
@@ -114,6 +136,36 @@
 // SPOTVOLKEEP. Never on when measuring.
 #ifndef TYRA_SPOT_VOLUME_KEEP_VERIFY
 #define TYRA_SPOT_VOLUME_KEEP_VERIFY 0
+#endif
+// TYRA_PHYS_PAIR_CACHE: the body-pair stage keeps each awake body's
+// candidate lists (awake partners, sleepers) while its box stays inside the
+// inflated box they were built for, instead of rebuilding the pair grid and
+// querying the scene broad phase for every awake body each frame
+// (docs/physics.md, "The pair-candidate cache"). Same lists, same order.
+#ifndef TYRA_PHYS_PAIR_CACHE
+#define TYRA_PHYS_PAIR_CACHE 1
+#endif
+// Its oracle: the live path runs and decides, the cache is kept exactly as
+// it would be, and every body's list is compared, logged as PAIRCACHE.
+// Never on when measuring.
+#ifndef TYRA_PHYS_PAIR_CACHE_VERIFY
+#define TYRA_PHYS_PAIR_CACHE_VERIFY 0
+#endif
+// TYRA_PHYS_WORLD_REUSE: a body at rest re-emits last frame's world contacts
+// (terrain + static obstacles) instead of re-colliding with the world, while
+// its pose stays within tolerance AND inside every count margin measured on
+// the fresh query; and an awake body keeps its broad-phase box while its key
+// stays within tolerance (docs/physics.md, "World-contact reuse"). 0 = the
+// live world stage every frame, every awake box rebuilt on any change.
+#ifndef TYRA_PHYS_WORLD_REUSE
+#define TYRA_PHYS_WORLD_REUSE 1
+#endif
+// Its oracle: fresh contacts every frame (the simulation stays live), and
+// for every body that WOULD reuse, the reused contacts are built and
+// compared (count, normal, point, depth), logged as WORLDREUSE lines.
+// Never on when measuring.
+#ifndef TYRA_PHYS_WORLD_REUSE_VERIFY
+#define TYRA_PHYS_WORLD_REUSE_VERIFY 0
 #endif
 #ifndef TYRA_VEH_PAINT_DISTANCE_STEP
 #define TYRA_VEH_PAINT_DISTANCE_STEP 1
@@ -4408,6 +4460,25 @@ inline constexpr float PHYS_OFFSCREEN_SLEEP_S = 0.2F;
 // partners, sleepers' pair boxes cached, only moving boxes refreshed in the
 // broad phase. false = the old per-frame walk (the A/B control).
 inline constexpr bool PHYS_LEAN_BOOKKEEPING = true;
+// The pair-candidate cache (TYRA_PHYS_PAIR_CACHE, docs/physics.md): how far
+// an awake body's box may drift before its lists are rebuilt, and how many
+// bodies may drift out in one frame before the whole cache is rebuilt.
+inline constexpr float PHYS_PAIR_CACHE_MARGIN = 0.05F;
+inline constexpr int PHYS_PAIR_CACHE_MAX_ESCAPES = 16;
+// World-contact reuse (TYRA_PHYS_WORLD_REUSE, docs/physics.md): the pose
+// tolerance against the reference (centre of mass now and at frame start, in
+// units; rotation-matrix entries), the slack every count margin must keep
+// (eps), and the most contacts one body may carry over.
+inline constexpr float PHYS_WORLD_REUSE_TOL_POS = 0.002F;
+inline constexpr float PHYS_WORLD_REUSE_TOL_ROT = 0.002F;
+inline constexpr float PHYS_WORLD_REUSE_EPS = 3e-5F;
+inline constexpr int PHYS_WORLD_REUSE_MAX = 16;
+// Broad-phase box keep: an awake body keeps the box it has while its position
+// drifted less than this (per axis) and its Euler angles less than this many
+// degrees (per axis) from the key that box was built from, and the drift
+// bound stays inside half of kBroadPhaseMargin.
+inline constexpr float PHYS_BP_KEEP_POS = 0.05F;
+inline constexpr float PHYS_BP_KEEP_DEG = 0.5F;
 // The broad-phase walk (docs/physics.md, "The broad-phase walk"):
 // broadPhaseRefresh compared EVERY object's pose each frame - ~1.5 us an
 // object on a PS2, all memory traffic, 0.78 ms of a crash frame among 500
@@ -4419,6 +4490,10 @@ inline constexpr bool PHYS_LEAN_BOOKKEEPING = true;
 // sixteenth per refresh as a safety net (a Live Link edit, say).
 inline std::vector<unsigned> bpHotAt;              // by object
 inline std::vector<unsigned char> bpMovingNow;     // by object
+// The objects bpMovingNow marks, as a list, rebuilt by every refresh (every
+// moving entry is visited by every refresh): the physics pair cache checks
+// them instead of walking the whole table.
+inline std::vector<int> bpMovingList;
 inline std::vector<int> bpAlways, bpQuiet;         // the two walk lists
 inline unsigned bpRefreshSeq = 0;
 // Waking and settling without a rebuild (docs/collision-boxes.md): a body
@@ -4468,6 +4543,23 @@ inline int g_terrainSettled = 0;
 inline bool g_terrainSettleRan = false;
 // Per slot: its bags were baked ahead since it last came near the draw ring.
 inline std::vector<unsigned char> g_terrainAhead;
+// Budgeted terrain building (TERRAIN_CHUNK_BUDGET_US): units of work (a quad
+// row, a chunk's tail, one bag's pre-bake) done in this frame's settle - the
+// first one always runs, so a job always makes progress - and the measured
+// pre-bake cost per vertex that predicts the next one.
+inline int g_terrainFrameUnits = 0;
+inline float g_terrainBakeTicksPerVert = 0.0F;
+struct TerrainBudgetStats {
+  unsigned frames = 0;       // settles that ran in budgeted mode
+  unsigned workFrames = 0;   // ... and did any terrain work
+  unsigned budgetHits = 0;   // ... and stopped at the budget with work left
+  unsigned built = 0;        // chunks gone live through the budgeted path
+  unsigned forced = 0;       // chunks finished at once (hole in view / stale under camera)
+  unsigned aborted = 0;      // jobs dropped (chunk evicted, detail or texture changed)
+  unsigned maxUs = 0;        // worst settle without a forced completion
+  unsigned forcedMaxUs = 0;  // worst settle with one
+};
+inline TerrainBudgetStats g_terrainBudgetStats;
 struct BatchRange {
   int batch, part;
   unsigned int start, count;
@@ -5206,6 +5298,77 @@ inline int rbReduce(const RbCand* in, int n, RbCand* out) {
   }
   return m;
 }
+
+// World-contact reuse (TYRA_PHYS_WORLD_REUSE, docs/physics.md, "World-contact
+// reuse"): how close rbReduce's choice among n > 4 candidates is to changing.
+// Half the gap between the deepest and the second deepest (depths move with
+// the pose); 0 when a stage 2-4 choice is a near tie (relative 1e-3: those
+// metrics are distances between the body's own corners, rigid under the
+// carry, so only roundoff could flip them). 1e30 for n <= 4 (no choice).
+inline bool rbNearTie(float best, float second) {
+  return best - second <= 1e-3F * fabsf(best) + 1e-12F;
+}
+inline float rbReduceMargin(const RbCand* in, int n) {
+  if (n <= 4) return 1e30F;
+  int p0 = 0;
+  for (int i = 1; i < n; ++i) if (in[i].depth > in[p0].depth) p0 = i;
+  float sec = -1e30F;
+  for (int i = 0; i < n; ++i) if (i != p0 && in[i].depth > sec) sec = in[i].depth;
+  const float m = 0.5F * (in[p0].depth - sec);
+  int p1 = -1;
+  float b = -1.0F, s2 = -1.0F;
+  for (int i = 0; i < n; ++i) {
+    const RbV d = rbSub(in[i].p, in[p0].p);
+    const float l = rbDot(d, d);
+    if (l > b) { s2 = b; b = l; p1 = i; } else if (l > s2) s2 = l;
+  }
+  if (rbNearTie(b, s2)) return 0.0F;
+  const RbV ab = rbSub(in[p1].p, in[p0].p);
+  int p2 = -1;
+  b = -1.0F; s2 = -1.0F;
+  for (int i = 0; i < n; ++i) {
+    const RbV c = rbCross(ab, rbSub(in[i].p, in[p0].p));
+    const float l = rbDot(c, c);
+    if (l > b) { s2 = b; b = l; p2 = i; } else if (l > s2) s2 = l;
+  }
+  if (rbNearTie(b, s2)) return 0.0F;
+  const int pk[3] = {p0, p1, p2};
+  b = -1.0F; s2 = -1.0F;
+  int cands = 0;
+  for (int i = 0; i < n; ++i) {
+    if (i == p0 || i == p1 || i == p2) continue;
+    float area = 0.0F;
+    for (int e = 0; e < 3; ++e) {
+      const RbV a = rbSub(in[pk[e]].p, in[i].p);
+      const RbV c = rbCross(a, rbSub(in[pk[(e + 1) % 3]].p, in[i].p));
+      area += rbDot(c, c);
+    }
+    ++cands;
+    if (area > b) { s2 = b; b = area; } else if (area > s2) s2 = area;
+  }
+  if (cands > 1 && rbNearTie(b, s2)) return 0.0F;
+  return m;
+}
+
+// One body's world contacts as the last fresh query left them (by physics
+// slot), with the pose they were computed at and the count margins measured
+// on that query: mT the terrain's (gate, every corner's height above the
+// ground, rbReduce's choice; 0 near a portal), sf the slope factor, mS the
+// static obstacles' (distance minus radius, motion and a 0.15 pad; 0 for a
+// collision mesh or a moving obstacle), rmax the body's radius. Valid while
+// version == TerrainGame::physWorldVersion.
+struct PhysWorldContacts {
+  bool valid = false;
+  int obj = -1;
+  unsigned version = 0;
+  RbV x0, x1;
+  float R1[9];
+  int n = 0;
+  RbContact c[PHYS_WORLD_REUSE_MAX];
+  float mT = 0.0F, mS = 0.0F, sf = 5.0F, rmax = 0.0F;
+};
+inline std::vector<PhysWorldContacts> physWorldCache;  // by physics slot
+inline unsigned physWorldCacheGen = ~0u;
 
 // The deepest face of a convex body (planes in its own centre-of-mass
 // frame) that point `l` is inside; -1 when outside any of them.

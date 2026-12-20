@@ -55,6 +55,41 @@ class TerrainGame : public Tyra::Game {
   // reflection capture skips a half on such a frame so the costs never stack.
   int terrainBuiltThisFrame = 0;
   void renderTerrain();
+  // Retained draw records (docs/record-renderer.md, phase 1): one list per
+  // world producer, written when the producer's revision class moves (every
+  // writer of these bags already bumps it), culled in one pass per view.
+  // TYRA_STAPIP_RECORD_LISTS 0 = the old per-item loops.
+  Tyra::StaPipRecordList terrainRecs, batchRecs, roadRecs, procRecs;
+  std::vector<unsigned int> recVisible;
+  std::vector<Tyra::StaPipBag*>* recDry = nullptr;  // verify: legacy loop dry
+  int terrainRecStride = 0;
+  void syncTerrainRecords(Tyra::StaPipRecordList& L, bool force);
+  void syncBatchRecords(Tyra::StaPipRecordList& L, bool force);
+  void syncProcRecords(Tyra::StaPipRecordList& roads,
+                       Tyra::StaPipRecordList& procs, bool force);
+  void recordViewBase(Tyra::StaPipRecordView& v);
+  unsigned int cullRecords(Tyra::StaPipRecordList& list,
+                           const Tyra::StaPipRecordView& v);
+  // StaPipCore::render's recordVis for a visible record: 1 wholly inside the
+  // frustum, 2 crossing it.
+  static unsigned char recVis(const Tyra::StaPipRecordList& list,
+                              unsigned int pos) {
+    return list.vis(pos) == Tyra::IN_FRUSTUM ? 1 : 2;
+  }
+  void recEmitWorld(Tyra::StaPipBag* b) {
+    if (recDry) recDry->push_back(b); else renderWorldBag(b);
+  }
+  void recEmitHeavy(Tyra::StaPipBag* b) {
+    if (recDry) recDry->push_back(b); else submitHeavy(b);
+  }
+  void renderTerrainLegacy();
+  void cullStaticBatchesLegacy();
+  void renderProcChunksLegacy();
+  void renderRoadChunksLegacy();
+#if TYRA_STAPIP_RECORD_LIST_VERIFY
+  void recVerify(int which, Tyra::StaPipRecordList& list, unsigned int n,
+                 void (TerrainGame::*legacy)());
+#endif
   void updatePlayer();
 
   Tyra::Engine* engine;
@@ -140,6 +175,44 @@ class TerrainGame : public Tyra::Game {
   std::vector<TerrainChunk> terrainChunks;  // slot pool
   std::vector<short> terrainChunkSlot;      // chunk index -> slot, -1 = unbuilt
   int terrainChunksX = 0, terrainChunksZ = 0;
+  // Terrain chunks built to a time budget, ahead of need (docs/terrain.md,
+  // "Built to a time budget"; TERRAIN_CHUNK_BUDGET_US, 0 = off). One chunk at
+  // a time is built into a FREE pool slot that is not drawn (cx stays -1), a
+  // few quad rows a frame, its bags pre-baked one a frame, and only then does
+  // it go live: mapped, and the slot it replaces (a rebuild) freed. The old
+  // version is drawn until that moment, so nothing ever shows half-built.
+  struct TerrainBuildJob {
+    int slot = -1;        // the pool slot being filled; -1 = no job
+    int cx = -1, cz = -1;  // the chunk it becomes
+    int replaces = -1;    // the slot drawing its current version; -1 = new chunk
+    int stage = 0;        // 0 picked, 1 rows, 2 tail, 3 pre-bakes
+    int row = 0;          // next quad row (heightmap z)
+    int bake = 0;         // next bag to pre-bake
+    size_t runStart = 0;  // the strip packer's open run, carried across rows
+    u32 rowTicks = 0;     // the last row's cost: the next row's prediction
+    bool textured = false, foldOn = false, strips = false;
+  };
+  TerrainBuildJob terrainJob;
+  // The build rects of the last streaming pass (the view rects widened by the
+  // look-ahead), in chunk indices; the whole map when it is resident.
+  int terrainBuildRect[2][4] = {{0, 0, 0, 0}, {0, 0, 0, 0}};
+  int terrainBuildRectCount = 0;
+  // Look-ahead: the first focus' travel over TERRAIN_CHUNK_LEAD_FRAMES frames,
+  // clamped to one chunk per axis (the pool is sized for that one extra row).
+  float terrainLeadX = 0.0F, terrainLeadZ = 0.0F;
+  float terrainPrevFocusX = 0.0F, terrainPrevFocusZ = 0.0F;
+  bool terrainPrevFocusValid = false;
+  // The ahead pre-bake of a resident map, one bag at a time.
+  int terrainAheadSlot = -1, terrainAheadBag = 0;
+  bool terrainChunkWork(TerrainBuildJob& job, u32 t0, u32 budgetT);
+  bool terrainChunkStale(const TerrainChunk& ch) const;
+  Tyra::StaPipBag* terrainChunkBagAt(TerrainChunk& ch, int i);
+  bool terrainBakeBudgeted(Tyra::StaPipBag* b, u32 t0, u32 budgetT);
+  bool terrainJobValid() const;
+  bool terrainPickJob();
+  bool terrainJobAdvance(u32 t0, u32 budgetT);
+  void terrainJobGoLive();
+  void settleTerrainChunksBudgeted();
   std::vector<std::string> groundShadowPins;
   void prepareGroundShadowTextures();
 
@@ -410,12 +483,52 @@ class TerrainGame : public Tyra::Game {
       std::unique_ptr<Tyra::PipelineDirLightsBag> animLights;
       Tyra::Vec4 litColors[4];
       Tyra::Vec4 litDirs[3];
+      // A creator option this object is not wearing (applyLook): skinned
+      // with the rest, never drawn.
+      bool hidden = false;
     };
     std::vector<AnimPart> animParts;
+    // What applyLook last applied: the palette variant the texture bags point
+    // at, and RuntimeObject::look as of then (-9 = apply on the next frame).
+    int animVariant = 0;
+    u16 followFrames = 0;  // frames drawing another's shared pose (trimOutputs at 300)
+    int lookShown[4] = {-9, -9, -9, -9};
     std::unique_ptr<Tyra::StaPipInfoBag> animInfoBag;
+    // The parts named "clear:" (translucent plastic): blended, no z write.
+    std::unique_ptr<Tyra::StaPipInfoBag> animClearInfoBag;
     Tyra::M4x4 animMat;
     Tyra::M4x4 animLightMat;  // rotation/reflection only; scale is not light gain
     u32 animLastTick = 0;  // animLodTick of the last in-view frame; 0 = never
+    // A generated character's living face (updateFace): rig nodes found by
+    // name at setup (-1 = this rig has no such bone - any .glb works, a rig
+    // without them simply keeps a still face), plus the smoothed state.
+    s16 faceHead = -1, faceJaw = -1;
+    s16 faceEye[2] = {-1, -1}, faceLid[2] = {-1, -1};
+    s16 faceBrow[2] = {-1, -1}, faceCorner[2] = {-1, -1};  // expressions
+    float emoteW[5] = {1.0F, 0.0F, 0.0F, 0.0F, 0.0F};       // eased weights
+    bool faceLive = false;  // overrides set on animInst right now
+    u32 faceSeed = 1;       // per-object LCG: blinks never synchronise
+    float blinkIn = 2.0F;   // seconds to the next blink
+    float blinkT = -1.0F;   // seconds into the current blink, < 0 = open
+    float lookYaw = 0.0F, lookPitch = 0.0F;  // where the head+eyes point (rad)
+    float jawOpen = 0.0F;   // 0 = closed, 1 = fully open (smoothed)
+    float talkPhase = 0.0F; // the syllable clock while talking
+    const unsigned char* lipEnv = nullptr;  // a speaking sound's envelope
+    int lipLen = 0;         // its length, LIP_SYNC_RATE samples a second
+    float lipT = 0.0F;      // seconds since that sound started
+    // Spring bones (updateSprings): a ponytail's two links, a skirt's four
+    // panels. Each swings a TIP point in world space - so walking, turning
+    // and the clip's own motion all set it going - and the bone is turned to
+    // point at it. -1 = this rig has no such bone.
+    struct Spring {
+      s16 node = -1, parent = -1;
+      float rest[3] = {0.0F, -0.15F, 0.0F};  // tip offset in the bone's frame
+      float tip[3] = {0.0F, 0.0F, 0.0F};     // world
+      float vel[3] = {0.0F, 0.0F, 0.0F};
+      bool live = false;
+    };
+    Spring springs[6];
+    s16 legNode[4] = {-1, -1, -1, -1};  // LeftUpLeg, LeftLeg, RightUpLeg, RightLeg
     // Usable-object highlight: terrain-hugging glow ring around the base,
     // built when first highlighted, cleared whenever the object rebuilds
     // (see buildHighlightApron)
@@ -515,18 +628,82 @@ class TerrainGame : public Tyra::Game {
     std::unique_ptr<Tyra::SkelModel> src;   // skeleton + mesh + clip tracks
     std::vector<Tyra::Texture*> textures;   // per part, nullptr = untextured
     std::vector<std::string> texPaths;      // texture-cache refs held
+    // Crowd palette variants: [k - 1][part] = textures[part]'s texels through
+    // the k-th .pal (nullptr = that part has none). Owned here.
+    std::vector<std::vector<Tyra::Texture*>> variants;
     Tyra::CoreBBox cullBox;  // local AABB over all clips + margin (see load)
+    // In-game creator options (the generator's "opt-<slot>-<id>" parts;
+    // docs/character-generator.md, "In-game character creator"): per part
+    // its slot (0 = always drawn, 1 hair, 2 hat, 3 glasses) and its index in
+    // that slot; per slot the option count, the one worn as built (-1 =
+    // none) and each option's kit id.
+    std::vector<s8> optSlot, optIndex;
+    std::vector<s8> optUnderHat;  // the part is a hairstyle pressed under a hat
+    bool hatHair = false;         // the model has such twins
+    int optCount[4] = {0, 0, 0, 0};
+    int optDefault[4] = {-1, -1, -1, -1};
+    std::vector<std::string> optIds[4];
   };
   std::vector<GameAnimModel> gameAnimModels;
   void loadAnimModelAsset(int index);
+  // The rest of a load once the .tskl is parsed: options, textures, palette
+  // variants, cull box (loadAnimModelAsset reads the file in one go; the
+  // creator's Body row reads it a slice per frame and calls this).
+  void adoptAnimModel(int index, std::unique_ptr<Tyra::SkelModel> model);
   void freeAnimModelAsset(int index);
   void setupAnimObject(int index);  // per-object instance + playback state
+  void updateFace(int index, float dist2);  // blinks, look-at, talking jaw
+  void updateSprings(int index, float dist2);  // ponytails and skirts swing
+  // In-game Character Creator (the Character Creator flow node).
+  void applyLook(int index);    // RuntimeObject::look -> hidden parts + palette
+  bool updateCharCreator();     // true while the creator screen owns the pad
+  void creatorCamera();         // frames the character while it is open
+  void renderCharCreator();
+  int creatorRows(int index, int* rows) const;  // the rows it offers
+  int creatorTarget() const;  // who creator menu rows dress (the player if none)
+  void creatorStep(int index, int slot, int dir);  // one Left/Right on a row
+  void creatorValueText(int index, int slot, char* out, int size) const;
+  int creatorMenu = -1;       // the menu that is the creator's screen, -1 = built in
+  int creatorMenuWait = 0;    // frames until that menu must have opened
+  bool creatorMenuSeen = false;
+  int creatorObj = -1;          // the object being dressed, -1 = closed
+  int creatorRow = 0;
+  int creatorRestore[4] = {-1, -2, -2, -2};  // its look when it opened (Circle)
+  // The Character row (docs/character-generator.md, "Choosing a character"): the model a
+  // character is swapped to - read a slice per frame while they keep moving,
+  // then adopted, set up, and the old body freed. bodyWant = the model asked
+  // for (-1 = none pending); creatorRestoreModel = the body when it opened.
+  struct BodyLoad {
+    int model = -1;   // being loaded
+    int target = -1;  // the object that changes into it
+    int stage = 0;    // 0 reading, 1 parse, 2 textures, 3 adopt, 4 swap
+    FILE* file = nullptr;
+    // stage 0 reads the file into 64 KB blocks (fseek is unreliable over
+    // host:, so its size is unknown): a growing vector doubled to 4 MB for a
+    // 2.2 MB hero body while the old 2 MB copy was still alive
+    std::vector<std::vector<u8>> blocks;
+    size_t total = 0;
+    std::unique_ptr<Tyra::SkelModel> parsed;
+    size_t texNext = 0;              // stage 2: the next part's texture
+    std::vector<std::string> held;   // textures acquired ahead (released after adopt)
+  } bodyLoad;
+  int bodyWant = -1;
+  int creatorRestoreModel = -1;
+  int bodySpin = 0;  // frames spent loading: the row's spinner
+  int effectiveAnimModel(int index, int authored) const;
+  void stepBodyLoad();
+  void swapBody(int index, int model);
+  void requestBody(int index, int model);
+  float creatorYaw = 0.0F;      // the camera's turn around them, radians
+  // The PLAYER's look, kept across scene loads and saved with the game:
+  // [0] = the animated model it belongs to (-1 = none chosen), [1..4] = look.
+  int playerLook[5] = {-1, -1, -2, -2, -2};
   void updateAndRenderAnimObjects();
   // Dynamic lighting (docs/global-illumination.md): refills the light bag
   // of every opt-in object from the probe grid, once per frame.
   bool isLivePlayerReceiver(int i) const;
   void renderObjectBag(int owner, Tyra::StaPipBag* bag);
-  void renderWorldBag(Tyra::StaPipBag* bag);
+  void renderWorldBag(Tyra::StaPipBag* bag, unsigned char recordVis = 0);
   void fillAnimLightColors(int i);
   unsigned int dynamicReceiverGeneration_ = ~0U;
   void updateDynLitObjects();
@@ -537,6 +714,7 @@ class TerrainGame : public Tyra::Game {
   Tyra::Vec4 animLightDirs[3];
   Tyra::PipelineDirLightsBag animDirLights{true};
   u32 animLodTick = 0;  // frame counter for the ANIM_LOD_DISTANCE stagger
+  float animClock = 0.0F;  // seconds of unpaused animation (RuntimeObject::animSync)
 
  public:
   // Clip-name lookup for scripts/flow graph (ScriptContext::resolveClip).
@@ -751,6 +929,7 @@ class TerrainGame : public Tyra::Game {
     BagArray<Tyra::Vec4> vertices;
     BagArray<Tyra::Color> colors;
     BagArray<Tyra::Vec4> sts;
+    std::unique_ptr<Tyra::StaPipPackedMesh> packed;
     std::unique_ptr<Tyra::StaPipBag> bag;
     std::unique_ptr<Tyra::StaPipColorBag> colorBag;
     std::unique_ptr<Tyra::StaPipTextureBag> texBag;
@@ -909,13 +1088,14 @@ class TerrainGame : public Tyra::Game {
   // pass go into `heavyBags` instead of StaPip; the object loop feeds them
   // back a few per drawn object, and flushes the rest before the first
   // object that may blend and after the loop.
-  void submitHeavy(Tyra::StaPipBag* bag);
+  void submitHeavy(Tyra::StaPipBag* bag, unsigned char recordVis = 0);
   void dripHeavy(bool all);
   bool interleaveBegin(bool serializedCost = false);
   void interleaveEnd();
   void ilAccount(u32 work);
   bool objectMayBlend(int index);
   std::vector<Tyra::StaPipBag*> heavyBags;
+  std::vector<unsigned char> heavyVis;  // record-list verdicts (recordVis)
   size_t heavyNext = 0;
   bool heavyCollect = false;
   bool heavyActive = false;
@@ -1513,12 +1693,31 @@ class TerrainGame : public Tyra::Game {
     bool stale = false;      // key moved on while moving: box not rebuilt yet
     bool present = false;    // what the last commit was handed for it
     bool moving = false;
+    bool physics = false;    // data.physics when last visited (bpVersion)
     unsigned movedAt = 0;    // g_frameStamp of the last refresh that saw it move
   };
   mutable Tyra::BroadPhase broadPhase;
   mutable Tyra::WorldBroadPhase worldBroadPhase;
   mutable std::vector<BroadPhaseCache> bpCache;
   mutable unsigned bpFrame = ~0u, bpGen = ~0u;
+  // The broad phase's version (docs/physics.md, "The pair-candidate cache"):
+  // bumped by broadPhaseRefresh whenever what a query of a NOT-moving entry
+  // returns can change - the object table reset, a promotion into the moving
+  // index, a rebuild, an entry's data.physics flipping. Moving entries'
+  // boxes (updateMoving) do not bump it: bpMovingList names them instead.
+  // Anything that writes the broad phase outside broadPhaseRefresh must bump
+  // it too, or the physics pair cache hands out stale sleeper lists.
+  mutable unsigned bpVersion = 0;
+  // The static world's version (docs/physics.md, "World-contact reuse"):
+  // bumped by broadPhaseRefresh whenever a NON-physics obstacle appears,
+  // leaves, changes its box outside the moving index, or joins/leaves the
+  // moving index, and on an object table reset or a data.physics flip.
+  // A body's cached world contacts are valid only at the version they were
+  // computed at. Anything that changes what the physics world stage sees
+  // without changing an obstacle's broad-phase key (position, rotation,
+  // scale, modelYaw, model, collision) or presence - a collider swap, a
+  // collision-box override, a runtime terrain edit - must bump it.
+  mutable unsigned physWorldVersion = 0;
   mutable bool bpVerifyAll = false;  // kBroadPhaseVerify: hand out everything
   // One candidate list per call site: the queries never nest inside a site.
   mutable std::vector<int> bpNearWalker, bpNearSweep, bpNearPhys;

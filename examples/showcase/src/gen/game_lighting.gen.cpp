@@ -3155,6 +3155,8 @@ void TerrainGame::setFlashSpotOff(int obj, bool spot) {
       if (part.infoBag) part.infoBag->spotLit = lit;
     if (objectGeometry[i].animInfoBag)
       objectGeometry[i].animInfoBag->spotLit = lit;
+    if (objectGeometry[i].animClearInfoBag)
+      objectGeometry[i].animClearInfoBag->spotLit = lit;
     if (StaticBatch* sb = loneBatch(i)) {
       if (lit) {
         if (batchInfoBag) sb->bag->info = batchInfoBag.get();
@@ -3200,6 +3202,8 @@ void TerrainGame::setDynLightSkip(int obj, int slot) {
     if (part.infoBag) part.infoBag->dynLightSkipSlot = slot;
   if (objectGeometry[obj].animInfoBag)
     objectGeometry[obj].animInfoBag->dynLightSkipSlot = slot;
+  if (objectGeometry[obj].animClearInfoBag)
+    objectGeometry[obj].animClearInfoBag->dynLightSkipSlot = slot;
   if (obj < (int)objectBatchOf.size()) {
     const int bi = objectBatchOf[obj];
     if (bi >= 0 && bi < (int)staticBatches.size()) {
@@ -3219,9 +3223,14 @@ void TerrainGame::setDynLightSkip(int obj, int slot) {
             batchSkipInfoBag->dynLightSkipBaked = BAKE_STATIC_LAMPS;
           }
           // One spot carves per frame, so one bag serves every lone batch.
+          // A shared static-batch info: a change bumps the revision class.
+          const int oldSkip = batchSkipInfoBag->dynLightSkipSlot;
+          const bool oldLit = batchSkipInfoBag->spotLit;
           batchSkipInfoBag->dynLightSkipSlot = slot;
           batchSkipInfoBag->spotLit =
               sb->bag->info ? sb->bag->info->spotLit : true;
+          if (oldSkip != slot || oldLit != batchSkipInfoBag->spotLit)
+            DrawEpochs::bumpClasses(DrawEpochs::kMaskStaticBatch);
           sb->bag->info = batchSkipInfoBag.get();
         }
       }
@@ -4015,7 +4024,8 @@ void TerrainGame::renderProjShadows() {
 #endif
     };
     if (anim) {
-      for (auto& ap : g.animParts) renderAtFloor(ap.bag.get());
+      for (auto& ap : g.animParts)
+        if (!ap.hidden) renderAtFloor(ap.bag.get());
     } else {
       for (GeoPart& part : g.parts)
         if (!part.lodHidden) renderAtFloor(casterBag(part));

@@ -12,6 +12,23 @@ void TerrainGame::renderRoadChunks() {
 #if TYRA_FRAME_PROFILE
   stapip.core.setTelemetryProducer(Tyra::StaPipProducerRoads);
 #endif
+#if TYRA_STAPIP_RECORD_LISTS
+  if (procChunks.empty()) return;
+  syncProcRecords(roadRecs, procRecs, false);
+  Tyra::StaPipRecordView v;
+  recordViewBase(v);
+  const unsigned int n = cullRecords(roadRecs, v);
+#if TYRA_STAPIP_RECORD_LIST_VERIFY
+  recVerify(2, roadRecs, n, &TerrainGame::renderRoadChunksLegacy);
+#endif
+  for (unsigned int k = 0; k < n; ++k)
+    submitHeavy(roadRecs.bag(recVisible[k]), recVis(roadRecs, recVisible[k]));
+#else
+  renderRoadChunksLegacy();
+#endif
+}
+
+void TerrainGame::renderRoadChunksLegacy() {
   // Main and reflection views need the asphalt without paying for every
   // procedural volume and prefab in the scene. Roads own the reserved -3
   // producer id, which also gives the profiler an honest standalone phase.
@@ -49,7 +66,8 @@ void TerrainGame::renderRoadChunks() {
             engine->renderer.core.renderer3D.frustumPlanes.getAll(), mn, mx) ==
         Tyra::CoreBBoxFrustum::OUTSIDE_FRUSTUM)
       continue;
-    submitHeavy(c.bag.get());
+    c.bag->revisionClass = DrawEpochs::kClassRoadChunk;  // see static batches
+    recEmitHeavy(c.bag.get());
   }
 }
 
@@ -65,11 +83,13 @@ void TerrainGame::renderRoadChunks() {
 // Terrain stays where it is: it is EE-heavy outdoors, and deferring it cost
 // more than it saved there.
 
-void TerrainGame::submitHeavy(Tyra::StaPipBag* bag) {
-  if (heavyCollect)
+void TerrainGame::submitHeavy(Tyra::StaPipBag* bag, unsigned char recordVis) {
+  if (heavyCollect) {
     heavyBags.push_back(bag);
-  else
-    renderWorldBag(bag);
+    heavyVis.push_back(recordVis);
+  } else {
+    renderWorldBag(bag, recordVis);
+  }
 }
 
 
@@ -88,7 +108,8 @@ void TerrainGame::dripHeavy(bool all) {
     const size_t even = (total + objs - 1) / objs;
     if (even < want) want = even;
   }
-  for (size_t k = 0; k < want; ++k) renderWorldBag(heavyBags[heavyNext++]);
+  for (size_t k = 0; k < want; ++k, ++heavyNext)
+    renderWorldBag(heavyBags[heavyNext], heavyVis[heavyNext]);
 }
 
 
@@ -107,6 +128,7 @@ void TerrainGame::ilReset() {
 
 bool TerrainGame::interleaveBegin(bool serializedCost) {
   heavyBags.clear();
+  heavyVis.clear();
   heavyNext = 0;
   heavyDrawn = 0;
   if (INTERLEAVE_PASSES == 0 || splitPassActive) {
@@ -688,6 +710,7 @@ void TerrainGame::procClearVolume(int volume) {
 
 
 void TerrainGame::procGenerateVolume(int volume, int seed) {
+  DrawEpochs::ClassWriter epochWriter(DrawEpochs::kMaskStaticBatch | DrawEpochs::kMaskRoadChunk);  // stamp revision class
   if (!procrt::ENABLED) return;
   if (volume < 0 || volume >= procrt::VOLUME_COUNT) return;
   const procrt::VolumeDef& V = procrt::VOLUMES[volume];
@@ -894,15 +917,71 @@ void TerrainGame::procGenerateVolume(int volume, int seed) {
   procFinishChunks();
   if (V.drawMode == 1)
     procFinishInstances(volume, V.cell, V.drawDist, instFrom);
+
+#ifndef TYRAX_PACKED_PROCEDURAL
+#define TYRAX_PACKED_PROCEDURAL 1
+#endif
+#if TYRAX_PACKED_PROCEDURAL
+#ifndef TYRAX_QUANTIZED_PROCEDURAL
+#define TYRAX_QUANTIZED_PROCEDURAL 0
+#endif
+  // This volume replaces its chunks wholesale when regenerated. Roads,
+  // explicitly spawned prefabs and chunks that baked lamps can recolor keep
+  // their editable arrays.
+  if (!BAKE_STATIC_LAMPS) {
+    u32 packedCount = 0, packedBytes = 0, quantizedCount = 0;
+    for (auto& c : procChunks) {
+      if (c.owner != volume || !c.bag || c.packed ||
+          !stapip.core.canPackGeometry(*c.bag))
+        continue;
+      const auto& vertices = std::as_const(c.vertices);
+      const auto& colors = std::as_const(c.colors);
+      const auto& sts = std::as_const(c.sts);
+      c.packed = Tyra::StaPipPackedMesh::build(
+          vertices.data(), colors.data(), c.bag->texture ? sts.data() : nullptr,
+          c.bag->count, TYRAX_QUANTIZED_PROCEDURAL != 0);
+      if (!c.packed) continue;
+      if (c.packed->isQuantized()) {
+        ++quantizedCount;
+        // The procedural visibility pass also reads these bounds. Keep the
+        // union so rounding outward cannot hide a vertex at a culling plane.
+        const auto& bounds = c.packed->mainBounds();
+        for (int axis = 0; axis < 3; ++axis) {
+          c.aabbMin[axis] = std::min(c.aabbMin[axis], bounds[0].xyzw[axis]);
+          c.aabbMax[axis] = std::max(c.aabbMax[axis], bounds[7].xyzw[axis]);
+        }
+      }
+      c.bag->releaseImmutableStreams();
+      c.bag->immutableStreams = false;
+      c.bag->packedMesh = c.packed.get();
+      c.bag->vertices = nullptr;
+      c.bag->contentVersion = nullptr;
+      c.colorBag->many = nullptr;
+      c.colorBag->contentVersion = nullptr;
+      if (c.texBag) {
+        c.texBag->coordinates = nullptr;
+        c.texBag->contentVersion = nullptr;
+      }
+      c.vertices = BagArray<Vec4>();
+      c.colors = BagArray<Color>();
+      c.sts = BagArray<Vec4>();
+      ++packedCount;
+      packedBytes += c.packed->bytes();
+    }
+    if (packedCount)
+      TYRA_LOG("PROCPACK chunks=", packedCount, " bytes=", packedBytes,
+               " quantized=", quantizedCount);
+  }
+#endif
   {
     // How the merge came out: every chunk with geometry is one bag (one
     // submit when on screen), and switch groups multiply them.
     int chunks = 0, lodChunks = 0, verts = 0;
     for (const ProcChunk& pc : procChunks) {
-      if (pc.owner != volume || pc.vertices.empty()) continue;
+      if (pc.owner != volume || !pc.bag || !pc.bag->count) continue;
       ++chunks;
       if (pc.lodTier >= 0) ++lodChunks;
-      verts += (int)pc.vertices.size();
+      verts += (int)pc.bag->count;
     }
     TYRA_LOG("Procedural ", V.name, ": ", chunks, " chunks (", lodChunks,
              " switching), ", verts, " vertices");
@@ -915,6 +994,8 @@ void TerrainGame::procGenerateVolume(int volume, int seed) {
 int TerrainGame::spawnPrefabAt(int prefabIndex, float x, float y, float z,
                                float yaw, float scale, int mergeOwner,
                                int lodModel, float lodDist) {
+  DrawEpochs::ClassWriter epochWriter(DrawEpochs::kMaskStaticBatch |
+                                      DrawEpochs::kMaskRoadChunk);  // stamp revision class
   if (PREFAB_COUNT <= 0) return -1;
   if (prefabIndex < 0 || prefabIndex >= PREFAB_COUNT) return -1;
   const int first = PREFAB_FIRST[prefabIndex];

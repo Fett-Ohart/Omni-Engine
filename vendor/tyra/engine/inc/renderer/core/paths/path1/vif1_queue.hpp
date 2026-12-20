@@ -83,6 +83,7 @@
  * docs/tyrax2-arch-audit-ee-submission-2026-10-20.md, "R3". */
 #ifndef TYRA_VIF1_OWNED_PACKETS
 #define TYRA_VIF1_OWNED_PACKETS 1
+#endif
 /** DIAGNOSTIC, never on in anything shipped. 1 = every chain handed to VIF1
  * (submit(), and the direct senders that call validate()) is walked on the EE
  * the way the DMAC and VIF1 will read it: DMA tags, then the VIFcode stream
