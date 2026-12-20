@@ -370,7 +370,7 @@ inline void updateFrameClock() {
   ++g_frameStamp;
   ++g_frameNumber;
   u32 now;
-  asm volatile("mfc0 %0, $9" : "=r"(now));
+  now = Tyra::Platform::cycles();
   const u32 delta = now - g_frameClockLast;
   const bool first = g_frameClockLast == 0;
   g_frameClockLast = now ? now : 1;
@@ -2345,13 +2345,13 @@ inline u32 g_profScene = 0, g_profHighlight = 0, g_profParticles = 0;
 inline u32 g_profCloth = 0;
 inline u32 profTicks() {
   u32 v;
-  asm volatile("mfc0 %0, $9" : "=r"(v));
+  v = Tyra::Platform::cycles();
   return v;
 }
 // Auto selection samples memory work on both sides of this single clock read.
 inline u32 ilObservationTicks() {
   u32 v;
-  asm volatile("mfc0 %0, $9" : "=r"(v) : : "memory");
+  v = Tyra::Platform::cyclesFenced();
   return v;
 }
 
@@ -6675,7 +6675,7 @@ bool TerrainGame::extrapolationWorthIt() {
   // would miss a game that is slow in its scripts - they run outside
   // beginFrame/endFrame, and a 25 ms one went unnoticed by exactly that bug.
   unsigned int now;
-  __asm__ volatile("mfc0 %0, $9" : "=r"(now));
+  now = Tyra::Platform::cycles();
   const unsigned int period = now - extrapolationMark;
   extrapolationMark = now;
   const unsigned int stall = engine->renderer.core.takeStallTicks();
@@ -9290,7 +9290,7 @@ bool TerrainGame::extrapolationWorthIt() {
   // would miss a game that is slow in its scripts - they run outside
   // beginFrame/endFrame, and a 25 ms one went unnoticed by exactly that bug.
   unsigned int now;
-  __asm__ volatile("mfc0 %0, $9" : "=r"(now));
+  now = Tyra::Platform::cycles();
   const unsigned int period = now - extrapolationMark;
   extrapolationMark = now;
   const unsigned int stall = engine->renderer.core.takeStallTicks();

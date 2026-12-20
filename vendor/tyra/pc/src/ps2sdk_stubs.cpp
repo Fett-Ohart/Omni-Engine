@@ -34,15 +34,6 @@
 
 extern "C" {
 
-s32 SleepThread(void) { std::exit(0); }
-s32 CreateThread(ee_thread_t *thread) { return 1; }
-s32 StartThread(s32 thread_id, void *args) { return 0; }
-s32 DeleteThread(s32 thread_id) { return 0; }
-s32 GetThreadId(void) { return 1; }
-s32 CreateSema(ee_sema_t *sema) { static s32 next = 1; return next++; }
-s32 DeleteSema(s32 sema_id) { return 0; }
-s32 WaitSema(s32 sema_id) { return sema_id; }
-s32 iSignalSema(s32 sema_id) { return sema_id; }
 void FlushCache(s32 operation) {}
 void SyncDCache(void *start, void *end) {}
 void InvalidDCache(void *start, void *end) {}
@@ -59,6 +50,13 @@ u64 GetTimerSystemTime(void) { return (u64)Tyra::Platform::cycles(); }
 void *EndOfHeap(void) { return nullptr; }
 int SifExecModuleBuffer(void *ptr, u32 size, u32 arg_len, const char *args, int *mod_res) { return 0; }
 int SifIopReset(const char *arg, int mode) { return 1; }
+// Modules the game asks the IOP for (the memory card's MCMAN/MCSERV): there is
+// no IOP, and pc_memcard.cpp needs none, so every load "succeeds".
+int SifLoadModule(const char *path, int arg_len, const char *args) { return 0; }
+// The devkit's VRAM readback: no GS memory to read on PC.
+int ps2_screenshot(void *pTemp, unsigned int VramAdress, unsigned int x,
+                   unsigned int y, unsigned int Width, unsigned int Height,
+                   unsigned int Psm) { return 0; }
 int SifIopSync(void) { return 1; }
 void sceSifInitRpc(int mode) {}
 void sceSifAddCmdHandler(int cid, SifCmdHandler_t handler, void *harg) {}
@@ -112,19 +110,6 @@ int PS2KbdSetReadmode(u32 readMode) { return 0; }
 int PS2MouseInit(void) { return 0; }
 int PS2MouseRead(PS2MouseData *) { return 0; }
 int PS2MouseSetReadMode(u32 readMode) { return 0; }
-int audsrv_adpcm_init() { return 0; }
-int audsrv_adpcm_set_volume_and_pan(int ch, int vol, int pan) { return 0; }
-int audsrv_available() { return 0; }
-int audsrv_ch_play_adpcm(int ch, audsrv_adpcm_t *adpcm) { return 0; }
-int audsrv_free_adpcm(audsrv_adpcm_t *adpcm) { return 0; }
-const char *audsrv_get_error_string() { return "audio is not implemented on the PC target yet"; }
-int audsrv_init() { return 0; }
-int audsrv_load_adpcm(audsrv_adpcm_t *adpcm, void *buffer, int size) { return 0; }
-int audsrv_on_fillbuf(int amount, audsrv_callback_t cb, void *arg) { return 0; }
-int audsrv_play_audio(const char *chunk, int bytes) { return 0; }
-int audsrv_set_format(struct audsrv_fmt_t *fmt) { return 0; }
-int audsrv_set_volume(int volume) { return 0; }
-s32 ChangeThreadPriority(s32 thread_id, s32 priority) { return 0; }
 
 // packet2: plain memory, so the engine can keep building packets that are
 // then dropped instead of sent to a DMA channel.

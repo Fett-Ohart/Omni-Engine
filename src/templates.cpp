@@ -34854,7 +34854,7 @@ constexpr unsigned IOP_TICKS_PER_US = 36;
 
 inline unsigned eeCount() {
   unsigned c;
-  __asm__ __volatile__("mfc0 %0, $9" : "=r"(c));
+  c = Tyra::Platform::cycles();
   return c;
 }
 

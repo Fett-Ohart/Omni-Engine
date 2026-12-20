@@ -1063,7 +1063,7 @@ bool TerrainGame::extrapolationWorthIt() {
   // would miss a game that is slow in its scripts - they run outside
   // beginFrame/endFrame, and a 25 ms one went unnoticed by exactly that bug.
   unsigned int now;
-  __asm__ volatile("mfc0 %0, $9" : "=r"(now));
+  now = Tyra::Platform::cycles();
   const unsigned int period = now - extrapolationMark;
   extrapolationMark = now;
   const unsigned int stall = engine->renderer.core.takeStallTicks();

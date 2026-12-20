@@ -23,11 +23,13 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "pc_gl.hpp"
 #include "pc_internal.hpp"
 #include "renderer/core/renderer_core.hpp"
+#include "renderer/core/2d/sprite/sprite.hpp"
 #include "renderer/3d/pipeline/static/core/bag/stapip_bag.hpp"
 #include "renderer/3d/pipeline/static/core/bag/stapip_info_bag.hpp"
 #include "renderer/3d/pipeline/static/core/bag/stapip_color_bag.hpp"
@@ -82,7 +84,7 @@ GLFWwindow* gWindow = nullptr;
 GLuint program = 0, vao = 0, vbo[4] = {0, 0, 0, 0};
 GLint uModel = -1, uViewProj = -1, uScale = -1, uLit = -1, uTextured = -1,
       uLightDirs = -1, uLightCols = -1, uSingleColor = -1, uUseSingle = -1,
-      uTex = -1;
+      uTex = -1, uEnv = -1, uEnvRight = -1, uEnvUp = -1;
 int frameNo = 0;
 int screenshotFrame = -1;
 std::string screenshotPath;
@@ -102,6 +104,9 @@ uniform int uUseSingle;
 uniform vec4 uSingleColor;
 uniform vec4 uLightDirs[3];
 uniform vec4 uLightCols[4];
+uniform int uEnv;
+uniform vec4 uEnvRight;
+uniform vec4 uEnvUp;
 out vec4 vColor;
 out vec2 vUV;
 void main() {
@@ -122,7 +127,11 @@ void main() {
     color = vec4(clamp(lit, 0.0, 255.0), 128.0);
   }
   vColor = color;
-  vUV = aUV.xy;
+  // Env (matcap) bags carry object-space normals where the UVs would be; the
+  // VU1 env program maps them through the camera basis the game supplies.
+  vUV = uEnv == 1 ? vec2(0.5 + 0.5 * dot(aUV.xyz, uEnvRight.xyz),
+                         0.5 - 0.5 * dot(aUV.xyz, uEnvUp.xyz))
+                  : aUV.xy;
 }
 )";
 
@@ -183,6 +192,9 @@ void buildProgram() {
   uSingleColor = glGetUniformLocation(program, "uSingleColor");
   uUseSingle = glGetUniformLocation(program, "uUseSingle");
   uTex = glGetUniformLocation(program, "uTex");
+  uEnv = glGetUniformLocation(program, "uEnv");
+  uEnvRight = glGetUniformLocation(program, "uEnvRight");
+  uEnvUp = glGetUniformLocation(program, "uEnvUp");
   glGenVertexArrays(1, &vao);
   glGenBuffers(4, vbo);
 }
@@ -385,6 +397,22 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag) {
                   core->getSettings().getProjectionScale());
     }
   }
+  // TYRA_PC_BAGDUMP=N: one line per static bag drawn in frame N - what it
+  // asks of the GS. The first thing to read when a PC picture differs.
+  if (const char* dump = std::getenv("TYRA_PC_BAGDUMP")) {
+    if (frameNo == std::atoi(dump)) {
+      const Color* sc = bag->color ? bag->color->single : nullptr;
+      std::printf("BAG n=%u tex=%d many=%d single=%s(%g %g %g %g) lit=%d env=%d tfx=%d add=%u sub=%u bb=%d packed=%d blend=%d z=%d\n",
+        bag->count, bag->texture && bag->texture->texture ? 1 : 0,
+        bag->color && bag->color->many ? 1 : 0, sc ? "y" : "n",
+        sc ? sc->r : 0.f, sc ? sc->g : 0.f, sc ? sc->b : 0.f, sc ? sc->a : 0.f,
+        bag->lighting ? 1 : 0, bag->texture ? (int)bag->texture->coordinatesAreNormals : -1,
+        bag->texture ? (int)bag->texture->textureFunction : -1,
+        bag->info ? bag->info->additiveBlendFix : 0, bag->info ? bag->info->subtractiveBlendFix : 0,
+        bag->billboard ? 1 : 0, bag->packedMesh ? 1 : 0,
+        bag->info ? (int)bag->info->blendingEnabled : -1, bag->info ? (int)bag->info->zTestType : -1);
+    }
+  }
   glUseProgram(program);
   glBindVertexArray(vao);
 
@@ -424,7 +452,14 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag) {
     glBindTexture(GL_TEXTURE_2D, textureFor(bag->texture->texture));
     glUniform1i(uTex, 0);
     glUniform1i(uTextured, 1);
+    const bool env = bag->texture->coordinatesAreNormals;
+    glUniform1i(uEnv, env ? 1 : 0);
+    if (env) {
+      glUniform4fv(uEnvRight, 1, bag->texture->envRight.xyzw);
+      glUniform4fv(uEnvUp, 1, bag->texture->envUp.xyzw);
+    }
   } else {
+    glUniform1i(uEnv, 0);
     glDisableVertexAttribArray(2);
     glUniform1i(uTextured, 0);
   }
@@ -445,22 +480,126 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag) {
     glUniform1i(uLit, 0);
   }
 
-  const bool zTest = !bag->info ||
-                     bag->info->zTestType != PipelineZTest_AllPass;
-  if (zTest) {
+  const auto zType = bag->info ? bag->info->zTestType : PipelineZTest_Standard;
+  if (zType == PipelineZTest_AllPass) {
+    glDisable(GL_DEPTH_TEST);
+  } else {
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
-  } else {
-    glDisable(GL_DEPTH_TEST);
   }
-  if (!bag->info || bag->info->blendingEnabled) {
+  glDepthMask(zType == PipelineZTest_TestOnly ? 0 : 1);
+  // The GS blend each bag asks for (StoreTyraGifTags*Alpha):
+  //  additive    Cs * FIX/128 + Cd   (glows, the env reflection pass)
+  //  subtractive Cd - Cs * FIX/128
+  //  otherwise   alpha over, when blending is on.
+  const u8 addFix = bag->info ? bag->info->additiveBlendFix : 0;
+  const u8 subFix = bag->info ? bag->info->subtractiveBlendFix : 0;
+  if (addFix || subFix) {
     glEnable(GL_BLEND);
+    glBlendColor(0.0F, 0.0F, 0.0F, (addFix ? addFix : subFix) / 128.0F);
+    glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE);
+    glBlendEquation(addFix ? GL_FUNC_ADD : GL_FUNC_REVERSE_SUBTRACT);
+  } else if (!bag->info || bag->info->blendingEnabled) {
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   } else {
     glDisable(GL_BLEND);
   }
   glDrawArrays(bag->stripped ? GL_TRIANGLE_STRIP : GL_TRIANGLES, 0,
                static_cast<GLsizei>(bag->count));
+}
+
+namespace {
+
+// 2D: a sprite is a rectangle in the PS2 framebuffer's pixels (the engine's
+// width x height), drawn over everything like the GS draws it with z = max.
+const char* kSpriteVertex = R"(#version 330 core
+layout(location = 0) in vec4 aPosUV;
+uniform vec4 uScreen;
+out vec2 vUV;
+void main() {
+  gl_Position = vec4(aPosUV.x / uScreen.x * 2.0 - 1.0,
+                     1.0 - aPosUV.y / uScreen.y * 2.0, 0.0, 1.0);
+  vUV = aPosUV.zw;
+}
+)";
+
+const char* kSpriteFragment = R"(#version 330 core
+in vec2 vUV;
+uniform sampler2D uTex;
+uniform vec4 uColor;
+out vec4 outColor;
+void main() {
+  // GS modulate: texel * vertex colour / 128 (alpha too).
+  vec4 t = texture(uTex, vUV);
+  outColor = vec4(t.rgb * uColor.rgb * 2.0, t.a * uColor.a * 2.0);
+}
+)";
+
+GLuint spriteProgram = 0, spriteVao = 0, spriteVbo = 0;
+GLint uSpriteScreen = -1, uSpriteColor = -1, uSpriteTex = -1;
+
+void buildSpriteProgram() {
+  spriteProgram = glCreateProgram();
+  glAttachShader(spriteProgram, compile(GL_VERTEX_SHADER, kSpriteVertex));
+  glAttachShader(spriteProgram, compile(GL_FRAGMENT_SHADER, kSpriteFragment));
+  glLinkProgram(spriteProgram);
+  uSpriteScreen = glGetUniformLocation(spriteProgram, "uScreen");
+  uSpriteColor = glGetUniformLocation(spriteProgram, "uColor");
+  uSpriteTex = glGetUniformLocation(spriteProgram, "uTex");
+  glGenVertexArrays(1, &spriteVao);
+  glGenBuffers(1, &spriteVbo);
+}
+
+}  // namespace
+
+void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
+  if (!spriteProgram) buildSpriteProgram();
+  const auto& settings = core->getSettings();
+  const float texW = static_cast<float>(texture->getWidth());
+  const float texH = static_cast<float>(texture->getHeight());
+  // The same rectangle RendererCore2D::render builds for the GS: texel
+  // coordinates (repeat mode samples past the texture's edge), destination in
+  // framebuffer pixels.
+  const float sizeX = sprite.mode == MODE_REPEAT ? sprite.size.x : texW;
+  const float sizeY = sprite.mode == MODE_REPEAT ? sprite.size.y : texH;
+  float s0 = sprite.offset.x, s1 = sizeX + sprite.offset.x;
+  float t0 = sprite.offset.y, t1 = sizeY + sprite.offset.y;
+  if (sprite.flipHorizontal) std::swap(s0, s1);
+  if (sprite.flipVertical) std::swap(t0, t1);
+  s0 /= texW; s1 /= texW; t0 /= texH; t1 /= texH;
+  const float x0 = sprite.position.x, y0 = sprite.position.y;
+  const float x1 = x0 + (sprite.drawSize.x > 0.0F ? sprite.drawSize.x
+                                                  : sprite.size.x * sprite.scale);
+  const float y1 = y0 + (sprite.drawSize.y > 0.0F ? sprite.drawSize.y
+                                                  : sprite.size.y * sprite.scale);
+  const float quad[6][4] = {{x0, y0, s0, t0}, {x1, y0, s1, t0},
+                            {x0, y1, s0, t1}, {x1, y0, s1, t0},
+                            {x1, y1, s1, t1}, {x0, y1, s0, t1}};
+
+  glUseProgram(spriteProgram);
+  glBindVertexArray(spriteVao);
+  glBindBuffer(GL_ARRAY_BUFFER, spriteVbo);
+  glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STREAM_DRAW);
+  glVertexAttribPointer(0, 4, GL_FLOAT, 0, 16, nullptr);
+  glEnableVertexAttribArray(0);
+  const float screen[4] = {settings.getWidth(), settings.getHeight(), 0, 0};
+  glUniform4fv(uSpriteScreen, 1, screen);
+  const float color[4] = {sprite.color.r / 255.0F, sprite.color.g / 255.0F,
+                          sprite.color.b / 255.0F, sprite.color.a / 255.0F};
+  glUniform4fv(uSpriteColor, 1, color);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, textureFor(texture));
+  glUniform1i(uSpriteTex, 0);
+  glDisable(GL_DEPTH_TEST);
+  glEnable(GL_BLEND);
+  glBlendEquation(GL_FUNC_ADD);
+  if (sprite.additive)
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+  else
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glDrawArrays(GL_TRIANGLES, 0, 6);
 }
 
 }  // namespace Pc

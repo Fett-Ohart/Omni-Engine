@@ -7,10 +7,11 @@
 # Licensed under Apache License 2.0
 # Sandro Sobczyński <sandro.sobczynski@gmail.com>
 # Modified by TyraX: drain PATH1 before the frame's first sprite; or ride
-# the VIF1 DIRECT chain (TYRA_2D_VIF1_DIRECT)
+# the VIF1 DIRECT chain (TYRA_2D_VIF1_DIRECT); the PC target's sprite hook
 */
 
 #include "renderer/2d/renderer_2d.hpp"
+#include "platform/pc.hpp"
 
 namespace Tyra {
 
@@ -27,6 +28,16 @@ void Renderer2D::render(const Sprite& sprite) {
   TYRA_ASSERT(
       texture, "Texture for sprite with id: ", sprite.id,
       "Was not found in texture repository! Did you forget to add texture?");
+
+#if defined(TYRA_PC)
+  // docs/pc-target.md: the PC draws the sprite with OpenGL instead of the GS.
+  core->note2dRect(static_cast<int>(sprite.position.x),
+                   static_cast<int>(sprite.position.y),
+                   static_cast<int>(sprite.position.x + sprite.size.x),
+                   static_cast<int>(sprite.position.y + sprite.size.y));
+  Platform::Pc::drawSprite(core, sprite, texture);
+  return;
+#endif
 
   // Sprites go out over PATH3 with only a GIF-channel wait, racing whatever
   // VU1 is still pushing through PATH1. When the sprite wins, it stamps

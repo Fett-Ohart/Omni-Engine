@@ -33,6 +33,10 @@ enum : GLenum {
   GL_LEQUAL = 0x0203,
   GL_LESS = 0x0201,
   GL_ALWAYS = 0x0207,
+  GL_ONE = 1,
+  GL_CONSTANT_ALPHA = 0x8003,
+  GL_FUNC_ADD = 0x8006,
+  GL_FUNC_REVERSE_SUBTRACT = 0x800B,
   GL_SRC_ALPHA = 0x0302,
   GL_ONE_MINUS_SRC_ALPHA = 0x0303,
   GL_FLOAT = 0x1406,
@@ -68,6 +72,8 @@ enum : GLenum {
   X(void, DepthFunc, (GLenum))                                               \
   X(void, DepthMask, (GLboolean))                                            \
   X(void, BlendFunc, (GLenum, GLenum))                                       \
+  X(void, BlendColor, (GLfloat, GLfloat, GLfloat, GLfloat))                  \
+  X(void, BlendEquation, (GLenum))                                           \
   X(void, GenVertexArrays, (GLsizei, GLuint*))                               \
   X(void, BindVertexArray, (GLuint))                                         \
   X(void, GenBuffers, (GLsizei, GLuint*))                                    \
