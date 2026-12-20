@@ -89,6 +89,26 @@ vanish behind you. Walking back works the same way mirrored. Requests are
 idempotent — loading a loaded layer or unloading an unloaded one does
 nothing, so bidirectional traffic needs no extra logic.
 
+## Hitch-free loading (TyraX fork)
+
+Measured in PCSX2 on a door-swap test (three rooms of dense props, each
+~4k triangles after model trim, 0.4-1.8 MB `.tmdl`):
+
+- **Reading** a `.tmdl` costs ~130 ms per MB, so in one go a prop froze one
+  frame for 60-240 ms. A streamed layer now reads each `.tmdl` in 32 KB
+  slices, one slice a frame (`TmdlStream`, `MODEL_STREAM_SLICE_BYTES`); the
+  job completes, and the model is parsed, once the file is in. Scene loads
+  behind the loading screen still read in one go.
+- **First build** of an imported model (the per-vertex light bake) is
+  15-55 ms per dense prop, and up to four objects used to activate in the
+  same frame. Now at most one imported model activates per frame.
+- Result: the worst frame of a room swap went from 247 ms to 68 ms. What is
+  left is one prop's first build; baking streamed props' lighting at build
+  time is the next step.
+- The profiler's log line (`PROFILE ...`) now ends with `WORST x`: the single
+  slowest frame of its 50-frame window, which is where a hitch shows (the
+  average hides it).
+
 ## Auto-streaming zones (no flow graph at all)
 
 Tick **auto-stream** on a layer and the game streams it by proximity: the

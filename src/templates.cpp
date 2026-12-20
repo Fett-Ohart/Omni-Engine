@@ -1115,6 +1115,9 @@ constexpr bool FRAME_LIMIT = {{FRAME_LIMIT}};
 // Project Settings > World detail mipmaps (docs/world-detail.md): build a
 // mip chain for every static texture so Set World Detail can blur the world.
 constexpr bool WORLD_DETAIL_MIPS = {{WORLD_DETAIL_MIPS}};
+// Bytes of a streamed .tmdl read per frame (TmdlStream): ~4 ms of PCSX2
+// host reads, about the idle tail of a 60 FPS frame.
+constexpr size_t MODEL_STREAM_SLICE_BYTES = 32u * 1024u;
 // Project Settings > Extra lights per surface (docs/multi-light.md).
 constexpr int EXTRA_LIGHT_PASSES = {{EXTRA_LIGHT_PASSES}};
 
@@ -1901,7 +1904,12 @@ class TerrainGame : public Tyra::Game {
     std::vector<std::string> texPaths;  // texture-cache refs this model holds
   };
   std::vector<GameModel> gameModels;
-  void loadModelAsset(int index);
+  void loadModelAsset(int index,
+                      std::unique_ptr<Tyra::LeanObjMesh> preloaded = nullptr);
+  // Modified by TyraX: a streamed layer's .tmdl, read a slice per frame
+  // (processOneStreamJob) so a door swap never freezes a frame on the disc.
+  Tyra::TmdlStream modelStream;
+  int modelStreamIndex = -1;
   void freeModelAsset(int index);
   // Animated .glb models: serialized by the editor to .tskl skeletal files
   // (paths in model_data.gen.hpp) - bone keyframe tracks + bind-pose mesh.
@@ -4369,7 +4377,12 @@ class TerrainGame : public Tyra::Game {
     std::vector<std::string> texPaths;  // texture-cache refs this model holds
   };
   std::vector<GameModel> gameModels;
-  void loadModelAsset(int index);
+  void loadModelAsset(int index,
+                      std::unique_ptr<Tyra::LeanObjMesh> preloaded = nullptr);
+  // Modified by TyraX: a streamed layer's .tmdl, read a slice per frame
+  // (processOneStreamJob) so a door swap never freezes a frame on the disc.
+  Tyra::TmdlStream modelStream;
+  int modelStreamIndex = -1;
   void freeModelAsset(int index);
   // Animated .glb models: serialized by the editor to .tskl skeletal files
   // (paths in model_data.gen.hpp) - bone keyframe tracks + bind-pose mesh.
