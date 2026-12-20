@@ -1,0 +1,47 @@
+# TyraX Omni: changes from TyraX
+
+TyraX Omni is an independent, multi-platform adaptation of
+[TyraX](https://github.com/doctorspider42/tyraX) (Apache License 2.0, by
+doctorspider42), which builds on the [Tyra](https://github.com/h4570/tyra)
+engine by h4570 and contributors. It is not affiliated with or endorsed by
+their authors. All credit for TyraX and Tyra stays with them; see `NOTICE` and
+`LICENSE`.
+
+Base: upstream TyraX `main` at `56498049f`. Each entry below is one merged pull
+request in [Fett-Ohart/tyraX](https://github.com/Fett-Ohart/tyraX/pulls?q=is%3Amerged).
+Changed engine files carry a "Modified by TyraX" note in their headers. Fixes
+that only touch the PS2 side are offered back upstream.
+
+| PR | Change | Kind |
+|----|--------|------|
+| 1 | Upstream main plus upstream PRs #320 #283 #274 #189 #317 #153 #193 #249, ESR export (from #133), non-fatal SBV patch failure | Upstream picks |
+| 2 | Cloth and wind (port of upstream #272) | Upstream port |
+| 3 | Foot IK on uneven ground (port of upstream #215) | Upstream port |
+| 4 | Weapons, melee and combat (port of upstream #150) | Upstream port |
+| 5 | Set Portal Target flow node (rewirable doorways) | PS2 feature |
+| 6 | World detail dial: whole-world texture resolution at runtime | PS2 feature |
+| 7 | Smooth model normals, triangle strips, less RAM for dense static models | PS2 performance |
+| 8 | Brings 4 to 7 into main | Merge |
+| 9 | Model trim and seam-aware LOD tiers (meshoptimizer) | PS2 performance |
+| 10 | Strips also try meshoptimizer's stripifier, keep the shorter one | PS2 performance |
+| 11 | Several live lights adding up on one surface | PS2 feature |
+| 12 | Streaming layers without long frame freezes | PS2 performance |
+| 13 | Cheaper first build of static models | PS2 performance |
+| 14 | PC target prototype (OpenGL 3.3 + GLFW) | PC target |
+| 15 | Feed-only objects, seen only in mirrors and camera feeds | PS2 feature |
+| 16 | Editor-made games run natively on PC | PC target |
+| 17 | Original Xbox target proof of concept (nxdk) | Xbox target |
+| 18 | PC lights, fog and shadows; PC/PS2 side-by-side check; fix for `StaticPipeline::render(mesh)` drawing nothing on PS2 | PC target + PS2 fix |
+| 19 | The fork is named TyraX Omni: README note, NOTICE addendum, this list | Docs |
+
+## Platform rule
+
+PC and Xbox work must not change the PS2 build's machine code. Each PC or
+Xbox pull request is checked by disassembling every engine object before and
+after (see the `tyra-testing` skill); intentional PS2 fixes are named in the
+table above.
+
+## Adding to this list
+
+Every merged pull request adds its row here in the same commit, as part of the
+documentation rule in `CLAUDE.md`.

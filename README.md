@@ -2,6 +2,17 @@
   <img src="docs/img/readme-banner.png" alt="TyraX — the 3D editor that makes real PlayStation 2 games. Banner showing the Ravager driving through Motor District at night, captured in PCSX2." width="100%">
 </p>
 
+> **TyraX Omni** is an independent, multi-platform adaptation of
+> [TyraX](https://github.com/doctorspider42/tyraX) by doctorspider42, itself
+> built on the [Tyra](https://github.com/h4570/tyra) engine by h4570. It keeps
+> everything TyraX does for the PlayStation 2 and adds a native PC target
+> (Linux first, plus Windows and macOS, OpenGL 3.3) and an original Xbox target
+> (nxdk), so one project can ship on several systems. It is not affiliated with
+> or endorsed by the TyraX or Tyra authors. Fixes that only touch the PS2 side
+> are offered back upstream. What changed from TyraX is listed in
+> [docs/omni-changes.md](docs/omni-changes.md). The rest of this README is
+> TyraX's own text, kept as is where it still applies.
+
 <p align="center">
   <a href="https://github.com/doctorspider42/tyraX/releases/latest"><img src="https://img.shields.io/github/v/release/doctorspider42/tyraX?style=for-the-badge&label=release&color=26d9ff&labelColor=0b1220" alt="Latest release"></a>
   <a href="https://github.com/doctorspider42/tyraX/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/doctorspider42/tyraX/release.yml?branch=main&style=for-the-badge&label=release%20build&labelColor=0b1220" alt="Release build status"></a>
