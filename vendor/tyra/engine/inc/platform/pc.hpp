@@ -16,6 +16,7 @@ namespace Tyra {
 
 class Color;
 class RendererCore;
+class RendererCorePostFx;
 class StaPipBag;
 class Sprite;
 class Texture;
@@ -54,6 +55,12 @@ enum class AlphaMaskStep {
   CountAbort,    // back to drawing colour, no mask written
 };
 void alphaMask(AlphaMaskStep step);
+
+/** Full-screen post effects (RendererCore::applyPostFx, and what is left at
+ * endFrame): `passes` is a RendererCorePostFx::Pass mask, already narrowed
+ * to the passes not yet applied this frame and known to draw something.
+ * The Xbox draws bloom and colour grading; the PC does nothing yet. */
+void postFx(RendererCore* core, const RendererCorePostFx& fx, int passes);
 
 /** Draws one 2D sprite over the 3D scene (Renderer2D::render). */
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture);

@@ -362,6 +362,35 @@ the casters). On the console both live in the same memory, so the cost is
 the caster vertices (a few thousand a frame). Measure on hardware before
 trimming.
 
+### Glow and colour grading (post effects)
+
+The engine's post effects (`RendererCorePostFx`) are GS framebuffer blits
+on the PS2. On the PC seam, `RendererCore::applyPostFx` (mid-frame, and
+whatever is left at `endFrame`) hands the passes to
+`Platform::Pc::postFx`, and the Xbox redraws two of them with the same
+arithmetic:
+
+- **Bloom** (glow round lights and bright surfaces): the frame (the
+  anti-aliased surface or the back buffer, read as a linear texture) is
+  downsampled into a 1/8-size buffer, the threshold is subtracted
+  (reverse-subtract blend, clamped at 0), each spread round blends four
+  offset taps into the other buffer (blend constant 64/128, 43/128,
+  32/128, as the PS2), and the result is added back x strength / 128
+  (two quads above 128, where the NV2A's blend constant stops at 1.0).
+  The taps sit round the texel instead of the PS2's (0,0), (o,o), (o,0),
+  (0,o), whose mean is half a step right and down: at spread 3 the PS2's
+  halo slides ~28 pixels up and left of its light.
+- **Colour grading**: gain as one multiply blend (`ZERO, CONSTANT_COLOR`,
+  all three channels at once) plus `DST_COLOR, ONE` for channels above
+  1x, lift as add / reverse-subtract quads, mix as an alpha blend. Alpha
+  writes are masked. Checked in xemu against the same grade done on the
+  CPU from an ungraded shot: mean colour within 2/255.
+
+Motion blur, depth of field, god rays and film grain are not drawn on Xbox
+yet. Cost in xemu: each surface switch and frame read makes the emulator
+copy the surface back (lighting example ~21 to ~16 fps with bloom 15);
+on the console it is a few small fills.
+
 ### Render targets (mirrors, camera feeds)
 
 On the PS2, the env map and the camera feed (CCTV monitors, the hand mirror)
@@ -508,7 +537,8 @@ Each of these cost a debugging session; the fix is in the tree.
 | Shadow volumes (stencil mask, `dateLit` light passes) | Work ("Shadow volumes" above); checked in xemu on the lighting example against the PC picture |
 | Projected light pools (S/T/Q) | Work ("Projected light pools" above); the lighting example matches the PC picture |
 | Spot light shadow map (torch) | Works ("Spot light shadow map" above); checked in xemu on the lighting example with the debug view |
-| Packed meshes, post FX, lamp shadow maps | Not yet (follows the PC target's order) |
+| Post effects: bloom, colour grading | Work ("Glow and colour grading" above); checked in xemu on the lighting example |
+| Packed meshes, motion blur / depth of field / god rays / grain, lamp shadow maps | Not yet |
 
 ## Plan from here
 

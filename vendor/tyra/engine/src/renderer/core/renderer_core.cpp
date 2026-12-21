@@ -463,6 +463,10 @@ void RendererCore::applyPostFx(int passes) {
   if (passes == 0) return;
   postFxAppliedMask |= passes;
   if (!postFx.isEnabled(passes)) return;
+#if defined(TYRA_PC)
+  Platform::Pc::postFx(this, postFx, passes);  // docs/pc-target.md
+  return;
+#endif
   if (!postFxDrained && path1.isVU1Configured()) {
     sync.align3D();
     postFxDrained = true;
@@ -575,7 +579,9 @@ void RendererCore::completePipelineFrame() {
 void RendererCore::endFrame() {
 #if defined(TYRA_PC)
   // docs/pc-target.md: the PC presents through OpenGL; none of the GS/VIF1
-  // flip and pacing below applies.
+  // flip and pacing below applies. Post effects left for the end of the
+  // frame go first, as below.
+  applyPostFx();
   Platform::Pc::endFrame(this);
   frameMeasurementActive = false;
   return;

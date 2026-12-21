@@ -139,7 +139,7 @@ where PCSX2 shows stone, and is on the list.
 | Roads, traffic, weather and street lamps ([roads.md](roads.md), [traffic.md](traffic.md), [weather.md](weather.md)) | Works (tested: the vehicle playground, dry and in the rain, next to PCSX2) |
 | The dynamic pipeline (DynPip), packed (quantized) meshes | Not yet (generated games do not use DynPip) |
 | Mirrors (re-drawn geometry) and camera feeds / hand mirrors (render to texture: `beginTarget`/`endTarget` on an FBO with depth + stencil) | Works (texture-feeds and mirror-room examples match PCSX2's pictures); the raytraced mirror is a sky-only stand-in |
-| Post effects, BLSS, particles | Not yet |
+| Post effects, BLSS, particles | Not yet (`Platform::Pc::postFx` is the hook: a no-op on PC; the Xbox target draws bloom and grading there) |
 | Soak runs (`TYRAX_SOAK`, `soak.log`, crash and hang reports) | Works on Linux ([soak-runs.md](soak-runs.md)); the Windows half is written but not built |
 | Windows and macOS | Written for (the hardware shadow uses `VirtualAlloc` on Windows) but only Linux is tested |
 

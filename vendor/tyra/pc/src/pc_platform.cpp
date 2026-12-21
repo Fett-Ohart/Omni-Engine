@@ -926,6 +926,10 @@ void forgetTexture(const Texture* texture) {
   shownTargets.erase(texture);
 }
 
+// Post effects: not drawn on PC yet (docs/pc-target.md); the Xbox target
+// has bloom and grading (vendor/tyra/xbox/src/xbox_platform.cpp).
+void postFx(RendererCore*, const RendererCorePostFx&, int) {}
+
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
   Vif1Queue::beforeForeignWork();  // the 3D recorded before it goes first
   if (!spriteProgram) buildSpriteProgram();

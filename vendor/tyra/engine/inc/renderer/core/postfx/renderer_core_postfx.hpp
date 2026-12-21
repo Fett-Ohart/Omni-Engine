@@ -200,6 +200,16 @@ class RendererCorePostFx {
    */
   void apply(int passes = PassAll);
 
+#if defined(TYRA_PC)
+  // The PC-seam targets (vendor/tyra/pc, vendor/tyra/xbox) draw the effects
+  // themselves (Platform::Pc::postFx); these hand them the settings.
+  u8 getBloomStrength() const { return bloom; }
+  bool gradingOn() const { return hasGrading(); }
+  const u8* gradingGain() const { return gGain; }
+  const s16* gradingLift() const { return gLift; }
+  const u8* gradingMixColor() const { return gMix; }
+  u8 gradingMixAmount() const { return gMixAmt; }
+#endif
   // --- Custom full-screen passes (TyraX fork) ------------------------
   // User-authored screen effects (TyraX "custom screen effects") are
   // written the same low-level way as bloom/grain: raw GS blits over the

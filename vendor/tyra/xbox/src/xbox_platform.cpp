@@ -152,7 +152,13 @@ struct AaSurface {
   DWORD mode = 0;              // NV097_SET_SURFACE_FORMAT_ANTI_ALIASING_*
 };
 AaSurface aa;
-bool pendingResolve = false;  // the next inline draw samples aa.color
+// A linear (unswizzled) A8R8G8B8 image the next inline draw samples on unit
+// 0: the anti-aliased frame (resolve), the frame or a post-effect buffer.
+struct LinearTex {
+  DWORD addr = 0;  // 0 = none
+  DWORD w = 0, h = 0, pitch = 0;
+};
+LinearTex pendingLinear;
 
 // --- GS fog (docs/xbox-target.md, "Fog"). The GS fogs by F = clamp(w *
 // scale + offset, 0, 255), w = the vertex's clip w. The NV2A's linear fog
@@ -204,9 +210,9 @@ uint32_t* endFog(uint32_t* p) {
 }
 
 void endPendingTexture() {
-  if (!pendingDxt && !pendingResolve) return;
+  if (!pendingDxt && !pendingLinear.addr) return;
   pendingDxt = nullptr;
-  pendingResolve = false;
+  pendingLinear.addr = 0;
   glBindTexture(GL_TEXTURE_2D, 0);
 }
 
@@ -221,11 +227,10 @@ void targetFrame() {
   }
 }
 
-// Texture unit 0 reading aa.color as a linear (unswizzled) A8R8G8B8 image.
-// Linear textures take texel coordinates, not 0..1.
-uint32_t* pushResolveTexture(uint32_t* p) {
-  const DWORD w = static_cast<DWORD>(kWidth * aa.scaleX);
-  const DWORD h = static_cast<DWORD>(kHeight * aa.scaleY);
+// Texture unit 0 reading pendingLinear. Linear textures take texel
+// coordinates, not 0..1.
+uint32_t* pushLinearTexture(uint32_t* p) {
+  const DWORD w = pendingLinear.w, h = pendingLinear.h;
   const DWORD format =
       NvMask(NV097_SET_TEXTURE_FORMAT_CONTEXT_DMA, 2) |
       NvMask(NV097_SET_TEXTURE_FORMAT_BORDER_SOURCE,
@@ -240,13 +245,12 @@ uint32_t* pushResolveTexture(uint32_t* p) {
                        NvMask(0x0000E000, 1);
   const DWORD control = NvMask(NV097_SET_TEXTURE_CONTROL0_ENABLE, 1) |
                         NvMask(NV097_SET_TEXTURE_CONTROL0_MAX_LOD_CLAMP, 4095);
-  p = pb_push1(p, NV097_SET_TEXTURE_OFFSET,
-               reinterpret_cast<DWORD>(aa.color) & 0x03FFFFFF);
+  p = pb_push1(p, NV097_SET_TEXTURE_OFFSET, pendingLinear.addr & 0x03FFFFFF);
   p = pb_push1(p, NV097_SET_TEXTURE_FORMAT, format);
   p = pb_push1(p, NV097_SET_TEXTURE_PALETTE, 0);
   p = pb_push1(p, NV097_SET_TEXTURE_ADDRESS, kClamp);
   p = pb_push1(p, NV097_SET_TEXTURE_CONTROL0, control);
-  p = pb_push1(p, NV097_SET_TEXTURE_CONTROL1, aa.pitch << 16);
+  p = pb_push1(p, NV097_SET_TEXTURE_CONTROL1, pendingLinear.pitch << 16);
   p = pb_push1(p, NV097_SET_TEXTURE_FILTER, filter);
   p = pb_push1(p, NV097_SET_TEXTURE_IMAGE_RECT, (w << 16) | h);
   return p;
@@ -293,7 +297,7 @@ void drawInline(GLenum prim, u32 n, const Vec4* pos,
   const DWORD stride = words * 4;
   uint32_t* p = pb_begin();
   if (pendingDxt) p = XboxDxt::push(p, *pendingDxt, pendingAlphaKill);
-  if (pendingResolve) p = pushResolveTexture(p);
+  if (pendingLinear.addr) p = pushLinearTexture(p);
   if (pendingCube) p = pushProbeCube(p);
   p = pushFog(p);
   p = pushFormat(p, kAttrPos, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
@@ -745,6 +749,15 @@ std::unordered_map<unsigned int, TargetEye> targetEyes;
 RoomProbe probe;
 unsigned long frameProbeVerts = 0;
 unsigned long frameMaskDraws = 0;  // shadow-volume bags (alphaMask)
+unsigned long postFxFrames = 0;    // frames with bloom / grading drawn
+// Bloom's two 1/8-size buffers ("Post effects" below).
+struct PostBuffers {
+  void* low[2] = {nullptr, nullptr};
+  void* depth = nullptr;  // never used: a surface needs one
+  int w = 0, h = 0;
+  DWORD pitch = 0;
+  bool failed = false;
+} post;
 // The shadow mask's state (see the mask section above drawStaticBag).
 enum class MaskMode { Colour, Convex, Count };
 MaskMode maskMode = MaskMode::Colour;
@@ -1632,14 +1645,17 @@ void endFrame(RendererCore*) {
     printf("TyraX Xbox: %u fps, %lu vertices a frame, %lu push rewinds, "
            "%u DXT textures %u KB (RGBA %u KB), %lu bump draws a frame, "
            "room probe %s (%lu vertices a frame), %lu shadow-mask draws a "
-           "frame, torch shadow %s (%lu casters, %lu shadowed beams a frame)\n",
+           "frame, torch shadow %s (%lu casters, %lu shadowed beams a frame), "
+           "post effects %s\n",
            frames * 1000 / (now - since), verts / frames, rewinds, dxtCount,
            dxtBytes / 1024, rgbaBytes / 1024, bumps / frames,
            !probeReady() ? (probe.color ? "filling" : "off")
            : probe.floor ? "on, floor mode" : "on",
            probeVerts / frames, maskDraws / frames,
            torch.writing ? "on" : (torch.failed ? "no memory" : "off"),
-           torch.casters / frames, torch.receivers / frames);
+           torch.casters / frames, torch.receivers / frames,
+           post.failed ? "no memory" : (postFxFrames ? "on" : "off"));
+    postFxFrames = 0;
     torch.casters = torch.receivers = 0;
     frames = 0;
     verts = rewinds = bumps = probeVerts = maskDraws = 0;
@@ -1879,7 +1895,7 @@ void resolveAa() {
   glMatrixMode(GL_MODELVIEW);
   glLoadIdentity();
   glEnable(GL_TEXTURE_2D);
-  glBindTexture(GL_TEXTURE_2D, dxtStandIn());  // the real one: pushResolveTexture
+  glBindTexture(GL_TEXTURE_2D, dxtStandIn());  // the real one: pushLinearTexture
   glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
   glDisable(GL_DEPTH_TEST);
   glDepthMask(GL_FALSE);
@@ -1892,9 +1908,240 @@ void resolveAa() {
   const unsigned char white[16] = {255, 255, 255, 255, 255, 255, 255, 255,
                                    255, 255, 255, 255, 255, 255, 255, 255};
   const float uv[8] = {0.0F, 0.0F, u, 0.0F, u, v, 0.0F, v};
-  pendingResolve = true;
+  pendingLinear = {reinterpret_cast<DWORD>(aa.color),
+                   static_cast<DWORD>(kWidth * aa.scaleX),
+                   static_cast<DWORD>(kHeight * aa.scaleY), aa.pitch};
   drawInline(GL_QUADS, 4, pos, white, uv);
+  endPendingTexture();
   glDepthMask(GL_TRUE);
+}
+
+// --- Post effects (docs/xbox-target.md, "Glow and colour grading"): the
+// PS2's bloom and grading (RendererCorePostFx) redone as NV2A blits. The
+// frame (the anti-aliased surface or pbkit's back buffer) is read as a
+// linear texture; bloom works in two 1/8-size buffers like the PS2's.
+
+bool postAlloc() {
+  if (post.low[0]) return true;
+  if (post.failed) return false;
+  post.w = kWidth / 8;
+  post.h = kHeight / 8;
+  post.pitch = static_cast<DWORD>((post.w * 4 + 63) & ~63);
+  const SIZE_T bytes = static_cast<SIZE_T>(post.pitch) * post.h;
+  void** all[3] = {&post.low[0], &post.low[1], &post.depth};
+  for (void** m : all)
+    *m = MmAllocateContiguousMemoryEx(bytes, 0, 0x03FFAFFF, 0x1000,
+                                      PAGE_WRITECOMBINE | PAGE_READWRITE);
+  if (!post.low[0] || !post.low[1] || !post.depth) {
+    for (void** m : all)
+      if (*m) MmFreeContiguousMemory(*m), *m = nullptr;
+    post.failed = true;
+    printf("TyraX Xbox: no memory for post effects\n");
+    return false;
+  }
+  return true;
+}
+
+LinearTex postLowTex(int i) {
+  return {reinterpret_cast<DWORD>(post.low[i]), static_cast<DWORD>(post.w),
+          static_cast<DWORD>(post.h), post.pitch};
+}
+
+// The frame as it stands, as a texture: texel coordinates span w x h.
+LinearTex postFrameTex() {
+  if (aa.color)
+    return {reinterpret_cast<DWORD>(aa.color),
+            static_cast<DWORD>(kWidth * aa.scaleX),
+            static_cast<DWORD>(kHeight * aa.scaleY), aa.pitch};
+  return {reinterpret_cast<DWORD>(pb_back_buffer()), pb_back_buffer_width(),
+          pb_back_buffer_height(), pb_back_buffer_pitch()};
+}
+
+void postOrtho(int w, int h) {
+  glMatrixMode(GL_PROJECTION);
+  glLoadIdentity();
+  glOrtho(0.0, w, h, 0.0, -1.0, 1.0);
+  glMatrixMode(GL_MODELVIEW);
+  glLoadIdentity();
+}
+
+void postTargetLow(int i) {
+  pb_target_surface(reinterpret_cast<DWORD>(post.low[i]),
+                    reinterpret_cast<DWORD>(post.depth), post.w, post.h,
+                    post.pitch, post.pitch, post.h, 0);
+  glViewport(0, kHeight - post.h, post.w, post.h);
+  glScissor(0, kHeight - post.h, post.w, post.h);
+  glEnable(GL_SCISSOR_TEST);
+  postOrtho(post.w, post.h);
+}
+
+void postTargetFrame() {
+  targetFrame();
+  glDisable(GL_SCISSOR_TEST);
+  glViewport(0, 0, kWidth, kHeight);
+  postOrtho(kWidth, kHeight);
+}
+
+enum class PostBlend { Copy, Lerp, Add, Sub, Multiply, Gain, Alpha };
+
+// One w x h quad into the current target. `tex` (with the texel window
+// u0,v0..u1,v1) or, when null, the flat colour `rgba`. `k` is the GS FIX as
+// a 0..1 blend constant (Lerp: toward the source, Add: source x k).
+void postQuad(int w, int h, const LinearTex* tex, float u0, float v0, float u1,
+              float v1, const unsigned char* rgba, PostBlend blend,
+              float k = 1.0F) {
+  switch (blend) {
+    case PostBlend::Copy:
+      glDisable(GL_BLEND);
+      break;
+    case PostBlend::Lerp:
+      glEnable(GL_BLEND);
+      glBlendEquation(GL_FUNC_ADD);
+      glBlendColor(0.0F, 0.0F, 0.0F, k);
+      glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+      break;
+    case PostBlend::Add:
+      glEnable(GL_BLEND);
+      glBlendEquation(GL_FUNC_ADD);
+      glBlendColor(0.0F, 0.0F, 0.0F, k);
+      glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE);
+      break;
+    case PostBlend::Sub:  // destination - source
+      glEnable(GL_BLEND);
+      glBlendEquation(GL_FUNC_REVERSE_SUBTRACT);
+      glBlendFunc(GL_ONE, GL_ONE);
+      break;
+    case PostBlend::Multiply:  // destination x the blend colour (set by caller)
+      glEnable(GL_BLEND);
+      glBlendEquation(GL_FUNC_ADD);
+      glBlendFunc(GL_ZERO, GL_CONSTANT_COLOR);
+      break;
+    case PostBlend::Gain:  // destination x (1 + source)
+      glEnable(GL_BLEND);
+      glBlendEquation(GL_FUNC_ADD);
+      glBlendFunc(GL_DST_COLOR, GL_ONE);
+      break;
+    case PostBlend::Alpha:
+      glEnable(GL_BLEND);
+      glBlendEquation(GL_FUNC_ADD);
+      glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+      break;
+  }
+  const float fw = static_cast<float>(w), fh = static_cast<float>(h);
+  const Vec4 pos[4] = {Vec4(0.0F, 0.0F, 0.0F, 1.0F), Vec4(fw, 0.0F, 0.0F, 1.0F),
+                       Vec4(fw, fh, 0.0F, 1.0F), Vec4(0.0F, fh, 0.0F, 1.0F)};
+  unsigned char c[16];
+  for (int i = 0; i < 4; i++)
+    for (int j = 0; j < 4; j++) c[i * 4 + j] = rgba ? rgba[j] : 255;
+  const float uv[8] = {u0, v0, u1, v0, u1, v1, u0, v1};
+  if (tex) {
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, dxtStandIn());  // the real one: pendingLinear
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    pendingLinear = *tex;
+    drawInline(GL_QUADS, 4, pos, c, uv);
+    endPendingTexture();
+  } else {
+    glDisable(GL_TEXTURE_2D);
+    drawInline(GL_QUADS, 4, pos, c, nullptr);
+  }
+}
+
+// The PS2's bloom (RendererCorePostFx::apply): downsample to 1/8, cut the
+// threshold, soften with 4 offset taps a round (offsets doubling), add back
+// x strength / 128.
+void postBloom(const RendererCorePostFx& fx) {
+  const LinearTex frame = postFrameTex();
+  const float lw = static_cast<float>(post.w), lh = static_cast<float>(post.h);
+  postTargetLow(0);
+  postQuad(post.w, post.h, &frame, 0.0F, 0.0F, static_cast<float>(frame.w),
+           static_cast<float>(frame.h), nullptr, PostBlend::Copy);
+  const u8 t = fx.getBloomThreshold();
+  if (t > 0) {
+    const unsigned char grey[4] = {t, t, t, 255};
+    postQuad(post.w, post.h, nullptr, 0, 0, 0, 0, grey, PostBlend::Sub);
+  }
+  int src = 0, dst = 1;
+  for (int it = 0; it < fx.getBloomSpread(); it++) {
+    // The PS2's taps sit at (0,0), (o,o), (o,0), (0,o): their mean is half
+    // a step right and down, so three rounds slide the halo ~3.5 texels
+    // (28 pixels) up and left of its light. Here they sit round the texel.
+    const float o = static_cast<float>(1 << it), a = -o * 0.5F, b = o * 0.5F;
+    const LinearTex s = postLowTex(src);
+    postTargetLow(dst);
+    postQuad(post.w, post.h, &s, a, a, lw + a, lh + a, nullptr,
+             PostBlend::Copy);
+    postQuad(post.w, post.h, &s, b, b, lw + b, lh + b, nullptr,
+             PostBlend::Lerp, 64.0F / 128.0F);
+    postQuad(post.w, post.h, &s, b, a, lw + b, lh + a, nullptr,
+             PostBlend::Lerp, 43.0F / 128.0F);
+    postQuad(post.w, post.h, &s, a, b, lw + a, lh + b, nullptr,
+             PostBlend::Lerp, 32.0F / 128.0F);
+    std::swap(src, dst);
+  }
+  const LinearTex blur = postLowTex(src);
+  postTargetFrame();
+  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+  // The NV2A's blend constant stops at 1.0: a hotter bloom (FIX over 128)
+  // adds the rest in a second quad.
+  for (int left = fx.getBloomStrength(); left > 0; left -= 128)
+    postQuad(kWidth, kHeight, &blur, 0, 0, lw, lh, nullptr, PostBlend::Add,
+             static_cast<float>(std::min(left, 128)) / 128.0F);
+  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+}
+
+// The PS2's grading (gradingQuads): per-channel gain, lift, mix toward a
+// colour, all blended straight onto the frame.
+void postGrading(const RendererCorePostFx& fx) {
+  postTargetFrame();
+  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+  const u8* gain = fx.gradingGain();
+  if (gain[0] != 128 || gain[1] != 128 || gain[2] != 128) {
+    float down[3];
+    unsigned char up[4] = {0, 0, 0, 255};
+    bool anyUp = false;
+    for (int c = 0; c < 3; c++) {
+      down[c] = std::min(static_cast<float>(gain[c]), 128.0F) / 128.0F;
+      if (gain[c] > 128) {
+        // dst x (1 + src): src = (gain - 128) / 128, as a byte.
+        up[c] = static_cast<unsigned char>(
+            std::min((gain[c] - 128) * 255 / 128, 255));
+        anyUp = true;
+      }
+    }
+    if (down[0] < 1.0F || down[1] < 1.0F || down[2] < 1.0F) {
+      glBlendColor(down[0], down[1], down[2], 1.0F);
+      postQuad(kWidth, kHeight, nullptr, 0, 0, 0, 0, nullptr,
+               PostBlend::Multiply);
+    }
+    if (anyUp)
+      postQuad(kWidth, kHeight, nullptr, 0, 0, 0, 0, up, PostBlend::Gain);
+  }
+  const s16* lift = fx.gradingLift();
+  unsigned char pos[4] = {0, 0, 0, 255}, neg[4] = {0, 0, 0, 255};
+  bool anyPos = false, anyNeg = false;
+  for (int c = 0; c < 3; c++) {
+    const int l = lift[c];
+    pos[c] = static_cast<unsigned char>(l > 0 ? std::min(l, 255) : 0);
+    neg[c] = static_cast<unsigned char>(l < 0 ? std::min(-l, 255) : 0);
+    anyPos |= pos[c] != 0;
+    anyNeg |= neg[c] != 0;
+  }
+  if (anyPos) {
+    glBlendColor(0.0F, 0.0F, 0.0F, 1.0F);
+    postQuad(kWidth, kHeight, nullptr, 0, 0, 0, 0, pos, PostBlend::Add, 1.0F);
+  }
+  if (anyNeg)
+    postQuad(kWidth, kHeight, nullptr, 0, 0, 0, 0, neg, PostBlend::Sub);
+  const u8 mixAmt = fx.gradingMixAmount();
+  if (mixAmt > 0) {
+    const u8* m = fx.gradingMixColor();
+    const unsigned char mix[4] = {
+        m[0], m[1], m[2],
+        static_cast<unsigned char>(std::min(mixAmt * 255 / 128, 255))};
+    postQuad(kWidth, kHeight, nullptr, 0, 0, 0, 0, mix, PostBlend::Alpha);
+  }
+  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 }
 
 // Texturing as the GS does it: texel * colour / 128. GL 1.x vertex colours
@@ -2705,6 +2952,32 @@ void forgetTexture(const Texture* texture) {
     if (nrm->second.memory) dxtGraveyard.push_back(nrm->second);
     normalMaps.erase(nrm);
   }
+}
+
+// Post effects (RendererCore::applyPostFx): bloom and colour grading as the
+// PS2 draws them; motion blur, depth of field, god rays and film grain are
+// not drawn on Xbox yet.
+void postFx(RendererCore* core, const RendererCorePostFx& fx, int passes) {
+  (void)core;
+  const bool bloom = (passes & RendererCorePostFx::PassBloom) &&
+                     fx.getBloomStrength() > 0;
+  const bool grading =
+      (passes & RendererCorePostFx::PassGrading) && fx.gradingOn();
+  if (!bloom && !grading) return;
+  Vif1Queue::beforeForeignWork();  // the 3D recorded before it goes first
+  maskIdle();
+  glDisable(GL_DEPTH_TEST);
+  glDepthMask(GL_FALSE);
+  glDisable(GL_ALPHA_TEST);
+  glDisable(GL_FOG);
+  if (bloom && postAlloc()) postBloom(fx);
+  if (grading) postGrading(fx);
+  postTargetFrame();
+  glDisable(GL_BLEND);
+  glBlendEquation(GL_FUNC_ADD);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glDepthMask(GL_TRUE);
+  postFxFrames++;
 }
 
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {

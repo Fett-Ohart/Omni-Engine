@@ -70,6 +70,7 @@ that only touch the PS2 side are offered back upstream.
 | 58 | Xbox: shadow volumes on the stencil buffer (the engine's alpha mask: convex and counted volumes, `dateLit` light passes gated by bit 7), as the PC; pbGL's missing `STENCIL_FUNC_REF` pushed raw; `TYRA_XBOX_MASK_DEBUG` | Xbox target |
 | 59 | Xbox: projected light pools: S/T/Q texture coordinates divided per pixel (NV2A projective 2D stage, S T 0 Q); GS blend FIX over 128 kept (constant clamped to 1.0, the rest in the colour) | Xbox target |
 | 60 | Xbox: the spot light (torch) casts shadows through a 256x256 hardware shadow map read by its beam passes (NV2A depth compare) | Xbox target |
+| (this PR) | Xbox: bloom and colour grading as NV2A blits through a new `Platform::Pc::postFx` hook (no-op on PC; PS2 untouched) | Xbox target, PC seam |
 
 ## Platform rule
 
