@@ -40,6 +40,24 @@ fetch https://github.com/XboxDev/nxdk.git "$NXDK_COMMIT" "$ROOT/nxdk" recursive
 fetch https://github.com/fgsfdsfgs/pbgl.git "$PBGL_COMMIT" "$ROOT/pbgl"
 fetch https://github.com/ps2dev/ps2sdk.git "$PS2SDK_COMMIT" "$ROOT/ps2sdk"
 
+# nxdk's libc only stubs strtod/strtof/strtold with assert(0) (reading any
+# float from text reboots the console). The engine brings real ones
+# (vendor/tyra/xbox/src/xbox_strtod.cpp); mark the stubs weak so the engine's
+# win at link time (and nxdk's own samples still link). Done once.
+EXT="$ROOT/nxdk/lib/xboxrt/libc_extensions/stdlib_ext_.c"
+if ! grep -q TYRAX_WEAK_STRTOD "$EXT"; then
+  sed -i -e 's/^double strtod(/__attribute__((weak)) &/' \
+         -e 's/^float strtof(/__attribute__((weak)) &/' \
+         -e 's/^long double strtold(/__attribute__((weak)) &/' "$EXT"
+  echo '/* TYRAX_WEAK_STRTOD: tyrax overrides the stubs above */' >> "$EXT"
+  echo "[xbox] made nxdk's strtod/strtof/strtold stubs weak"
+fi
+
+# PDCLib's printf family parses %f/%e/%g but prints nothing for them and
+# leaves the double on the argument list (every later argument is then read
+# from the wrong place). Splice in a float formatter (tools/xbox/pdclib_float.c).
+python3 "$(dirname "$0")/pdclib_float.py" "$ROOT/nxdk"
+
 # nxdk builds its libraries (and cxbe / extract-xiso) the first time a sample
 # is built: hello++ brings libc++, sdl brings SDL2, libpng and zlib. They take
 # the sample's CFLAGS, and nxdk sets no optimisation level of its own: built

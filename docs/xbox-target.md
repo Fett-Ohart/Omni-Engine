@@ -29,6 +29,8 @@ a GPU, and puts only the console-specific parts in `vendor/tyra/xbox`:
 | Shared with PC, unchanged in behaviour | `pc_kernel.cpp` (threads, semaphores), `pc_memcard.cpp` (saves, here in `E:\UDATA\54595258`), `pc_hw_shadow.cpp`, `ps2sdk_stubs.cpp`, `pc_audio.cpp` (miniaudio, silent device for now), `disc_map_pc.cpp`, `vu0_raytracer_pc.cpp`, `pc/shim/`. |
 
 | `vendor/tyra/xbox/src/xbox_install.cpp` | The optional hard-drive install ([hdd-install.md](hdd-install.md)): copies the disc to `E:` on a background thread, and redirects reads of `D:\` paths to the copy once it is complete. |
+| `vendor/tyra/xbox/src/xbox_strtod.cpp` | Real `strtod`/`strtof`/`strtold` (nxdk's are `assert(0)` stubs): every float read from text goes through them. |
+| `tools/xbox/pdclib_float.py`, `pdclib_float.c` | Run by `setup.sh`: give PDCLib's `printf` family `%f`, `%e` and `%g`. |
 | `tools/xbox/xbe_flags.py` | Run after `cxbe`: clears the XBE's "limit to 64 MB" flag, so a console with a 128 MB upgrade gives the game all of it. A 64 MB console runs it as before. |
 
 ### Render targets (mirrors, camera feeds)
@@ -79,6 +81,11 @@ with `build-xbox/tyra-xbox-hello-disc/` (the XBE and the game files) next to it.
 `-DTYRA_XBOX_GAME=<project>` builds an editor project the same way, from its
 `bin/` folder (build the project for PS2 first so its assets are baked).
 
+`setup.sh` also patches nxdk's C library twice (real float `printf`, weak
+`strtod` stubs; see the traps table). An nxdk set up before those patches
+stops the configure with a message: re-run `tools/xbox/setup.sh` (it patches
+in place and rebuilds the libraries) and delete the build folder.
+
 To run it: xemu (`flatpak install flathub app.xemu.xemu`) with an MCPX boot ROM,
 a flash BIOS and a hard-disk image, then *Machine > Load Disc* the ISO. The
 BIOS files must come from a console you own and never go into this repository.
@@ -119,7 +126,8 @@ Each of these cost a debugging session; the fix is in the tree.
 | nxdk libraries build at `-O0` | libc, libc++, SDL and pbkit run unoptimised | `tools/xbox/setup.sh` passes `CFLAGS=-O2 CXXFLAGS=-O2` |
 | PDCLib's `memcpy`/`memset`/`memmove` copy one byte at a time | every buffer copy is slow (very slow in xemu) | `xbox/src/xbox_memops.cpp` (`rep movsd`) |
 | `fopen`/`ifstream` pass `/` to the kernel, which wants `\` | `D:/crate.mtl` fails to open, the model asserts, the console reboots | `xbox/src/xbox_open.cpp` replaces `_PDCLIB_open` |
-| PDCLib `printf` has no `%f` | floats print as nothing and shift the later arguments | print scaled integers |
+| PDCLib `printf` has no `%f` | `%f`/`%e`/`%g` print nothing and leave the double on the argument list, so every later argument is read from the wrong place (the debug HUD showed `FPS /`) | `tools/xbox/setup.sh` splices a float formatter (`tools/xbox/pdclib_float.c`) into PDCLib's `_PDCLIB_print.c`: 17 significant digits, later digits print as 0 |
+| nxdk's `strtod`/`strtof`/`strtold` are `assert(0)` stubs | reading any float from text (`stream >> float`, `std::stof`, `atof`) reboots the console: the roads example stopped on its loading screen | `xbox/src/xbox_strtod.cpp` (decimal parser, no hex floats); `setup.sh` marks nxdk's stubs weak so it wins at link time |
 | pbGL vertex arrays | the pointer's low 26 bits go to the GPU as a physical address (heap memory reads garbage); stride 0 is passed through as 0; even fixed it drew nothing in xemu | each draw is an NV2A inline array (`NV097_INLINE_ARRAY`) written straight into the push buffer between pbGL's `glBegin`/`glEnd` (`drawInline` in `xbox_platform.cpp`) |
 | pbkit's push buffer: 512 KB, rewound only at the swap | pbGL's immediate mode spends ~17 words a vertex, so past ~7,700 vertices a frame it ran off the end (texture-feeds is 13,600) | 4 MB buffer (`pb_size` before `pbgl_init`), inline arrays at 6 words a textured vertex, and a draw that would not fit rewinds first (`pb_reset` waits for the GPU) |
 | `pbgl_init` returns 0 on success | treating it as a bool exits on success | checked as an error code |
@@ -129,6 +137,8 @@ Each of these cost a debugging session; the fix is in the tree.
 | A stock (retail) BIOS | uses 64 MB even on an upgraded board (xemu with `mem_limit = '128'` too) | 128 MB needs an upgraded console with a 128 MB-capable modded BIOS |
 | pbGL `glViewport` | rows count from the bottom (GL style), and it only scales: the NV2A does not clip to it | targets use `glViewport(0, 480 - size, ...)` plus `glScissor` as the real clip |
 | `-stack` default 64 KB | the engine overflows the main thread's stack | `-stack:1048576` |
+| The engine records a frame's 3D (`Vif1Queue`) and plays it at the next "foreign" GS work | with the frame pipeline on (the roads example), the scene was drawn after the swap, under the next frame's clear: a sky-coloured screen with only the HUD | `endFrame`, `drawSprite` and `alphaMask` call `Vif1Queue::beforeForeignWork()` first, as the PC does |
+| CMake does not relink when nxdk's libraries change | a re-patched `pdclib.lib` is not picked up | delete the build's `.exe` (or the build folder) after re-running `setup.sh` |
 | A busy-wait on another thread's flag | single core: the waiter spins until the scheduler's quantum ends | `TYRA_PC` branch in `Vif1Queue::start`; the DMA stand-in sleeps |
 
 ## Status
@@ -138,7 +148,7 @@ Each of these cost a debugging session; the fix is in the tree.
 | Engine, PC layer, hello sample: compile and link with nxdk | Works (2.7 MB XBE) |
 | Boot in xemu with a real console's BIOS | Works: logo, then the hello scene at a steady 60 fps |
 | Static pipeline: colours, textures, directional lighting, depth modes | Works, drawn as inline arrays; env pass, add/sub blending written, not yet seen. The log prints `N fps, V vertices a frame, R push rewinds` every 5 s |
-| Editor-made games (texture-feeds, mirror-room examples) | Boot and draw |
+| Editor-made games (texture-feeds, mirror-room, vehicle-playground examples) | Boot and draw; vehicle-playground (roads, traffic, 65,000 vertices a frame) matches the PC picture at ~32 fps in xemu |
 | Mirrors (re-drawn geometry) and camera feeds (render to texture) | Work, matching the PS2 pictures; raytraced mirror is sky only |
 | Sprites (the logo) | Works |
 | Controllers | XID driver: a controller plugs in under xemu and its reports arrive; button and pressure mapping not yet checked with a pad (xemu ignored synthetic key presses) |
