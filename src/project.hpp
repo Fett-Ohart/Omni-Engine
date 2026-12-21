@@ -790,6 +790,10 @@ struct SceneObject {
     // Copied from the linked effect; 1 = a still texture.
     int emitterFrames = 1;
     float emitterFps = 12.0f;
+    // Particle height / width. 1 = square billboards. Above 1 the quad is
+    // stretched along its up axis: thin falling drops and streaks (texture
+    // UVs are unchanged, so a 16x64 streak texture is no longer squashed).
+    float emitterStretch = 1.0f;
 
     // Cloth / soft body parameters (used when type == Cloth, docs/cloth.md).
     // The sheet's EXTENT is the object's transform - the unit XY quad under
@@ -1916,6 +1920,7 @@ inline bool operator==(const SceneObject& a, const SceneObject& b) {
            a.emitterAdditive == b.emitterAdditive &&
            a.particleEffect == b.particleEffect &&
            a.emitterFrames == b.emitterFrames && a.emitterFps == b.emitterFps &&
+           a.emitterStretch == b.emitterStretch &&
            a.soundPath == b.soundPath && a.soundAuto == b.soundAuto &&
            a.soundRange == b.soundRange && a.soundInterval == b.soundInterval &&
            a.soundOnPlayer == b.soundOnPlayer && a.soundReverb == b.soundReverb &&

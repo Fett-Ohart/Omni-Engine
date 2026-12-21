@@ -166,6 +166,21 @@ soft-edged texture that showed as hard circles inside the smoke column. This
 changes the look of existing projects' emitters slightly, always in that
 direction.
 
+## Stretch: drops and streaks
+
+Every emitter billboard is a square by default, so a tall streak texture
+(rain-streak.png and blood-streak.png are 16x64) gets squashed into a blob.
+An emitter's `"stretch"` (editor: **Stretch (tall drops)**, 0.25..8, default
+1) scales the billboard's up axis only: `size` stays the width and the height
+becomes `size x stretch`. Rain (kind 4) stretches along world up; every other
+kind along the camera's up. Match the texture: 4 for a 16x64 streak, about
+1.5-2 for a round drop that should read as falling.
+
+It costs nothing: the per-emitter `billboardBag->up` that the VU1 expansion
+already reads is scaled once per frame (also in the portal/mirror re-draw),
+so no extra vertices, submits or per-particle work. Written only when not 1,
+so older projects resave byte for byte.
+
 ## Generated textures
 
 `src/particletex.cpp` (host-only, deterministic) turns a `ParticleTexGen`
