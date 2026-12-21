@@ -77,7 +77,30 @@ file(GLOB PC_SOURCES ${PC_DIR}/src/*.cpp)
 list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_(platform|pad|soak)\\.cpp$")
 file(GLOB XBOX_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
 
+# The NV2A vertex program for lit bags (docs/xbox-target.md, "Vertex
+# program"): NV_vertex_program 1.0 assembly, turned into microcode by nxdk's
+# own vp20compiler (built by setup.sh with the libraries).
+set(XBOX_VP20 ${NXDK_DIR}/tools/vp20compiler/vp20compiler)
+if(NOT EXISTS ${XBOX_VP20})
+  message(FATAL_ERROR "nxdk's vp20compiler is missing: re-run tools/xbox/setup.sh")
+endif()
+set(XBOX_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/xbox_shaders)
+file(MAKE_DIRECTORY ${XBOX_SHADER_DIR})
+add_custom_command(
+  OUTPUT ${XBOX_SHADER_DIR}/xbox_lit.inl
+  COMMAND ${XBOX_VP20} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/xbox_lit.vp > ${XBOX_SHADER_DIR}/xbox_lit.inl
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/xbox_lit.vp
+  COMMENT "vp20compiler xbox_lit.vp")
 add_library(tyra_xbox STATIC ${ENGINE_SOURCES} ${PC_SOURCES} ${XBOX_SOURCES})
+target_sources(tyra_xbox PRIVATE ${XBOX_SHADER_DIR}/xbox_lit.inl)
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/xbox_platform.cpp
+  PROPERTIES OBJECT_DEPENDS ${XBOX_SHADER_DIR}/xbox_lit.inl)
+target_include_directories(tyra_xbox PRIVATE ${XBOX_SHADER_DIR})
+# Light lit bags on the CPU as before the vertex program (for comparing).
+option(TYRA_XBOX_CPU_LIGHTING "Directional lighting on the CPU, not the NV2A" OFF)
+if(TYRA_XBOX_CPU_LIGHTING)
+  target_compile_definitions(tyra_xbox PRIVATE TYRA_XBOX_CPU_LIGHTING=1)
+endif()
 target_compile_definitions(tyra_xbox PUBLIC TYRA_PC=1 TYRA_XBOX=1)
 target_include_directories(tyra_xbox PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/shim

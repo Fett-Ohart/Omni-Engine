@@ -22,16 +22,42 @@ a GPU, and puts only the console-specific parts in `vendor/tyra/xbox`:
 | File | What it does |
 |---|---|
 | `vendor/tyra/xbox/CMakeLists.txt` | Builds the engine, the shared PC layer and this folder into `tyra_xbox`, links the sample, then runs nxdk's `cxbe` (EXE to XBE) and `extract-xiso` (folder to ISO). `tyra_xbox_game()` does this for any game. |
-| `vendor/tyra/xbox/src/xbox_platform.cpp` | The seam's hooks on **pbGL** (OpenGL 1.x over nxdk's pbkit, the NV2A GPU's command layer): 640x480 video mode, clear and flip, the static pipeline's draw and 2D sprites, and the render targets (below). pbGL has no shaders, so the matrices go to the GPU's fixed transform unit and the VU1 lighting macro runs on the CPU into per-vertex colours. The GS's "texel x colour / 128" is the texture combiner at 2x. |
+| `vendor/tyra/xbox/src/xbox_platform.cpp` | The seam's hooks on **pbGL** (OpenGL 1.x over nxdk's pbkit, the NV2A GPU's command layer): 640x480 video mode, clear and flip, the static pipeline's draw and 2D sprites, and the render targets (below). Unlit bags go to the GPU's fixed transform unit; lit bags run the NV2A vertex program below (transform + directional lighting on the GPU). Each draw is one push-buffer span: formats, `BEGIN`, an inline array, `END`. The GS's "texel x colour / 128" is the texture combiner at 2x. |
 | `vendor/tyra/xbox/src/xbox_pad.cpp` | `libpad` from the Xbox controllers through nxdk's USB host and XID driver (no SDL): controller 1 is port 0, controller 2 is port 1. The controller's own report gives the analog face buttons, so A/B/X/Y, White/Black and the triggers arrive as DualShock 2 pressure (0-255) on Cross/Circle/Square/Triangle, L1/R1 and L2/R2; rumble goes to the two motors. Plugging in and out is logged. |
 | `vendor/tyra/xbox/src/xbox_system.cpp` | The console: the cycle counter (performance counter scaled to the EE's 294.912 MHz), `nanosleep`, `memalign`, `getcwd` (`D:\`, the disc), a small `open`/`read`/`write` layer for memory-card saves, mounting `E:` (the hard disk), free RAM (logged at start: `64 MB RAM` or `128 MB RAM`), thread exit. It is the one file that includes `<windows.h>`. |
 | `vendor/tyra/xbox/shim/` | `xbox_compat.h` (included before every source: the POSIX calls above, and the PS2-vs-Win32 `CreateThread`/`ExitThread`/`GetThreadId` names kept apart), plus `syslimits.h`, `memory.h`, `fcntl.h` and `sys/stat.h`. |
 | Shared with PC, unchanged in behaviour | `pc_kernel.cpp` (threads, semaphores), `pc_memcard.cpp` (saves, here in `E:\UDATA\54595258`), `pc_hw_shadow.cpp`, `ps2sdk_stubs.cpp`, `pc_audio.cpp` (miniaudio, silent device for now), `disc_map_pc.cpp`, `vu0_raytracer_pc.cpp`, `pc/shim/`. |
 
 | `vendor/tyra/xbox/src/xbox_install.cpp` | The optional hard-drive install ([hdd-install.md](hdd-install.md)): copies the disc to `E:` on a background thread, and redirects reads of `D:\` paths to the copy once it is complete. |
+| `vendor/tyra/xbox/shaders/xbox_lit.vp` | The lit-bag vertex program (NV_vertex_program 1.0 assembly), compiled at build time by nxdk's `vp20compiler` into `xbox_shaders/xbox_lit.inl`. See "Vertex program" below. |
 | `vendor/tyra/xbox/src/xbox_strtod.cpp` | Real `strtod`/`strtof`/`strtold` (nxdk's are `assert(0)` stubs): every float read from text goes through them. |
 | `tools/xbox/pdclib_float.py`, `pdclib_float.c` | Run by `setup.sh`: give PDCLib's `printf` family `%f`, `%e` and `%g`. |
 | `tools/xbox/xbe_flags.py` | Run after `cxbe`: clears the XBE's "limit to 64 MB" flag, so a console with a 128 MB upgrade gives the game all of it. A 64 MB console runs it as before. |
+
+### Vertex program (GPU lighting)
+
+On the PS2, VU1 transforms and lights each vertex. The PC does it in a GLSL
+shader. On Xbox, `xbox_lit.vp` does the same on the NV2A's vertex unit:
+
+- Constants (15, loaded per draw from slot 96 = the program's `c[0]`):
+  `c[0..3]` the full transform (viewport x projection x model), `c[4..6]` the
+  model's 3x3 rotation, `c[7..9]` the three light directions transposed,
+  `c[10..12]` their colours, `c[13]` ambient, `c[14]` (light floor, 1, colour
+  scale, alpha).
+- It divides x, y, z by w itself (pbGL sets the viewport to offset 0, scale 1,
+  so the program's output is in screen pixels), rotates the normal, sums
+  `max(0, N.L) x colour` plus ambient, and scales to the combiner's range
+  (1/256 textured, 1/255 untextured; textured alpha 127/255 as the GS).
+- Normals are a third vertex attribute (slot 2), so a lit textured vertex is
+  8 words in the inline array.
+- The program is loaded once at start; each lit draw switches the GPU to
+  program mode and back to fixed function in the same span, so pbGL's own
+  state stays valid.
+
+`-DTYRA_XBOX_CPU_LIGHTING=ON` keeps the old path (the lighting macro on the
+CPU into vertex colours) to compare. The hello sample (lit crate and pine)
+gives the same picture both ways; the roads example, whose bags are pre-lit,
+went from ~32 to ~36 fps in xemu from the one-span draws.
 
 ### Render targets (mirrors, camera feeds)
 
@@ -136,6 +162,8 @@ Each of these cost a debugging session; the fix is in the tree.
 | `cxbe` sets "limit to 64 MB" | a 128 MB console still gives the game 64 MB | `tools/xbox/xbe_flags.py` clears it after every build |
 | A stock (retail) BIOS | uses 64 MB even on an upgraded board (xemu with `mem_limit = '128'` too) | 128 MB needs an upgraded console with a 128 MB-capable modded BIOS |
 | pbGL `glViewport` | rows count from the bottom (GL style), and it only scales: the NV2A does not clip to it | targets use `glViewport(0, 480 - size, ...)` plus `glScissor` as the real clip |
+| `SET_TRANSFORM_CONSTANT` is a 32-word method window | a 60-word burst ran past it into the back-light methods; xemu stopped with "Invalid back light type" | constants go in bursts of at most 32 words; the load cursor moves on by itself |
+| pbGL's `glBegin`/`glEnd` each kick the push buffer | a draw paid for several DMA kicks | a draw is one `pb_begin`/`pb_end` span after `pbgl_state_flush()` |
 | `-stack` default 64 KB | the engine overflows the main thread's stack | `-stack:1048576` |
 | The engine records a frame's 3D (`Vif1Queue`) and plays it at the next "foreign" GS work | with the frame pipeline on (the roads example), the scene was drawn after the swap, under the next frame's clear: a sky-coloured screen with only the HUD | `endFrame`, `drawSprite` and `alphaMask` call `Vif1Queue::beforeForeignWork()` first, as the PC does |
 | CMake does not relink when nxdk's libraries change | a re-patched `pdclib.lib` is not picked up | delete the build's `.exe` (or the build folder) after re-running `setup.sh` |
@@ -147,7 +175,7 @@ Each of these cost a debugging session; the fix is in the tree.
 |---|---|
 | Engine, PC layer, hello sample: compile and link with nxdk | Works (2.7 MB XBE) |
 | Boot in xemu with a real console's BIOS | Works: logo, then the hello scene at a steady 60 fps |
-| Static pipeline: colours, textures, directional lighting, depth modes | Works, drawn as inline arrays; env pass, add/sub blending written, not yet seen. The log prints `N fps, V vertices a frame, R push rewinds` every 5 s |
+| Static pipeline: colours, textures, directional lighting, depth modes | Works, drawn as inline arrays, lighting in an NV2A vertex program; env pass, add/sub blending written, not yet seen. The log prints `N fps, V vertices a frame, R push rewinds` every 5 s |
 | Editor-made games (texture-feeds, mirror-room, vehicle-playground examples) | Boot and draw; vehicle-playground (roads, traffic, 65,000 vertices a frame) matches the PC picture at ~32 fps in xemu |
 | Mirrors (re-drawn geometry) and camera feeds (render to texture) | Work, matching the PS2 pictures; raytraced mirror is sky only |
 | Sprites (the logo) | Works |
@@ -166,10 +194,9 @@ Each of these cost a debugging session; the fix is in the tree.
 2. **A generated game** (the showcase example), as the PC target did.
 3. **Sound**: an SDL2 audio device under the shared miniaudio mixer.
 4. ~~Real pressure buttons~~ (written, 2026-12-21; check with a real pad).
-5. **Shader path.** pbGL is fixed function. The NV2A has vertex programs
-   (nxdk compiles Cg for them) and register combiners, which can take over the
-   lighting from the CPU and add the PC's per-pixel effects. pbkit can do this
-   directly once the fixed-function path is proven.
+5. **Shader path.** Lighting runs in an NV2A vertex program (done,
+   2026-12-21). Next: skinning in a vertex program, then register combiners
+   for the PC's per-pixel effects.
 6. **Shared features**, built once for every target:
    - *Button prompts per platform*: the game asks the engine which button set
      it runs on (PS2, Xbox, PC keyboard, PC pad) and shows prompts and
