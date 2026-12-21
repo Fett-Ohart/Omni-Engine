@@ -38,9 +38,9 @@ in order, each step checked by the same PS2 machine-code diff:
 
 Done: the PS2 skins animated characters on VU1 (docs/vu1-skinning.md). Left:
 
-- Skin overlays (grime, damage, running water) on the skin step: their
-  passes and the water UV projection still read EE-skinned corners, so a
-  character wearing one stays on the EE path.
+- Skin overlays are on the skin step (2.21.0) except a moving wash front
+  (per-vertex alpha): skin it on VU1 with a skin step that leaves colours
+  alone, and the wash stops falling back to the EE.
 - Skin unique vertices once per package instead of every corner (real-PS2
   VU1 cost, about 45 cycles a corner today).
 - The raytraced-mirror proxy reads corners on the EE; give it the palette.

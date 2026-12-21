@@ -27,9 +27,12 @@ part). Paths are game paths (no `res/`).
 
 ## How it works
 
-- **Overlays keep the EE skin.** A character with any overlay set is skinned
-  on the EE, because these passes read the skinned corners. Characters without
-  overlays are skinned on VU1 ([vu1-skinning](vu1-skinning.md)).
+- **Skinned on VU1 on the PS2.** The overlay passes go through the same VU1
+  skin step as the body ([vu1-skinning](vu1-skinning.md)): compacted grime and
+  damage triangles carry bind-pose positions and their slice of the skin
+  stream, and water reuses the part's arrays, its streak UVs projected once
+  from the bind pose. Only while a wash front moves (wash between 0 and 1) is
+  the character skinned on the EE, for the band's per-vertex alpha.
 - **Levels cost a palette, not texels.** At first use the overlay's base
   texture is loaded and `kSkinOvStages` (32) palette variants are built with
   `alpha = clamp((order - (1 - level)) / soft) * strength` (the

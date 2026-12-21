@@ -5618,8 +5618,16 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 20
+#define TYRAX_VERSION_MINOR 21
 #define TYRAX_VERSION_PATCH 0
+// 2.21.0 (TyraX Omni): SKIN OVERLAYS ON THE VU1 SKIN STEP (docs/vu1-skinning.md).
+// renderSkinOverlays sets bag->skin on every pass of a VU1-skinned part (the
+// compacted grime/damage arrays carry SkinOvPart::cskin, a slice of the part's
+// stream); a moving wash front keeps the EE skin. StaPipCore::renderSkinned
+// splits parts over kSkinChunkCorners into sub-bags (one baked REF is <= 0xFFFF
+// qw); the baked stream grants skinned bags TYRA_STAPIP_BAKED_SKIN_BUDGET_QW on
+// top of its budget (noteSkinBag); dropBaked / SkelInstance::releaseOutputs
+// hand memory back when a character switches between EE and VU1 skinning.
 // 2.20.0 (TyraX Omni): SKINNING ON VU1 (docs/vu1-skinning.md). The EE only
 // evaluates the palette (SkelInstance::ensurePalette); a StaPipSkinBag on the
 // bag sends it to VU1 once per bag (StaPipQBufferRenderer::beginSkinRun moves

@@ -65,6 +65,7 @@ that only touch the PS2 side are offered back upstream.
 | 53 | Xbox: sharper textures: a project's `xbox-res/` folder is copied over `bin/` on the Xbox disc only, and a 3D texture `x.png` with an `x.hd.png` twin there (up to 2048x2048) is drawn from the twin | Xbox target |
 | 54 | Xbox: GS fog (NV2A linear fog on clip w, set per draw with the final combiner) and dynamic spot / point lights on unlit bags, as the PC adds them | Xbox target |
 | 55 | Xbox: bump mapping: a 3D texture's `xbox-res/<path>.nrm.png` twin is lit per pixel by the strongest spot/point light (register combiners, CPU tangent frames, flat texels match the PS2); `tools/xbox/normal_from_color.py` makes twins | Xbox target |
+| 56 | PS2: skin overlays (grime, damage, water) drawn through the VU1 skin step; skinned parts over 12k corners split into baked sub-bags; a separate baked-stream allowance for skinned bags (`TYRA_STAPIP_BAKED_SKIN_BUDGET_QW`); `StaPipCore::dropBaked`, `SkelInstance::releaseOutputs`. Hero with grime + damage 25-29 -> ~10 ms in PCSX2 | PS2 performance (intended PS2 machine-code change) |
 
 ## Platform rule
 

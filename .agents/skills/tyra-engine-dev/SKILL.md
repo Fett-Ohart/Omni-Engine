@@ -3262,8 +3262,17 @@ The skin step is 50 words: micro memory is 2030 of 2042 with it, and it is
 resident only when it fits (`hasSkinDecoder()`). PC/Xbox: `canSkinOnVU1()` is
 false under `TYRA_PC`; the `StaPipVU1SkinDecode_CodeStart/End` symbols are
 stubbed in `vendor/tyra/pc/src/ps2sdk_stubs.cpp` (a new VU1 program needs its
-stub there too). Overlays and RT mirror proxies read EE corners and keep the
-EE path (`kVu1Skinning` gate in `src/game_templates.inc`).
+stub there too). Skin overlays ride the skin step too (2.21.0, `SkinOvPart::cskin`);
+a moving wash front and RT mirror proxies read EE corners and keep the EE path
+(`kVu1Skinning` gate in `src/game_templates.inc`). ONE baked entry replays as ONE
+REF (<= 0xFFFF qw): parts over `kSkinChunkCorners` go through `renderSkinned` as
+sub-bags. Do NOT split an arena into several REF tags - with TTE the tag's upper
+half (VIF NOPs) lands inside UNPACK data and the whole scene's VIF stream turns to
+garbage (tried 2026-12-21). Skinned bags get a baked allowance on top of the budget
+(`noteSkinBag`, `TYRA_STAPIP_BAKED_SKIN_BUDGET_QW`); without it a hero with
+overlays evicted its own passes every frame. In the shower test the PCSX2
+emulation speed differs between builds, so same wall-clock screenshots are NOT
+the same game moment - compare by the script's phase lines.
 
 ### Palette variants and shared skinning data (1.171.0)
 

@@ -145,6 +145,15 @@ class StaPipCore {
    * docs/vu1-skinning.md)? Needs VU1 clipping with streamed whole packages
    * and the skin step resident in micro memory. Always false on PC and Xbox,
    * which draw with OpenGL: there the caller skins on the CPU. */
+  /** Added by TyraX: retire the baked passes recorded over `vertices` now
+   * (docs/vu1-skinning.md). No-op on PC and Xbox. */
+  void dropBaked(const void* vertices) {
+#if defined(TYRA_PC)
+    (void)vertices;
+#else
+    qbufferRenderer.dropBaked(vertices);
+#endif
+  }
   bool canSkinOnVU1() const {
 #if defined(TYRA_PC)
     return false;
@@ -548,7 +557,13 @@ class StaPipCore {
 #endif
   M4x4 crossLastModel;
 #endif
-  void renderSkinned(StaPipBag* bag, bool partial);  // Added by TyraX
+  // Added by TyraX (docs/vu1-skinning.md). A part over kSkinChunkCorners is
+  // drawn as consecutive sub-bags, each its own baked entry: one baked entry
+  // must stay under a single DMA tag (0xFFFF qw).
+  void renderSkinned(StaPipBag* bag, bool partial, M4x4* mvp,
+                     RendererCoreTextureBuffers* texBuffers);
+  void renderSkinnedRun(StaPipBag* bag, bool partial);
+  static constexpr u32 kSkinChunkCorners = 12000;
   u32 skinMaxVertCount(const StaPipBag* bag) const;  // Added by TyraX
   bool wholeClip() const {
     return streamClip && qbufferRenderer.isVU1ClippingEnabled();
