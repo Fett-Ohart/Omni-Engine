@@ -133,7 +133,8 @@ void beginTarget(Texture* target, unsigned int address,
   glEnable(GL_SCISSOR_TEST);
   if (doClear) {
     setClearRect(size, size);
-    glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F, 1.0F);
+    glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F,
+                 clear.a >= 128.0F ? 1.0F : clear.a / 128.0F);  // as pc_platform
     glDepthMask(GL_TRUE);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     setClearRect(kWidth, kHeight);

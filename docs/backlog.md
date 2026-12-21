@@ -18,10 +18,9 @@ in order, each step checked by the same PS2 machine-code diff:
   the PROFILE line, per-minute summary, crash backtrace and hang watchdog.
   The PS2 and Xbox halves of `Tyra::Soak` are header-only stubs: wire the
   PS2 start to a setting and its lines to the host log with the autopilot.
-- PS2 bug found by the side-by-side check: a bag the stamp pass replays
-  never gets its extra light passes (they run only from
-  `StaPipCore::renderNow`), so the lighting room's lamp post is dark in
-  PCSX2. With stamps off, PCSX2 matches the PC.
+- Done since: the stamp-pass lamp-post bug (PS2, fork PR 22); projective
+  S/T/Q on PC and the projected-shadow slots as offscreen targets
+  (`examples/lighting` now 0.11% of pixels off).
 - Side-by-side difference still to explain: the showcase's fountain statue
   (cyan on PC).
 - Billboards, packed meshes, DynPip; post effects, mirrors and camera feeds,

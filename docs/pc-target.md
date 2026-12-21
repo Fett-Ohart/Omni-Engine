@@ -182,12 +182,22 @@ The project needs the debug profile with the Live Debugger on (that is where
 the screenshot lives). `PCSX2`, `PCSX2_LOG`, `PS2SDK` / `PS2SDK_SRC` and
 `PARITY_TIMEOUT` adapt it to a machine; PCSX2 needs *Host filesystem* on.
 
-![PS2, PC and their difference](img/pc-parity-lighting-room.png)
+![PS2, PC and their difference](img/pc-parity-lighting-example.png)
 
-First result, Lucid's lighting test room at frame 600: cameras identical,
-mean difference 3.8/255 with the HUD left out. The one visible difference is
-the lamp post, lit by its own lamp on PC and dark on PS2 - still being looked
-into.
+`examples/lighting` at frame 600 (a copy switched to the debug profile):
+cameras identical, mean difference 2.7/255 and 0.11% of pixels off by more
+than 48, with the HUD left out. The check has already paid for itself:
+
+- A PS2 bug: draws the stamp pass replays skipped their extra light passes,
+  so a lamp post went dark in PCSX2 (fixed in the engine, fork PR 22).
+- PC fixes: projected textures (the flashlight's pool, a spot lamp's gobo
+  and projected shadows) carry S, T, Q, and the PC now divides by Q per
+  pixel as the GS does; the projected-shadow slots render into their own
+  offscreen targets, cleared transparent.
+
+Run on the other examples: `mirror-room` matches (0.36% of pixels).
+`texture-feeds` matches except the screens that show the VU0 raytraced
+mirror, which is still a sky-only stand-in on PC.
 
 ### What the PC cannot stand in for
 

@@ -132,7 +132,7 @@ uniform int uLightCount;
 uniform vec4 uSpot[15];
 uniform vec2 uFog;  // scale, offset; offset < 0 = no fog for this bag
 out vec4 vColor;
-out vec2 vUV;
+out vec3 vUV;  // S, T, Q: the GS divides S/Q and T/Q per pixel
 out float vFog;
 void main() {
   vec4 c = uViewProj * (uModel * vec4(aPos.xyz, 1.0));
@@ -170,15 +170,17 @@ void main() {
   vFog = uFog.y < 0.0 ? 1.0 : clamp(c.w * uFog.x + uFog.y, 0.0, 255.0) / 255.0;
   // Env (matcap) bags carry object-space normals where the UVs would be; the
   // VU1 env program maps them through the camera basis the game supplies.
-  vUV = uEnv == 1 ? vec2(0.5 + 0.5 * dot(aUV.xyz, uEnvRight.xyz),
-                         0.5 - 0.5 * dot(aUV.xyz, uEnvUp.xyz))
-                  : aUV.xy;
+  // Other bags carry S, T, Q: Q is 1 for a plain texture and the light's
+  // depth for a projected one (the flashlight pool, projected shadows).
+  vUV = uEnv == 1 ? vec3(0.5 + 0.5 * dot(aUV.xyz, uEnvRight.xyz),
+                         0.5 - 0.5 * dot(aUV.xyz, uEnvUp.xyz), 1.0)
+                  : vec3(aUV.xy, abs(aUV.z) < 1e-6 ? 1.0 : aUV.z);
 }
 )";
 
 const char* kFragment = R"(#version 330 core
 in vec4 vColor;
-in vec2 vUV;
+in vec3 vUV;
 in float vFog;
 uniform int uTextured;
 uniform sampler2D uTex;
@@ -188,7 +190,7 @@ void main() {
   // The GS: untextured writes the colour as it is (0..255); textured
   // modulates, with 128 meaning "the texel unchanged". Alpha 128 = opaque.
   if (uTextured == 1) {
-    vec4 t = texture(uTex, vUV);
+    vec4 t = texture(uTex, vUV.xy / vUV.z);
     outColor = vec4(clamp(t.rgb * vColor.rgb / 128.0, 0.0, 1.0),
                     clamp(t.a * vColor.a / 128.0, 0.0, 1.0));
   } else {
@@ -395,7 +397,10 @@ void beginTarget(Texture* target, unsigned int address,
   glViewport(0, 0, size, size);
   targetSize = size;
   if (doClear) {
-    glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F, 1.0F);
+    // Alpha as the GS stores it, 128 = opaque: the env and feed targets
+    // clear opaque, the shadow-map slots transparent (no silhouette).
+    const float alpha = clear.a >= 128.0F ? 1.0F : clear.a / 128.0F;
+    glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F, alpha);
     glDepthMask(1);
     glStencilMask(0xFF);
     glClearStencil(0);
