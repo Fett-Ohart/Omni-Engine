@@ -1907,7 +1907,7 @@ void TerrainGame::loadModelAsset(int i,
       all.insert(all.end(), part.verts.begin(), part.verts.end());
     gm.collider.build(all.data(), (u32)(all.size() / 8), 8);
   }
-  // Modified by TyraX (GoBox): a part that renders from its STRIP never
+  // Modified by TyraX Omni: a part that renders from its STRIP never
   // reads its triangle LIST again once the collider exists - the shading
   // bake, the torch receivers and the shadow fallback all walk the strip -
   // so the list's 32 bytes per corner are dropped (an 8k-triangle prop

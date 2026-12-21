@@ -1405,7 +1405,7 @@ inline const std::vector<FlowNodeType>& flowNodeTypes() {
                  "finish, so the rest of the chain still runs. Objects "
                  "rebuild from the target scene's data and graph state "
                  "resets; flow variables and save values survive."},
-        // Rewirable doorways (GoBox): change where a portal leads while the
+        // Rewirable doorways (TyraX Omni): change where a portal leads while the
         // game runs. docs/portals.md, "Changing where a portal leads".
         {.key = "SetPortalTarget", .title = "Set Portal Target",
          .category = "Scene", .strKind = FlowParamKind::ObjectName,

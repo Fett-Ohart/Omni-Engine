@@ -6743,12 +6743,12 @@ inline constexpr const char* kEditorVersion = TYRAX_EDITOR_VERSION;
 // v131 (docs/animated-models.md, "Foot IK"; docs/cloth.md): SceneObject::
 // footIk ("footIk" on an animated object, written only when enabled or a bone
 // is mapped), plus the Cloth (23) and Wind (24) object types with their
-// cloth*/wind* fields (ported from upstream PRs #215 and #272 in the GoBox
+// cloth*/wind* fields (ported from upstream PRs #215 and #272 in the TyraX Omni
 // fork). Missing = no foot IK and no cloth, as before. Additive; no migration.
 // v132 (docs/weapons.md): Project::weapons (the "weapons" section) and the
 // per-object combat fields (damageable/health/death action/hit effect, the
 // weapons loadout and NPC auto-fire), ported from upstream PR #150 in the
-// GoBox fork. Missing = no weapons and no combat, as before. Additive; no
+// TyraX Omni fork. Missing = no weapons and no combat, as before. Additive; no
 // migration.
 // v133..v147: the road network (upstream PR #285), numbered v95..v109 on its
 // branch, v123..v137 upstream, and renumbered past the fork's v132 when it was

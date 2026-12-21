@@ -1,8 +1,8 @@
 # Skin overlays: grime, damage, running water (TyraX fork)
 
 Extra blended passes over an animated object's skinned parts, drawn right after
-each part. Built for Lucid's hero, who gets dirty and hurt during a night and
-can wash in a shower.
+each part. Made for a character who gets dirty and hurt during play and can
+wash clean again (rain, a bath, a shower).
 
 | Slot | What | Texture | Driven by |
 |---|---|---|---|
@@ -13,12 +13,12 @@ can wash in a shower.
 ## Script API (`ObjectRef`)
 
 ```cpp
-head.setSkinOverlay(0, "overlays/silas_grime_pal.png", "skin", 0.25F, 0.62F);  // soft, strength
-head.setSkinOverlay(1, "overlays/silas_damage_pal.png", "skin", 0.18F, 0.9F);
+head.setSkinOverlay(0, "overlays/hero_grime_pal.png", "skin", 0.25F, 0.62F);  // soft, strength
+head.setSkinOverlay(1, "overlays/hero_damage_pal.png", "skin", 0.18F, 0.9F);
 head.setSkinOverlay(2, "overlays/water_streak.png", "", 1.0F, 0.55F);           // strength = opacity when wet
 head.setSkinOverlayLevel(0, grime);      // 0..1, free every frame
 head.setSkinOverlayLevel(1, damage);
-head.setSkinOverlayWash(0, progress);    // shower: 0 = dirty .. 1 = clean; < 0 = off
+head.setSkinOverlayWash(0, progress);    // washing: 0 = dirty .. 1 = clean; < 0 = off
 head.setSkinWater(wet, panic);           // panic near 1 turns the water to blood
 ```
 
@@ -50,18 +50,18 @@ part). Paths are game paths (no `res/`).
   write), and every pass over a part is pinned to one VU1 package size
   (`pinPackageSize`) so they classify against the frustum identically.
 
-Converter for the overlay PNGs: Lucid's `tools/overlay2pal.py` (RGBA with
-alpha = order -> 8-bit palette, 64 order bins x 4 colours, or 32 x 8 for
-damage's per-item colours).
+Converter for the overlay PNGs: any small script that turns RGBA (alpha =
+reveal order) into an 8-bit palette, 64 order bins x 4 colours, or 32 x 8 for
+damage's per-item colours.
 
-## Cost (PCSX2, Lucid's game head: 3.5k-tri head, 2.1k-tri hair)
+## Cost (PCSX2, a test head: 3.5k-tri head, 2.1k-tri hair)
 
 | | head still | head animated |
 |---|---|---|
 | no overlays | 6.0 ms | 11.6 ms |
 | grime (most of the skin) | +0.3 | +3 to +7 (rises with coverage) |
 | damage | +0.3 | under +0.1 (a few marks) |
-| shower: wash front + water | +1.6 | about +6 |
+| washing: wash front + water | +1.6 | about +6 |
 | water at full panic (all parts) | about +2 | about +11 |
 
 What keeps it cheap:

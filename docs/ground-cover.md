@@ -323,7 +323,7 @@ cutout (foliage, grates, decals), not only grass.
 
 Verified: a 12-per-square-metre terrain cover (far cards, near tufts and
 push on) in PCSX2 and on PC with `tools/pc-parity.sh` (frame 240): the same
-camera, mean difference 5.19/255; the Lucid lighting room still matches
+camera, mean difference 5.19/255; the lighting example still matches
 (5.86/255). The same project builds as an Xbox ISO. Not yet on PC/Xbox: the
 grass is not lit there either (as on PS2), and nothing PS2-only was changed
 for it.

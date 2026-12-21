@@ -104,7 +104,7 @@ with no copy then installs at once and logs `INSTALL selftest:` lines and
 - In `PCSX2.ini`, set `[DEV9/Hdd] HddEnable = true` and `HddFile = <path>`.
 - Export the ISO (`--export-iso`) and boot it twice.
 
-Checked on 2026-12-21 with Josh's SCPH-39001 BIOS and texture-feeds (41
+Checked on 2026-12-21 with a dumped SCPH-39001 BIOS and texture-feeds (41
 files):
 - The first boot installed. A re-exported ISO ignored the older copy and
   installed again.

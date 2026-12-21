@@ -3682,7 +3682,7 @@ struct ShadowSubBox {
 // keyed by gameModels index; cleared whenever the model table changes size.
 inline std::vector<std::vector<ShadowSubBox>> g_shadowSubBoxes;
 
-// Modified by TyraX (GoBox): a stripped part drops its triangle list after
+// Modified by TyraX Omni: a stripped part drops its triangle list after
 // load (see loadModel); the rare consumers that want triangles get them
 // back from the strip here. Runs are `run` vertices long and independent;
 // joins and padding make zero-area triangles, which are skipped.
@@ -7492,7 +7492,7 @@ void TerrainGame::loadModelAsset(int i,
       all.insert(all.end(), part.verts.begin(), part.verts.end());
     gm.collider.build(all.data(), (u32)(all.size() / 8), 8);
   }
-  // Modified by TyraX (GoBox): a part that renders from its STRIP never
+  // Modified by TyraX Omni: a part that renders from its STRIP never
   // reads its triangle LIST again once the collider exists - the shading
   // bake, the torch receivers and the shadow fallback all walk the strip -
   // so the list's 32 bytes per corner are dropped (an 8k-triangle prop
@@ -10147,7 +10147,7 @@ void TerrainGame::loadModelAsset(int i,
       all.insert(all.end(), part.verts.begin(), part.verts.end());
     gm.collider.build(all.data(), (u32)(all.size() / 8), 8);
   }
-  // Modified by TyraX (GoBox): a part that renders from its STRIP never
+  // Modified by TyraX Omni: a part that renders from its STRIP never
   // reads its triangle LIST again once the collider exists - the shading
   // bake, the torch receivers and the shadow fallback all walk the strip -
   // so the list's 32 bytes per corner are dropped (an 8k-triangle prop
