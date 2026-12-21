@@ -116,6 +116,9 @@ if(TYRA_XBOX_TEST_VIDEO_FLAGS)
   target_compile_definitions(tyra_xbox PRIVATE
     TYRA_XBOX_TEST_VIDEO_FLAGS=${TYRA_XBOX_TEST_VIDEO_FLAGS})
 endif()
+# Anti-aliasing: samples a pixel (docs/xbox-target.md, "Anti-aliasing").
+set(TYRA_XBOX_AA "4" CACHE STRING "Anti-aliasing at 480: 0 (off), 2 or 4 samples")
+target_compile_definitions(tyra_xbox PRIVATE TYRA_XBOX_AA=${TYRA_XBOX_AA})
 # 3D textures as uncompressed RGBA, as before DXT (for comparing).
 option(TYRA_XBOX_RGBA_TEXTURES "Uncompressed 3D textures, no mipmaps" OFF)
 if(TYRA_XBOX_RGBA_TEXTURES)
@@ -147,11 +150,13 @@ target_link_libraries(tyra_xbox PUBLIC pbgl
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/xbox_pad.cpp
   PROPERTIES COMPILE_DEFINITIONS "USBH_USE_EXTERNAL_CONFIG=\"usbh_config_xbox.h\"")
 
-# tools/xbox/setup.sh patches nxdk twice (docs/xbox-target.md, "nxdk and
-# pbGL traps"): weak strtod stubs and printf floats. An nxdk set up before
-# that fails to link (duplicate strtod) or prints no floats: say so here.
+# tools/xbox/setup.sh patches nxdk (docs/xbox-target.md, "nxdk and pbGL
+# traps"): weak strtod stubs, printf floats and pbkit's surface switch
+# (anti-aliasing). An nxdk set up before that fails to link (duplicate
+# strtod, no pb_target_back_surface) or prints no floats: say so here.
 foreach(_patch "lib/xboxrt/libc_extensions/stdlib_ext_.c|TYRAX_WEAK_STRTOD"
-               "lib/pdclib/functions/_PDCLIB/_PDCLIB_print.c|TYRAX_PDCLIB_FLOAT")
+               "lib/pdclib/functions/_PDCLIB/_PDCLIB_print.c|TYRAX_PDCLIB_FLOAT"
+               "lib/pbkit/pbkit.c|pb_target_back_surface")
   string(REPLACE "|" ";" _patch "${_patch}")
   list(GET _patch 0 _file)
   list(GET _patch 1 _mark)

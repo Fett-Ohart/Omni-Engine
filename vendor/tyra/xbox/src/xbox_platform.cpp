@@ -20,6 +20,7 @@
 #include <hal/debug.h>
 #include <pbkit/pbkit.h>
 #include <pbkit/nv_regs.h>
+#include <xboxkrnl/xboxkrnl.h>
 #define GL_GLEXT_PROTOTYPES
 #include <pbgl.h>
 #include <GL/gl.h>
@@ -125,12 +126,76 @@ uint32_t* pushCursor() {
 // texture into unit 0. Unbinding afterwards makes pbGL resend its own
 // texture on its next draw.
 const XboxDxt::Texture* pendingDxt = nullptr;
+constexpr DWORD NvMask(DWORD mask, DWORD value) {
+  return (value << (__builtin_ffs(static_cast<int>(mask)) - 1)) & mask;
+}
 bool pendingAlphaKill = false;
 
+// --- Anti-aliasing (docs/xbox-target.md, "Anti-aliasing"). The frame is
+// drawn into a surface with 2 or 4 samples a pixel (the NV2A's multisample
+// surface: the draws stay in screen pixels, the GPU spreads them over the
+// samples), then endFrame averages it into pbkit's back buffer with one
+// bilinear full-screen quad. TYRA_XBOX_AA = 0, 2 or 4; off at 720p.
+#if !defined(TYRA_XBOX_AA)
+#define TYRA_XBOX_AA 4
+#endif
+struct AaSurface {
+  void* color = nullptr;
+  void* depth = nullptr;
+  int scaleX = 1, scaleY = 1;  // samples across and down a pixel
+  DWORD pitch = 0;             // bytes a row of samples
+  DWORD mode = 0;              // NV097_SET_SURFACE_FORMAT_ANTI_ALIASING_*
+};
+AaSurface aa;
+bool pendingResolve = false;  // the next inline draw samples aa.color
+
 void endPendingTexture() {
-  if (!pendingDxt) return;
+  if (!pendingDxt && !pendingResolve) return;
   pendingDxt = nullptr;
+  pendingResolve = false;
   glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+// Draw into the frame: the anti-aliased surface, or pbkit's back buffer.
+void targetFrame() {
+  if (aa.color) {
+    pb_target_surface(reinterpret_cast<DWORD>(aa.color),
+                      reinterpret_cast<DWORD>(aa.depth), kWidth, kHeight,
+                      aa.pitch, aa.pitch, kHeight * aa.scaleY, aa.mode);
+  } else {
+    pb_target_back_buffer();
+  }
+}
+
+// Texture unit 0 reading aa.color as a linear (unswizzled) A8R8G8B8 image.
+// Linear textures take texel coordinates, not 0..1.
+uint32_t* pushResolveTexture(uint32_t* p) {
+  const DWORD w = static_cast<DWORD>(kWidth * aa.scaleX);
+  const DWORD h = static_cast<DWORD>(kHeight * aa.scaleY);
+  const DWORD format =
+      NvMask(NV097_SET_TEXTURE_FORMAT_CONTEXT_DMA, 2) |
+      NvMask(NV097_SET_TEXTURE_FORMAT_BORDER_SOURCE,
+             NV097_SET_TEXTURE_FORMAT_BORDER_SOURCE_COLOR) |
+      NvMask(NV097_SET_TEXTURE_FORMAT_DIMENSIONALITY, 2) |
+      NvMask(NV097_SET_TEXTURE_FORMAT_COLOR,
+             NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_A8R8G8B8) |
+      NvMask(NV097_SET_TEXTURE_FORMAT_MIPMAP_LEVELS, 1);
+  constexpr DWORD kClamp = 3u | (3u << 8) | (3u << 16);  // clamp to edge
+  const DWORD filter = NvMask(NV097_SET_TEXTURE_FILTER_MIN, 2) |  // bilinear
+                       NvMask(NV097_SET_TEXTURE_FILTER_MAG, 2) |
+                       NvMask(0x0000E000, 1);
+  const DWORD control = NvMask(NV097_SET_TEXTURE_CONTROL0_ENABLE, 1) |
+                        NvMask(NV097_SET_TEXTURE_CONTROL0_MAX_LOD_CLAMP, 4095);
+  p = pb_push1(p, NV097_SET_TEXTURE_OFFSET,
+               reinterpret_cast<DWORD>(aa.color) & 0x03FFFFFF);
+  p = pb_push1(p, NV097_SET_TEXTURE_FORMAT, format);
+  p = pb_push1(p, NV097_SET_TEXTURE_PALETTE, 0);
+  p = pb_push1(p, NV097_SET_TEXTURE_ADDRESS, kClamp);
+  p = pb_push1(p, NV097_SET_TEXTURE_CONTROL0, control);
+  p = pb_push1(p, NV097_SET_TEXTURE_CONTROL1, aa.pitch << 16);
+  p = pb_push1(p, NV097_SET_TEXTURE_FILTER, filter);
+  p = pb_push1(p, NV097_SET_TEXTURE_IMAGE_RECT, (w << 16) | h);
+  return p;
 }
 
 void reservePush(size_t words) {
@@ -168,6 +233,7 @@ void drawInline(GLenum prim, u32 n, const Vec4* pos,
   const DWORD stride = words * 4;
   uint32_t* p = pb_begin();
   if (pendingDxt) p = XboxDxt::push(p, *pendingDxt, pendingAlphaKill);
+  if (pendingResolve) p = pushResolveTexture(p);
   p = pushFormat(p, kAttrPos, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
                  stride);
   p = pushFormat(p, kAttrColor, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_D3D,
@@ -208,9 +274,6 @@ void drawInline(GLenum prim, u32 n, const Vec4* pos,
 // shaders/xbox_lit.vp on the NV2A: the transform and the directional
 // lighting the PS2 does on VU1, instead of on the CPU. pbGL drives the
 // fixed pipeline, so the program is switched on for the draw and off after.
-constexpr DWORD NvMask(DWORD mask, DWORD value) {
-  return (value << (__builtin_ffs(static_cast<int>(mask)) - 1)) & mask;
-}
 const uint32_t kLitProgram[] = {
 #include "xbox_lit.inl"
 };
@@ -395,6 +458,9 @@ void drawInlineSkin(GLenum prim, u32 n, const XboxSkin::DrawPart& part,
   frameVerts += n;
 }
 
+void startAa(bool hd);
+void resolveAa();
+
 }  // namespace
 
 float initWindow(RendererCore*) {
@@ -430,12 +496,15 @@ float initWindow(RendererCore*) {
   pbgl_set_swap_interval(1);  // 60 Hz like an NTSC PS2
   loadLitProgram();
   glViewport(0, 0, kWidth, kHeight);
+  startAa(hd);
   const VIDEO_MODE mode = XVideoGetMode();
-  printf("TyraX Xbox: video up, %dx%d %s, %s (dashboard flags %08lx)\n",
+  printf("TyraX Xbox: video up, %dx%d %s, %s (dashboard flags %08lx), "
+         "%dx anti-aliasing\n",
          mode.width, mode.height,
          hd ? "720p" : (video & VIDEO_MODE_480P) ? "480p if the cable allows"
                                                  : "480i",
-         wide ? "16:9" : "4:3", static_cast<unsigned long>(video));
+         wide ? "16:9" : "4:3", static_cast<unsigned long>(video),
+         aa.color ? aa.scaleX * aa.scaleY : 1);
 
   started = true;
   // Above 1.5 the engine turns on its widescreen projection; the draws
@@ -445,6 +514,7 @@ float initWindow(RendererCore*) {
 }
 
 void beginFrame(RendererCore*, const Color& clear) {
+  if (aa.color) targetFrame();  // the swap left pbkit's back buffer bound
   glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F, 1.0F);
   glDepthMask(GL_TRUE);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
@@ -458,6 +528,9 @@ void beginTarget(Texture* target, unsigned int address,
   if (target) shownTargets[target] = shownAddress;
   activeTarget = address;
   targetSize = size;
+  // With anti-aliasing the frame has its own depth buffer: the target takes
+  // pbkit's (screen-sized, the layout the extra buffer's rows match).
+  if (aa.color) pb_target_back_surface();
   pb_target_extra_buffer(0);
   // pbGL counts viewport rows from the bottom (GL style): this puts the
   // square in the surface's first rows, where endTarget copies from.
@@ -513,15 +586,17 @@ void endTarget() {
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, size, size, GL_RGBA,
                     GL_UNSIGNED_BYTE, targetPixels.data());
   }
-  pb_target_back_buffer();
+  targetFrame();
   glDisable(GL_SCISSOR_TEST);
   glViewport(0, 0, kWidth, kHeight);
-  // The target's depth sits in the shared buffer's corner: give the main
-  // view back a clean depth and stencil there.
-  setClearRect(size, size);
-  glDepthMask(GL_TRUE);
-  glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-  setClearRect(kWidth, kHeight);
+  if (!aa.color) {
+    // The target's depth sits in the shared buffer's corner: give the main
+    // view back a clean depth and stencil there.
+    setClearRect(size, size);
+    glDepthMask(GL_TRUE);
+    glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    setClearRect(kWidth, kHeight);
+  }
   targetSize = 0;
 }
 
@@ -534,6 +609,7 @@ void endFrame(RendererCore*) {
   // "foreign" GS work: on the PS2 a sprite, a mask or the flip. The same
   // here, or a pipelined frame's scene lands after the next frame's clear.
   Vif1Queue::beforeForeignWork();
+  if (aa.color) resolveAa();
   pbgl_swap_buffers();  // waits for the GPU and rewinds the push buffer
   for (XboxDxt::Texture& t : dxtGraveyard) XboxDxt::release(&t);
   dxtGraveyard.clear();
@@ -680,6 +756,60 @@ unsigned char toByte(float v) {
 // Texturing as the GS does it: texel * colour / 128. GL 1.x vertex colours
 // stop at 1.0, so the colour goes in at half (c / 256) and the combiner
 // doubles the result (RGB_SCALE / ALPHA_SCALE 2).
+void startAa(bool hd) {
+  if (TYRA_XBOX_AA < 2 || hd) return;  // 720p: no memory or fill rate to spare
+  aa.scaleX = 2;
+  aa.scaleY = TYRA_XBOX_AA >= 4 ? 2 : 1;
+  aa.mode = TYRA_XBOX_AA >= 4
+                ? NV097_SET_SURFACE_FORMAT_ANTI_ALIASING_SQUARE_OFFSET_4
+                : NV097_SET_SURFACE_FORMAT_ANTI_ALIASING_CENTER_CORNER_2;
+  aa.pitch = static_cast<DWORD>(kWidth * aa.scaleX * 4);
+  const SIZE_T bytes = static_cast<SIZE_T>(aa.pitch) * kHeight * aa.scaleY;
+  // Colour (A8R8G8B8) and depth (Z24S8), both in samples. Contiguous and
+  // write-combined like pbkit's own buffers: only the GPU touches them.
+  aa.color = MmAllocateContiguousMemoryEx(bytes, 0, 0x03FFAFFF, 0x1000,
+                                          PAGE_WRITECOMBINE | PAGE_READWRITE);
+  aa.depth = MmAllocateContiguousMemoryEx(bytes, 0, 0x03FFAFFF, 0x1000,
+                                          PAGE_WRITECOMBINE | PAGE_READWRITE);
+  if (!aa.color || !aa.depth) {
+    if (aa.color) MmFreeContiguousMemory(aa.color);
+    if (aa.depth) MmFreeContiguousMemory(aa.depth);
+    aa = AaSurface();
+    printf("TyraX Xbox: no memory for anti-aliasing, drawing without\n");
+  }
+}
+
+// The anti-aliased frame into pbkit's back buffer: one quad whose every
+// pixel samples the exact middle of its samples (2x2 or 2x1), where the
+// bilinear filter weighs them all the same.
+void resolveAa() {
+  pb_target_back_surface();
+  glViewport(0, 0, kWidth, kHeight);
+  glDisable(GL_SCISSOR_TEST);
+  glMatrixMode(GL_PROJECTION);
+  glLoadIdentity();
+  glOrtho(0.0, kWidth, kHeight, 0.0, -1.0, 1.0);
+  glMatrixMode(GL_MODELVIEW);
+  glLoadIdentity();
+  glEnable(GL_TEXTURE_2D);
+  glBindTexture(GL_TEXTURE_2D, dxtStandIn());  // the real one: pushResolveTexture
+  glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+  glDisable(GL_DEPTH_TEST);
+  glDepthMask(GL_FALSE);
+  glDisable(GL_ALPHA_TEST);
+  glDisable(GL_BLEND);
+  const float w = static_cast<float>(kWidth), h = static_cast<float>(kHeight);
+  const float u = w * aa.scaleX, v = h * aa.scaleY;
+  const Vec4 pos[4] = {Vec4(0.0F, 0.0F, 0.0F, 1.0F), Vec4(w, 0.0F, 0.0F, 1.0F),
+                       Vec4(w, h, 0.0F, 1.0F), Vec4(0.0F, h, 0.0F, 1.0F)};
+  const unsigned char white[16] = {255, 255, 255, 255, 255, 255, 255, 255,
+                                   255, 255, 255, 255, 255, 255, 255, 255};
+  const float uv[8] = {0.0F, 0.0F, u, 0.0F, u, v, 0.0F, v};
+  pendingResolve = true;
+  drawInline(GL_QUADS, 4, pos, white, uv);
+  glDepthMask(GL_TRUE);
+}
+
 void setModulate2x(bool on) {
   if (on) {
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
