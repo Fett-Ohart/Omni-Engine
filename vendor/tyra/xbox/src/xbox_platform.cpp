@@ -17,6 +17,7 @@
 #include <hal/video.h>
 #include <hal/debug.h>
 #include <pbkit/pbkit.h>
+#include <pbkit/nv_regs.h>
 #define GL_GLEXT_PROTOTYPES
 #include <pbgl.h>
 #include <GL/gl.h>
@@ -44,6 +45,8 @@
 
 extern int tyraPcHardwareShadow;  // pc_hw_shadow.cpp
 void tyraXboxStartPads();          // xbox_pad.cpp
+// <windows.h> would bring near/far macros into the engine headers.
+extern "C" DWORD GetTickCount(void);
 
 namespace Tyra {
 namespace Platform {
@@ -88,6 +91,92 @@ void setClearRect(int w, int h) {
 std::vector<unsigned char> colors;
 std::vector<float> uvs;
 
+// --- The push buffer. pbkit's default is 512 KB, rewound once a frame (at
+// the swap): pbGL's immediate mode spends ~17 words a vertex, so a scene
+// past ~7,700 vertices ran off its end. Draws now go as inline arrays (6
+// words a textured vertex) into a 4 MB buffer, and a draw that would not fit
+// first rewinds it (pb_reset waits for the GPU to catch up). ---
+constexpr DWORD kPushBytes = 4 * 1024 * 1024;
+constexpr size_t kPushSlack = 64 * 1024 / 4;  // words kept free for state
+uint32_t* pushHead = nullptr;                // where the buffer starts
+unsigned long frameVerts = 0, frameRewinds = 0;
+
+uint32_t* pushCursor() {
+  uint32_t* p = pb_begin();
+  pb_end(p);
+  return p;
+}
+
+void reservePush(size_t words) {
+  uint32_t* p = pushCursor();
+  if (!pushHead) pushHead = p;
+  if (static_cast<size_t>(p - pushHead) + words + kPushSlack >
+      kPushBytes / 4) {
+    pb_reset();
+    frameRewinds++;
+  }
+}
+
+// One draw as an NV2A inline array: position (3 floats, attribute 0),
+// colour (4 bytes, B G R A, attribute 3) and, when textured, UV (2 floats,
+// attribute 8 = texture 0). The attribute formats are set for the draw and
+// switched off after it, so pbGL's own immediate-mode draws are unaffected.
+constexpr DWORD kAttrPos = 0, kAttrColor = 3, kAttrTex0 = 9;
+
+uint32_t* pushFormat(uint32_t* p, DWORD attr, DWORD type, DWORD size,
+                     DWORD stride) {
+  return pb_push1(p, NV097_SET_VERTEX_DATA_ARRAY_FORMAT + attr * 4,
+                  type | (size << 4) | (stride << 8));
+}
+
+void drawInline(GLenum prim, u32 n, const float* pos,
+                const unsigned char* rgba, const float* uv) {
+  const DWORD words = uv ? 6 : 4;
+  // The data plus one method header per 2040-word slice.
+  reservePush(static_cast<size_t>(n) * words + n * words / 2040 + 64);
+
+  const DWORD stride = words * 4;
+  uint32_t* p = pb_begin();
+  p = pushFormat(p, kAttrPos, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
+                 stride);
+  p = pushFormat(p, kAttrColor, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_D3D,
+                 4, stride);
+  p = pushFormat(p, kAttrTex0, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F,
+                 uv ? 2 : 0, uv ? stride : 0);
+  pb_end(p);
+
+  glBegin(prim);  // flushes pbGL's state, then SET_BEGIN_END(prim)
+  p = pb_begin();
+  const u32 perSlice = 2040 / words;
+  for (u32 first = 0; first < n; first += perSlice) {
+    const u32 count = std::min(perSlice, n - first);
+    pb_push(p++, NV2A_SUPPRESS_COMMAND_INCREMENT(NV097_INLINE_ARRAY),
+            count * words);
+    for (u32 i = first; i < first + count; i++) {
+      std::memcpy(p, &pos[i * 3], 12);
+      p += 3;
+      const unsigned char* c = &rgba[i * 4];
+      *p++ = static_cast<uint32_t>(c[2]) | (static_cast<uint32_t>(c[1]) << 8) |
+             (static_cast<uint32_t>(c[0]) << 16) |
+             (static_cast<uint32_t>(c[3]) << 24);
+      if (uv) {
+        std::memcpy(p, &uv[i * 2], 8);
+        p += 2;
+      }
+    }
+  }
+  pb_end(p);
+  glEnd();
+
+  p = pb_begin();
+  p = pushFormat(p, kAttrPos, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0, 0);
+  p = pushFormat(p, kAttrColor, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0,
+                 0);
+  p = pushFormat(p, kAttrTex0, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0, 0);
+  pb_end(p);
+  frameVerts += n;
+}
+
 }  // namespace
 
 float initWindow(RendererCore*) {
@@ -96,6 +185,7 @@ float initWindow(RendererCore*) {
   tyraXboxStartPads();
   XVideoSetMode(kWidth, kHeight, 32, REFRESH_DEFAULT);
   pb_extra_buffers(1);  // the render-target surface (beginTarget)
+  pb_size(kPushBytes);  // before pb_init (in pbgl_init); see reservePush
   // pbgl_init answers 0 on success and a negative code on failure.
   if (const int err = pbgl_init(GL_TRUE)) {
     printf("TyraX Xbox: pbgl_init failed (%d)\n", err);
@@ -194,7 +284,24 @@ void showTarget(Texture* target, unsigned int shownAddress) {
 }
 
 void endFrame(RendererCore*) {
-  pbgl_swap_buffers();
+  pbgl_swap_buffers();  // waits for the GPU and rewinds the push buffer
+  pushHead = pushCursor();
+  // Once every 5 s: frame rate and load, for xemu runs and soak logs.
+  static unsigned frames = 0;
+  static unsigned long verts = 0, rewinds = 0;
+  static DWORD since = GetTickCount();
+  frames++;
+  verts += frameVerts;
+  rewinds += frameRewinds;
+  frameVerts = frameRewinds = 0;
+  const DWORD now = GetTickCount();
+  if (now - since >= 5000) {
+    printf("TyraX Xbox: %u fps, %lu vertices a frame, %lu push rewinds\n",
+           frames * 1000 / (now - since), verts / frames, rewinds);
+    frames = 0;
+    verts = rewinds = 0;
+    since = now;
+  }
 }
 
 namespace {
@@ -456,13 +563,8 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   } else {
     glDisable(GL_BLEND);
   }
-  glBegin(bag->stripped ? GL_TRIANGLE_STRIP : GL_TRIANGLES);
-  for (u32 i = 0; i < n; i++) {
-    glColor4ub(colors[i * 4], colors[i * 4 + 1], colors[i * 4 + 2], colors[i * 4 + 3]);
-    if (textured) glTexCoord2f(uvs[i * 2], uvs[i * 2 + 1]);
-    glVertex3f(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
-  }
-  glEnd();
+  drawInline(bag->stripped ? GL_TRIANGLE_STRIP : GL_TRIANGLES, n,
+             positions.data(), colors.data(), textured ? uvs.data() : nullptr);
 }
 
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
