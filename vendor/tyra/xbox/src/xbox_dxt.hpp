@@ -42,8 +42,10 @@ bool make(const unsigned char* rgba, int width, int height, Texture* out);
  * the swap that follows its last draw). */
 void release(Texture* t);
 
-/** Writes texture unit 0's registers for `t` at `p` (inside a pb span). */
-uint32_t* push(uint32_t* p, const Texture& t, bool alphaKill);
+/** Writes a texture unit's registers (unit 0 unless given) for `t` at `p`
+ * (inside a pb span). */
+uint32_t* push(uint32_t* p, const Texture& t, bool alphaKill,
+               unsigned unit = 0);
 
 /** Running totals for the log: compressed bytes and the RGBA they replace. */
 void totals(uint32_t* compressed, uint32_t* rgba, uint32_t* count);

@@ -84,6 +84,11 @@ diff:
   Left: the editor writing those twins itself (e.g. a GLB's embedded
   texture over 512 px, which the PS2 build halves); encoding them at build
   time instead of at load.
+- Bump mapping from `.nrm.png` twins under spot/point lights (2026-12-21).
+  Left: projected pools (a gobo flashlight) and lit bags are not bumped; a
+  floor bumped by a generated twin is a few percent darker than the PS2.
+- Skinned characters with dark triangle patches in a large test scene
+  (not in the character-generator example); not yet looked into.
 - The cube example's runtime procedural rooms do not appear on Xbox (only
   the floor draws); not yet looked into.
 - Shared with PS2/PC: per-platform button prompts. The hard-drive install
