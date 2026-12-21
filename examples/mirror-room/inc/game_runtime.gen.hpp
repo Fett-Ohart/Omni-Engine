@@ -2833,7 +2833,7 @@ inline void drawDebugHud(Engine* engine, const Vec4& camPos, const Vec4& camAt) 
     // it is not. Those modes refresh at 50 and 60 Hz, and a frame that misses
     // its field halves to 25 or 30 respectively; getRefreshRate() is the
     // engine's own answer (DTV modes 60, Pal576i 50, the rest follow the video
-    // mode). Reported as "coś tu chyba źle liczy".
+    // mode). Reported as "coĹ› tu chyba Ĺşle liczy".
     const float cap = engine->renderer.core.getSettings().getRefreshRate();
     if (engine->info.isPresentingExtraFrames())
       snprintf(line, sizeof(line), "FPS %.1f SHOWN %.1f/%.0f",

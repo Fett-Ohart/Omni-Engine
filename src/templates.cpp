@@ -46,6 +46,7 @@
 #include "physhull.hpp"
 #include "primmesh.hpp"
 #include "particletex.hpp"
+#include "groundcover.hpp"
 #include "platform.hpp"
 #include "prefab.hpp"
 #include "procgen.hpp"  // baked instanced volumes are evaluated for their table
@@ -559,6 +560,20 @@ static std::vector<std::string> collectMaterialPaths(const Project& p) {
     for (const SceneData& sc : p.scenes)
         for (const SceneObject& o : sc.objects)
             for (const SceneObject& c : project::emitterLayerObjects(p, o)) scan(c);
+    // Ground cover cards (docs/ground-cover.md), last of all for the same
+    // reason.
+    for (const SceneData& sc : p.scenes)
+        for (const groundcover::Entry& e : groundcover::covers(sc)) {
+            const std::string m = groundcover::materialOf(e.cover);
+            if (std::find(paths.begin(), paths.end(), m) == paths.end())
+                paths.push_back(m);
+            // A near model's own material (the built-in clump wears the card's).
+            if (e.cover.nearModel && !e.cover.nearModelPath.empty()) {
+                const std::string nm = groundcover::nearProto(p, e.cover).material;
+                if (!nm.empty() && std::find(paths.begin(), paths.end(), nm) == paths.end())
+                    paths.push_back(nm);
+            }
+        }
     return paths;
 }
 
@@ -2602,11 +2617,38 @@ class TerrainGame : public Tyra::Game {
     float lodDist2;         // switch distance squared (0 = never)
     unsigned char bucket;   // shading bucket of the yaw
   };
+  // Far cells (docs/procedural-generation.md, "Far cells"): once a whole
+  // cell is past every copy's distant-version distance and inside its draw
+  // distance, its distant copies are baked ONCE into world-space bags, one
+  // per (texture, filter), and drawn as a few ordinary bags instead of an
+  // MVP + REF per copy. The picture is the same - the same distant geometry
+  // with the same yaw-bucket colours - minus the EE price per copy.
+  struct ProcFarBag {
+    Tyra::Texture* texture = nullptr;
+    unsigned char filter = 0;
+    BagArray<Tyra::Vec4> vertices, sts;
+    BagArray<Tyra::Color> colors;
+    std::unique_ptr<Tyra::StaPipBag> bag;
+    std::unique_ptr<Tyra::StaPipColorBag> colorBag;
+    std::unique_ptr<Tyra::StaPipTextureBag> texBag;
+  };
+  struct ProcFarCell {
+    std::vector<std::unique_ptr<ProcFarBag>> bags;
+    int verts = 0;
+    bool ready = false;
+    unsigned lastDrawn = 0;
+  };
   struct ProcInstCell {
     int owner;  // procrt volume, -4 = a baked instanced volume
     float mn[3], mx[3];
     float drawDist;
     int first, count;  // range in procInsts
+    // Copies with a distant version, and the largest switch distance among
+    // them (squared): past it from every point of the box, all of them draw
+    // distant - the far-cell condition.
+    int lodCopies = 0;
+    float farFrom2 = 0.0F;
+    std::shared_ptr<ProcFarCell> far;  // shared: procClearInstances copies cells
   };
   std::vector<ProcInst> procInsts;
   std::vector<ProcInstCell> procInstCells;
@@ -2621,6 +2663,16 @@ class TerrainGame : public Tyra::Game {
   void procFinishInstances(int owner, float cell, float drawDist, int from);
   void procClearInstances(int owner);
   void renderProcInstances();
+  // Far cells: bags kept for reuse (a bag object is never freed while the
+  // game runs - its retired streams are), the shared info bag, and the
+  // vertices held by built cells against kProcFarVertCap.
+  std::vector<std::unique_ptr<ProcFarBag>> procFarPool;
+  std::unique_ptr<Tyra::StaPipInfoBag> procFarInfo;
+  Tyra::M4x4 procFarIdentity;
+  int procFarVerts = 0;
+  unsigned procFarFrame = 0;
+  int procFarBuild(ProcInstCell& c);
+  void procFarRetire(ProcFarCell& f);
   // Live prefab instances, so Despawn Prefab can find what it made.
   struct PrefabInstance {
     int prefab = -1;              // PREFAB_NAMES index, -1 = free slot
@@ -3433,6 +3485,11 @@ class TerrainGame : public Tyra::Game {
   void buildParticles();
   void buildParticleSystem(int objectIndex, int layer);  // layer -1 = own
   void updateParticles();
+  // Ground cover (docs/ground-cover.md): the ring of grass cards around the
+  // camera. Empty bodies unless the project has a cover (GROUND_COVER_ON).
+  void buildGroundCover();
+  void updateGroundCover();
+  void renderGroundCover();
 
   // One-shot particle bursts (ScriptContext::spawnFx, docs/weapons.md). ONE
   // pool for the whole game: a burst has no owner, it is fired at a world
@@ -5264,11 +5321,38 @@ class TerrainGame : public Tyra::Game {
     float lodDist2;         // switch distance squared (0 = never)
     unsigned char bucket;   // shading bucket of the yaw
   };
+  // Far cells (docs/procedural-generation.md, "Far cells"): once a whole
+  // cell is past every copy's distant-version distance and inside its draw
+  // distance, its distant copies are baked ONCE into world-space bags, one
+  // per (texture, filter), and drawn as a few ordinary bags instead of an
+  // MVP + REF per copy. The picture is the same - the same distant geometry
+  // with the same yaw-bucket colours - minus the EE price per copy.
+  struct ProcFarBag {
+    Tyra::Texture* texture = nullptr;
+    unsigned char filter = 0;
+    BagArray<Tyra::Vec4> vertices, sts;
+    BagArray<Tyra::Color> colors;
+    std::unique_ptr<Tyra::StaPipBag> bag;
+    std::unique_ptr<Tyra::StaPipColorBag> colorBag;
+    std::unique_ptr<Tyra::StaPipTextureBag> texBag;
+  };
+  struct ProcFarCell {
+    std::vector<std::unique_ptr<ProcFarBag>> bags;
+    int verts = 0;
+    bool ready = false;
+    unsigned lastDrawn = 0;
+  };
   struct ProcInstCell {
     int owner;  // procrt volume, -4 = a baked instanced volume
     float mn[3], mx[3];
     float drawDist;
     int first, count;  // range in procInsts
+    // Copies with a distant version, and the largest switch distance among
+    // them (squared): past it from every point of the box, all of them draw
+    // distant - the far-cell condition.
+    int lodCopies = 0;
+    float farFrom2 = 0.0F;
+    std::shared_ptr<ProcFarCell> far;  // shared: procClearInstances copies cells
   };
   std::vector<ProcInst> procInsts;
   std::vector<ProcInstCell> procInstCells;
@@ -5283,6 +5367,16 @@ class TerrainGame : public Tyra::Game {
   void procFinishInstances(int owner, float cell, float drawDist, int from);
   void procClearInstances(int owner);
   void renderProcInstances();
+  // Far cells: bags kept for reuse (a bag object is never freed while the
+  // game runs - its retired streams are), the shared info bag, and the
+  // vertices held by built cells against kProcFarVertCap.
+  std::vector<std::unique_ptr<ProcFarBag>> procFarPool;
+  std::unique_ptr<Tyra::StaPipInfoBag> procFarInfo;
+  Tyra::M4x4 procFarIdentity;
+  int procFarVerts = 0;
+  unsigned procFarFrame = 0;
+  int procFarBuild(ProcInstCell& c);
+  void procFarRetire(ProcFarCell& f);
   // Live prefab instances, so Despawn Prefab can find what it made.
   struct PrefabInstance {
     int prefab = -1;              // PREFAB_NAMES index, -1 = free slot
@@ -6095,6 +6189,11 @@ class TerrainGame : public Tyra::Game {
   void buildParticles();
   void buildParticleSystem(int objectIndex, int layer);  // layer -1 = own
   void updateParticles();
+  // Ground cover (docs/ground-cover.md): the ring of grass cards around the
+  // camera. Empty bodies unless the project has a cover (GROUND_COVER_ON).
+  void buildGroundCover();
+  void updateGroundCover();
+  void renderGroundCover();
 
   // One-shot particle bursts (ScriptContext::spawnFx, docs/weapons.md). ONE
   // pool for the whole game: a burst has no owner, it is fired at a world
@@ -40248,8 +40347,14 @@ static std::string textureDataHeader(const Project& p) {
     out << "};\n"
         << "constexpr float TERRAIN_TINTS[" << p.scenes.size() << "][3] = {";
     for (size_t si = 0; si < p.scenes.size(); ++si)
-        out << (si ? ", " : "") << "{" << floatLit(terrain[si].kd[0]) << ", "
-            << floatLit(terrain[si].kd[1]) << ", " << floatLit(terrain[si].kd[2]) << "}";
+    {
+        // Ground under cover (docs/ground-cover.md): the Kd pulled towards the
+        // cards' colour; unchanged without a cover (byte-identical output).
+        float kd[3];
+        groundcover::groundKd(p, p.scenes[si], -1, terrain[si], kd);
+        out << (si ? ", " : "") << "{" << floatLit(kd[0]) << ", " << floatLit(kd[1])
+            << ", " << floatLit(kd[2]) << "}";
+    }
     out << "};\n"
         // Macro ground variation (docs/terrain-painting.md): value-noise tint
         // multiplied into the vertex shade while chunks bake. 0 = off.
@@ -40350,9 +40455,11 @@ static std::string textureDataHeader(const Project& p) {
                     const project::TerrainMaterial m = layerMat(p.scenes[si], li);
                     // No material assigned = the neutral gray the editor shows.
                     const float g = m.present ? 1.0f : 0.6f;
-                    out << floatLit(m.present ? m.kd[0] : g) << ", "
-                        << floatLit(m.present ? m.kd[1] : g) << ", "
-                        << floatLit(m.present ? m.kd[2] : g);
+                    float kd[3];
+                    groundcover::groundKd(p, p.scenes[si], (int)li, m, kd);
+                    out << floatLit(m.present ? kd[0] : g) << ", "
+                        << floatLit(m.present ? kd[1] : g) << ", "
+                        << floatLit(m.present ? kd[2] : g);
                 } else {
                     out << "0, 0, 0";
                 }
@@ -40384,6 +40491,164 @@ static std::string textureDataHeader(const Project& p) {
         out << "};\n"
             << "constexpr bool TERRAIN_LAYER_GRIP_ANY = "
             << (anyGrip ? "true" : "false") << ";\n";
+    }
+    // Ground cover (docs/ground-cover.md): emitted only when a scene has a
+    // cover, so a project without one regenerates byte-identically and the
+    // runtime compiles to empty bodies (#ifdef GROUND_COVER_ON).
+    {
+        size_t maxCovers = 0;
+        std::vector<std::vector<groundcover::Entry>> perScene;
+        for (const SceneData& sc : p.scenes) {
+            perScene.push_back(groundcover::covers(sc));
+            maxCovers = std::max(maxCovers, perScene.back().size());
+        }
+        if (maxCovers > 0) {
+            const float upm =
+                p.settings.unitsPerMeter > 0.0f ? p.settings.unitsPerMeter : 1.0f;
+            const float tile = groundcover::kTileMetres * upm;
+            const auto mats = collectMaterialPaths(p);
+            auto matIndex = [&](const std::string& path) {
+                for (size_t i = 0; i < mats.size(); ++i)
+                    if (mats[i] == path) return (int)i;
+                return -1;
+            };
+            out << "\n#define GROUND_COVER_ON 1\n"
+                << "struct GroundCoverDef {\n"
+                << "  int layer;     // painted layer it grows on, -1 = the base\n"
+                << "  int material;  // MATERIAL_PATHS index of the card\n"
+                << "  int cards;     // card slots per tile\n"
+                << "  float halfW, halfH, jitter;  // world units\n"
+                << "  float wind;    // top sway, fraction of the card height\n"
+                << "  float tint[3];\n"
+                << "  // per-card fade + LOD (groundcover::Fade): e0, e1, l0, l1,\n"
+                << "  // c0, ck, mA, mB\n"
+                << "  float fade[8];\n"
+                << "  float inner[2];  // cards' inner fade (the near model's ring)\n"
+                << "  int farCards;    // far-ring card slots per tile, 0 = no far ring\n"
+                << "  float farRange, farHalfW, farHalfH;  // world units\n"
+                << "  float farFade[8];   // the far ring's fade (as fade)\n"
+                << "  float farInner[2];  // ... growing in where the near ring ends\n"
+                << "  int nearModel;   // 1 = built-in clumps (grass program), 2 = an .obj\n"
+                << "  float nearRange;  // world units\n"
+                << "  int nearMaterial;  // MATERIAL_PATHS index of the clump\n"
+                << "  int protoFirst, protoVerts;  // GROUND_COVER_PROTO, 5 floats a vertex\n"
+                << "  float pushR, pushAmp;  // push-away radius (units), 0 amp = off\n"
+                << "  float nearFade[8];  // built-in clumps: fade out at nearRange (as fade)\n"
+                << "};\n"
+                << "constexpr float GROUND_COVER_TILE = " << floatLit(tile) << ";\n"
+                << "constexpr float GROUND_COVER_UPM = " << floatLit(upm) << ";\n";
+            // Vehicles push grass too; their state only exists in projects
+            // that have them.
+            if (projectHasVehicles(p)) out << "#define GROUND_COVER_VEHICLES 1\n";
+            // Near-model prototypes, every cover's in one table.
+            std::vector<float> proto;
+            std::vector<std::vector<std::pair<int, int>>> protoAt(p.scenes.size());
+            std::vector<std::vector<int>> protoMat(p.scenes.size());
+            for (size_t si = 0; si < p.scenes.size(); ++si)
+                for (const groundcover::Entry& e : perScene[si]) {
+                    int first = 0, verts = 0, mat = -1;
+                    if (e.cover.nearModel && e.cover.nearModelPath.empty()) {
+                        // The built-in clump is drawn by the grass program
+                        // (two fixed cards a clump): no triangles to ship.
+                        mat = matIndex(groundcover::materialOf(e.cover));
+                    } else if (e.cover.nearModel) {
+                        const groundcover::NearProto np = groundcover::nearProto(p, e.cover);
+                        mat = np.tris.empty() ? -1 : matIndex(np.material);
+                        if (mat >= 0) {
+                            first = (int)(proto.size() / 5);
+                            verts = (int)(np.tris.size() / 5);
+                            proto.insert(proto.end(), np.tris.begin(), np.tris.end());
+                        }
+                    }
+                    protoAt[si].push_back({first, verts});
+                    protoMat[si].push_back(mat);
+                }
+            out << "constexpr float GROUND_COVER_PROTO[" << (proto.empty() ? 5 : proto.size())
+                << "] = {";
+            if (proto.empty()) out << "0, 0, 0, 0, 0";
+            for (size_t i = 0; i < proto.size(); ++i)
+                out << (i ? (i % 5 == 0 ? ",\n    " : ", ") : "") << floatLit(proto[i]);
+            out << "};\n"
+                << "constexpr int GROUND_COVER_COUNTS[" << p.scenes.size() << "] = {";
+            for (size_t si = 0; si < p.scenes.size(); ++si)
+                out << (si ? ", " : "") << perScene[si].size();
+            out << "};\n"
+                << "constexpr float GROUND_COVER_RANGES[" << p.scenes.size() << "] = {";
+            for (size_t si = 0; si < p.scenes.size(); ++si)
+                out << (si ? ", " : "")
+                    << floatLit(p.scenes[si].groundCoverDistance * upm);
+            out << "};\n"
+                << "constexpr GroundCoverDef GROUND_COVER_DEFS[" << p.scenes.size()
+                << "][" << maxCovers << "] = {\n";
+            for (size_t si = 0; si < p.scenes.size(); ++si) {
+                out << "    {";
+                for (size_t k = 0; k < maxCovers; ++k) {
+                    out << (k ? ", " : "");
+                    if (k >= perScene[si].size()) {
+                        out << "{-1, -1, 0, 0, 0, 0, 0, {1, 1, 1}, {0, 0, 0, 0, 1, 0, 1, 0}, "
+                               "{-1, 1}, 0, 0, 0, 0, {0, 0, 0, 0, 1, 0, 1, 0}, {-1, 1}, 0, 0, "
+                               "-1, 0, 0, 0, 0, {0, 0, 0, 0, 1, 0, 1, 0}}";
+                        continue;
+                    }
+                    const groundcover::Entry& e = perScene[si][k];
+                    const GroundCover& c = e.cover;
+                    out << "{" << e.layer << ", "
+                        << matIndex(groundcover::materialOf(c)) << ", "
+                        << groundcover::cardsPerTile(c, tile, upm) << ", "
+                        << floatLit(c.width * upm * 0.5f) << ", "
+                        << floatLit(c.height * upm * 0.5f) << ", "
+                        << floatLit(c.sizeJitter) << ", " << floatLit(c.wind)
+                        << ", {" << floatLit(c.tint[0])
+                        << ", " << floatLit(c.tint[1]) << ", " << floatLit(c.tint[2])
+                        << "}, {";
+                    const groundcover::Fade f = groundcover::fadeFor(
+                        p.scenes[si].groundCoverDistance * upm, c.farDensity,
+                        c.sizeJitter);
+                    auto fade8 = [&](const groundcover::Fade& g) {
+                        out << "{" << floatLit(g.e0) << ", " << floatLit(g.e1) << ", "
+                            << floatLit(g.l0) << ", " << floatLit(g.l1) << ", "
+                            << floatLit(g.c0) << ", " << floatLit(g.ck) << ", "
+                            << floatLit(g.mA) << ", " << floatLit(g.mB) << "}";
+                    };
+                    out << floatLit(f.e0) << ", " << floatLit(f.e1) << ", "
+                        << floatLit(f.l0) << ", " << floatLit(f.l1) << ", "
+                        << floatLit(f.c0) << ", " << floatLit(f.ck) << ", "
+                        << floatLit(f.mA) << ", " << floatLit(f.mB) << "}, ";
+                    const float range = p.scenes[si].groundCoverDistance * upm;
+                    const int mat = protoMat[si][k];
+                    const bool nearOn = c.nearModel && mat >= 0;
+                    const float rm = c.nearModelDistance * upm;
+                    // The cards thin out only right at the eye (0.3 .. 0.5 m),
+                    // so the camera never walks through a card's plane. Near
+                    // clumps ADD to them: hiding the cards inside the clumps'
+                    // ring left that ring the balder one (PS2 captures).
+                    out << "{" << floatLit(0.09f * upm * upm) << ", "
+                        << floatLit(1.0f / (0.16f * upm * upm)) << "}, ";
+                    const int farN = c.farCards ? groundcover::farCardsPerTile(c, tile, upm) : 0;
+                    const float farRange = std::max(c.farDistance * upm, range * 1.25f);
+                    out << farN << ", " << floatLit(farRange) << ", "
+                        << floatLit(c.width * upm * 0.5f * c.farCardScale) << ", "
+                        << floatLit(c.height * upm * 0.5f * c.farCardScale) << ", ";
+                    fade8(groundcover::fadeFor(farRange, 1.0f, c.sizeJitter));
+                    // The far ring grows in over the near ring's thinning band.
+                    out << ", {" << floatLit(0.5625f * range * range) << ", "
+                        << floatLit(1.0f / (0.4375f * range * range)) << "}, "
+                        << (nearOn ? (c.nearModelPath.empty() ? 1 : 2) : 0) << ", "
+                        << floatLit(rm) << ", " << mat << ", "
+                        << protoAt[si][k].first << ", " << protoAt[si][k].second << ", "
+                        << floatLit(c.pushRadius * upm) << ", "
+                        // Top offset = lateral offset x falloff x amp: about
+                        // half a card's height at most for strength 1.
+                        << floatLit(c.push ? 0.4f * c.pushStrength : 0.0f) << ", ";
+                    // Built-in clumps fade out over the outer quarter of the
+                    // model's distance, where the cards grow in.
+                    fade8(groundcover::fadeFor(rm, 1.0f, c.sizeJitter));
+                    out << "}";
+                }
+                out << "},\n";
+            }
+            out << "};\n";
+        }
     }
     out << "\n}  // namespace " << ns << "\n";
     return out.str();

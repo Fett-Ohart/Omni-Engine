@@ -59,6 +59,29 @@ diff:
   (docs/hdd-install.md); still to do: a game menu that offers it, a check on
   a real PS2 hard disk, and an editor switch instead of the engine define.
 
+## Ground cover: what is left (2026-11-14)
+
+- Push-away: more than one pusher per card block (two players in one 8 m
+  block share the nearer one), and an elongated falloff for cars.
+- 32 cards / m2 on an open field is VU1 / GS bound (30 fps on a PS2): a VU1
+  early-out for cards the fade collapsed, or a cheaper corner cull, would buy
+  headroom.
+- An `.obj` near model rewrites pushed blocks on the EE and loses their baked
+  stream; a VU1 path for small models would make it as cheap as the built-in
+  clump.
+- The grass program is ~150 words; with it the colour billboard program is
+  swapped on demand (1970 of 2042 words resident). A project whose untextured
+  particles draw every frame pays two program swaps a frame - measure that
+  case if one appears.
+- Cards right at the camera that cross the near plane are culled whole
+  (any corner outside the raster window or depth range); a gap can show at
+  the bottom of the screen.
+- Light the cards: at least the day/night ambient and the terrain shade under
+  each card.
+- Hide cards under roads in the editor preview too (the game does).
+- Cover on meshes (bake explicit points on the host, same draw path).
+- PC and Xbox (TyraX Omni): see docs/ground-cover.md "PC and Xbox" for what those targets draw.
+
 ## devlink: what is left (2026-11-08)
 
 All five phases are in and verified on a PS2 (docs/devlink.md). Left:

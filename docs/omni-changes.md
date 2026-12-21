@@ -43,6 +43,7 @@ that only touch the PS2 side are offered back upstream.
 | 31 | PS2 half of the optional hard-drive install, opt-in (`TYRA_PS2_HDD_INSTALL`): copies a disc boot to the hard disk's `__common` and reads from it; room packs skipped once installed; default build unchanged | PS2 (opt-in) |
 | 33 | PC: projective S/T/Q texture coordinates and projected-shadow slots as render targets; parity picture is now examples/lighting | PC target |
 | 34 | Wet surfaces on any material (`# tyra-wet`, Material Editor switch): darker and shinier with the weather's wetness; Set Weather *Wet* (soaked, no rain) | Editor + generated game |
+| 35 | Ground cover: grass that grows by itself on painted terrain, with wind, push-away and cheap far cells - upstream's unmerged `dynamic-vegetation` branch merged in (project format 148, upstream's v130; version 2.18.0). PC and Xbox draw it too, and now run the GS alpha test, so clear cutout texels no longer hide what is behind them | Upstream port + PC/Xbox targets |
 
 ## Platform rule
 

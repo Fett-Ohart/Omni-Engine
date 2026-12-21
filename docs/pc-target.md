@@ -132,6 +132,7 @@ where PCSX2 shows stone, and is on the list.
 | Spot and point lights, the extra light passes, GS fog | Works |
 | Shadow volumes (the counted shadow mask and the lights it gates) | Works, on the stencil buffer |
 | Billboard bags (rain, particle sprites): expanded into quads on the CPU, the way VU1 does (`platform/billboard_expand.hpp`) | Works (tested: the vehicle playground in the rain) |
+| Ground cover (grass cards expanded on the CPU like the VU1 grass program; [ground-cover.md](ground-cover.md) "PC and Xbox") and the GS alpha test (clear cutout texels write no depth) | Works (tested next to PCSX2) |
 | Roads, traffic, weather and street lamps ([roads.md](roads.md), [traffic.md](traffic.md), [weather.md](weather.md)) | Works (tested: the vehicle playground, dry and in the rain, next to PCSX2) |
 | The dynamic pipeline (DynPip), packed (quantized) meshes | Not yet (generated games do not use DynPip) |
 | Mirrors (re-drawn geometry) and camera feeds / hand mirrors (render to texture: `beginTarget`/`endTarget` on an FBO with depth + stencil) | Works (texture-feeds and mirror-room examples match PCSX2's pictures); the raytraced mirror is a sky-only stand-in |

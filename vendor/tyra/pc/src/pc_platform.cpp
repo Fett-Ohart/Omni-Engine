@@ -104,7 +104,7 @@ int shownTexW = 0, shownTexH = 0;
 GLint uModel = -1, uViewProj = -1, uScale = -1, uLit = -1, uTextured = -1,
       uLightDirs = -1, uLightCols = -1, uSingleColor = -1, uUseSingle = -1,
       uTex = -1, uEnv = -1, uEnvRight = -1, uEnvUp = -1, uLightCount = -1,
-      uSpot = -1, uFog = -1, uFogColor = -1;
+      uSpot = -1, uFog = -1, uFogColor = -1, uAlphaTest = -1;
 int frameNo = 0;
 int screenshotFrame = -1;
 std::string screenshotPath;
@@ -186,6 +186,7 @@ in float vFog;
 uniform int uTextured;
 uniform sampler2D uTex;
 uniform vec3 uFogColor;
+uniform int uAlphaTest;
 out vec4 outColor;
 void main() {
   // The GS: untextured writes the colour as it is (0..255); textured
@@ -197,6 +198,11 @@ void main() {
   } else {
     outColor = vec4(vColor.rgb / 255.0, clamp(vColor.a / 128.0, 0.0, 1.0));
   }
+  // The GS alpha test depth-tested bags run (TEST ATST NOTEQUAL 0, AFAIL
+  // KEEP_ALL): a fragment whose 0..128 alpha rounds down to 0 writes neither
+  // colour nor depth, so the clear part of a cutout card (grass, foliage,
+  // decals) never hides what is drawn behind it later.
+  if (uAlphaTest == 1 && outColor.a < 1.0 / 128.0) discard;
   outColor.rgb = mix(uFogColor, outColor.rgb, vFog);
 }
 )";
@@ -262,6 +268,7 @@ void buildProgram() {
   uSpot = glGetUniformLocation(program, "uSpot");
   uFog = glGetUniformLocation(program, "uFog");
   uFogColor = glGetUniformLocation(program, "uFogColor");
+  uAlphaTest = glGetUniformLocation(program, "uAlphaTest");
   glGenVertexArrays(1, &vao);
   glGenBuffers(4, vbo);
 }
@@ -828,6 +835,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
     glDepthFunc(GL_LEQUAL);
   }
   glDepthMask(zType == PipelineZTest_TestOnly ? 0 : 1);
+  glUniform1i(uAlphaTest, zType == PipelineZTest_Standard ? 1 : 0);
   // The GS blend each bag asks for (StoreTyraGifTags*Alpha):
   //  additive    Cs * FIX/128 + Cd   (glows, the env reflection pass)
   //  subtractive Cd - Cs * FIX/128

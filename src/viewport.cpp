@@ -1139,10 +1139,15 @@ in vec4 vColor;
 in vec2 vUV;
 uniform int uUseTex;
 uniform sampler2D uTex;
+uniform float uAlphaCut;  // > 0: an opaque cutout (ground cover cards)
 out vec4 FragColor;
 void main() {
     vec4 tex = uUseTex != 0 ? texture(uTex, vUV) : vec4(1.0);
     FragColor = vColor * tex;
+    if (uAlphaCut > 0.0) {
+        if (FragColor.a < uAlphaCut) discard;
+        FragColor.a = 1.0;
+    }
 }
 )";
 
@@ -1797,6 +1802,7 @@ bool Viewport::init() {
     }
     uPartMvp_ = glGetUniformLocation(particleProgram_, "uMvp");
     uPartUseTex_ = glGetUniformLocation(particleProgram_, "uUseTex");
+    uPartAlphaCut_ = glGetUniformLocation(particleProgram_, "uAlphaCut");
     glGenVertexArrays(1, &particleVao_);
     glGenBuffers(1, &particleVbo_);
     glBindVertexArray(particleVao_);
@@ -1950,6 +1956,7 @@ void Viewport::setGrading(bool enabled, const CompiledGrading& g) {
 
 void Viewport::setTerrain(const TerrainConfig& terrain, int maxCells,
                           const std::vector<float>& heights, int hmW, int hmD) {
+    gcDirty_ = true;  // ground cover stands on this terrain
     const bool sameTerrain = terrain_.width == terrain.width &&
                              terrain_.depth == terrain.depth && maxCells_ == maxCells;
     // The roads re-plan on a new revision (seconds in a big city), so it only
@@ -2000,6 +2007,290 @@ float Viewport::terrainHeight(float x, float z) const {
 roadgen::TerrainGrid Viewport::terrainGrid() const {
     if (hmW_ < 2 || hmD_ < 2 || !terrain_.enabled) return {};
     return roadgen::terrainGridOf(hmW_, hmD_, (float)terrain_.width, (float)terrain_.depth);
+}
+
+void Viewport::setGroundCover(const std::vector<groundcover::Entry>& covers,
+                              float distanceMetres, float unitsPerMeter,
+                              const std::vector<groundcover::NearProto>& protos) {
+    const float upm = unitsPerMeter > 0.0f ? unitsPerMeter : 1.0f;
+    const float range = distanceMetres * upm;
+    bool same = covers.size() == gcCovers_.size() && range == gcRange_ && upm == gcUpm_ &&
+                protos.size() == gcProtos_.size();
+    for (size_t i = 0; same && i < covers.size(); ++i)
+        same = covers[i].layer == gcCovers_[i].layer && covers[i].cover == gcCovers_[i].cover &&
+               protos[i].tris == gcProtos_[i].tris && protos[i].material == gcProtos_[i].material;
+    if (same) return;
+    gcCovers_ = covers;
+    gcProtos_ = protos;
+    gcRange_ = range;
+    gcUpm_ = upm;
+    gcDirty_ = true;
+}
+
+// The game's card generator around the viewport camera: the same tiles, seeds,
+// composited weights and per-tile fade as TerrainGame::updateGroundCover, so
+// the preview shows the cards the console will draw (except under roads,
+// which the game also clears).
+void Viewport::drawGroundCover(const float* viewProj, const float* eye, const float* fwdP) {
+    if (gcCovers_.empty() || !particleProgram_ || !terrain_.enabled || hmW_ < 2 || hmD_ < 2)
+        return;
+    const float tile = groundcover::kTileMetres * gcUpm_;
+    const int ctx = (int)std::floor(eye[0] / tile), ctz = (int)std::floor(eye[2] / tile);
+    if (gcDirty_ || ctx != gcTx_ || ctz != gcTz_) {
+        gcDirty_ = false;
+        gcTx_ = ctx, gcTz_ = ctz;
+        struct G : groundcover::Ground {
+            const Viewport* v;
+            float height(float x, float z) const override { return v->terrainHeight(x, z); }
+            float weight(int layer, float x, float z) const override {
+                const float w = (float)v->terrain_.width, d = (float)v->terrain_.depth;
+                if (x < -w * 0.5f || x > w * 0.5f || z < -d * 0.5f || z > d * 0.5f) return 0.0f;
+                const int n = (int)v->terrainLayers_.size();
+                if (n <= 0 || v->splat_.size() != (size_t)v->hmW_ * v->hmD_ * n)
+                    return layer < 0 ? 1.0f : 0.0f;
+                float gx = (x + w * 0.5f) / w * (v->hmW_ - 1);
+                float gz = (z + d * 0.5f) / d * (v->hmD_ - 1);
+                gx = std::clamp(gx, 0.0f, v->hmW_ - 1.001f);
+                gz = std::clamp(gz, 0.0f, v->hmD_ - 1.001f);
+                const int ix = (int)gx, iz = (int)gz;
+                const float fx = gx - ix, fz = gz - iz;
+                float lw[32];
+                for (int l = 0; l < n && l < 32; ++l) {
+                    auto s = [&](int a, int b) {
+                        return (float)v->splat_[((size_t)b * v->hmW_ + a) * n + l];
+                    };
+                    const float s00 = s(ix, iz), s10 = s(ix + 1, iz);
+                    const float s01 = s(ix, iz + 1), s11 = s(ix + 1, iz + 1);
+                    lw[l] = (fx + fz <= 1.0f
+                                 ? s00 + fx * (s10 - s00) + fz * (s01 - s00)
+                                 : s11 + (1.0f - fz) * (s10 - s11) +
+                                       (1.0f - fx) * (s01 - s11)) *
+                            (1.0f / 255.0f);
+                }
+                return groundcover::compositeWeight(layer, lw, std::min(n, 32));
+            }
+        } g;
+        g.v = this;
+        // Every card that can show from anywhere in the camera's tile; the
+        // fade and the distance LOD are applied per frame below (the grass
+        // program's math, groundcover::fadeScale).
+        // Every card that can show from anywhere in the camera's tile; the
+        // fade, the LOD and the inner fade are applied per frame below (the
+        // grass program's math). Base y = where the full card stands, sunk by
+        // a tenth of its height (the game's packing).
+        auto ring = [&](float range, int seedOffset, bool far,
+                        std::vector<std::vector<groundcover::Card>>& out, bool clumps) {
+            out.assign(gcCovers_.size(), {});
+            int half = (int)std::ceil(range / tile) + 1;
+            half = std::clamp(half, 1, 90);
+            std::vector<groundcover::Card> tmp;
+            for (size_t k = 0; k < gcCovers_.size(); ++k) {
+                const GroundCover& c0 = gcCovers_[k].cover;
+                if (far && !c0.farCards) continue;
+                if (clumps && (!c0.nearModel || gcProtos_[k].tris.empty())) continue;
+                GroundCover c = c0;
+                if (far) {
+                    c.density = c0.farCardDensity;
+                    c.width = c0.width * c0.farCardScale;
+                    c.height = c0.height * c0.farCardScale;
+                }
+                for (int dz = -half; dz <= half; ++dz)
+                    for (int dx = -half; dx <= half; ++dx) {
+                        const float ddx = dx * tile, ddz = dz * tile;
+                        if (std::sqrt(ddx * ddx + ddz * ddz) - tile * 1.5f >= range) continue;
+                        tmp.clear();
+                        groundcover::tileCards(ctx + dx, ctz + dz, (int)k + seedOffset, c,
+                                               gcCovers_[k].layer, tile, gcUpm_, g, tmp);
+                        for (groundcover::Card cd : tmp) {
+                            if (clumps && cd.level % groundcover::kClumpEvery != 0) continue;
+                            const float ground = cd.y - cd.halfH * 0.9f;
+                            // The game sinks by the near card's half height.
+                            cd.y = ground - c0.height * gcUpm_ * 0.5f * 0.2f;
+                            out[k].push_back(cd);
+                        }
+                    }
+            }
+        };
+        ring(gcRange_, 0, false, gcCards_, false);
+        float farMax = 0.0f, nearMax = 0.0f;
+        for (const groundcover::Entry& e : gcCovers_) {
+            if (e.cover.farCards)
+                farMax = std::max(farMax, std::max(e.cover.farDistance * gcUpm_, gcRange_ * 1.25f));
+            if (e.cover.nearModel) nearMax = std::max(nearMax, e.cover.nearModelDistance * gcUpm_);
+        }
+        ring(farMax, groundcover::kFarSeed, true, gcFar_, false);
+        ring(nearMax + tile, 0, false, gcClumps_, true);
+    }
+
+    // Upright cards facing the camera around world up (the game's basis),
+    // swayed by the grass program's gusts (stapip_billboard_g_vu1.vclpp):
+    // wind along (0.8, 0.6), a wave every 4 tiles, 0.35 cycles a second, a
+    // parabolic sine. The game draws no per-card shade - the tint only.
+    const float k8 = 1.0f / (tile * 4.0f);
+    const float windT = (float)std::fmod(animClock_ * 0.35, 1024.0);
+    float rx = fwdP[2], rz = -fwdP[0];
+    const float rl = std::sqrt(rx * rx + rz * rz);
+    if (rl > 0.0001f) rx /= rl, rz /= rl;
+    else rx = 1.0f, rz = 0.0f;
+    glUseProgram(particleProgram_);
+    glUniformMatrix4fv(uPartMvp_, 1, GL_FALSE, viewProj);
+    glUniform1f(uPartAlphaCut_, 0.5f);
+    glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
+    glBindVertexArray(particleVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, particleVbo_);
+    std::vector<float> buf;
+    auto flush = [&](uint32_t tex) {
+        if (buf.empty()) return;
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(buf.size() * sizeof(float)), buf.data(),
+                     GL_DYNAMIC_DRAW);
+        glUniform1i(uPartUseTex_, 1);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glDrawArrays(GL_TRIANGLES, 0, (GLsizei)(buf.size() / 9));
+    };
+    // clamp((d2 - innerA) * innerB, 0, 1) - the grass program's inner fade:
+    // the far ring grows in over its outer quarter; the near cards thin out
+    // at 0.3 .. 0.5 m (GroundCoverDef::inner) and the built-in clumps at
+    // 0.5 .. 0.8 m (renderGroundCover's underEye), both re-aimed at the eye
+    // by groundcover::eyeInner the way the game does every frame.
+    auto inner = [](float d2, const groundcover::Inner& in) {
+        return std::clamp((d2 - in.a) * in.b, 0.0f, 1.0f);
+    };
+    const float eyeH = eye[1] - terrainHeight(eye[0], eye[2]);
+    for (size_t k = 0; k < gcCovers_.size(); ++k) {
+        const GroundCover& cv = gcCovers_[k].cover;
+        const MaterialDraw* mat = materialDraw(groundcover::materialOf(cv));
+        const uint32_t tex = mat ? mat->tex : 0;
+        if (!tex) continue;  // never a field of solid quads
+        const float* tint = cv.tint;
+        const float windAmp = cv.wind;
+        const bool clumpsOn = cv.nearModel && !gcProtos_[k].tris.empty();
+        const float rm = clumpsOn ? cv.nearModelDistance * gcUpm_ : 0.0f;
+        for (int pass = 0; pass < 2; ++pass) {
+            const bool far = pass == 1;
+            const std::vector<groundcover::Card>& list = far ? gcFar_[k] : gcCards_[k];
+            if (list.empty()) continue;
+            const float farRange = std::max(cv.farDistance * gcUpm_, gcRange_ * 1.25f);
+            const groundcover::Fade fade =
+                far ? groundcover::fadeFor(farRange, 1.0f, cv.sizeJitter)
+                    : groundcover::fadeFor(gcRange_, cv.farDensity, cv.sizeJitter);
+            const groundcover::Inner in =
+                far ? groundcover::Inner{0.5625f * gcRange_ * gcRange_,
+                                         1.0f / (0.4375f * gcRange_ * gcRange_)}
+                    : groundcover::eyeInner(
+                          0.3f * gcUpm_, 0.5f * gcUpm_, 0.0f,
+                          groundcover::tallestCard(fade, cv.height * gcUpm_), eyeH, gcUpm_);
+            buf.clear();
+            buf.reserve(list.size() * 54);
+            for (const groundcover::Card& c : list) {
+                // Each card fades by its own distance to the camera: a ragged
+                // band at the edge, fewer and larger cards further out.
+                const float ex = c.x - eye[0], ez = c.z - eye[2];
+                const float d2 = ex * ex + ez * ez;
+                const float s = groundcover::fadeScale(fade, d2, c.level) * inner(d2, in);
+                if (s <= 0.0f) continue;
+                const float hx = rx * c.halfW * s, hz = rz * c.halfW * s;
+                const float u0 = c.mirror ? 1.0f : 0.0f, u1 = 1.0f - u0;
+                const float h = c.halfH * 2.0f * s;
+                float ph = (c.x * 0.8f + c.z * 0.6f) * k8 + 1024.0f + windT;
+                ph = (ph - std::floor(ph)) * 2.0f - 1.0f;
+                const float sway = 4.0f * ph * (1.0f - std::fabs(ph)) * windAmp * h;
+                auto vert = [&](float sx, bool top, float u, float v) {
+                    buf.insert(buf.end(),
+                               {c.x + hx * sx + (top ? 0.8f * sway : 0.0f),
+                                c.y + (top ? h : 0.0f),
+                                c.z + hz * sx + (top ? 0.6f * sway : 0.0f), tint[0], tint[1],
+                                tint[2], 1.0f, u, v});
+                };
+                vert(-1, false, u0, 1);
+                vert(1, false, u1, 1);
+                vert(1, true, u1, 0);
+                vert(-1, false, u0, 1);
+                vert(1, true, u1, 0);
+                vert(-1, true, u0, 0);
+            }
+            flush(tex);
+        }
+        // Built-in clumps: every other near card twice, as two cards fixed in
+        // the world at right angles, turned per 4x4-tile block (the game's
+        // second near bag, groundcover::clumpAngle), fading out over the
+        // outer quarter of the model's distance as the cards grow in.
+        if (clumpsOn && cv.nearModelPath.empty() && !gcClumps_[k].empty()) {
+            const groundcover::Fade fade = groundcover::fadeFor(rm, 1.0f, cv.sizeJitter);
+            const groundcover::Inner in = groundcover::eyeInner(
+                0.5f * gcUpm_, 0.8f * gcUpm_, cv.width * gcUpm_ * 0.5f * (fade.mA - fade.mB * 0.5f),
+                groundcover::tallestCard(fade, cv.height * gcUpm_), eyeH, gcUpm_);
+            buf.clear();
+            for (const groundcover::Card& c : gcClumps_[k]) {
+                if (c.level % groundcover::kFixedClumpEvery != 0) continue;
+                const float ex = c.x - eye[0], ez = c.z - eye[2];
+                // ... thinned out under the eye like the cards.
+                const float s = groundcover::fadeScale(fade, ex * ex + ez * ez, c.level) *
+                                inner(ex * ex + ez * ez, in);
+                if (s <= 0.0f) continue;
+                const int bx = (int)std::floor(c.x / (tile * 4.0f));
+                const int bz = (int)std::floor(c.z / (tile * 4.0f));
+                const float a = groundcover::clumpAngle(bx, bz, (int)k);
+                const float h = c.halfH * 2.0f * s;
+                const float u0 = c.mirror ? 1.0f : 0.0f, u1 = 1.0f - u0;
+                float ph = (c.x * 0.8f + c.z * 0.6f) * k8 + 1024.0f + windT;
+                ph = (ph - std::floor(ph)) * 2.0f - 1.0f;
+                const float sway = 4.0f * ph * (1.0f - std::fabs(ph)) * windAmp * h;
+                for (int plane = 0; plane < 2; ++plane) {
+                    const float px = plane ? -std::sin(a) : std::cos(a);
+                    const float pz = plane ? std::cos(a) : std::sin(a);
+                    const float hx = px * c.halfW * s, hz = pz * c.halfW * s;
+                    auto vert = [&](float sx, bool top, float u, float v) {
+                        buf.insert(buf.end(),
+                                   {c.x + hx * sx + (top ? 0.8f * sway : 0.0f),
+                                    c.y + (top ? h : 0.0f),
+                                    c.z + hz * sx + (top ? 0.6f * sway : 0.0f), tint[0],
+                                    tint[1], tint[2], 1.0f, u, v});
+                    };
+                    vert(-1, false, u0, 1);
+                    vert(1, false, u1, 1);
+                    vert(1, true, u1, 0);
+                    vert(-1, false, u0, 1);
+                    vert(1, true, u1, 0);
+                    vert(-1, true, u0, 0);
+                }
+            }
+            flush(tex);
+        }
+        // An .obj near model: the clumps of the 1-tile blocks within its
+        // distance (the game draws whole blocks; this draws the clumps within
+        // the distance plus a tile, the same picture up to the block edges).
+        if (clumpsOn && !cv.nearModelPath.empty() && !gcClumps_[k].empty()) {
+            const groundcover::NearProto& np = gcProtos_[k];
+            const MaterialDraw* cm = materialDraw(np.material);
+            const uint32_t ctex = cm ? cm->tex : 0;
+            if (ctex) {
+                const groundcover::Fade fade =
+                    groundcover::fadeFor(gcRange_, cv.farDensity, cv.sizeJitter);
+                const float tile2 = (rm + tile) * (rm + tile);
+                buf.clear();
+                for (const groundcover::Card& c : gcClumps_[k]) {
+                    const float ex = c.x - eye[0], ez = c.z - eye[2];
+                    if (ex * ex + ez * ez >= tile2) continue;
+                    // The card's size spread and a yaw from its shade draw.
+                    const float m = fade.mA - fade.mB * ((float)c.level + 0.5f);
+                    const float H = cv.height * gcUpm_ * m;
+                    const float sh = (c.shade - 0.8f) / 0.2f;
+                    const float a = sh * 6.2831853f, ca = std::cos(a), sa = std::sin(a);
+                    for (size_t v = 0; v + 5 <= np.tris.size(); v += 5) {
+                        const float* q = &np.tris[v];
+                        const float lx = q[0] * ca - q[2] * sa, lz = q[0] * sa + q[2] * ca;
+                        buf.insert(buf.end(), {c.x + lx * H, c.y + q[1] * H, c.z + lz * H,
+                                               tint[0], tint[1], tint[2], 1.0f, q[3], q[4]});
+                    }
+                }
+                flush(ctex);
+            }
+        }
+    }
+    glUniform1f(uPartAlphaCut_, 0.0f);
+    glBindVertexArray(0);
+    glUseProgram(sceneProgActive_);
 }
 
 float Viewport::terrainLayerGrip(float x, float z,
@@ -2682,6 +2973,7 @@ void Viewport::buildTerrainChunkMesh(int cx, int cz) {
 
 void Viewport::updateTerrainRegion(const std::vector<float>& heights, float worldX,
                                    float worldZ, float radius) {
+    gcDirty_ = true;  // ground cover stands on this terrain
     if (!terrain_.enabled) return;  // nothing built, nothing to refresh
     if ((int)heights.size() != hmW_ * hmD_ || terrainChunkMeshes_.empty()) {
         heights_ = heights;
@@ -3917,6 +4209,7 @@ void Viewport::setTerrainMaterial(const std::string& texRelPath, const float kd[
 
 void Viewport::setTerrainLayers(const std::vector<TerrainLayerDraw>& layers,
                                 const std::vector<uint8_t>& weights) {
+    gcDirty_ = true;  // ground cover stands on this terrain
     // No cheap equality check: callers send this on layer edits and scene
     // switches, both of which want the rebuild anyway.
     terrainLayers_ = layers;
@@ -4139,6 +4432,7 @@ void Viewport::setTerrainTint(float variation, float scaleWorld) {
 
 void Viewport::updateSplatRegion(const std::vector<uint8_t>& weights, float worldX,
                                  float worldZ, float radius) {
+    gcDirty_ = true;  // ground cover stands on this terrain
     splat_ = weights;
     if (terrainChunkMeshes_.empty()) {
         buildTerrainMesh();
@@ -7943,6 +8237,10 @@ uint32_t Viewport::render(int width, int height, const std::vector<SceneObject>&
                  usableHighlightCol_[1], usableHighlightCol_[2]);
         }
     }
+
+    // Ground cover (docs/ground-cover.md): opaque cutout cards, before the
+    // overlays.
+    drawGroundCover(viewProj.m, &eye.x, &camFwd.x);
 
     auto selectionMatrix = [&](const SceneObject& o) {
         float mn[3],mx[3];selectionBounds(o,mn,mx);

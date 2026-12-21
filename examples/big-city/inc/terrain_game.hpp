@@ -1256,11 +1256,38 @@ class TerrainGame : public Tyra::Game {
     float lodDist2;         // switch distance squared (0 = never)
     unsigned char bucket;   // shading bucket of the yaw
   };
+  // Far cells (docs/procedural-generation.md, "Far cells"): once a whole
+  // cell is past every copy's distant-version distance and inside its draw
+  // distance, its distant copies are baked ONCE into world-space bags, one
+  // per (texture, filter), and drawn as a few ordinary bags instead of an
+  // MVP + REF per copy. The picture is the same - the same distant geometry
+  // with the same yaw-bucket colours - minus the EE price per copy.
+  struct ProcFarBag {
+    Tyra::Texture* texture = nullptr;
+    unsigned char filter = 0;
+    BagArray<Tyra::Vec4> vertices, sts;
+    BagArray<Tyra::Color> colors;
+    std::unique_ptr<Tyra::StaPipBag> bag;
+    std::unique_ptr<Tyra::StaPipColorBag> colorBag;
+    std::unique_ptr<Tyra::StaPipTextureBag> texBag;
+  };
+  struct ProcFarCell {
+    std::vector<std::unique_ptr<ProcFarBag>> bags;
+    int verts = 0;
+    bool ready = false;
+    unsigned lastDrawn = 0;
+  };
   struct ProcInstCell {
     int owner;  // procrt volume, -4 = a baked instanced volume
     float mn[3], mx[3];
     float drawDist;
     int first, count;  // range in procInsts
+    // Copies with a distant version, and the largest switch distance among
+    // them (squared): past it from every point of the box, all of them draw
+    // distant - the far-cell condition.
+    int lodCopies = 0;
+    float farFrom2 = 0.0F;
+    std::shared_ptr<ProcFarCell> far;  // shared: procClearInstances copies cells
   };
   std::vector<ProcInst> procInsts;
   std::vector<ProcInstCell> procInstCells;
@@ -1275,6 +1302,16 @@ class TerrainGame : public Tyra::Game {
   void procFinishInstances(int owner, float cell, float drawDist, int from);
   void procClearInstances(int owner);
   void renderProcInstances();
+  // Far cells: bags kept for reuse (a bag object is never freed while the
+  // game runs - its retired streams are), the shared info bag, and the
+  // vertices held by built cells against kProcFarVertCap.
+  std::vector<std::unique_ptr<ProcFarBag>> procFarPool;
+  std::unique_ptr<Tyra::StaPipInfoBag> procFarInfo;
+  Tyra::M4x4 procFarIdentity;
+  int procFarVerts = 0;
+  unsigned procFarFrame = 0;
+  int procFarBuild(ProcInstCell& c);
+  void procFarRetire(ProcFarCell& f);
   // Live prefab instances, so Despawn Prefab can find what it made.
   struct PrefabInstance {
     int prefab = -1;              // PREFAB_NAMES index, -1 = free slot
@@ -4224,6 +4261,11 @@ class TerrainGame : public Tyra::Game {
   void buildParticles();
   void buildParticleSystem(int objectIndex, int layer);  // layer -1 = own
   void updateParticles();
+  // Ground cover (docs/ground-cover.md): the ring of grass cards around the
+  // camera. Empty bodies unless the project has a cover (GROUND_COVER_ON).
+  void buildGroundCover();
+  void updateGroundCover();
+  void renderGroundCover();
 
   // One-shot particle bursts (ScriptContext::spawnFx, docs/weapons.md). ONE
   // pool for the whole game: a burst has no owner, it is fired at a world
