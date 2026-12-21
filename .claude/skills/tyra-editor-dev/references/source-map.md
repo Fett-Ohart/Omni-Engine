@@ -78,6 +78,7 @@ Read when you need to find which file owns something, or before adding a file. L
 | `scriptprops.cpp/.hpp` | 0.6k | Textual `[[tyra::prop]]` scanner (classes registered with TYRA_OBJECT_SCRIPT -> fields, kinds, defaults, attribute options); shared by Properties > Scripts (`App::drawScriptFields`) and codegen | codegen-and-generated-files |
 | `texbake.cpp/.hpp` | 1.0k | `res/` -> `.res-baked/` texture bake | runtime-rendering-and-meshes |
 | `pngquant.cpp/.hpp` | 610 | Palette quantization | runtime-rendering-and-meshes |
+| `boot_logo.cpp/.hpp` | 110 | The animated TyraX logo: `.incbin`s `resources/boot-logo/tyrax-omni.{tflip,wav}`; `refreshGenerated` writes them into `res/` while `showEngineLogo` is on (`removeFrom` when off), codegen puts its row first in `SPLASHES[]` | game-screens-menus-text |
 | `flipbook.cpp/.hpp` | 330 | `.tflip` bake/read for animated boot splashes (one palette, delta runs); runtime twin = `FlipPlayer` in `game_templates.inc` | game-screens-menus-text |
 | `texatlas.cpp/.hpp` | 670 | Texture atlas plan | runtime-rendering-and-meshes |
 | `stochtile.cpp/.hpp` | 200 | Stochastic terrain supertiles | runtime-rendering-and-meshes |

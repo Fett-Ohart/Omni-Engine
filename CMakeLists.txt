@@ -376,6 +376,7 @@ add_executable(tyrax-editor
     src/platform.cpp
     src/pngquant.cpp
     src/flipbook.cpp
+    src/boot_logo.cpp
     src/prefab.cpp
     src/primmesh.cpp
     src/physhull.cpp
@@ -475,6 +476,13 @@ set(CHARGEN_KIT ${CMAKE_SOURCE_DIR}/resources/chargen-kit.bin)
 set_source_files_properties(src/chargen_kit.cpp PROPERTIES
     COMPILE_DEFINITIONS "CHARGEN_KIT_PATH=\"${CHARGEN_KIT}\""
     OBJECT_DEPENDS ${CHARGEN_KIT})
+# The animated TyraX Omni boot logo (docs/loading-screens.md), linked in the
+# same way by src/boot_logo.cpp; refreshGenerated writes it into a project.
+set(BOOT_LOGO_ANIM ${CMAKE_SOURCE_DIR}/resources/boot-logo/tyrax-omni.tflip)
+set(BOOT_LOGO_SOUND ${CMAKE_SOURCE_DIR}/resources/boot-logo/tyrax-omni.wav)
+set_source_files_properties(src/boot_logo.cpp PROPERTIES
+    COMPILE_DEFINITIONS "BOOT_LOGO_ANIM_PATH=\"${BOOT_LOGO_ANIM}\";BOOT_LOGO_SOUND_PATH=\"${BOOT_LOGO_SOUND}\""
+    OBJECT_DEPENDS "${BOOT_LOGO_ANIM};${BOOT_LOGO_SOUND}")
 add_dependencies(tyrax-editor tyrax-generated)
 
 find_package(OpenGL REQUIRED)

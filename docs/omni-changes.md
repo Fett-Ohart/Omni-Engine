@@ -78,6 +78,7 @@ that only touch the PS2 side are offered back upstream.
 | 65 | Release workflow green again: the Intel macOS job no longer uses Homebrew (no Intel bottles since Sept 2026, so `brew install ccache` compiled for 6 hours and blocked the serialised release queue); Ninja from PyPI there, no ccache; macOS jobs time out at 90 min. VS Code extension tests back-date the build so a same-millisecond edit cannot tie (the "edited after the build" flake) | CI, tests (no engine change) |
 | 66 | `tools/xbox/xemu/`: the headless xemu run, log, profiling and EEPROM scripts the Xbox work was checked with | Xbox tools |
 | 67 | Guide: modern, high-poly assets on the PC target ([pc-modern-assets.md](pc-modern-assets.md)) - the current limits, where they live, measured costs and the order to lift them in | Docs (no engine change) |
+| 68 | The TyraX logo at power-on is the animated TyraX Omni logo with its sound (replaces Tyra's still banner): `resources/boot-logo/` linked in by `src/boot_logo.cpp`, written to `res/` and played as the first boot splash; an animated studio splash example in `resources/boot-logo/studio-example/`. 2.22.0 | Editor, codegen (no engine change) |
 
 ## Platform rule
 

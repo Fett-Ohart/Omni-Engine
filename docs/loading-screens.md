@@ -17,7 +17,7 @@ start screen still shows if you picked one.
 
 Two strips across the top answer "what does the player see?":
 
-- **First power-on**: *TyraX logo* (2 s, the engine's) → your splash cards (or
+- **First power-on**: *TyraX logo* (4.1 s, the engine's [animated logo](#the-tyrax-logo)) → your splash cards (or
   **+ Splash image**) → the **Game start** screen ("Game start · waits for
   START", "via Aster · real progress", *Built-in*, *None* or *No loading
   screen*) → the start scene. Click the logo card to **skip the logo** (it
@@ -145,23 +145,44 @@ climb.)
 ### At boot
 
 The very first scene is covered too. Boot order: the engine's **TyraX logo**
-(held ~2 seconds, unless the First power-on strip skips it) → any **boot
-splash screens** (below) → the **Game start** screen (the start scene's own
+([the animated TyraX Omni logo](#the-tyrax-logo), 4.1 seconds, unless the
+First power-on strip skips it) → any **boot splash screens** (below) → the **Game start** screen (the start scene's own
 screen unless Assignments picks another) while the **chosen boot scene**
 loads → the scene. The first load is deferred into
 the game loop on purpose — a frame presented from `init()`, before the main
 loop, isn't vsync-paced and would flash by, leaving the boot loading screen
-invisible. (The ~2s logo hold is the engine's `banner.show()` re-rendering the
-splash for a fixed real-time window; it applies to every generated game,
-loading screens or not, unless *First power-on > TyraX logo* is switched off -
-`ProjectSettings::showEngineLogo`, `EngineOptions::showBanner` in the
-generated `main.cpp`.)
+invisible. (The TyraX logo plays in every generated game, loading screens or
+not, unless *First power-on > TyraX logo* is switched off -
+`ProjectSettings::showEngineLogo`. Tyra's own still banner,
+`EngineOptions::showBanner` in the generated `main.cpp`, is always off now:
+the animated logo replaces it.)
+
+### The TyraX logo
+
+The engine's boot logo is an animation with its own sound: a ring draws, three
+dots (PlayStation blue, Xbox green, PC orange) orbit in and lock into the O
+with a deep cinematic hit, the letters fly out, then "ONE GAME · EVERY
+MACHINE" and the credit line. It plays for 4.1 s at 512×288 on its own
+background (`#0B0B12`), fades in over 0.3 s and out over 0.5 s, and START / X
+skips it like any splash.
+
+It ships inside the editor (`resources/boot-logo/tyrax-omni.tflip` and
+`tyrax-omni.wav`, linked in by `src/boot_logo.cpp`). While the logo is on,
+every build writes the two files into the project as
+`res/hud/tyrax-omni-logo.tflip` and `res/sfx/tyrax-omni-logo.wav`, and the
+generated `SPLASHES[]` table plays them first, before your own cards. Leave
+those two files alone: they are rewritten whenever they differ from the
+editor's copy. Switching the logo off removes them again (unless you changed
+them). The same files play on PS2, PC and Xbox. The scripts that drew and
+synthesized them are in `resources/boot-logo/source/` (see the README there).
 
 ## Boot splash screens
 
 The splash cards of the **First power-on** strip are shown at startup, in
 order, **after the TyraX logo and before the loading screen** — a studio /
-publisher / "presents" card or an animated logo. Each splash is:
+publisher / "presents" card or an animated logo. A finished animated studio
+logo to look at is in `resources/boot-logo/studio-example/` (its README says
+how it was set up). Each splash is:
 
 - an **image** (PNG, imported into `res/hud/`, baked to a PS2-valid size like
   any HUD image; full-screen 512×448 by default, position/size adjustable),

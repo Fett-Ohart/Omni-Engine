@@ -8,6 +8,11 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.22.0
+
+- **The TyraX logo at power-on is now animated, with sound.** The old still logo is replaced by the TyraX Omni logo: a ring draws, three dots orbit in and lock into the O with a deep cinematic hit, and the letters fly out, over 4.1 s with fades. START or X skips it. It plays on PS2, PC and Xbox, and *Tools > Loading Screens > TyraX logo* still switches it off. See `docs/loading-screens.md`, "The TyraX logo".
+- An animated studio logo with its sound now ships in `resources/boot-logo/studio-example/` as a worked example of an animated splash card, with the scripts that made both logos.
+
 ## 2.21.0
 
 - **Grime, damage and running water no longer slow a character down on the PS2.** The overlays now ride the same vector-unit skinning as the body, so a hero with grime and damage went from 25-29 to about 10 ms a frame in PCSX2, and from 36-39 to about 10 ms while wet. Only the few seconds of a shower wash still use the old way. Water streaks now stay on the skin as he moves. See `docs/vu1-skinning.md`.

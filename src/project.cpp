@@ -17,6 +17,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "boot_logo.hpp"
 #include "groundcover.hpp"
 #include "history.hpp"
 #include "json.hpp"
@@ -10118,6 +10119,16 @@ std::string refreshGenerated(const Project& p) {
     if (groundcover::projectUsesBuiltin(p)) {
         std::string err;
         if (!groundcover::writeBuiltin(p.dir, &err)) return err;
+    }
+    // The animated TyraX Omni logo (docs/loading-screens.md, "The TyraX
+    // logo"): its flipbook and sound are written into res/ while the logo is
+    // on, so the sound encode and the resource copy that follow ship them like
+    // any splash; with the logo off they go again (only if still untouched).
+    if (p.settings.showEngineLogo) {
+        std::string err;
+        if (!bootlogo::writeInto(p.dir, &err)) return err;
+    } else {
+        bootlogo::removeFrom(p.dir);
     }
     // ONCE. generate() is the whole codegen pass - every scene table, every
     // microprogram, every bake-derived header - and it also PRINTS the

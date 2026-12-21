@@ -23,6 +23,7 @@
 // only to keep app.cpp's panel section readable.
 
 #include "app.hpp"
+#include "boot_logo.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -500,6 +501,10 @@ void App::rebuildAssetUsage() {
         noteHud(s.image, "boot splash \"" + s.name + "\"");
         if (!s.animPath.empty()) note(s.animPath, 2, "boot splash \"" + s.name + "\" (animation)");
         if (!s.soundPath.empty()) note(s.soundPath, 1, "boot splash \"" + s.name + "\" (sound)");
+    }
+    if (project_.settings.showEngineLogo) {  // written by the editor (src/boot_logo.cpp)
+        note(bootlogo::kAnimPath, 2, "the TyraX logo (animation)");
+        note(bootlogo::kSoundPath, 1, "the TyraX logo (sound)");
     }
     for (const CreditsRoll& r : project_.credits) {
         noteHud(r.bgImage, "credits backdrop \"" + r.name + "\"");

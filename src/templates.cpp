@@ -1,4 +1,5 @@
 #include "templates.hpp"
+#include "boot_logo.hpp"
 #include "../vendor/tyra/engine/inc/physics/triangle_bvh.hpp"
 #include "audiopreview.hpp"
 
@@ -24324,7 +24325,9 @@ static std::string fillTemplate(const Project& p, const char* tpl) {
     s = replaceAll(s, "{{KBD_MOUSE}}", st.keyboardMouse ? "true" : "false");
     s = replaceAll(s, "{{KBD_MOUSE_PS2LINK}}",
                    st.keyboardMousePs2Link ? "true" : "false");
-    s = replaceAll(s, "{{SHOW_ENGINE_LOGO}}", st.showEngineLogo ? "true" : "false");
+    // Tyra's own still banner never shows: the TyraX logo is the animated
+    // TyraX Omni splash at the head of SPLASHES (loadingDataHeader) instead.
+    s = replaceAll(s, "{{SHOW_ENGINE_LOGO}}", "false");
     const bool debugProfile = st.buildProfile == "debug";
     s = replaceAll(s, "{{DEBUG_BUILD}}", debugProfile ? "true" : "false");
     s = replaceAll(s, "{{DEBUG_SHOW_FPS}}",
@@ -41252,9 +41255,21 @@ static std::string loadingDataHeader(const Project& p) {
            "  float fadeIn, fadeOut; // seconds from / to black\n"
            "  bool skippable;        // START / X jumps to the fade out\n"
            "};\n\n"
-        << "constexpr int SPLASH_COUNT = " << p.splashScreens.size() << ";\n"
+        << "constexpr int SPLASH_COUNT = "
+        << p.splashScreens.size() + (p.settings.showEngineLogo ? 1 : 0) << ";\n"
         << "inline const SplashData SPLASHES[SPLASH_COUNT > 0 ? SPLASH_COUNT : 1] = {\n";
-    if (p.splashScreens.empty()) {
+    // The TyraX logo comes first: the animated TyraX Omni logo the editor
+    // writes into res/ (src/boot_logo.cpp), 512x288 centred on its own
+    // background, fading like any other splash.
+    if (p.settings.showEngineLogo)
+        out << "    {\"\", " << floatLit(0.5f) << ", " << floatLit(0.5f) << ", "
+            << floatLit(512.0f) << ", " << floatLit(288.0f) << ", {"
+            << floatLit(bootlogo::kBg[0]) << ", " << floatLit(bootlogo::kBg[1]) << ", "
+            << floatLit(bootlogo::kBg[2]) << "}, " << floatLit(bootlogo::kSeconds) << ", \""
+            << bootlogo::kAnimBin << "\", \"" << bootlogo::kSoundBin << "\", "
+            << floatLit(bootlogo::kFadeIn) << ", " << floatLit(bootlogo::kFadeOut)
+            << ", true},  // TyraX Omni logo (engine)\n";
+    if (p.splashScreens.empty() && !p.settings.showEngineLogo) {
         out << "    {\"\", 0, 0, 0, 0, {0, 0, 0}, 0, \"\", \"\", 0, 0, false},\n";
     } else {
         for (const SplashScreen& s : p.splashScreens) {
