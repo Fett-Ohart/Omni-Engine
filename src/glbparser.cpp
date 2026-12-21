@@ -737,7 +737,21 @@ bool parseGlb(const std::string& path, ParsedGlb& P, std::vector<Image>& images,
             ref.pos = readFloats(doc, intOr(attrs, "POSITION", -1));
             if (ref.pos.empty()) continue;
             ref.nrm = readFloats(doc, intOr(attrs, "NORMAL", -1));
-            ref.uv = readFloats(doc, intOr(attrs, "TEXCOORD_0", -1));
+            // Use the UV set the material's base colour texture names
+            // (baseColorTexture.texCoord); exporters such as Blender write
+            // it when a texture is mapped on a second UV map.
+            int uvSet = 0;
+            {
+                const json::Value* m =
+                    doc.at("materials", intOr(&prim, "material", -1));
+                const json::Value* pbr = m ? m->find("pbrMetallicRoughness") : nullptr;
+                const json::Value* bct = pbr ? pbr->find("baseColorTexture") : nullptr;
+                if (bct) uvSet = std::max(0, intOr(bct, "texCoord", 0));
+            }
+            ref.uv = readFloats(
+                doc, intOr(attrs, ("TEXCOORD_" + std::to_string(uvSet)).c_str(), -1));
+            if (ref.uv.empty() && uvSet != 0)
+                ref.uv = readFloats(doc, intOr(attrs, "TEXCOORD_0", -1));
             if (ref.skin >= 0) {
                 ref.joints = readFloats(doc, intOr(attrs, "JOINTS_0", -1));
                 ref.weights = readFloats(doc, intOr(attrs, "WEIGHTS_0", -1));
