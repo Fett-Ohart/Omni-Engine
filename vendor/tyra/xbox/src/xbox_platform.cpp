@@ -13,6 +13,7 @@
 
 #include "platform/billboard_expand.hpp"
 #include "platform/pc.hpp"
+#include "platform/xbox_skin.hpp"
 
 #include <hal/video.h>
 #include <hal/debug.h>
@@ -92,6 +93,7 @@ void setClearRect(int w, int h) {
 }
 std::vector<unsigned char> colors;
 std::vector<float> uvs;
+std::vector<Vec4> skinned;  // a GPU-skinned part drawn by another pass
 
 // --- The push buffer. pbkit's default is 512 KB, rewound once a frame (at
 // the swap): pbGL's immediate mode spends ~17 words a vertex, so a scene
@@ -188,8 +190,34 @@ constexpr DWORD NvMask(DWORD mask, DWORD value) {
 const uint32_t kLitProgram[] = {
 #include "xbox_lit.inl"
 };
-constexpr DWORD kAttrNormal = 2;
+const uint32_t kSkinProgram[] = {
+#include "xbox_skin.inl"
+};
+constexpr DWORD kAttrWeight = 1, kAttrNormal = 2, kAttrJoints = 4;
 constexpr DWORD kLitConstants = 15;  // c[0]..c[14], see xbox_lit.vp
+// Program memory holds 136 instructions: the lit program from 0, the
+// skinning one from kSkinStart.
+constexpr DWORD kSkinStart = 40;
+static_assert(sizeof(kLitProgram) / 16 <= kSkinStart, "lit program too long");
+static_assert(kSkinStart + sizeof(kSkinProgram) / 16 <= 136,
+              "skin program too long");
+// xbox_skin.vp: the joints' rows from constant slot 32, the lighting in
+// c[81]..c[95] (slots 177..191).
+constexpr DWORD kSkinJointSlot = 32, kSkinLitSlot = 177;
+
+uint32_t* loadProgram(uint32_t* p, const uint32_t* code, size_t bytes,
+                      DWORD start) {
+  p = pb_push1(p, NV097_SET_TRANSFORM_PROGRAM_LOAD, start);
+  pb_end(p);
+  for (size_t i = 0; i < bytes / 16; i++) {
+    p = pb_begin();
+    pb_push(p++, NV097_SET_TRANSFORM_PROGRAM, 4);
+    std::memcpy(p, &code[i * 4], 16);
+    p += 4;
+    pb_end(p);
+  }
+  return pb_begin();
+}
 
 void loadLitProgram() {
   uint32_t* p = pb_begin();
@@ -199,16 +227,8 @@ void loadLitProgram() {
                    NvMask(NV097_SET_TRANSFORM_EXECUTION_MODE_RANGE_MODE,
                         NV097_SET_TRANSFORM_EXECUTION_MODE_RANGE_MODE_PRIV));
   p = pb_push1(p, NV097_SET_TRANSFORM_PROGRAM_CXT_WRITE_EN, 0);
-  p = pb_push1(p, NV097_SET_TRANSFORM_PROGRAM_LOAD, 0);
-  pb_end(p);
-  for (size_t i = 0; i < sizeof(kLitProgram) / 16; i++) {
-    p = pb_begin();
-    pb_push(p++, NV097_SET_TRANSFORM_PROGRAM, 4);
-    std::memcpy(p, &kLitProgram[i * 4], 16);
-    p += 4;
-    pb_end(p);
-  }
-  p = pb_begin();
+  p = loadProgram(p, kLitProgram, sizeof(kLitProgram), 0);
+  p = loadProgram(p, kSkinProgram, sizeof(kSkinProgram), kSkinStart);
   p = pb_push1(p, NV097_SET_TRANSFORM_EXECUTION_MODE,
                NvMask(NV097_SET_TRANSFORM_EXECUTION_MODE_MODE,
                     NV097_SET_TRANSFORM_EXECUTION_MODE_MODE_FIXED) |
@@ -216,6 +236,8 @@ void loadLitProgram() {
                         NV097_SET_TRANSFORM_EXECUTION_MODE_RANGE_MODE_PRIV));
   pb_end(p);
 }
+
+uint32_t* pushConstants(uint32_t* p, DWORD slot, const float* c, DWORD n);
 
 // Position (attribute 0), normal (attribute 2) and, when textured, UV
 // (attribute 9) as an inline array, drawn by the lit program with `c`
@@ -244,14 +266,7 @@ void drawInlineLit(GLenum prim, u32 n, const Vec4* pos, const Vec4* nrm,
   // SET_TRANSFORM_CONSTANT is a 32-word method window: past it the words
   // land in the next methods (back-light colours). The load cursor moves on
   // by itself, so send 8 constants per burst.
-  p = pb_push1(p, NV097_SET_TRANSFORM_CONSTANT_LOAD, 96);
-  for (DWORD done = 0; done < kLitConstants * 4;) {
-    const DWORD words = std::min<DWORD>(32, kLitConstants * 4 - done);
-    pb_push(p++, NV097_SET_TRANSFORM_CONSTANT, words);
-    std::memcpy(p, c + done, words * 4);
-    p += words;
-    done += words;
-  }
+  p = pushConstants(p, 96, c, kLitConstants);
   p = pb_push1(p, NV097_SET_BEGIN_END, prim + 1);  // GL prim + 1, as pbGL
   const u32 perSlice = 2040 / words;
   for (u32 first = 0; first < n; first += perSlice) {
@@ -278,6 +293,76 @@ void drawInlineLit(GLenum prim, u32 n, const Vec4* pos, const Vec4* nrm,
   p = pushFormat(p, kAttrNormal, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0,
                  0);
   p = pushFormat(p, kAttrTex0, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0, 0);
+  pb_end(p);
+  frameVerts += n;
+}
+
+// Constants from `slot` on, in bursts that fit the 32-word method window.
+uint32_t* pushConstants(uint32_t* p, DWORD slot, const float* c, DWORD n) {
+  p = pb_push1(p, NV097_SET_TRANSFORM_CONSTANT_LOAD, slot);
+  for (DWORD done = 0; done < n * 4;) {
+    const DWORD words = std::min<DWORD>(32, n * 4 - done);
+    pb_push(p++, NV097_SET_TRANSFORM_CONSTANT, words);
+    std::memcpy(p, c + done, words * 4);
+    p += words;
+    done += words;
+  }
+  return p;
+}
+
+// A skinned part (platform/xbox_skin.hpp) through xbox_skin.vp: position,
+// weights, normal, joint slots (attributes 0, 1, 2, 4: 12 words prepared
+// once per model) and the uv (attribute 9). `c` is the lit program's 15
+// constants, sent to c[81]..c[95].
+void drawInlineSkin(GLenum prim, u32 n, const XboxSkin::DrawPart& part,
+                    const float* uv, const float* c) {
+  const DWORD words = uv ? 14 : 12;
+  reservePush(static_cast<size_t>(n) * words + n * words / 2040 +
+              part.joints * 12 + 220);
+  pbgl_state_flush();
+  const DWORD stride = words * 4;
+  uint32_t* p = pb_begin();
+  p = pushFormat(p, kAttrPos, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
+                 stride);
+  p = pushFormat(p, kAttrWeight, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 4,
+                 stride);
+  p = pushFormat(p, kAttrNormal, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
+                 stride);
+  p = pushFormat(p, kAttrJoints, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_S32K,
+                 4, stride);
+  p = pushFormat(p, kAttrTex0, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F,
+                 uv ? 2 : 0, uv ? stride : 0);
+  p = pb_push1(p, NV097_SET_TRANSFORM_EXECUTION_MODE,
+               NvMask(NV097_SET_TRANSFORM_EXECUTION_MODE_MODE,
+                    NV097_SET_TRANSFORM_EXECUTION_MODE_MODE_PROGRAM) |
+                   NvMask(NV097_SET_TRANSFORM_EXECUTION_MODE_RANGE_MODE,
+                        NV097_SET_TRANSFORM_EXECUTION_MODE_RANGE_MODE_PRIV));
+  p = pb_push1(p, NV097_SET_TRANSFORM_PROGRAM_START, kSkinStart);
+  p = pushConstants(p, kSkinJointSlot, part.jointRows, part.joints * 3);
+  p = pushConstants(p, kSkinLitSlot, c, kLitConstants);
+  p = pb_push1(p, NV097_SET_BEGIN_END, prim + 1);
+  const u32 perSlice = 2040 / words;
+  for (u32 first = 0; first < n; first += perSlice) {
+    const u32 count = std::min(perSlice, n - first);
+    pb_push(p++, NV2A_SUPPRESS_COMMAND_INCREMENT(NV097_INLINE_ARRAY),
+            count * words);
+    for (u32 i = first; i < first + count; i++) {
+      std::memcpy(p, &part.vertexWords[static_cast<size_t>(i) * 12], 48);
+      p += 12;
+      if (uv) {
+        std::memcpy(p, &uv[i * 2], 8);
+        p += 2;
+      }
+    }
+  }
+  p = pb_push1(p, NV097_SET_BEGIN_END, NV097_SET_BEGIN_END_OP_END);
+  p = pb_push1(p, NV097_SET_TRANSFORM_EXECUTION_MODE,
+               NvMask(NV097_SET_TRANSFORM_EXECUTION_MODE_MODE,
+                    NV097_SET_TRANSFORM_EXECUTION_MODE_MODE_FIXED) |
+                   NvMask(NV097_SET_TRANSFORM_EXECUTION_MODE_RANGE_MODE,
+                        NV097_SET_TRANSFORM_EXECUTION_MODE_RANGE_MODE_PRIV));
+  for (DWORD attr : {kAttrPos, kAttrWeight, kAttrNormal, kAttrJoints, kAttrTex0})
+    p = pushFormat(p, attr, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0, 0);
   pb_end(p);
   frameVerts += n;
 }
@@ -581,6 +666,11 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
     ambientFloor = bag->lighting->dirLights->signedSH ? -1.0F : 0.0F;
   }
   const float* m = model->data;  // column-major
+  // Normals go to world through the bag's light matrix where it has one
+  // (an animated part's animLightMat), as VU1 does; else the model's.
+  const float* lm = lit && bag->lighting->lightMatrix
+                        ? bag->lighting->lightMatrix->data
+                        : m;
   // Lit bags light on the GPU (drawInlineLit); TYRA_XBOX_CPU_LIGHTING keeps
   // the CPU loop below for comparing the two.
 #if defined(TYRA_XBOX_CPU_LIGHTING)
@@ -588,6 +678,16 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
 #else
   const bool gpuLit = lit;
 #endif
+  // A part SkelInstance left to the GPU (platform/xbox_skin.hpp) holds its
+  // bind pose: the skin program draws it, and any other pass skins its
+  // positions here first.
+  const XboxSkin::DrawPart* skin = XboxSkin::find(bag->vertices, n);
+  const Vec4* positions = bag->vertices;
+  if (skin && !gpuLit) {
+    skinned.resize(n);
+    XboxSkin::skinPositions(*skin, n, skinned.data());
+    positions = skinned.data();
+  }
   colors.resize(static_cast<size_t>(gpuLit ? 0 : n) * 4);
   for (u32 i = 0; i < (gpuLit ? 0U : n); i++) {
     float r, g, b, a;
@@ -601,9 +701,9 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
       // CalculateTyraDirectionalLights: n_w = M * n, i = D^T n clamped to
       // [ambient floor, 1], colour = ambient + sum(colour_j * i_j).
       const Vec4& nm = bag->lighting->normals[i];
-      const float nx = m[0] * nm.x + m[4] * nm.y + m[8] * nm.z;
-      const float ny = m[1] * nm.x + m[5] * nm.y + m[9] * nm.z;
-      const float nz = m[2] * nm.x + m[6] * nm.y + m[10] * nm.z;
+      const float nx = lm[0] * nm.x + lm[4] * nm.y + lm[8] * nm.z;
+      const float ny = lm[1] * nm.x + lm[5] * nm.y + lm[9] * nm.z;
+      const float nz = lm[2] * nm.x + lm[6] * nm.y + lm[10] * nm.z;
       float in[3];
       for (int j = 0; j < 3; j++) {
         const float v = dirs[0].xyzw[j] * nx + dirs[1].xyzw[j] * ny +
@@ -685,7 +785,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   }
   const GLenum prim = bag->stripped ? GL_TRIANGLE_STRIP : GL_TRIANGLES;
   if (!gpuLit) {
-    drawInline(prim, n, bag->vertices, colors.data(),
+    drawInline(prim, n, positions, colors.data(),
                textured ? uvs.data() : nullptr);
     return;
   }
@@ -714,9 +814,9 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   for (int r = 0; r < 4; r++)
     for (int k = 0; k < 4; k++) c[r * 4 + k] = full[k * 4 + r];
   for (int r = 0; r < 3; r++) {
-    c[(4 + r) * 4 + 0] = m[0 + r];
-    c[(4 + r) * 4 + 1] = m[4 + r];
-    c[(4 + r) * 4 + 2] = m[8 + r];
+    c[(4 + r) * 4 + 0] = lm[0 + r];
+    c[(4 + r) * 4 + 1] = lm[4 + r];
+    c[(4 + r) * 4 + 2] = lm[8 + r];
     c[(4 + r) * 4 + 3] = 0.0F;
   }
   for (int j = 0; j < 3; j++) {
@@ -737,6 +837,11 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   c[14 * 4 + 1] = 1.0F;
   c[14 * 4 + 2] = textured ? 1.0F / 256.0F : 1.0F / 255.0F;
   c[14 * 4 + 3] = textured ? 127.0F / 255.0F : 1.0F;
+  c[13 * 4 + 3] = 1e-12F;  // xbox_skin.vp: added to |n|^2 before RSQ
+  if (skin) {
+    drawInlineSkin(prim, n, *skin, textured ? uvs.data() : nullptr, c);
+    return;
+  }
   drawInlineLit(prim, n, bag->vertices, bag->lighting->normals,
                 textured ? uvs.data() : nullptr, c);
 }

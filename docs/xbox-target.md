@@ -29,6 +29,7 @@ a GPU, and puts only the console-specific parts in `vendor/tyra/xbox`:
 | Shared with PC, unchanged in behaviour | `pc_kernel.cpp` (threads, semaphores), `pc_memcard.cpp` (saves, here in `E:\UDATA\54595258`), `pc_hw_shadow.cpp`, `ps2sdk_stubs.cpp`, `pc_audio.cpp` (miniaudio, silent device for now), `disc_map_pc.cpp`, `vu0_raytracer_pc.cpp`, `pc/shim/`. |
 
 | `vendor/tyra/xbox/src/xbox_install.cpp` | The optional hard-drive install ([hdd-install.md](hdd-install.md)): copies the disc to `E:` on a background thread, and redirects reads of `D:\` paths to the copy once it is complete. |
+| `vendor/tyra/xbox/shaders/xbox_skin.vp`, `src/xbox_skin.cpp`, `engine/inc/platform/xbox_skin.hpp` | Skinning on the GPU: see "Skinning" below. |
 | `vendor/tyra/xbox/shaders/xbox_lit.vp` | The lit-bag vertex program (NV_vertex_program 1.0 assembly), compiled at build time by nxdk's `vp20compiler` into `xbox_shaders/xbox_lit.inl`. See "Vertex program" below. |
 | `vendor/tyra/xbox/src/xbox_strtod.cpp` | Real `strtod`/`strtof`/`strtold` (nxdk's are `assert(0)` stubs): every float read from text goes through them. |
 | `tools/xbox/pdclib_float.py`, `pdclib_float.c` | Run by `setup.sh`: give PDCLib's `printf` family `%f`, `%e` and `%g`. |
@@ -58,6 +59,43 @@ shader. On Xbox, `xbox_lit.vp` does the same on the NV2A's vertex unit:
 CPU into vertex colours) to compare. The hello sample (lit crate and pine)
 gives the same picture both ways; the roads example, whose bags are pre-lit,
 went from ~32 to ~36 fps in xemu from the one-span draws.
+
+### Skinning (GPU)
+
+On the PS2, `SkelInstance::skinParts` blends the joint matrices on VU0 for
+every vertex, every frame. On Xbox the NV2A does it in `xbox_skin.vp`:
+
+- Once per model part (`xbox_skin.cpp`): the bind pose repacked as the
+  program's vertex words (position, four weights, normal, four joint slots
+  as shorts, 12 words a vertex), the part's own joint list (local numbers
+  keep the constants small) and each joint's bind-pose box.
+- Each frame, per part, `skinParts` calls `Platform::XboxSkin::skinPart`
+  (under `TYRA_XBOX` only) instead of the vertex loop: it copies the joints'
+  three matrix rows and grows the skinned bounds by each joint's box moved
+  by that joint (every skinned vertex lies inside), so culling still sees
+  the pose. No per-vertex work on the CPU.
+- The part's output arrays then hold the **bind pose**, marked by a tag in
+  vertex 0's `w` (1.0 plus a counter in the last mantissa bits). The draw
+  finds the registered part by that array, uploads the joint rows from
+  constant slot 32 and the lighting to `c[81]..c[95]`, and runs the program
+  (loaded at instruction 40, after the lit one). A pass that cannot use the
+  program (an unlit draw) skins the positions on the CPU from the same rows.
+- Limits: 48 joints per part (constant memory); a part with more, and every
+  part with `-DTYRA_XBOX_CPU_LIGHTING=ON`, is skinned on the CPU as before.
+  Code that reads a GPU-skinned part's vertices on the CPU sees the bind
+  pose (the VU0 raytraced mirror's proxies, the projected-shadow floor
+  clamp; neither is on Xbox yet).
+- The joint rows overwrite constant slots 32..176, part of the fixed
+  pipeline's context (lights, texture matrices, texgen, fog). The Xbox draws
+  use none of those; whoever adds fixed-function fog or lights must mark
+  pbGL's state dirty after a skinned draw.
+
+The character-generator example draws the same picture both ways; in xemu
+it went from ~70 to ~87 fps, and `skinParts` left the profile.
+
+Normals now go to world through the bag's light matrix where it has one
+(an animated part's `animLightMat`), as VU1 does, in both programs and the
+CPU path.
 
 ### Render targets (mirrors, camera feeds)
 
@@ -186,7 +224,8 @@ Each of these cost a debugging session; the fix is in the tree.
 | Audio | SDL2 audio device under the shared mixer; not yet listened to |
 | Billboard bags (rain, particle sprites) | Expanded into quads on the CPU like the PC (`platform/billboard_expand.hpp`); built, not yet seen in xemu |
 | Ground cover (grass cards) and the GS alpha test | Grass expanded on the CPU like the PC ([ground-cover.md](ground-cover.md) "PC and Xbox"); clear cutout texels dropped with `GL_ALPHA_TEST` (GEQUAL 1/128); the grass test project builds as an ISO, not yet seen in xemu |
-| Skinned meshes, fog, extra lights, packed meshes, post FX, shadows | Not yet (follows the PC target's order) |
+| Skinned characters (SkelInstance) | Work, skinned on the GPU ("Skinning" above); the character-generator example matches the CPU-skinned picture |
+| Fog, extra lights, packed meshes, post FX, shadows | Not yet (follows the PC target's order) |
 
 ## Plan from here
 
@@ -195,8 +234,8 @@ Each of these cost a debugging session; the fix is in the tree.
 3. **Sound**: an SDL2 audio device under the shared miniaudio mixer.
 4. ~~Real pressure buttons~~ (written, 2026-12-21; check with a real pad).
 5. **Shader path.** Lighting runs in an NV2A vertex program (done,
-   2026-12-21). Next: skinning in a vertex program, then register combiners
-   for the PC's per-pixel effects.
+   2026-12-21), and so does skinning (done, 2026-12-21). Next: register
+   combiners for the PC's per-pixel effects.
 6. **Shared features**, built once for every target:
    - *Button prompts per platform*: the game asks the engine which button set
      it runs on (PS2, Xbox, PC keyboard, PC pad) and shows prompts and
