@@ -68,7 +68,7 @@ that only touch the PS2 side are offered back upstream.
 | 56 | PS2: skin overlays (grime, damage, water) drawn through the VU1 skin step; skinned parts over 12k corners split into baked sub-bags; a separate baked-stream allowance for skinned bags (`TYRA_STAPIP_BAKED_SKIN_BUDGET_QW`); `StaPipCore::dropBaked`, `SkelInstance::releaseOutputs`. Hero with grime + damage 25-29 -> ~10 ms in PCSX2 | PS2 performance (intended PS2 machine-code change) |
 | 57 | Xbox: live reflections (`@sky` materials) read a cube map of the room, one 128 px face redrawn a frame; on a shiny floor the probe stands at the camera's mirror image (exact floor reflections); `TYRA_XBOX_PROBE` | Xbox target |
 | 58 | Xbox: shadow volumes on the stencil buffer (the engine's alpha mask: convex and counted volumes, `dateLit` light passes gated by bit 7), as the PC; pbGL's missing `STENCIL_FUNC_REF` pushed raw; `TYRA_XBOX_MASK_DEBUG` | Xbox target |
-| NN | Xbox: projected light pools: S/T/Q texture coordinates divided per pixel (NV2A projective 2D stage, S T 0 Q); GS blend FIX over 128 kept (constant clamped to 1.0, the rest in the colour) | Xbox target |
+| 59 | Xbox: projected light pools: S/T/Q texture coordinates divided per pixel (NV2A projective 2D stage, S T 0 Q); GS blend FIX over 128 kept (constant clamped to 1.0, the rest in the colour) | Xbox target |
 
 ## Platform rule
 
