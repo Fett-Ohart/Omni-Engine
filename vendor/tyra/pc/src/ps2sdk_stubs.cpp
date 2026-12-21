@@ -48,7 +48,12 @@ void SetVCommonHandler(s32 handler_num, void *handler_func) {}
 void SetVTLBRefillHandler(s32 handler_num, void *handler_func) {}
 u64 GetTimerSystemTime(void) { return (u64)Tyra::Platform::cycles(); }
 void *EndOfHeap(void) { return nullptr; }
-int SifExecModuleBuffer(void *ptr, u32 size, u32 arg_len, const char *args, int *mod_res) { return 0; }
+// mod_res is the module's own start result, which the IRX loader asserts on:
+// it must be written, or the caller reads an uninitialised int.
+int SifExecModuleBuffer(void *ptr, u32 size, u32 arg_len, const char *args, int *mod_res) {
+  if (mod_res) *mod_res = 0;
+  return 0;
+}
 int SifIopReset(const char *arg, int mode) { return 1; }
 // Modules the game asks the IOP for (the memory card's MCMAN/MCSERV): there is
 // no IOP, and pc_memcard.cpp needs none, so every load "succeeds".

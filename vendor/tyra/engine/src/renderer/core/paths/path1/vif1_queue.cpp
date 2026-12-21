@@ -130,7 +130,16 @@ void Vif1Queue::start(u32 chain, u32 sequence) {
   *kQwc = 0;
   *kMadr = 0;
   *kTadr = chain & 0x0FFFFFFF;
+#if defined(TYRA_PC)
+  // PC and Xbox targets (docs/pc-target.md): nothing reads the chain there -
+  // they draw through the platform hooks - so the transfer is finished the
+  // moment it starts. Left to pc_hw_shadow's stand-in thread, every wait spun
+  // until that thread ran: a whole time slice on the Xbox's single core.
+  *kChcr = kChainChcr & ~kStr;
+  *kDStat = 1U << 1;
+#else
   *kChcr = kChainChcr;
+#endif
 }
 
 void Vif1Queue::onComplete() {

@@ -12,6 +12,9 @@
 
 #include <SDL.h>
 
+#include <atomic>
+#include <cstdio>
+#include <thread>
 #include <cstring>
 #include <tamtypes.h>
 #include <libpad.h>
@@ -21,11 +24,29 @@ namespace {
 SDL_GameController* pads[2] = {nullptr, nullptr};
 bool sdlStarted = false;
 
-void poll() {
-  if (!sdlStarted) {
+}  // namespace
+
+// Called from initWindow. nxdk's SDL_Init(SDL_INIT_GAMECONTROLLER) brings up
+// the USB host, and in xemu it now and then never returns; on its own
+// thread it cannot hold the game up. Until it is done the ports read as
+// unplugged.
+std::atomic<bool> sdlReady{false};
+
+void tyraXboxStartPads() {
+  if (sdlStarted) return;
+  sdlStarted = true;
+  std::thread([] {
     SDL_Init(SDL_INIT_GAMECONTROLLER);
-    sdlStarted = true;
-  }
+    sdlReady = true;
+    printf("TyraX Xbox: controllers ready\n");
+  }).detach();
+}
+
+namespace {
+
+void poll() {
+  if (!sdlStarted) tyraXboxStartPads();
+  if (!sdlReady) return;
   SDL_GameControllerUpdate();
   for (int port = 0; port < 2; port++) {
     if (pads[port] && !SDL_GameControllerGetAttached(pads[port])) {

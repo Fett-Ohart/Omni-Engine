@@ -69,21 +69,61 @@ a flash BIOS and a hard-disk image, then *Machine > Load Disc* the ISO. The
 BIOS files must come from a console you own and never go into this repository.
 A modded Xbox runs the same ISO or the `-disc` folder.
 
+The game writes its console output (`TYRA_LOG`, warnings, the assert text) to
+`E:\tyrax-log.txt` (stderr to `E:\tyrax-err.txt`), flushed to disk twice a
+second and on `exit()`. A failed assert calls `exit()`, and on an Xbox that
+reboots into the disc again, so a crash looks like a game stuck on the logo.
+
+### xemu without a screen (cloud, CI)
+
+- Run it under Xvfb with `LIBGL_ALWAYS_SOFTWARE=1`. The flatpak needs a system
+  D-Bus (`mkdir -p /run/dbus; dbus-daemon --system --fork`) and is started with
+  `dbus-run-session -- flatpak run app.xemu.xemu -s`. Screenshot the window
+  whose title starts with `xemu | `, not the root window (that one is black).
+- Hard-disk image: an 8 GB sparse file formatted with
+  [fatx](https://github.com/mborgerson/fatx)'s `libfatx` (retail layout). Make
+  a fresh one each run: the kernel updates a file's size only on close, so a
+  copy read back from an old image shows a stale log. Reading the raw image
+  for the log text works at any time.
+- `-s` opens a GDB stub on port 1234. With a link map
+  (`-DCMAKE_EXE_LINKER_FLAGS=-map:<file>`) it answers "where is it stuck":
+  sample `eip` a few times, or `hbreak *<main>` to see whether the game keeps
+  rebooting. The hello sample's "60 frames then nothing" was a reboot loop
+  found this way.
+
+## nxdk and pbGL traps
+
+Each of these cost a debugging session; the fix is in the tree.
+
+| Trap | What happens | Fix here |
+|---|---|---|
+| nxdk libraries build at `-O0` | libc, libc++, SDL and pbkit run unoptimised | `tools/xbox/setup.sh` passes `CFLAGS=-O2 CXXFLAGS=-O2` |
+| PDCLib's `memcpy`/`memset`/`memmove` copy one byte at a time | every buffer copy is slow (very slow in xemu) | `xbox/src/xbox_memops.cpp` (`rep movsd`) |
+| `fopen`/`ifstream` pass `/` to the kernel, which wants `\` | `D:/crate.mtl` fails to open, the model asserts, the console reboots | `xbox/src/xbox_open.cpp` replaces `_PDCLIB_open` |
+| PDCLib `printf` has no `%f` | floats print as nothing and shift the later arguments | print scaled integers |
+| pbGL vertex arrays | the pointer's low 26 bits go to the GPU as a physical address (heap memory reads garbage); stride 0 is passed through as 0; even fixed it drew nothing in xemu | draw in immediate mode (`glBegin`), which goes into the push buffer |
+| `pbgl_init` returns 0 on success | treating it as a bool exits on success | checked as an error code |
+| SDL's Xbox joystick driver | turns the analog face buttons into on/off; `SDL_Init` can stall in USB set-up | pads start on a background thread; pressure needs the XID report (plan, step 4) |
+| `cxbe` sets "limit to 64 MB" | a 128 MB console still gives the game 64 MB | not changed yet |
+| `-stack` default 64 KB | the engine overflows the main thread's stack | `-stack:1048576` |
+| A busy-wait on another thread's flag | single core: the waiter spins until the scheduler's quantum ends | `TYRA_PC` branch in `Vif1Queue::start`; the DMA stand-in sleeps |
+
 ## Status
 
 | Part | On Xbox |
 |---|---|
 | Engine, PC layer, hello sample: compile and link with nxdk | Works (2.7 MB XBE) |
-| Bootable ISO from the build | Works (made; not yet booted) |
-| Video mode, clear, flip, static pipeline (colours, textures, directional lighting, depth modes, strips, env pass, add/sub blending), sprites | Written; waiting on a first boot |
-| Controllers | Written (SDL2); face-button pressure not yet read |
+| Boot in xemu with a real console's BIOS | Works: logo, then the hello scene at a steady 60 fps |
+| Static pipeline: colours, textures, directional lighting, depth modes | Works (crate and pine on screen); env pass, add/sub blending written, not yet seen |
+| Sprites (the logo) | Works |
+| Controllers | Written (SDL2 on a background thread); face-button pressure not yet read |
 | Memory card saves on the hard disk | Written; not yet run |
-| Audio | Silent (the PC's miniaudio stand-in on its null device) |
+| Audio | SDL2 audio device under the shared mixer; not yet listened to |
 | Skinned meshes, fog, extra lights, billboards, packed meshes, post FX, shadows | Not yet (follows the PC target's order) |
 
 ## Plan from here
 
-1. **First boot in xemu** of the hello sample, a screenshot next to the PC one.
+1. ~~First boot in xemu~~ (done, 2026-12-21).
 2. **A generated game** (the showcase example), as the PC target did.
 3. **Sound**: an SDL2 audio device under the shared miniaudio mixer.
 4. **Real pressure buttons.** The Xbox's A, B, X, Y, Black and White are

@@ -38,9 +38,12 @@ Done: the engine and the hello sample build with nxdk into a bootable Xbox
 ISO (docs/xbox-target.md). Left, each step checked by the PS2 machine-code
 diff:
 
-- First boot in xemu (needs a BIOS dump from a real console) and a
-  screenshot next to the PC one; then the showcase example.
-- Sound through SDL2 under the shared miniaudio mixer.
+- The showcase example (the hello sample boots and draws in xemu,
+  2026-12-21).
+- pbGL's vertex-array path draws nothing; drawing is immediate mode for now.
+  A pbkit push-buffer path (or vertex programs, below) replaces both.
+- Clear cxbe's "limit to 64 MB" flag so 128 MB consoles give the game more.
+- Listen to the SDL2 audio path (written, not yet heard).
 - Analog face-button pressure from the controller's own report (XID).
 - A vertex-program path on the NV2A instead of CPU lighting, and the PC
   target's later pipeline features as they land.
