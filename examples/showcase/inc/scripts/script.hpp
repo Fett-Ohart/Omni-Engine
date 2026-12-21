@@ -21,6 +21,17 @@ constexpr short PHYS_ASLEEP = 0x7FFF;
 struct RuntimeObject {
   SceneObjectData data;
   bool visible = true;
+  // Feed-only ("truth only"): left out of the main view but still drawn in
+  // camera feeds and mirror reflections, so only a mirror or a monitor shows
+  // it (docs/texture-feeds.md). Set with ObjectRef::setFeedOnly, which also
+  // clears `visible` so every main-pass system (shadows, picking, lights)
+  // treats it as hidden.
+  bool feedOnly = false;
+  // Runtime gate for an object's AUTHORED Foot IK capability. Scripts may
+  // write it directly; the Set Foot IK flow node exposes the same switch.
+  // Turning it back on starts from a fresh contact history because the game
+  // clears the solver cache while this is false.
+  bool footIkEnabled = true;
   // Object physics state (data.physics). Velocities are per-frame
   // displacements (like the player's), spin is degrees/frame. After writing
   // them from a script set restFrames = 0 too - a body at PHYS_ASLEEP is
@@ -171,6 +182,22 @@ struct ScriptContext {
   // The Repair Vehicle node: the vehicle object to put right, or
   // VEHICLE_REQUEST_EXIT for "the one the player is driving".
   int vehicleRepair = VEHICLE_REQUEST_NONE;
+  // Road traffic (docs/traffic.md): the player's red-light runs. The game
+  // bumps the count each time the player's car crosses a stop line on red
+  // and leaves the node and the car's speed (units/s) beside it; the On Red
+  // Light Run flow node fires when its own copy of the count falls behind.
+  // A project without traffic never writes them.
+  int redLightRuns = 0;
+  int redLightNode = -1;
+  float redLightSpeed = 0.0F;
+  // Breakable street furniture (docs/roads.md "Breakable furniture"): the
+  // props the PLAYER's car knocked over - the count, the last one's kind (0
+  // lamp, 1 tree, 2 bollard, 3 sign, 4 signal) and the car's speed then
+  // (units/s). The On Prop Broken flow node watches the count. A project
+  // without breakable furniture never writes them.
+  int propBreaks = 0;
+  int propBreakKind = -1;
+  float propBreakSpeed = 0.0F;
 
   // Index of the usable object the player pressed BTN_USE on this frame
   // (-1 = none). Drives the flow graph "On Used" trigger.
@@ -276,6 +303,9 @@ struct ScriptContext {
   // applies and resets.
   int fog = -1;
   int bloom = -1;
+  // World detail dial (Set World Detail flow node, docs/world-detail.md):
+  // < 0 = leave, else 0 (full) .. 3 (1/8 resolution) for static meshes.
+  float worldDetail = -1.0F;
   int grain = -1;
   // Motion blur (Set Motion Blur flow node): -1 = leave, else a 0..128 weight
   // for the previous frame (0 = off). The game applies and resets it.
@@ -403,6 +433,12 @@ struct ScriptContext {
   signed char* layerRequest = nullptr;
   int layerCount = 0;
 
+  // Portals (Set Portal Target node, docs/portals.md): point the portal at
+  // scene index portalObject at the portal targetObject from the next frame;
+  // targetObject -2 restores the authored target. Returns 1 when portalObject
+  // is a portal of the active scene. Set by the game.
+  int (*setPortalTarget)(int portalObject, int targetObject) = nullptr;
+
   // Animated models: clip-name -> clip-index lookup for an object (-1 =
   // unknown clip / not an animated model). Set by the game at startup.
   int (*resolveClip)(int objectIndex, const char* clipName) = nullptr;
@@ -423,6 +459,35 @@ struct ScriptContext {
   // Null when the game has no walker. Set by the game.
   float* playerSpeeds[2] = {nullptr, nullptr};
 
+  // One-shot particle BURST at a world point (docs/weapons.md). Unlike an
+  // Emitter object - which owns a permanent pool and runs forever - a burst
+  // is fired, lives out its seconds and is gone, so muzzle flashes, bullet
+  // impacts, blood and tracers all come out of ONE fixed pool and a firefight
+  // costs the same memory as a quiet room. The weapon runtime is the main
+  // customer, but any script may call it.
+  //   kind:  1 flash, 2 sparks, 3 smoke, 4 blood, 5 debris,
+  //          6 beam (a streak: `dir` is the WHOLE segment, not a direction)
+  //   pos:   3 floats, world space (the beam's start)
+  //   dir:   3 floats, the burst's aim (normalized for 1..5)
+  //   color: 3 floats 0..1; size = base particle size in world units
+  //   count: particles (clamped to the pool); life = seconds; speed = units/s
+  // Set by the game.
+  void (*spawnFx)(int kind, const float* pos, const float* dir,
+                  const float* color, float size, int count, float life,
+                  float speed) = nullptr;
+
+  // Plays a sound effect by SND_PATHS index (-1 = silent) at volume 0..100
+  // on `channel`, or channel -1 to auto-rotate the shared 0..23 channels.
+  // Uses the samples the game already loaded at boot, so a script never pays
+  // SPU RAM for a second copy of a sound. Set by the game.
+  void (*playSound)(int soundIndex, int volume, int channel) = nullptr;
+
+  // Weapon recoil (docs/weapons.md): the view kick to apply THIS frame, in
+  // degrees. Player 1's walker adds it to the camera pitch/yaw before
+  // building the frame camera. The producer writes it fresh every frame
+  // (including 0) - the walker never clears it, so two producers would fight.
+  float viewKickPitch = 0.0F;
+  float viewKickYaw = 0.0F;
   // Prefabs (docs/prefabs.md) and runtime procedural volumes
   // (docs/procedural-runtime.md). spawnPrefab builds one instance: its static
   // members merge into a shared geometry bag (ONE submit for the lot) and only

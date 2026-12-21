@@ -28,6 +28,7 @@ a GPU, and puts only the console-specific parts in `vendor/tyra/xbox`:
 | `vendor/tyra/xbox/shim/` | `xbox_compat.h` (included before every source: the POSIX calls above, and the PS2-vs-Win32 `CreateThread`/`ExitThread`/`GetThreadId` names kept apart), plus `syslimits.h`, `memory.h`, `fcntl.h` and `sys/stat.h`. |
 | Shared with PC, unchanged in behaviour | `pc_kernel.cpp` (threads, semaphores), `pc_memcard.cpp` (saves, here in `E:\UDATA\54595258`), `pc_hw_shadow.cpp`, `ps2sdk_stubs.cpp`, `pc_audio.cpp` (miniaudio, silent device for now), `disc_map_pc.cpp`, `vu0_raytracer_pc.cpp`, `pc/shim/`. |
 
+| `vendor/tyra/xbox/src/xbox_install.cpp` | The optional hard-drive install ([hdd-install.md](hdd-install.md)): copies the disc to `E:` on a background thread, and redirects reads of `D:\` paths to the copy once it is complete. |
 | `tools/xbox/xbe_flags.py` | Run after `cxbe`: clears the XBE's "limit to 64 MB" flag, so a console with a 128 MB upgrade gives the game all of it. A 64 MB console runs it as before. |
 
 ### Render targets (mirrors, camera feeds)
@@ -119,7 +120,8 @@ Each of these cost a debugging session; the fix is in the tree.
 | PDCLib's `memcpy`/`memset`/`memmove` copy one byte at a time | every buffer copy is slow (very slow in xemu) | `xbox/src/xbox_memops.cpp` (`rep movsd`) |
 | `fopen`/`ifstream` pass `/` to the kernel, which wants `\` | `D:/crate.mtl` fails to open, the model asserts, the console reboots | `xbox/src/xbox_open.cpp` replaces `_PDCLIB_open` |
 | PDCLib `printf` has no `%f` | floats print as nothing and shift the later arguments | print scaled integers |
-| pbGL vertex arrays | the pointer's low 26 bits go to the GPU as a physical address (heap memory reads garbage); stride 0 is passed through as 0; even fixed it drew nothing in xemu | draw in immediate mode (`glBegin`), which goes into the push buffer |
+| pbGL vertex arrays | the pointer's low 26 bits go to the GPU as a physical address (heap memory reads garbage); stride 0 is passed through as 0; even fixed it drew nothing in xemu | each draw is an NV2A inline array (`NV097_INLINE_ARRAY`) written straight into the push buffer between pbGL's `glBegin`/`glEnd` (`drawInline` in `xbox_platform.cpp`) |
+| pbkit's push buffer: 512 KB, rewound only at the swap | pbGL's immediate mode spends ~17 words a vertex, so past ~7,700 vertices a frame it ran off the end (texture-feeds is 13,600) | 4 MB buffer (`pb_size` before `pbgl_init`), inline arrays at 6 words a textured vertex, and a draw that would not fit rewinds first (`pb_reset` waits for the GPU) |
 | `pbgl_init` returns 0 on success | treating it as a bool exits on success | checked as an error code |
 | SDL's Xbox joystick driver | turns the analog face buttons into on/off; `SDL_Init` can stall in USB set-up | `xbox_pad.cpp` reads the XID report itself; USB starts on a background thread |
 | `printf` inside a USB transfer callback | the callback runs in interrupt context: the game hangs | callbacks only copy the report; logging happens in the game thread |
@@ -135,15 +137,17 @@ Each of these cost a debugging session; the fix is in the tree.
 |---|---|
 | Engine, PC layer, hello sample: compile and link with nxdk | Works (2.7 MB XBE) |
 | Boot in xemu with a real console's BIOS | Works: logo, then the hello scene at a steady 60 fps |
-| Static pipeline: colours, textures, directional lighting, depth modes | Works (crate and pine on screen); env pass, add/sub blending written, not yet seen |
+| Static pipeline: colours, textures, directional lighting, depth modes | Works, drawn as inline arrays; env pass, add/sub blending written, not yet seen. The log prints `N fps, V vertices a frame, R push rewinds` every 5 s |
 | Editor-made games (texture-feeds, mirror-room examples) | Boot and draw |
 | Mirrors (re-drawn geometry) and camera feeds (render to texture) | Work, matching the PS2 pictures; raytraced mirror is sky only |
 | Sprites (the logo) | Works |
 | Controllers | XID driver: a controller plugs in under xemu and its reports arrive; button and pressure mapping not yet checked with a pad (xemu ignored synthetic key presses) |
 | 128 MB consoles | The XBE asks for all memory; needs an upgraded console + modded BIOS to get it |
+| Install to hard drive | Works in xemu: copies the disc to `E:`, the next boot reads from it ([hdd-install.md](hdd-install.md)) |
 | Memory card saves on the hard disk | Written; not yet run |
 | Audio | SDL2 audio device under the shared mixer; not yet listened to |
-| Skinned meshes, fog, extra lights, billboards, packed meshes, post FX, shadows | Not yet (follows the PC target's order) |
+| Billboard bags (rain, particle sprites) | Expanded into quads on the CPU like the PC (`platform/billboard_expand.hpp`); built, not yet seen in xemu |
+| Skinned meshes, fog, extra lights, packed meshes, post FX, shadows | Not yet (follows the PC target's order) |
 
 ## Plan from here
 
@@ -159,11 +163,10 @@ Each of these cost a debugging session; the fix is in the tree.
    - *Button prompts per platform*: the game asks the engine which button set
      it runs on (PS2, Xbox, PC keyboard, PC pad) and shows prompts and
      controller pictures drawn for the project, never copied.
-   - *Optional hard-drive install / cache*: a file layer under the engine's
-     loaders (including the sliced `.tmdl` streaming) that reads a complete
-     hard-disk copy when one is there, and the disc otherwise; a game menu
-     option to install, with a free-space check. The Xbox installs to `E:`;
-     the PS2 caches to its HDD. The game always runs fully from the disc.
+   - *Optional hard-drive install / cache*: done on Xbox
+     ([hdd-install.md](hdd-install.md), `platform/install.hpp`); the PS2 HDD
+     cache implements the same calls next. The game always runs fully from
+     the disc.
 
 Risks: pbGL is young (no non-power-of-two textures, partial GL), so a gap may
 mean drawing through pbkit directly. xemu is more lenient than the console, so

@@ -21,6 +21,13 @@
 #define BTN_FLY_DOWN Square  // noclip: descend
 #define BTN_THROW Circle     // throw a carried pickable ("Can throw")
 
+// Weapons (docs/weapons.md). Only meaningful in a project that defines
+// weapons; the runtime compiles out entirely otherwise, so these bindings
+// cost nothing in a project without combat.
+#define BTN_FIRE R1          // fire / swing the equipped weapon
+#define BTN_RELOAD Triangle  // reload the equipped weapon
+#define BTN_WEAPON_NEXT L1   // cycle to the next weapon in the inventory
+
 // "Use" interaction (objects marked usable in the editor)
 constexpr float USE_DISTANCE = 4.0F;   // max distance to the object surface
 constexpr float USE_LOOK_DOT = 0.92F;  // how directly you must look (cos angle)

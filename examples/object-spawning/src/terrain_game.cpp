@@ -92,8 +92,10 @@ void TerrainGame::init() {
   // Experimental (Project > Preferences > Display): skip the vsync wait -
   // continuous frame rate instead of the 50/25 vsync snap, with tearing.
   if (!FRAME_LIMIT) engine->renderer.core.setFrameLimit(false);
+  Tyra::WorldDetail::enabled = WORLD_DETAIL_MIPS;
 
   stapip.setRenderer(&engine->renderer.core);
+  stapip.core.maxExtraLights = static_cast<u8>(EXTRA_LIGHT_PASSES);
   // Hidden "clipping": "vu1" mode: frustum-crossing packages are clipped by
   // the VU1 clip programs instead of the EE clipper (must follow setRenderer).
   stapip.core.setVU1Clipping(CLIP_VU1);
@@ -213,10 +215,8 @@ void TerrainGame::init() {
   // The loading screen (loading_data.gen.hpp) builds its own sprites lazily on
   // first present (loadingscreen::renderFrame), so nothing to set up here.
 
-  // Sound emitter samples (adpenc output next to the ELF)
-  for (int i = 0; i < SND_COUNT; ++i)
-    sndSamples.push_back(
-        engine->audio.adpcm.load(FileUtils::fromCwd(SND_PATHS[i])));
+  // Sound effect samples load with their scene and layers
+  // (applySoundResidency, called from loadScene), not here.
 }
 
 
@@ -338,6 +338,10 @@ void TerrainGame::loop() {
   const bool saveMenuActive = updateSaveMenu();
   const bool gameMenuWasOpen = gameMenuIndex >= 0;  // before updateGameMenu()
   const bool gameMenuPausing = updateGameMenu();  // false for overlay menus
+  // The in-game Character Creator owns the pad but not the clock: the world
+  // (and the character being dressed) keeps moving behind it.
+  const bool creatorWasOpen = creatorObj >= 0;
+  const bool creatorOwnsPad = updateCharCreator() || creatorWasOpen;
   // Live Debugger (docs/live-debugger.md): the pump runs before anything reads
   // the halt, and a halt then freezes the world exactly the way a pausing menu
   // does - scripts, walker, particles and animation stop while frames keep
@@ -347,14 +351,15 @@ void TerrainGame::loop() {
   // The renderer's two 0.5 ms frame sleeps only while the editor's Live
   // Debugger is attached (RendererCore::setFrameYield): -1.05 ms a frame
   // everywhere else, measured on a PS2.
-  engine->renderer.core.setFrameYield(livedbg::attached());
+  engine->renderer.core.setFrameYield(livedbg::needsFrameYield());
   const bool dbgHalted = livedbg::halted();
   const bool menuActive = saveMenuActive || gameMenuPausing || dbgHalted;
   // An open menu owns the pad even when it doesn't pause the world (overlay
   // menus, and the frame X closes a pausing menu): gameplay must not read that
   // same press too, or the X that drives the menu also makes the player jump.
   const bool menuOwnsPad =
-      saveMenuActive || gameMenuWasOpen || gameMenuIndex >= 0 || dbgHalted;
+      saveMenuActive || gameMenuWasOpen || gameMenuIndex >= 0 || dbgHalted ||
+      creatorOwnsPad;
   g_gameplayPaused = menuActive;  // freezes particles + animation playback
   // Option-block menu rows drive their bound engine settings every frame
   // (volume, deadzone, curve, display) - runs regardless of pause so a saved
@@ -534,6 +539,8 @@ void TerrainGame::loop() {
   broadPhaseInvalidate();
   UPD_LAP(4);
 
+  // Vehicle poses may have moved beyond broad-phase padding in this stage.
+  broadPhaseInvalidate();
   UPD_LAP(5);
   // Portal surfaces: carry the player / physics objects that crossed a
   // linked portal through to its target. After the physics step so object
@@ -557,6 +564,8 @@ void TerrainGame::loop() {
   if (!menuOwnsPad) updateCarriedObject();
   UPD_LAP(6);
   updateParticles();
+  updateFxBursts();
+  updateCloths();
   UPD_LAP(7);
   updateSoundEmitters();
   updateReverb();
@@ -587,6 +596,10 @@ void TerrainGame::loop() {
   if (scriptCtx.bloom >= 0) {
     engine->renderer.core.postFx.setBloom(scriptCtx.bloom);
     scriptCtx.bloom = -1;
+  }
+  if (scriptCtx.worldDetail >= 0.0F) {
+    Tyra::WorldDetail::setLod(scriptCtx.worldDetail);
+    scriptCtx.worldDetail = -1.0F;
   }
   if (scriptCtx.grain >= 0) {
     engine->renderer.core.postFx.setGrain(scriptCtx.grain);
@@ -664,6 +677,7 @@ void TerrainGame::loop() {
   } else {
     cameraUp = Tyra::Vec4(0.0F, 1.0F, 0.0F);  // a cutscene ending un-tilts
   }
+  creatorCamera();  // the Character Creator frames who it dresses
   // Visual shake must not move the terrain residency/LOD focus.
   terrainFocusX = cameraLookAt.x;
   terrainFocusZ = cameraLookAt.z;
@@ -788,6 +802,8 @@ void TerrainGame::loop() {
   }
   UPD_LAP(9);
 #undef UPD_LAP
+  if (!menuActive) settleStaticBatches();
+  if (!menuActive) settleTerrainChunks();
   traceUpdate.finish();
   engine->renderer.beginFrame(CameraInfo3D(&cameraPosition, &cameraLookAt, &cameraUp));
   {
@@ -958,6 +974,7 @@ void TerrainGame::loop() {
     // scene and HUD (texts included), under the pause menus (no-op unless a
     // cutscene draws).
     sequences::renderOverlay(engine, scriptCtx);
+    renderCharCreator();
     renderGameMenu();
     renderSaveMenu();
     drawDebugHud(engine, cameraPosition, cameraLookAt);
@@ -973,26 +990,42 @@ void TerrainGame::loop() {
 
 
 
-// Adaptive plain BLSS (docs/neural-upscaler.md). The timer is the previous
+// Adaptive BLSS (docs/upscaler.md). The timer is the previous
 // whole loop, including presentation: on a double-buffered PS2 it therefore
 // sees the thing the player sees - one missed field becomes a 2x step. Four
 // misses engage reduced rendering; 150 full-rate reduced frames buy a brief
 // native probe. No VRAM moves: configure() reserved both rasters at boot.
 void TerrainGame::updateAdaptiveResolution() {
-  if (!BLSS_ADAPTIVE) return;
+  // A scene load puts the upscaler back to the scene's own answer FIRST, so an
+  // On Start in the new scene that asks for something else wins over it.
   if (adaptiveScene != g_activeScene) {
     adaptiveScene = g_activeScene;
+    upscalerMode = 0;
     adaptiveWarmup = 30;
     adaptiveSlowRun = adaptiveFastRun = 0;
     adaptiveReduced = false;
-    engine->renderer.core.blss.setScene(false, false);
-    return;
+    if (BLSS_ADAPTIVE) engine->renderer.core.blss.setScene(false);
   }
-  if (!BLSS_SCENE_ON) {
-    if (adaptiveReduced) engine->renderer.core.blss.setScene(false, false);
+  // Set Upscaler (flow node, or ctx.upscaler from a script - docs/upscaler.md,
+  // "At runtime"), latched: 0 = the scene's own answer, 1 = native, 2 =
+  // reduced, 3 = automatic. Free: configure() reserved both rasters at boot.
+  if (scriptCtx.upscaler >= 0) {
+    upscalerMode = scriptCtx.upscaler > 3 ? 0 : scriptCtx.upscaler;
+    scriptCtx.upscaler = -1;
+    adaptiveWarmup = 30;
+    adaptiveSlowRun = adaptiveFastRun = 0;
     adaptiveReduced = false;
-    return;
+    if (upscalerMode == 2)
+      engine->renderer.core.blss.setScene(true, BLSS_PARTICLES);
+    else if (upscalerMode == 0)
+      engine->renderer.core.blss.setScene(BLSS_SCENE_ON && !BLSS_ADAPTIVE,
+                                          BLSS_PARTICLES);
+    else
+      engine->renderer.core.blss.setScene(false);  // native; automatic starts here
   }
+  const bool automatic =
+      upscalerMode == 3 || (upscalerMode == 0 && BLSS_ADAPTIVE && BLSS_SCENE_ON);
+  if (!automatic) return;
   if (adaptiveWarmup > 0) {
     --adaptiveWarmup;
     return;
@@ -1006,7 +1039,7 @@ void TerrainGame::updateAdaptiveResolution() {
       if (++adaptiveSlowRun < 4) return;
       adaptiveReduced = true;
       adaptiveSlowRun = 0;
-      engine->renderer.core.blss.setScene(true, false);
+      engine->renderer.core.blss.setScene(true, BLSS_PARTICLES);
       TYRA_LOG("Adaptive resolution: REDUCED after sustained missed fields");
     } else {
       adaptiveSlowRun = 0;
@@ -1019,7 +1052,7 @@ void TerrainGame::updateAdaptiveResolution() {
     adaptiveReduced = false;
     adaptiveFastRun = 0;
     adaptiveWarmup = 8;
-    engine->renderer.core.blss.setScene(false, false);
+    engine->renderer.core.blss.setScene(false);
     TYRA_LOG("Adaptive resolution: NATIVE probe after sustained headroom");
   } else {
     adaptiveFastRun = 0;
@@ -1773,15 +1806,18 @@ void TerrainGame::releaseTexture(const std::string& path) {
 // textures go through the texture cache, plus the real mesh AABB for box
 // collision and a CollisionMesh where some scene object collides in mesh
 // mode. Called on demand by the layer streaming.
-void TerrainGame::loadModelAsset(int i) {
+void TerrainGame::loadModelAsset(int i,
+                                 std::unique_ptr<Tyra::LeanObjMesh> preloaded) {
   if (i < 0 || i >= MODEL_COUNT || modelLoaded[i]) return;
   modelLoaded[i] = 1;  // missing/unparseable stays empty but counts as tried
   const std::string modelPath = MODEL_PATHS[i];
   const bool binary = modelPath.size() > 5 &&
                       modelPath.compare(modelPath.size() - 5, 5, ".tmdl") == 0;
   const std::string overrideMtl = binary ? std::string() : MODEL_MTLS[i];
-  auto mesh = binary ? TmdlLoader::load(modelPath)
-                     : LeanObjLoader::load(modelPath, overrideMtl);
+  // Modified by TyraX: a streamed .tmdl arrives already read (TmdlStream).
+  auto mesh = preloaded ? std::move(preloaded)
+              : binary  ? TmdlLoader::load(modelPath)
+                        : LeanObjLoader::load(modelPath, overrideMtl);
   if (!mesh) return;  // stays empty - objects using it render nothing
   GameModel& gm = gameModels[i];
   for (int k = 0; k < 3; ++k) {
@@ -1823,6 +1859,7 @@ void TerrainGame::loadModelAsset(int i) {
       const std::string path = dir + mat.textureName;
       part.texture = acquireTexture(path);
       gm.texPaths.push_back(path);
+      part.textureFilter = part.texture ? mat.textureFilter : 0;
     }
     if (mat.reflTextureName == "@sky") {
       // Dynamic env map: the engine-owned VRAM target, re-rendered from the
@@ -1845,11 +1882,28 @@ void TerrainGame::loadModelAsset(int i) {
     part.reflRounded = mat.reflRounded;
     gm.parts.push_back(std::move(part));
   }
-  if (MODEL_NEEDS_COLLIDER[i]) {
+  if (MODEL_NEEDS_COLLIDER[i] && !gm.collider.loadBaked(modelPath + ".tcol")) {
     std::vector<float> all;  // the collider spans every material part
     for (const auto& part : gm.parts)
       all.insert(all.end(), part.verts.begin(), part.verts.end());
     gm.collider.build(all.data(), (u32)(all.size() / 8), 8);
+  }
+  // Modified by TyraX (GoBox): a part that renders from its STRIP never
+  // reads its triangle LIST again once the collider exists - the shading
+  // bake, the torch receivers and the shadow fallback all walk the strip -
+  // so the list's 32 bytes per corner are dropped (an 8k-triangle prop
+  // keeps ~500 KB instead of ~1.3 MB). Procedural volumes and scatter
+  // instances copy models as lists at runtime, so a project with either
+  // keeps every list. LOD tiers do the same per tier when they have a strip.
+  if (procrt::VOLUME_COUNT == 0 && !TYRAX_PROC_INSTANCES) {
+    for (auto& part : gm.parts) {
+      if (part.stripRun == 0 || part.stripVerts.empty()) continue;
+      std::vector<float>().swap(part.verts);
+      std::vector<unsigned char>().swap(part.vertexAo);
+      for (size_t t = 0; t < part.lodVerts.size(); ++t)
+        if (t < part.lodStripVerts.size() && !part.lodStripVerts[t].empty())
+          std::vector<float>().swap(part.lodVerts[t]);
+    }
   }
 }
 
@@ -1857,7 +1911,10 @@ void TerrainGame::loadModelAsset(int i) {
 
 // Frees a model's geometry, collider and texture references. Only called
 // when no object of a resident layer uses the model - every GeoPart drawing
-// it was dropped by deactivateObject() beforehand.
+// it was dropped by deactivateObject() beforehand. The shared instance bakes
+// (gm.sharedParts) do not rely on that ordering: each instance part holds its
+// own reference, so an array outlives every bag aimed at it whichever side
+// lets go first (docs/instance-sharing.md).
 void TerrainGame::freeModelAsset(int i) {
   if (i < 0 || i >= MODEL_COUNT || !modelLoaded[i]) return;
   GameModel& gm = gameModels[i];
@@ -1891,6 +1948,7 @@ void TerrainGame::loadMaterialAsset(int i) {
     gmat.texPath = dir + mat.textureName;
     gmat.texture = acquireTexture(gmat.texPath);
     for (int k = 0; k < 4; ++k) gmat.uvRect[k] = mat.uvRect[k];
+    gmat.textureFilter = gmat.texture ? mat.textureFilter : 0;
   }
   if (mat.reflTextureName == "@sky") {
     // Dynamic env map (see loadModelAsset), null when unreserved.
@@ -1928,11 +1986,51 @@ void TerrainGame::freeMaterialAsset(int i) {
 // PNGs next to the .tskl and link to each instance's materials by id.
 void TerrainGame::loadAnimModelAsset(int i) {
   if (i < 0 || i >= ANIM_MODEL_COUNT || animModelLoaded[i]) return;
+  adoptAnimModel(i, TsklLoader::load(ANIM_MODEL_PATHS[i]));
+}
+
+void TerrainGame::adoptAnimModel(int i, std::unique_ptr<SkelModel> model) {
+  if (i < 0 || i >= ANIM_MODEL_COUNT || animModelLoaded[i]) return;
   animModelLoaded[i] = 1;
-  auto model = TsklLoader::load(ANIM_MODEL_PATHS[i]);
   if (!model) return;  // stays empty - objects using it render nothing
   GameAnimModel& gam = gameAnimModels[i];
   gam.textures.assign(model->parts.size(), nullptr);
+  // Creator options: the generator names an option's part (material)
+  // "<kind>:opt-<slot>-<id>" - "optd-" = worn as built, "opth-" = a
+  // hairstyle's twin pressed under a hat, which comes after its plain part.
+  gam.optSlot.assign(model->parts.size(), 0);
+  gam.optIndex.assign(model->parts.size(), -1);
+  gam.optUnderHat.assign(model->parts.size(), 0);
+  for (size_t m = 0; m < model->parts.size(); ++m) {
+    const std::string& nm = model->parts[m].name;
+    size_t at = nm.find(":opt");
+    if (at == std::string::npos) continue;
+    at += 4;
+    const char kind = at < nm.size() ? nm[at] : 0;
+    if (kind == 'd' || kind == 'h') ++at;
+    if (at >= nm.size() || nm[at] != '-') continue;
+    const size_t dash = nm.find('-', at + 1);
+    if (dash == std::string::npos) continue;
+    const std::string slot = nm.substr(at + 1, dash - at - 1);
+    const std::string id = nm.substr(dash + 1);
+    const int s = slot == "hair" ? 1 : slot == "head" ? 2 : slot == "face" ? 3 : 0;
+    if (s == 0) continue;
+    if (kind == 'h') {
+      for (int k = 0; k < gam.optCount[s]; ++k)
+        if (gam.optIds[s][k] == id) {
+          gam.optSlot[m] = (s8)s;
+          gam.optIndex[m] = (s8)k;
+          gam.optUnderHat[m] = 1;
+          gam.hatHair = true;
+        }
+      continue;
+    }
+    gam.optSlot[m] = (s8)s;
+    gam.optIndex[m] = (s8)gam.optCount[s];
+    if (kind == 'd') gam.optDefault[s] = gam.optCount[s];
+    gam.optIds[s].push_back(id);
+    ++gam.optCount[s];
+  }
   for (size_t m = 0; m < model->parts.size(); ++m) {
     const std::string& path = model->parts[m].texturePath;
     if (path.empty()) continue;
@@ -1942,6 +2040,27 @@ void TerrainGame::loadAnimModelAsset(int i) {
       gam.textures[m] = t;
     else  // missing texture degrades the part to its plain color
       model->parts[m].texturePath.clear();
+  }
+  // Crowd palette variants: "<texture>.v<k>.pal" beside each palettized
+  // texture - a Texture that borrows the base's texels and brings only its
+  // CLUT (1 KB of VRAM per person; docs/character-generator.md, "Crowds").
+  for (int v = 1; v <= ANIM_MODEL_VARIANTS[i]; ++v) {
+    std::vector<Texture*> vt(model->parts.size(), nullptr);
+    for (size_t m = 0; m < model->parts.size(); ++m) {
+      Texture* base = gam.textures[m];
+      if (!base || !base->clut || base->clut->width == 0) continue;
+      const std::string& tp = model->parts[m].texturePath;
+      if (tp.size() < 4) continue;
+      const std::string pal =
+          tp.substr(0, tp.size() - 4) + ".v" + std::to_string(v) + ".pal";
+      unsigned char rgba[1024];
+      FILE* f = fopen(FileUtils::fromCwd(pal).c_str(), "rb");
+      if (!f) continue;
+      const size_t got = fread(rgba, 1, sizeof(rgba), f);
+      fclose(f);
+      if (got >= 64) vt[m] = new Texture(base, rgba, (int)(got / 4));
+    }
+    gam.variants.push_back(std::move(vt));
   }
   // Local-space cull box: the .tskl AABB is a union over every clip
   // (sampled by the baker), padded 10% per axis for pose positions
@@ -1970,6 +2089,14 @@ void TerrainGame::loadAnimModelAsset(int i) {
 void TerrainGame::freeAnimModelAsset(int i) {
   if (i < 0 || i >= ANIM_MODEL_COUNT || !animModelLoaded[i]) return;
   GameAnimModel& gam = gameAnimModels[i];
+  // variants first: each borrows its base's texels
+  for (auto& vt : gam.variants)
+    for (Texture* t : vt)
+      if (t) {
+        engine->renderer.core.texture.freeTextureBuffers(t->id);
+        delete t;
+      }
+  gam.variants.clear();
   for (const std::string& path : gam.texPaths) releaseTexture(path);
   gam = GameAnimModel();
   animModelLoaded[i] = 0;
@@ -2023,8 +2150,9 @@ void TerrainGame::applyLayerResidency() {
     for (int f = 0; f < (d.emitFrames > 1 ? d.emitFrames : 1); ++f)
       if (d.material >= 0 && d.material + f < (int)materialNeed.size())
         materialNeed[d.material + f] = 1;
-    if (d.animModel >= 0 && d.animModel < (int)animNeed.size())
-      animNeed[d.animModel] = 1;
+    // the player's chosen body (the creator's Body row), not the authored one
+    const int am = effectiveAnimModel(i, d.animModel);
+    if (am >= 0 && am < (int)animNeed.size()) animNeed[am] = 1;
   }
   // Active spawn-pool clones keep their template's assets resident even when
   // the template's own layer is out (a clone from a no-layer template must
@@ -2054,7 +2182,24 @@ void TerrainGame::applyLayerResidency() {
       for (int i = 0; i < n; ++i)
         for (int m = 0; m < MODEL_COUNT && m < (int)modelNeed.size(); ++m)
           if (!strcmp(MODEL_SOURCES[m], names[i])) modelNeed[m] = 1;
+      // ...and every slot's distant version (asset slots, then prefab slots).
+      int np = 0;
+      procrt::volumePrefabNames(v, &np);
+      const char* const* lods = procrt::volumeLodNames(v);
+      for (int i = 0; lods && i < n + np; ++i)
+        for (int m = 0; lods[i] && m < MODEL_COUNT && m < (int)modelNeed.size(); ++m)
+          if (!strcmp(MODEL_SOURCES[m], lods[i])) modelNeed[m] = 1;
     }
+#if TYRAX_PROC_INSTANCES
+  // Baked instanced volumes reference their models from a table only.
+  for (int v = 0; v < PROC_INST_VOLUME_COUNT; ++v) {
+    if (PROC_INST_VOLUMES[v].scene != currentScene) continue;
+    for (int i = PROC_INST_VOLUMES[v].first;
+         i < PROC_INST_VOLUMES[v].first + PROC_INST_VOLUMES[v].count; ++i)
+      for (int m : {(int)PROC_INST_ROWS[i].model, (int)PROC_INST_ROWS[i].lodModel})
+        if (m >= 0 && m < (int)modelNeed.size()) modelNeed[m] = 1;
+  }
+#endif
   for (int k = 0; k < SCENE_PREFAB_COUNT; ++k) {
     const int pf = SCENE_PREFAB_LIST[SCENE_PREFAB_FIRST + k];
     if (pf < 0 || pf >= PREFAB_COUNT) continue;
@@ -2094,6 +2239,7 @@ void TerrainGame::applyLayerResidency() {
     if (!materialNeed[i] && materialLoaded[i]) freeMaterialAsset(i);
   for (int i = 0; i < (int)animNeed.size(); ++i)
     if (!animNeed[i] && animModelLoaded[i]) freeAnimModelAsset(i);
+  SkelInstance::clearOutputPool();  // the old crowd's skin buffers
   for (int i = 0; i < (int)texNeed.size(); ++i)
     if (!texNeed[i] && sceneTexLoaded[i]) freeSceneTexture(i);
 
@@ -2113,11 +2259,33 @@ void TerrainGame::applyLayerResidency() {
 void TerrainGame::processOneStreamJob() {
   if (streamQueue.empty()) return;
   const int job = streamQueue.front();
-  streamQueue.erase(streamQueue.begin());
   const int kind = job >> 16;
   const int index = job & 0xFFFF;
+  // Modified by TyraX: a baked .tmdl streams in slices (TmdlStream), one
+  // slice a frame, and the job only completes once the file is in - a 1 MB
+  // prop used to freeze one frame for ~130 ms. The parse and GPU-side setup
+  // that follow are a few milliseconds.
+  std::unique_ptr<Tyra::LeanObjMesh> streamed;
+  if (kind == 0 && index >= 0 && index < MODEL_COUNT && !modelLoaded[index]) {
+    const std::string path = MODEL_PATHS[index];
+    if (path.size() > 5 && path.compare(path.size() - 5, 5, ".tmdl") == 0) {
+      if (modelStreamIndex != index) {
+        modelStreamIndex = index;
+        modelStream.open(path);  // a missing file finishes at once (nullptr)
+      }
+      if (!modelStream.step(MODEL_STREAM_SLICE_BYTES)) return;  // next frame
+      streamed = modelStream.finish();
+      modelStreamIndex = -1;
+      if (!streamed) {
+        modelLoaded[index] = 1;  // missing/unparseable: tried, stays empty
+        streamQueue.erase(streamQueue.begin());
+        return;
+      }
+    }
+  }
+  streamQueue.erase(streamQueue.begin());
   if (kind == 0)
-    loadModelAsset(index);
+    loadModelAsset(index, std::move(streamed));
   else if (kind == 1)
     loadMaterialAsset(index);
   else if (kind == 2)
@@ -2170,6 +2338,7 @@ void TerrainGame::activateObject(int i) {
   RuntimeObject& o = runtimeObjects[i];
   o = RuntimeObject();
   o.data = SCENE_OBJECTS[i];
+  o.data.animModel = effectiveAnimModel(i, o.data.animModel);  // the chosen body
   o.visible = o.data.type != 4 && o.data.type != 6 &&
               !(o.data.type == 7 && !o.data.emitEnabled);
   o.dirty = true;
@@ -2214,7 +2383,7 @@ size_t TerrainGame::estimateObjectMemory(const SceneObjectData& d) const {
   } else if (d.type == 5 && d.model >= 0 && d.model < (int)gameModels.size()) {
     if (!modelLoaded[d.model]) return bytes + 256u * 1024u;
     for (const auto& part : gameModels[d.model].parts) {
-      bytes += part.verts.size() / 8u * 192u;
+      bytes += std::max(part.verts.size(), part.stripVerts.size()) / 8u * 192u;
       for (const auto& lod : part.lodVerts) bytes += lod.size() / 8u * 192u;
     }
   } else if (d.type == 7 && d.emitCount > 0) {
@@ -2364,6 +2533,13 @@ void TerrainGame::updateLayerStreaming() {
     if (req != 0 && layerTarget[l] == 0) {
       layerTarget[l] = 1;
       layerState[l] = 1;  // loading - assets stream in below
+      // Disc boot: read the layer's room pack (all its files, one sweep) in
+      // the background; the queue below waits for it, then every open of
+      // those files is served from RAM. -1 = no pack, plain opens.
+      if (l < (int)layerPack.size() && layerPack[l] < 0)
+        layerPack[l] = FileUtils::discPackOpen(
+            "packs/s" + std::to_string(g_activeScene) + "_l" +
+            std::to_string(l) + ".pak");
       changed = true;
     } else if (req == 0 && layerTarget[l] != 0) {
       layerTarget[l] = 0;
@@ -2386,10 +2562,26 @@ void TerrainGame::updateLayerStreaming() {
       }
     }
     for (int l = 0; l < lc; ++l)
-      if (layerTarget[l] == 0) layerState[l] = 0;
+      if (layerTarget[l] == 0) {
+        layerState[l] = 0;
+        if (l < (int)layerPack.size() && layerPack[l] >= 0) {
+          FileUtils::discPackRelease(layerPack[l]);
+          layerPack[l] = -1;
+        }
+      }
     applyLayerResidency();
+    // The streamed-out instances let go of their pooled colours; free the
+    // arrays only the pool still holds now rather than at its next sweep.
+    if (anyOut) pruneColorPool();
     if (anyOut) buildParticles();  // drop the streamed-out emitters' pools
   }
+
+  // A room pack still on its way from the disc: hold the queue (its files
+  // would otherwise be opened one seek at a time, racing the sweep).
+  for (int l = 0; l < (int)layerPack.size(); ++l)
+    if (layerPack[l] >= 0 && layerState[l] == 1 &&
+        FileUtils::discPackPoll(layerPack[l]) == 0)
+      return;
 
   if (!streamQueue.empty()) {
     // Keep the job queued under pressure. Unloads above still run, so the
@@ -2416,6 +2608,10 @@ void TerrainGame::updateLayerStreaming() {
     activateObject(i);
     pendingBytes += bytes;
     --budget;
+    // Modified by TyraX: an imported model's first geometry build (the
+    // per-vertex light bake, next render) is 15-55 ms for a dense prop, so
+    // one model per frame - four at once froze a frame for ~140 ms.
+    if (SCENE_OBJECTS[i].type == 5) budget = 0;
   }
   bool completed = false;
   for (int l = 0; l < lc; ++l) {
@@ -2426,6 +2622,10 @@ void TerrainGame::updateLayerStreaming() {
         pending = true;
     if (!pending) {
       layerState[l] = 2;
+      if (l < (int)layerPack.size() && layerPack[l] >= 0) {
+        FileUtils::discPackRelease(layerPack[l]);  // everything is loaded
+        layerPack[l] = -1;
+      }
       completed = true;
     }
   }
@@ -2499,7 +2699,7 @@ void TerrainGame::updatePlayer() {
   // Collision with scene objects (collidePlayer: box/mesh/none per object)
   // + standing on top of them. Player can step ~0.5 units up.
   // The floor is the sculpted terrain.
-  float ground = terrainHeightAt(nextX, nextZ);
+  float ground = walkGroundAt(nextX, nextZ, playerY);
   // a linked floor portal underfoot swallows the walker (see
   // portalSwallowsPlayer) - the terrain stops being the floor there
   if (PORTAL_COUNT > 0 && portalSwallowsPlayer(nextX, playerY, nextZ))

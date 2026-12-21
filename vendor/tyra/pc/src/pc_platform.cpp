@@ -10,6 +10,7 @@
 # tyra_macros.i) written as GLSL, so a lit mesh comes out in the same colours.
 */
 
+#include "platform/billboard_expand.hpp"
 #include "platform/pc.hpp"
 #include "platform/cycles.hpp"
 
@@ -634,6 +635,10 @@ void alphaMask(AlphaMaskStep step) {
 void drawStaticBag(RendererCore* core, const StaPipBag* bag,
                    const RendererCoreSpotLight* const* lights,
                    unsigned int lightCount) {
+  // Billboard bags (rain, particles) carry centres; VU1 expands them into
+  // quads, so expand them here (platform/billboard_expand.hpp).
+  static Platform::BillboardExpander billboards;
+  bag = billboards.expand(bag);
   if (!bag || bag->count == 0 || !bag->vertices) return;
   if (std::getenv("TYRA_PC_DEBUG")) {
     static int shown = 0;

@@ -3,6 +3,7 @@
 #include <cstring>
 #include <graph.h>  // graph_get_region - the PAL-picture promotion below
 #include "terrain_game.hpp"
+#include "txiop.gen.hpp"
 
 int main(int argc, char** argv) {
   // "Run on PS2" launches this game over the network (ps2client execee).
@@ -97,6 +98,13 @@ int main(int argc, char** argv) {
   // Tools > Loading Screens > Boot sequence: the engine's logo on or off.
   options.showBanner = true;
   Tyra::Engine engine(options);
+  // IOP co-processor compute (docs/iop-compute.md). Must come AFTER the Engine
+  // is built: its IrxLoader is what resets the IOP and applies the SBV patch
+  // that makes loading a module from a buffer possible at all. Doing it here
+  // rather than in a frame is deliberate - init() loads the module and spends
+  // ~10 ms calibrating the IOP, which belongs in the boot. With the preference
+  // off this is an inline no-op, so the line is emitted unconditionally.
+  Layer_streaming::txiop::init();
   Layer_streaming::TerrainGame game(&engine);
   engine.run(&game);
   SleepThread();

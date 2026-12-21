@@ -3,13 +3,15 @@
 
 namespace Cube {
 
-inline constexpr int MODEL_COUNT = 1;
+inline constexpr int MODEL_COUNT = 2;
 inline const char* MODEL_PATHS[MODEL_COUNT > 0 ? MODEL_COUNT : 1] = {
     "models/cube-room.tmdl",
+    "models/cube-room-lod.tmdl",
 };
 // per-model .mtl override, for the .obj fallback path only (a
 // .tmdl already carries the resolved override) - "" = none
 inline const char* MODEL_MTLS[MODEL_COUNT > 0 ? MODEL_COUNT : 1] = {
+    "",
     "",
 };
 // The AUTHORED asset path each slot was baked from ("res/models/x.obj").
@@ -18,13 +20,22 @@ inline const char* MODEL_MTLS[MODEL_COUNT > 0 ? MODEL_COUNT : 1] = {
 // way the editor does and the console only has baked .tmdl names.
 inline const char* MODEL_SOURCES[MODEL_COUNT > 0 ? MODEL_COUNT : 1] = {
     "res/models/cube-room.obj",
+    "res/models/cube-room-lod.obj",
 };
-inline constexpr bool MODEL_NEEDS_COLLIDER[MODEL_COUNT > 0 ? MODEL_COUNT : 1] = {false};
+inline constexpr bool MODEL_NEEDS_COLLIDER[MODEL_COUNT > 0 ? MODEL_COUNT : 1] = {false, false};
 
 inline constexpr int ANIM_MODEL_COUNT = 0;
 inline const char* ANIM_MODEL_PATHS[ANIM_MODEL_COUNT > 0 ? ANIM_MODEL_COUNT : 1] = {
     "",
 };
+inline const int ANIM_MODEL_VARIANTS[ANIM_MODEL_COUNT > 0 ? ANIM_MODEL_COUNT : 1] = {0};
+
+struct CreatorLabel {
+  const char* id;
+  const char* label;
+};
+inline constexpr int CREATOR_LABEL_COUNT = 0;
+inline const CreatorLabel CREATOR_LABELS[CREATOR_LABEL_COUNT > 0 ? CREATOR_LABEL_COUNT : 1] = {{"", ""}};
 
 // .mtl libraries assigned to primitives (first material = surface)
 inline constexpr int MATERIAL_COUNT = 0;
@@ -34,6 +45,9 @@ inline const char* MATERIAL_PATHS[MATERIAL_COUNT > 0 ? MATERIAL_COUNT : 1] = {
 
 // texture atlas summary, logged at scene boot ("" = no atlas)
 inline constexpr const char* TEXTURE_ATLAS_INFO = "";
+// project texture filter (0 smooth, 1 pixel, 2 close-up) for the
+// textures no bake hint reaches - animated models' extracted images
+inline constexpr unsigned char TEXTURE_FILTER_DEFAULT = 0;
 
 // Rigid-body shapes (docs/physics.md): convex hulls in mesh-local
 // units with their solid mass properties at unit density - volume,
@@ -53,7 +67,7 @@ inline const PhysHullData PHYS_HULLS[PHYS_HULL_COUNT > 0 ? PHYS_HULL_COUNT : 1] 
 inline const float PHYS_HULL_VERTS[1] = {0.0F};
 inline const float PHYS_HULL_PLANES[1] = {0.0F};
 // PHYS_HULLS slot per MODEL_PATHS slot (-1 = collide as the mesh box)
-inline const short MODEL_PHYS_HULL[MODEL_COUNT > 0 ? MODEL_COUNT : 1] = {-1};
+inline const short MODEL_PHYS_HULL[MODEL_COUNT > 0 ? MODEL_COUNT : 1] = {-1, -1};
 // unit box, cylinder, cone, plane
 inline const short PHYS_PRIM_HULL[4] = {-1, -1, -1, -1};
 

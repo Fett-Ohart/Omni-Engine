@@ -21,6 +21,16 @@ namespace livedbg {
  * and stops the game when the editor has a breakpoint on it. */
 void hit(int key);
 unsigned int takeRenderCostRequest();
+/** Hands a one-shot devkit file (rendercost.txt) to the editor's bin/: devlink
+ * segments on a console, a host: write elsewhere (docs/devlink.md). */
+bool writeDevFile(const char* name, const void* data, int len);
+/** True during the one frame a whole-frame geometry capture records
+ * (docs/devkit.md, "A frame's geometry"). The render loop then closes and
+ * sends its work at every stage boundary and calls vuFrameMark, so each VU1
+ * chain can be named after the stage or object that produced it. */
+bool vuFrameTagging();
+/** "Every chain sent since the last mark belongs to this stage / object." */
+void vuFrameMark(const char* label, int object);
 
 /** True while the game is stopped by the debugger. The generated loop folds
  * this into its "a menu is pausing the world" condition, so a halt freezes
@@ -32,6 +42,12 @@ bool halted();
  * game keeps the renderer's frame yield on while it is - see
  * RendererCore::setFrameYield. */
 bool attached();
+
+/** True while the renderer's frame yield has to stay on: the editor is
+ * attached AND its reports go out as host: writes from the main thread - the
+ * combination that hung a console with music streaming (docs/backlog.md).
+ * With devlink carrying the reports there is no such write, so no yield. */
+bool needsFrameYield();
 
 /** True for the one frame in which the editor asked to force-fire this node
  * (Debugger > "Fire"), OR'd into the node's own trigger condition. */
