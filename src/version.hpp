@@ -5618,8 +5618,20 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 18
+#define TYRAX_VERSION_MINOR 19
 #define TYRAX_VERSION_PATCH 0
+// 2.19.0 (TyraX Omni): ANIMATED BOOT SPLASHES (docs/loading-screens.md,
+// "Animated splashes"). A splash can play a .tflip flipbook (src/flipbook.cpp:
+// PNG frames -> one median-cut palette with a 4x4 ordered dither, frames as
+// skip / literal / fill runs against the previous one; FlipPlayer in the game
+// decodes forward into one index buffer and builds an 8-bit texture per shown
+// frame, freed two frames late) with a sound keyed on its first frame, fades
+// from / to black (the sound follows the fade out; after the last splash the
+// loading screen and then the first scene fade back in) and START / X skips to
+// the fade out. Format v149. --make-flipbook bakes one from the CLI. PC / Xbox:
+// Platform::Pc::forgetTexture (Texture::~Texture) drops the GPU copy, because
+// their caches are keyed by the Texture's address and a freed address comes
+// straight back. No PS2 machine-code change outside the generated game.
 // 2.18.0 (TyraX Omni fork PR, port of upstream's unmerged branch
 // dynamic-vegetation, upstream 2.16.0-2.17.1): GROUND COVER and instanced far
 // cells. Merged whole onto 2.17.0; its project format v130 is renumbered
@@ -6816,7 +6828,14 @@ inline constexpr const char* kEditorVersion = TYRAX_EDITOR_VERSION;
 // ("terrainBaseCover" / "groundCoverDistance" on a scene), each written only
 // when it differs from the default. Missing = no cover, which is all an older
 // project could mean. Additive; no migration.
-inline constexpr int kFormatVersion = 148;
+// v149 (docs/loading-screens.md, "Animated splashes"): a boot splash's
+// "anim" (a .tflip flipbook played instead of the image), "sound" (a WAV keyed
+// on its first frame), "fadeIn" / "fadeOut" (seconds from / to black) and
+// "skippable" (false only when START / X must not skip it), each written only
+// when it differs from the default; a splash may now have an animation and
+// no image, and lasts up to 20 s (was 10). Missing = a still image with hard
+// cuts, which is all an older project could mean. Additive; no migration.
+inline constexpr int kFormatVersion = 149;
 
 // The OLDEST format this editor reads. v0 is "saved before versioning existed"
 // - a handful of shapes that were renamed or moved on their way to v1 (objects

@@ -496,8 +496,11 @@ void App::rebuildAssetUsage() {
             for (const HudImage& f : a.frames)
                 noteHud(f, "loading animation \"" + a.name + "\" in \"" + ls.name + "\"");
     }
-    for (const SplashScreen& s : project_.splashScreens)
+    for (const SplashScreen& s : project_.splashScreens) {
         noteHud(s.image, "boot splash \"" + s.name + "\"");
+        if (!s.animPath.empty()) note(s.animPath, 2, "boot splash \"" + s.name + "\" (animation)");
+        if (!s.soundPath.empty()) note(s.soundPath, 1, "boot splash \"" + s.name + "\" (sound)");
+    }
     for (const CreditsRoll& r : project_.credits) {
         noteHud(r.bgImage, "credits backdrop \"" + r.name + "\"");
         if (!r.music.empty()) note(r.music, 1, "credits music \"" + r.name + "\"");
@@ -821,7 +824,11 @@ int App::retargetAssetPath(const std::string& from, const std::string& to) {
         for (LoadingAnim& a : ls.anims)
             for (HudImage& f : a.frames) swap(f.imagePath);
     }
-    for (SplashScreen& s : project_.splashScreens) swap(s.image.imagePath);
+    for (SplashScreen& s : project_.splashScreens) {
+        swap(s.image.imagePath);
+        swap(s.animPath);
+        swap(s.soundPath);
+    }
     for (CreditsRoll& r : project_.credits) {
         swap(r.bgImage.imagePath);
         swap(r.music);

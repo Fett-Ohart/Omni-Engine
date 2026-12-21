@@ -22,6 +22,7 @@
 #include <string>
 #include <sstream>
 #include "renderer/core/texture/models/texture.hpp"
+#include "platform/pc.hpp"  // Modified by TyraX: PC target
 
 namespace Tyra {
 
@@ -104,6 +105,9 @@ Texture::Texture(const Texture* base, const unsigned char* rgba, int entries) {
 }
 
 Texture::~Texture() {
+#if defined(TYRA_PC)
+  Platform::Pc::forgetTexture(this);  // Modified by TyraX: PC target
+#endif
   TyraTexture::deletedIDs.push_back(id);
   if (links.size() > 0) links.clear();
   ++linkGeneration;  // a cached pointer to this texture must not survive it

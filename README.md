@@ -490,7 +490,8 @@ Each line links to its guide; the full index is [docs/README.md](docs/README.md)
   looped motion, show/hide transitions, one-shot effects and runtime text.
 - Menus with [CSS-shaped stylesheets](docs/menu-styles.md) and scaffolded options
   screens (volume, controls, video mode).
-- [Loading screens](docs/loading-screens.md) and boot splashes,
+- [Loading screens](docs/loading-screens.md) and boot splashes (stills or
+  animated logos with sound and fades),
   [credits rolls](docs/credits.md), and
   [memory card saves + checkpoints](docs/save-editor.md).
 - [A bootable disc image](docs/disc-image.md) (*Project > Export PS2 ISO*) with a

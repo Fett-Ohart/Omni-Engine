@@ -8,6 +8,14 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.19.0
+
+- **Animated boot logos.** *Tools > Loading Screens* has a new **+ Animated splash** card next to *+ Splash image*: pick any frame of a numbered PNG sequence (`logo_0001.png`, `logo_0002.png`, ...) and the whole run becomes a splash that plays like a studio or engine intro, at its own aspect, on a background that matches it. Give it a sound in the inspector and the sound starts with the first frame. A logo of about 3.5 seconds at 30 fps costs around 300 KB on the disc and two or three small textures while it plays. See `docs/loading-screens.md`, "Animated splashes".
+- **Splashes fade instead of cutting.** Every splash can fade in from black and out to black (new splashes default to a soft fade); the sound fades out with the picture. After the last splash the loading screen, and then the first scene, fade back in the same way, so the whole power-on reads as one sequence.
+- **Skip with START or X.** A splash jumps to its fade out when the player presses START or X; switch *Skippable* off for one that must always play.
+- `--make-flipbook <frame.png> <out.tflip> [--fps N]` bakes an animated splash from the command line.
+- PC and Xbox (TyraX Omni): a texture that is freed and replaced in the same frame no longer shows the old picture.
+
 ## 2.18.0
 
 Ground cover and cheaper distant scatter, ported into TyraX Omni from upstream TyraX's unmerged branch `dynamic-vegetation` (upstream 2.16.0-2.17.1). Projects are saved as format 148 (upstream's v130).

@@ -3420,6 +3420,7 @@ class TerrainGame : public Tyra::Game {
   int bootPhase = 0;
   int splashIndex = 0;
   int splashFrames = 0;
+  int splashTotal = 0;  // frames the current splash lasts (its clock)
   int currentScene = 0;
   unsigned int sceneGeneration = 0;
 
@@ -6145,6 +6146,7 @@ class TerrainGame : public Tyra::Game {
   int bootPhase = 0;
   int splashIndex = 0;
   int splashFrames = 0;
+  int splashTotal = 0;  // frames the current splash lasts (its clock)
   int currentScene = 0;
   unsigned int sceneGeneration = 0;
 
@@ -41214,26 +41216,44 @@ static std::string loadingDataHeader(const Project& p) {
         out << (i ? ", " : "") << project::loadingScreenIndexFor(p, p.scenes[i]);
     out << "};\n\n";
 
-    // Boot splash screens: full-screen(ish) images shown in order at startup,
-    // after the Tyra logo, each for `seconds`. Images only for now.
+    // Boot splash screens: images or animations (a .tflip flipbook with an
+    // optional sound) shown in order at startup, after the Tyra logo, each
+    // for `seconds`, fading from / to black (docs/loading-screens.md).
     out << "struct SplashData {\n"
-           "  const char* path;      // relative to the game binary\n"
+           "  const char* path;      // the image, relative to the game binary\n"
            "  float x, y, w, h;      // normalized center anchor + pixel size\n"
            "  float bg[3];           // clear color behind the image, 0..255\n"
-           "  float seconds;         // time on screen\n"
+           "  float seconds;         // time on screen, fades included\n"
+           "  const char* anim;      // a .tflip flipbook, \"\" = the image\n"
+           "  const char* sound;     // .adpcm keyed on the first frame, \"\" = none\n"
+           "  float fadeIn, fadeOut; // seconds from / to black\n"
+           "  bool skippable;        // START / X jumps to the fade out\n"
            "};\n\n"
         << "constexpr int SPLASH_COUNT = " << p.splashScreens.size() << ";\n"
         << "inline const SplashData SPLASHES[SPLASH_COUNT > 0 ? SPLASH_COUNT : 1] = {\n";
     if (p.splashScreens.empty()) {
-        out << "    {\"\", 0, 0, 0, 0, {0, 0, 0}, 0},\n";
+        out << "    {\"\", 0, 0, 0, 0, {0, 0, 0}, 0, \"\", \"\", 0, 0, false},\n";
     } else {
         for (const SplashScreen& s : p.splashScreens) {
             const HudImage& h = s.image;
-            out << "    {\"" << binPath(h.imagePath) << "\", " << floatLit(h.pos[0])
+            // An animated splash draws at its flipbook's own size unless the
+            // card was resized; the image path stays "" (nothing to bind).
+            std::string sound;
+            if (!s.soundPath.empty()) {
+                sound = binPath(s.soundPath);
+                const size_t dot = sound.find_last_of('.');
+                if (dot != std::string::npos) sound = sound.substr(0, dot);
+                sound += ".adpcm";
+            }
+            out << "    {\"" << (s.animPath.empty() ? binPath(h.imagePath) : std::string())
+                << "\", " << floatLit(h.pos[0])
                 << ", " << floatLit(h.pos[1]) << ", " << floatLit(h.size[0]) << ", "
                 << floatLit(h.size[1]) << ", {" << floatLit(s.bgColor[0] * 255.0f)
                 << ", " << floatLit(s.bgColor[1] * 255.0f) << ", "
                 << floatLit(s.bgColor[2] * 255.0f) << "}, " << floatLit(s.duration)
+                << ", \"" << (s.animPath.empty() ? std::string() : binPath(s.animPath))
+                << "\", \"" << sound << "\", " << floatLit(s.fadeIn) << ", "
+                << floatLit(s.fadeOut) << ", " << (s.skippable ? "true" : "false")
                 << "},  // " << s.name << "\n";
         }
     }

@@ -157,6 +157,8 @@ The editor executable on this machine: `{TYRAX_EXE}`
   AO into `.res-baked/modelao/` and report skips (a build does it too)
 - `--bake-particles <projectDir>` - re-bake the particle library's generated
   textures (docs/particles.md)
+- `--make-flipbook <frame.png> <out.tflip> [--fps N]` - bake a numbered PNG
+  sequence into an animated boot splash (docs/loading-screens.md)
 - `--road-texture <projectDir> <name> [key=value ...]` - generate a road
   material into `res/materials/roads/` (docs/road-textures.md)
 - `--draw-road <projectDir> <scene> "x,z x,z ..." [preset]` - draw a road with

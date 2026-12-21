@@ -159,20 +159,67 @@ generated `main.cpp`.)
 
 ## Boot splash screens
 
-The splash cards of the **First power-on** strip are images shown at startup,
-in order, **after the TyraX logo and before the loading
-screen** — a studio / publisher / "presents" card. Each splash is:
+The splash cards of the **First power-on** strip are shown at startup, in
+order, **after the TyraX logo and before the loading screen** — a studio /
+publisher / "presents" card or an animated logo. Each splash is:
 
 - an **image** (PNG, imported into `res/hud/`, baked to a PS2-valid size like
   any HUD image; full-screen 512×448 by default, position/size adjustable),
+  or an **animation** ([below](#animated-splashes)),
 - a **background color** behind it (letterboxing for a non-full-screen image),
-- a **duration** in seconds (0.1–10).
+- a **duration** in seconds (0.1–20), fades included,
+- a **fade in** and **fade out** in seconds (0–5): from black and to black.
+  New splashes start with a soft fade (0.3 s; an animation fades out over
+  0.5 s); 0 is a hard cut, which is what a project made before fades shows,
+- **Skippable (START / X)**, on by default: the button jumps straight to the
+  splash's fade out.
+
+When the **last** splash fades out, what comes next fades back in over the
+same time: the Game start loading screen, and then the first scene (so a
+title screen scene appears out of black instead of cutting in).
 
 Splashes are project-wide and **independent of the loading-screen master
-toggle** — they always play when defined. Only images for now. Drag a card
-sideways to reorder; strip order is play order. They compile to a
-`SPLASHES[]` table in `inc/loading_data.gen.hpp` and render from the game loop
-like everything above, so each shows for its full (vsync-paced) duration.
+toggle** — they always play when defined. Drag a card sideways to reorder;
+strip order is play order. They compile to a `SPLASHES[]` table in
+`inc/loading_data.gen.hpp` and render from the game loop like everything
+above, so each shows for its full (vsync-paced) duration.
+
+### Animated splashes
+
+**+ Animated splash** (next to *+ Splash image*) turns a numbered run of PNG
+frames into a splash that plays like a studio or engine intro. Pick **any**
+frame of the run (`logo_0001.png`, `logo_0002.png`, ...): every PNG in that
+folder with the same name and digit count is a frame, in number order, played
+at 30 fps. All frames must be the same size. The editor bakes them into one
+file, `res/hud/<name>.tflip`, and sets up the card:
+
+- **size** = the frames' own aspect, fitted into 512×448 (a 16:9 run draws
+  512×288 across the middle of the screen),
+- **background** = the colour of the animation's corner, so the frames never
+  show as a box on a different black,
+- **duration** = the animation's length plus its fade out; the last frame holds
+  if the duration is longer.
+
+The inspector shows the frame count, speed and texture size, **Re-import
+frames...** to bake a new version, and **Sound**: **Pick sound (WAV)...**
+copies a WAV into `res/sfx/` (converted like every other sound) and the game
+starts it on the animation's first frame; its volume follows the fade out.
+
+What the bake does, and why it is cheap on a PS2: the frames are resized to
+the nearest power of two that fits 512×512 (the GS's limit; the splash draws
+them back at their own size), share **one** 256-colour palette (median cut
+over a sample of the frames, then a 4×4 ordered dither, which stays put from
+frame to frame) and are stored as runs against the frame before: pixels that
+did not change cost nothing, a run of one colour costs two bytes. A 3.6 s
+logo at 30 fps (108 frames, 512×288) is about 300–380 KB. The game reads the
+file once when the splash starts, decodes one frame per shown frame into a
+single index buffer and uploads it as an 8-bit texture; at most three frame
+textures (≈130 KB each) exist at once and everything is freed when the splash
+ends. Animated splashes are opaque: the background colour shows only around
+them.
+
+The same bake runs from the command line:
+`tyrax-editor --make-flipbook <any frame.png> <out.tflip> [--fps N]`.
 
 ## The start scene
 
@@ -241,11 +288,14 @@ and a continue prompt to `res/hud/text-ls-<screen>-continue.png`. Animations
 compile to `LS_ANIMS` + `LS_ANIM_FRAMES`; a waiting screen's fields sit in its
 `LS_SCREENS` row, and the game loop holds on `loadingWaiting` after the load
 until `loadingscreen::continuePressed`. Everything joins the disc's startup
-group on ISO export. The screen's `"anims"` and `"wait"` keys and the
+group on ISO export, a splash's `.tflip` and its `.adpcm` sound included. The screen's `"anims"` and `"wait"` keys and the
 project's `"showEngineLogo"` arrived in format 115 and are written only when
 used. Format 116 added `"bootLoadingScreen"` (the Game start pick, `LS_BOOT`
 in the header; missing = the start scene's screen) and the per-scene picks
-`"@built-in"` / `"@none"` (`SCENE_LOADING_SCREEN` -2 / -3). It also removed
+`"@built-in"` / `"@none"` (`SCENE_LOADING_SCREEN` -2 / -3). Format 149 added
+a splash's `"anim"`, `"sound"`, `"fadeIn"`, `"fadeOut"` and `"skippable"`
+(each written only when not the default; missing = a still image with hard
+cuts). It also removed
 115's `"wait": { "bootOnly": true }`: such a screen becomes the Game start
 screen on load, and the scenes that showed it get a copy named
 `<name>-scenes` that does not wait - the player sees what they saw before.

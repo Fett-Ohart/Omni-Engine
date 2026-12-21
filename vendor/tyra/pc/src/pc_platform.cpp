@@ -902,6 +902,15 @@ void buildSpriteProgram() {
 
 }  // namespace
 
+void forgetTexture(const Texture* texture) {
+  auto it = textures.find(texture);
+  if (it != textures.end()) {
+    glDeleteTextures(1, &it->second);
+    textures.erase(it);
+  }
+  shownTargets.erase(texture);
+}
+
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
   Vif1Queue::beforeForeignWork();  // the 3D recorded before it goes first
   if (!spriteProgram) buildSpriteProgram();

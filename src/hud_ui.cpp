@@ -9,6 +9,7 @@
 // -------------------------------------------------------------------------
 #include "app.hpp"
 #include "app_internal.hpp"
+#include "flipbook.hpp"
 
 #include <algorithm>
 #include <cfloat>
@@ -68,6 +69,21 @@ const App::HudTexture* App::hudTexture(const std::string& relPath) {
     HudTexture entry;
     const std::string full = (std::filesystem::path(project_.dir) / relPath).string();
     int w = 0, h = 0, comp = 0;
+    // An animated splash's flipbook (docs/loading-screens.md) shows its last
+    // frame - the finished logo - wherever an image would.
+    if (std::filesystem::path(relPath).extension() == ".tflip") {
+        std::vector<unsigned char> rgba;
+        flipbook::Info info;
+        if (flipbook::decodeRGBA(full, -1, rgba, info)) {
+            GLuint tex = 0;
+            glGenTextures(1, &tex);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glUploadTexRgba(info.width, info.height, rgba.data());
+            entry = {tex, info.width, info.height};
+        }
+        hudTexCache_[relPath] = entry;
+        return entry.tex ? &hudTexCache_[relPath] : nullptr;
+    }
     if (unsigned char* pixels = stbi_load(full.c_str(), &w, &h, &comp, 4)) {
         GLuint tex = 0;
         glGenTextures(1, &tex);
@@ -8882,12 +8898,66 @@ void App::drawLoadingScreenWindow() {
         const int i = importHudImageInto(tmp);
         if (i < 0) return;
         SplashScreen s;
+        s.fadeIn = 0.3f;  // soft by default; 0 = a hard cut
+        s.fadeOut = 0.3f;
         s.name = tmp[i].name.empty() ? "splash" : tmp[i].name;
         s.image = tmp[i];
         s.image.pos[0] = 0.5f;
         s.image.pos[1] = 0.5f;
         s.image.size[0] = 512.0f;  // default fullscreen stretch
         s.image.size[1] = 448.0f;
+        splashes.push_back(std::move(s));
+        selectedSplash_ = (int)splashes.size() - 1;
+        lsSelKind_ = 4;
+        changed = true;
+    };
+
+    // An animated splash (docs/loading-screens.md, "Animated splashes"): pick
+    // any frame of a numbered PNG sequence; the whole run bakes into
+    // res/hud/<name>.tflip, shown at the frames' own aspect, fitted to the
+    // 512x448 screen. Fades default to a soft 0.3 s in / 0.5 s out.
+    auto bakeAnim = [&](SplashScreen& s, const std::string& anyFrame, float fps) -> bool {
+        const std::vector<std::string> frames = flipbook::sequenceFrom(anyFrame);
+        std::string stem = std::filesystem::path(anyFrame).stem().string();
+        while (!stem.empty() && (std::isdigit((unsigned char)stem.back()) || stem.back() == '_' ||
+                                 stem.back() == '-' || stem.back() == '.'))
+            stem.pop_back();
+        if (stem.empty()) stem = "splash";
+        stem = sanitizeAssetName(stem);
+        const std::string rel = "res/hud/" + stem + ".tflip";
+        flipbook::Info info;
+        const std::string err = flipbook::bake(
+            frames, fps, (std::filesystem::path(project_.dir) / rel).string(), &info);
+        if (!err.empty()) {
+            statusMessage_ = "Animated splash: " + err;
+            return false;
+        }
+        hudTexCache_.erase(rel);
+        // The background takes the animation's own corner colour, so the
+        // frames never show as a box on a different black.
+        std::vector<unsigned char> last;
+        flipbook::Info li;
+        if (flipbook::decodeRGBA((std::filesystem::path(project_.dir) / rel).string(), -1, last, li))
+            for (int c = 0; c < 3; ++c) s.bgColor[c] = last[c] / 255.0f;
+        s.animPath = rel;
+        s.image.imagePath.clear();
+        const float k = std::min(512.0f / (float)info.srcWidth, 448.0f / (float)info.srcHeight);
+        s.image.size[0] = std::floor(info.srcWidth * std::min(k, 1.0f) + 0.5f);
+        s.image.size[1] = std::floor(info.srcHeight * std::min(k, 1.0f) + 0.5f);
+        s.duration = std::min(20.0f, (float)info.frames / info.fps + s.fadeOut);
+        statusMessage_ = "Animated splash: " + std::to_string(info.frames) + " frames baked into " + rel;
+        return true;
+    };
+    auto addAnimSplash = [&]() {
+        const std::string src = pickPngFile();
+        if (src.empty()) return;
+        SplashScreen s;
+        s.fadeIn = 0.3f;
+        s.fadeOut = 0.5f;
+        s.image.pos[0] = 0.5f;
+        s.image.pos[1] = 0.5f;
+        if (!bakeAnim(s, src, 30.0f)) return;
+        s.name = std::filesystem::path(s.animPath).stem().string();
         splashes.push_back(std::move(s));
         selectedSplash_ = (int)splashes.size() - 1;
         lsSelKind_ = 4;
@@ -8985,8 +9055,9 @@ void App::drawLoadingScreenWindow() {
             SplashScreen& s = splashes[i];
             ImGui::PushID(5000 + i);
             char sub[48];
-            std::snprintf(sub, sizeof(sub), "%.1f s \xC2\xB7 splash", s.duration);
-            const HudTexture* t = hudTexture(s.image.imagePath);
+            std::snprintf(sub, sizeof(sub), "%.1f s \xC2\xB7 %s", s.duration,
+                          s.animPath.empty() ? "splash" : "animation");
+            const HudTexture* t = hudTexture(s.animPath.empty() ? s.image.imagePath : s.animPath);
             if (card(s.name.c_str(), fs * 9.5f, s.name.c_str(), sub, sem.textDim,
                      lsSelKind_ == 4 && selectedSplash_ == i, false, [&](ImVec2 a, ImVec2 b) {
                          dl->AddRectFilled(a, b, IM_COL32((int)(s.bgColor[0] * 255), (int)(s.bgColor[1] * 255),
@@ -9025,6 +9096,20 @@ void App::drawLoadingScreenWindow() {
             dl->AddText(ImVec2(p.x + (w - ts.x) * 0.5f, p.y + (cardH - ts.y) * 0.5f), tint(sem.accent), l);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
                 ImGui::SetTooltip("A studio / publisher card shown after the Tyra logo (PNG).");
+        }
+        ImGui::SameLine();
+        {
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = fs * 8.5f;
+            if (ImGui::InvisibleButton("+ Animated splash", ImVec2(w, cardH))) addAnimSplash();
+            const bool hov = ImGui::IsItemHovered();
+            dashedRect(dl, p, ImVec2(p.x + w, p.y + cardH), tint(hov ? sem.accent : sem.textDim, 0.6f), fs * 0.3f);
+            const char* l = "+ Animated splash";
+            const ImVec2 ts = ImGui::CalcTextSize(l);
+            dl->AddText(ImVec2(p.x + (w - ts.x) * 0.5f, p.y + (cardH - ts.y) * 0.5f), tint(sem.accent), l);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                ImGui::SetTooltip("An animated logo: pick any frame of a numbered PNG sequence\n"
+                                  "(logo_0001.png, logo_0002.png, ...). Add a sound in the inspector.");
         }
         arrow();
         const SceneData* start = startScene();
@@ -9422,7 +9507,7 @@ void App::drawLoadingScreenWindow() {
             const float dw = s.image.size[0] / 512.0f * fw, dh = s.image.size[1] / 448.0f * fh;
             const ImVec2 a(f0.x + s.image.pos[0] * fw - dw * 0.5f, f0.y + s.image.pos[1] * fh - dh * 0.5f);
             dl->PushClipRect(f0, f1, true);
-            if (const HudTexture* t = hudTexture(s.image.imagePath))
+            if (const HudTexture* t = hudTexture(s.animPath.empty() ? s.image.imagePath : s.animPath))
                 dl->AddImage((ImTextureID)(intptr_t)t->tex, a, ImVec2(a.x + dw, a.y + dh));
             dl->PopClipRect();
             HudHit h;
@@ -9600,25 +9685,79 @@ void App::drawLoadingScreenWindow() {
             std::snprintf(nameBuf, sizeof(nameBuf), "%s", s.name.c_str());
             if (ui::InputText("Name##splash", nameBuf, sizeof(nameBuf))) s.name = nameBuf;
             changed |= ImGui::IsItemDeactivatedAfterEdit();
-            if (ui::DragFloat("Duration (s)", &s.duration, 0.05f, 0.1f, 10.0f, "%.1f s"))
-                s.duration = ImClamp(s.duration, 0.1f, 10.0f);
+            if (ui::DragFloat("Duration (s)", &s.duration, 0.05f, 0.1f, 20.0f, "%.1f s"))
+                s.duration = ImClamp(s.duration, 0.1f, 20.0f);
             changed |= ImGui::IsItemDeactivatedAfterEdit();
             if (ui::ColorHex("Background##splash", s.bgColor)) changed = true;
             changed |= ImGui::IsItemDeactivatedAfterEdit();
-            ui::Caption("Image");
+            ui::Caption("Fades");
+            if (ui::DragFloat("Fade in (s)##splash", &s.fadeIn, 0.01f, 0.0f, 5.0f, "%.2f s"))
+                s.fadeIn = ImClamp(s.fadeIn, 0.0f, 5.0f);
+            changed |= ImGui::IsItemDeactivatedAfterEdit();
+            if (ui::DragFloat("Fade out (s)##splash", &s.fadeOut, 0.01f, 0.0f, 5.0f, "%.2f s"))
+                s.fadeOut = ImClamp(s.fadeOut, 0.0f, 5.0f);
+            changed |= ImGui::IsItemDeactivatedAfterEdit();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                ImGui::SetTooltip("From and to black. When the LAST splash fades out, the\n"
+                                  "game fades back in over the same time.");
+            if (ui::Switch("Skippable (START / X)##splash", &s.skippable)) changed = true;
+            if (!s.animPath.empty()) {
+                ui::Caption("Animation");
+                flipbook::Info info;
+                if (flipbook::readInfo((std::filesystem::path(project_.dir) / s.animPath).string(), info))
+                    ImGui::TextDisabled("%d frames \xC2\xB7 %.0f fps \xC2\xB7 %.1f s \xC2\xB7 %dx%d texture",
+                                        info.frames, info.fps, info.frames / info.fps, info.width, info.height);
+                else
+                    ImGui::TextColored(sem.warn, "%s is missing", s.animPath.c_str());
+                if (ImGui::Button("Re-import frames...")) {
+                    const std::string src = pickPngFile();
+                    if (!src.empty() && bakeAnim(s, src, info.fps > 0.0f ? info.fps : 30.0f)) changed = true;
+                }
+                ui::Caption("Sound");
+                ImGui::TextDisabled("%s", s.soundPath.empty() ? "None" : s.soundPath.c_str());
+                if (ImGui::Button("Pick sound (WAV)...")) {
+                    const std::string file = platform::pickFile(
+                        "Splash sound", {{"WAV sound (*.wav)", {"*.wav"}}});
+                    if (!file.empty()) {
+                        const std::string name = sanitizeAssetName(std::filesystem::path(file).filename().string());
+                        const std::filesystem::path dst = std::filesystem::path(project_.dir) / "res" / "sfx" / name;
+                        std::error_code ec;
+                        std::filesystem::create_directories(dst.parent_path(), ec);
+                        std::filesystem::copy_file(file, dst, std::filesystem::copy_options::overwrite_existing, ec);
+                        if (!ec) {
+                            s.soundPath = "res/sfx/" + name;
+                            changed = true;
+                        } else {
+                            statusMessage_ = "Splash sound: " + ec.message();
+                        }
+                    }
+                }
+                if (!s.soundPath.empty()) {
+                    ImGui::SameLine();
+                    if (ImGui::Button("Remove sound")) {
+                        s.soundPath.clear();
+                        changed = true;
+                    }
+                }
+                ui::Caption("Placement");
+            } else {
+                ui::Caption("Image");
+            }
             ui::DragFloat2("Size (px)##splash", s.image.size, 1.0f, 1.0f, 512.0f, "%.0f");
             changed |= ImGui::IsItemDeactivatedAfterEdit();
             ui::DragFloat2("Position##splash", s.image.pos, 0.005f, 0.0f, 1.0f, "%.3f");
             changed |= ImGui::IsItemDeactivatedAfterEdit();
-            if (ImGui::Button("Change image...")) {
-                std::vector<HudImage> tmp;
-                const int i = importHudImageInto(tmp);
-                if (i >= 0) {
-                    s.image.imagePath = tmp[i].imagePath;
-                    changed = true;
+            if (s.animPath.empty()) {
+                if (ImGui::Button("Change image...")) {
+                    std::vector<HudImage> tmp;
+                    const int i = importHudImageInto(tmp);
+                    if (i >= 0) {
+                        s.image.imagePath = tmp[i].imagePath;
+                        changed = true;
+                    }
                 }
+                changed |= hudBakeControls(s.image);
             }
-            changed |= hudBakeControls(s.image);
             ImGui::Spacing();
             if (ui::DangerButton("Delete splash")) {
                 splashes.erase(splashes.begin() + selectedSplash_);

@@ -3121,7 +3121,14 @@ static void writeSplashSection(std::ostream& json, const Project& p) {
              << fmtFloat(h.pos[0]) << ", " << fmtFloat(h.pos[1]) << "], \"size\": ["
              << fmtFloat(h.size[0]) << ", " << fmtFloat(h.size[1]) << "], \"texW\": "
              << h.texW << ", \"texH\": " << h.texH << ", \"texQuant\": \""
-             << h.texQuant << "\" } }";
+             << h.texQuant << "\" }";
+        // v149: animated splashes - each key only when it is not the default.
+        if (!s.animPath.empty()) json << ", \"anim\": \"" << jsonEscape(s.animPath) << "\"";
+        if (!s.soundPath.empty()) json << ", \"sound\": \"" << jsonEscape(s.soundPath) << "\"";
+        if (s.fadeIn > 0.0f) json << ", \"fadeIn\": " << fmtFloat(s.fadeIn);
+        if (s.fadeOut > 0.0f) json << ", \"fadeOut\": " << fmtFloat(s.fadeOut);
+        if (!s.skippable) json << ", \"skippable\": false";
+        json << " }";
     }
     json << (p.splashScreens.empty() ? "]" : "\n  ]");
 }
@@ -8369,7 +8376,7 @@ static void readSplashSection(const json::Value& root, Project& out) {
             if (const auto* v = jsp.find("duration"))
                 s.duration = (float)v->numberOr(2.0);
             if (s.duration < 0.1f) s.duration = 0.1f;
-            if (s.duration > 10.0f) s.duration = 10.0f;
+            if (s.duration > 20.0f) s.duration = 20.0f;
             readVec3(jsp.find("bgColor"), s.bgColor);
             if (const auto* im = jsp.find("image")) {
                 if (const auto* v = im->find("image")) s.image.imagePath = v->stringOr("");
@@ -8390,7 +8397,18 @@ static void readSplashSection(const json::Value& root, Project& out) {
                     s.image.texQuant = (q == "none" || q == "8bit" || q == "4bit") ? q : "";
                 }
             }
-            if (!s.image.imagePath.empty()) out.splashScreens.push_back(std::move(s));
+            if (const auto* v = jsp.find("anim")) s.animPath = v->stringOr("");
+            if (const auto* v = jsp.find("sound")) s.soundPath = v->stringOr("");
+            auto fade = [](const json::Value* v) {
+                const float f = v ? (float)v->numberOr(0.0) : 0.0f;
+                return f < 0.0f ? 0.0f : (f > 5.0f ? 5.0f : f);
+            };
+            s.fadeIn = fade(jsp.find("fadeIn"));
+            s.fadeOut = fade(jsp.find("fadeOut"));
+            if (const auto* v = jsp.find("skippable"))
+                s.skippable = !(v->type == json::Value::Type::Bool && !v->boolean);
+            if (!s.image.imagePath.empty() || !s.animPath.empty())
+                out.splashScreens.push_back(std::move(s));
         }
     }
 }
