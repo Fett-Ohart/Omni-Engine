@@ -40,8 +40,9 @@ diff:
 
 - The showcase example (the hello sample boots and draws in xemu,
   2026-12-21).
-- pbGL's vertex-array path draws nothing; drawing is immediate mode for now.
-  A pbkit push-buffer path (or vertex programs, below) replaces both.
+- Draws are inline arrays in a 4 MB push buffer (2026-12-21). Next: keep
+  static meshes in GPU memory (vertex buffers at a physical address) so they
+  are not re-sent every frame, and vertex programs (below).
 - Listen to the SDL2 audio path (written, not yet heard).
 - Check the XID pad mapping, pressure and rumble with a real controller
   (written 2026-12-21; xemu ignored synthetic key presses).
