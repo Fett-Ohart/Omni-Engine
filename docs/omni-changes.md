@@ -56,7 +56,7 @@ that only touch the PS2 side are offered back upstream.
 | 41 | Xbox: lit bags are transformed and lit by an NV2A vertex program (`xbox_lit.vp`, built by nxdk's `vp20compiler`); every draw is one push-buffer span. `TYRA_XBOX_CPU_LIGHTING` keeps the CPU path | Xbox target |
 | 42 | Engine text names no game: docs, code comments and generated example sources say "TyraX Omni" or a neutral example instead of the game the fork was first built for | Docs |
 | 44 | Xbox: skinned characters are skinned on the GPU (`xbox_skin.vp`; `SkelInstance::skinParts` hands each part to `Platform::XboxSkin` under `TYRA_XBOX`, up to 48 joints a part); normals go to world through the bag's light matrix | Xbox target |
-| PCDEMO | PC: `TYRA_PC_FULLSCREEN=1` (full screen at the monitor's resolution), `TYRA_PC_TITLE` (window title) and Esc quits, for shipping a game folder with a launch script | PC target |
+| 46 | PC: `TYRA_PC_FULLSCREEN=1` (full screen at the monitor's resolution), `TYRA_PC_TITLE` (window title) and Esc quits, for shipping a game folder with a launch script | PC target |
 
 ## Platform rule
 
