@@ -469,6 +469,8 @@ reboots into the disc again, so a crash looks like a game stuck on the logo.
 
 ### xemu without a screen (cloud, CI)
 
+The scripts used for every check below are in `tools/xbox/xemu/` (README there).
+
 - Run it under Xvfb with `LIBGL_ALWAYS_SOFTWARE=1`. The flatpak needs a system
   D-Bus (`mkdir -p /run/dbus; dbus-daemon --system --fork`) and is started with
   `dbus-run-session -- flatpak run app.xemu.xemu -s`. Screenshot the window

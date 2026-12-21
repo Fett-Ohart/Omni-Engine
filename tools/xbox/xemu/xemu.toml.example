@@ -1,0 +1,23 @@
+# ~/.var/app/app.xemu.xemu/data/xemu/xemu/xemu.toml for headless runs.
+# The BIOS and MCPX boot ROM are the user's own console dumps: keep them
+# outside every repository and point at them here.
+[general]
+show_welcome = false
+skip_boot_anim = true
+
+[general.updates]
+check = false
+
+[input.bindings]
+port1_driver = 'usb-xbox-gamepad'
+port1 = 'keyboard'
+
+[sys]
+mem_limit = '128'   # '64' for a stock console
+
+[sys.files]
+bootrom_path = '/path/to/your/mcpx_1.0.bin'
+flashrom_path = '/path/to/your/bios.bin'
+eeprom_path = '/root/xboxrun/eeprom.bin'
+hdd_path = '/root/xboxrun/xbox_hdd.img'
+dvd_path = '/root/xboxrun/game.iso'   # runxemu.sh rewrites this line
