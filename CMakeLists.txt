@@ -375,6 +375,7 @@ add_executable(tyrax-editor
     src/placement.cpp
     src/platform.cpp
     src/pngquant.cpp
+    src/flipbook.cpp
     src/prefab.cpp
     src/primmesh.cpp
     src/physhull.cpp

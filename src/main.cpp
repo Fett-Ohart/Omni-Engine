@@ -28,6 +28,7 @@
 #include "gibake.hpp"
 #include "gigpu.hpp"
 #include "isoexport.hpp"  // --export-iso
+#include "flipbook.hpp"   // --make-flipbook
 #include "impostorgpu.hpp"
 #include "litbake.hpp"
 #include "modelimport.hpp"
@@ -2360,6 +2361,32 @@ static int bakeGiFromCli(int argc, char** argv) {
         std::fprintf(stderr, "error: %s\n", err.c_str());
         return 1;
     }
+    return 0;
+}
+
+// --make-flipbook <any frame of a numbered PNG sequence> <out.tflip> [--fps N]
+// bakes an animated boot splash's flipbook (docs/loading-screens.md,
+// "Animated splashes") - the same bake as Loading Screens > + Animated splash.
+static int makeFlipbookFromCli(int argc, char** argv) {
+    if (argc < 4) {
+        std::fprintf(stderr, "usage: tyrax-editor --make-flipbook <frame.png> <out.tflip> [--fps N]\n");
+        return 2;
+    }
+    float fps = 30.0f;
+    for (int i = 4; i + 1 < argc; ++i)
+        if (std::strcmp(argv[i], "--fps") == 0) fps = (float)std::atof(argv[i + 1]);
+    const std::vector<std::string> frames = flipbook::sequenceFrom(argv[2]);
+    flipbook::Info info;
+    const std::string err = flipbook::bake(frames, fps, argv[3], &info);
+    if (!err.empty()) {
+        std::fprintf(stderr, "[flipbook] %s\n", err.c_str());
+        return 1;
+    }
+    std::error_code ec;
+    const auto bytes = std::filesystem::file_size(argv[3], ec);
+    std::printf("[flipbook] %d frames %dx%d -> %dx%d texture, %.2f fps, %.1f KB: %s\n", info.frames,
+                info.srcWidth, info.srcHeight, info.width, info.height, info.fps,
+                ec ? 0.0 : bytes / 1024.0, argv[3]);
     return 0;
 }
 
@@ -5901,6 +5928,8 @@ int main(int argc, char** argv) {
         return bakeShadowsFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--bake-particles") == 0)
         return bakeParticlesFromCli(argc, argv);
+    if (argc > 1 && std::strcmp(argv[1], "--make-flipbook") == 0)
+        return makeFlipbookFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--gi-gpu-check") == 0)
         return giGpuCheckFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--bake-model-ao") == 0)

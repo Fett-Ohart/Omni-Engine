@@ -58,6 +58,12 @@ void alphaMask(AlphaMaskStep step);
 /** Draws one 2D sprite over the 3D scene (Renderer2D::render). */
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture);
 
+/** A texture is being destroyed (Texture::~Texture): drop its GPU copy. The
+ * PC's texture cache is keyed by the Texture's address, and the allocator
+ * hands a freed address straight to the next new Texture - an animated boot
+ * splash builds one per frame - which would otherwise draw the old pixels. */
+void forgetTexture(const Texture* texture);
+
 /** Render-to-texture targets: the env map, the camera feed (hand mirrors,
  * CCTV) and anything else RendererCoreEnvMap renders into
  * (docs/pc-target.md, "Render targets"). Between beginTarget and endTarget

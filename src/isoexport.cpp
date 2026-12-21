@@ -132,8 +132,11 @@ static std::string orderFiles(const Project& p, std::vector<OrderedFile>& out,
                  "startup");
     }
     // Boot splash images (shown before the first scene) belong to startup too.
-    for (const SplashScreen& s : p.splashScreens)
+    for (const SplashScreen& s : p.splashScreens) {
         if (!s.image.imagePath.empty()) take(binPathOf(s.image.imagePath), "startup");
+        if (!s.animPath.empty()) take(binPathOf(s.animPath), "startup");
+        if (!s.soundPath.empty()) take(adpcmPathOf(s.soundPath), "startup");
+    }
     for (const std::string& s : p.sounds) take(adpcmPathOf(s), "startup");
     for (const SceneData& s : p.scenes) {
         const std::string group = "scene:" + s.name;

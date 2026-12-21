@@ -3606,22 +3606,34 @@ inline bool operator==(const LoadingScreenDef& a, const LoadingScreenDef& b) {
            a.promptPeriod == b.promptPeriod && a.promptHideOthers == b.promptHideOthers;
 }
 
-// A boot splash screen (Tools > Loading Screens > Boot splash): a single image
-// shown for `duration` seconds during startup, after the engine's Tyra logo
-// and before the loading screen. Splashes play in list order. Images only for
-// now. Independent of the loading-screen master toggle - splashes always show
-// when defined. Reuses HudImage so import + pow2/quant bake apply.
+// A boot splash screen (Tools > Loading Screens > Boot splash): an image, or
+// an animation (a .tflip flipbook baked from PNG frames, with an optional
+// sound), shown for `duration` seconds during startup, after the engine's Tyra
+// logo and before the loading screen. Splashes play in list order and can fade
+// from and to black (docs/loading-screens.md, "Animated splashes").
+// Independent of the loading-screen master toggle - splashes always show when
+// defined. Reuses HudImage so import + pow2/quant bake apply; an animated
+// splash uses only its pos/size.
 struct SplashScreen {
     std::string name = "splash";
     HudImage image;                         // the graphic (fullscreen by default)
     float bgColor[3] = {0.0f, 0.0f, 0.0f};  // behind the image (letterbox)
-    float duration = 2.0f;                  // seconds shown (0.1 .. 10)
+    float duration = 2.0f;                  // seconds shown, fades included (0.1 .. 20)
+    // v149: animated splashes. animPath "res/hud/<name>.tflip" plays instead
+    // of the image; soundPath "res/sfx/<name>.wav" starts on its first frame.
+    std::string animPath;
+    std::string soundPath;
+    float fadeIn = 0.0f;    // seconds from black (0 .. 5)
+    float fadeOut = 0.0f;   // seconds to black (0 .. 5)
+    bool skippable = true;  // START / X jumps to the fade out
 };
 
 inline bool operator==(const SplashScreen& a, const SplashScreen& b) {
     return a.name == b.name && a.image == b.image &&
            a.bgColor[0] == b.bgColor[0] && a.bgColor[1] == b.bgColor[1] &&
-           a.bgColor[2] == b.bgColor[2] && a.duration == b.duration;
+           a.bgColor[2] == b.bgColor[2] && a.duration == b.duration &&
+           a.animPath == b.animPath && a.soundPath == b.soundPath &&
+           a.fadeIn == b.fadeIn && a.fadeOut == b.fadeOut && a.skippable == b.skippable;
 }
 
 // One block of a credits roll (Tools > Credits Editor, docs/credits.md). A

@@ -126,6 +126,7 @@ enum : GLenum {
   X(void, Uniform3fv, (GLint, GLsizei, const GLfloat*))                      \
   X(void, DrawArrays, (GLenum, GLint, GLsizei))                              \
   X(void, GenTextures, (GLsizei, GLuint*))                                   \
+  X(void, DeleteTextures, (GLsizei, const GLuint*))                          \
   X(void, BindTexture, (GLenum, GLuint))                                     \
   X(void, TexImage2D, (GLenum, GLint, GLint, GLsizei, GLsizei, GLint,        \
                        GLenum, GLenum, const void*))                         \
