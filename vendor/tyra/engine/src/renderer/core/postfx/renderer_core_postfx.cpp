@@ -47,6 +47,10 @@ RendererCorePostFx::RendererCorePostFx() {
   raysVis = 0.0F;
   haze = 0;
   for (auto& h : hazeSources) h = {0.0F, 0.0F, 0.0F, 0.0F, 0};
+  for (float& v : hazeVP) v = 0.0F;
+  hazeRasterW = hazeRasterH = 0.0F;
+  hazeVPSet = false;
+  hazeClock = 0;
   clearGrading();
   rng = 0xC0FFEE01u;
   curFbVram = 0;
@@ -58,11 +62,12 @@ RendererCorePostFx::RendererCorePostFx() {
   // bright-pass quad + 2 zoom rounds of 2 blits + the composite = 7 blits
   // and a quad) + grading (6 quads) + grain (2) + motion blur (1) +
   // setup/teardown. A blit is
-  // 12 qwords, a quad 7 - the worst case is ~500, so 768 keeps real
+  // 12 qwords, a quad 7 - the worst case is ~550. Heat haze adds at most
+  // kHazeBlitBudget (96) blits = 1152 qwords, so 2048 keeps real
   // headroom. An UNDERSIZED packet here corrupts the GIF stream, so grow
   // this whenever a pass gains primitives (the god-rays pass pushed the old
   // 512 to the edge when it met main's spread-capable bloom).
-  packet = packet2_create(768, P2_TYPE_NORMAL, P2_MODE_NORMAL, 0);
+  packet = packet2_create(2048, P2_TYPE_NORMAL, P2_MODE_NORMAL, 0);
 }
 
 RendererCorePostFx::~RendererCorePostFx() {
@@ -463,6 +468,97 @@ qword_t* RendererCorePostFx::gradingQuads(qword_t* q, int fbVram,
   return q;
 }
 
+// Heat haze (PS2). Each source's sphere is projected with the frame's
+// view-projection (Tyra's VU1-scaled projection: raster = rasterW/2 +
+// 2048 * x/w, its y already points down), giving a screen circle. The circle's
+// box is walked in tiles that fit the 1/8-res work buffer (lowBufW x lowH
+// pixels at full res): each tile is copied 1:1 out of the frame, then drawn
+// back in 4-row strips, each strip only across the circle's chord at its
+// height, its sample shifted sideways by a small rising sine (bilinear, so a
+// sub-pixel shift still moves). Amplitude fades to 0 at the top and bottom
+// of the circle and the strips blend at 7/8 over the frame, so the edges
+// never show a seam. The copy is what makes it safe: a strip never samples
+// the frame it is writing. Budget: kHazeBlitBudget blits a frame over all
+// sources (biggest first is not tracked - sources are drawn in index order).
+static constexpr int kHazeBlitBudget = 96;
+
+qword_t* RendererCorePostFx::heatHazeQuads(qword_t* q, int fbVram,
+                                           int fbBufW) {
+  if (!hazeVPSet || hazeRasterW <= 0.0F || hazeRasterH <= 0.0F) return q;
+  hazeClock++;
+  const float* vp = hazeVP;
+  const float t = static_cast<float>(hazeClock) * (1.0F / 50.0F);
+  const float fx = static_cast<float>(fbW) / hazeRasterW;  // raster -> fb px
+  const float fy = static_cast<float>(fbH) / hazeRasterH;
+  const int strip = fbH < 300 ? 2 : 4;  // field rendering halves the rows
+  int budget = kHazeBlitBudget;
+  for (int i = 0; i < maxHeatHazeSources && budget > 2; i++) {
+    const HeatHazeSource& h = hazeSources[i];
+    if (h.strength == 0 || h.radius <= 0.0F) continue;
+    float c[4];
+    for (int r = 0; r < 4; r++)
+      c[r] = vp[r] * h.x + vp[4 + r] * h.y + vp[8 + r] * h.z + vp[12 + r];
+    if (c[3] <= h.radius * 0.5F) continue;  // behind or around the camera
+    const float kx = sqrtf(vp[0] * vp[0] + vp[4] * vp[4] + vp[8] * vp[8]);
+    const float ky = sqrtf(vp[1] * vp[1] + vp[5] * vp[5] + vp[9] * vp[9]);
+    const float cx = (hazeRasterW * 0.5F + 2048.0F * c[0] / c[3]) * fx;
+    const float cy = (hazeRasterH * 0.5F + 2048.0F * c[1] / c[3]) * fy;
+    const float rx = h.radius * kx * 2048.0F / c[3] * fx;
+    const float ry = h.radius * ky * 2048.0F / c[3] * fy;
+    int x0 = static_cast<int>(cx - rx), x1 = static_cast<int>(cx + rx) + 1;
+    int y0 = static_cast<int>(cy - ry), y1 = static_cast<int>(cy + ry) + 1;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > fbW) x1 = fbW;
+    if (y1 > fbH) y1 = fbH;
+    if (x1 - x0 < 4 || y1 - y0 < 4 || rx < 2.0F || ry < 2.0F) continue;
+    // 2.5 px at 640 wide for strength 128 x 128, in 1/16 texels.
+    const float amp = 2.5F * 16.0F * (static_cast<float>(fbW) / 640.0F) *
+                      (haze / 128.0F) * (h.strength / 128.0F);
+    const int tw = lowBufW;  // the work buffer's full allocated width
+    const int th = lowH;
+    for (int ty = y0; ty < y1 && budget > 2; ty += th) {
+      const int th2 = (y1 - ty) < th ? (y1 - ty) : th;
+      for (int tx = x0; tx < x1 && budget > 2; tx += tw) {
+        const int tw2 = (x1 - tx) < tw ? (x1 - tx) : tw;
+        // copy the tile out of the frame, 1:1
+        q = blit(q, fbVram, fbBufW, fbW, fbH, tx << 4, ty << 4,
+                 (tx + tw2) << 4, (ty + th2) << 4, lowVram[0], lowBufW, 0, 0,
+                 tw2, th2, false, false, 0, 0);
+        budget--;
+        for (int sy = 0; sy < th2 && budget > 0; sy += strip) {
+          const int rows = (th2 - sy) < strip ? (th2 - sy) : strip;
+          const float dy = (ty + sy + rows * 0.5F - cy) / ry;
+          if (dy <= -1.0F || dy >= 1.0F) continue;
+          const float chord = sqrtf(1.0F - dy * dy);
+          int a = static_cast<int>(cx - rx * chord);
+          int b = static_cast<int>(cx + rx * chord) + 1;
+          if (a < tx) a = tx;
+          if (b > tx + tw2) b = tx + tw2;
+          if (b - a < 2) continue;
+          const float ph = (ty + sy) * 0.11F - t * 7.0F + i * 2.1F;
+          const float wob = sinf(ph) + 0.5F * sinf(ph * 2.3F + 1.7F);
+          int d = static_cast<int>(amp * chord * wob / 1.5F);
+          int u0 = ((a - tx) << 4) + d, u1 = ((b - tx) << 4) + d;
+          if (u0 < 0) {  // UV cannot go negative: trim the strip's left end
+            const int cut = (-u0 + 15) >> 4;
+            a += cut;
+            u0 += cut << 4;
+            u1 = ((b - tx) << 4) + d;
+            if (b - a < 2) continue;
+          }
+          q = blit(q, lowVram[0], lowBufW, tw2, th2, u0, sy << 4, u1,
+                   (sy + rows) << 4, fbVram, fbBufW, a, ty + sy, b,
+                   ty + sy + rows, true, false, 1,
+                   GS_SET_ALPHA(0, 1, 2, 1, 112));
+          budget--;
+        }
+      }
+    }
+  }
+  return q;
+}
+
 void RendererCorePostFx::apply(int passes) {
   if (!isEnabled(passes) || gs == nullptr) return;
 
@@ -504,7 +600,12 @@ void RendererCorePostFx::apply(int passes) {
               GS_REG_TEST_1);
   q++;
 
-  // Depth of field first: it crossfades the frame toward its own blur, so
+  // Heat haze first: it moves the scene itself, so every later pass (DoF,
+  // bloom, grading, grain) treats the shimmered picture as the scene.
+  if ((passes & PassHeatHaze) && heatHazeOn())
+    q = heatHazeQuads(q, fbVram, fbBufW);
+
+  // Depth of field: it crossfades the frame toward its own blur, so
   // bloom / grading / grain later composite over the already-defocused image.
   if ((passes & PassDof) && dof > 0 && dofFocus > 0.0F) {
     const int w4 = lowW << 4, h4 = lowH << 4;

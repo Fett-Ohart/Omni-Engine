@@ -471,6 +471,16 @@ void RendererCore::applyPostFx(int passes) {
     sync.align3D();
     postFxDrained = true;
   }
+  // Heat haze places its sources with this frame's camera (none on a splash
+  // frame, and never a portal/env view's).
+  if ((passes & RendererCorePostFx::PassHeatHaze) && postFx.heatHazeOn()) {
+    if (renderer3D.has3D() && !renderer3D.isForeignViewActive())
+      postFx.setHeatHazeView(renderer3D.getViewProj().data,
+                             settings.getRasterWidthF(),
+                             settings.getRasterHeightF());
+    else
+      postFx.clearHeatHazeView();
+  }
   postFx.apply(passes);
 }
 

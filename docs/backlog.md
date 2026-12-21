@@ -77,8 +77,7 @@ diff:
   work on Xbox (2026-12-21); motion blur, depth of field, god rays and film
   grain are left, and the PC's `Platform::Pc::postFx` is still a no-op.
   Heat haze (`setHeatHaze` + up to 8 world-space sources) is drawn on Xbox
-  only; the PS2 path (offset blits of each source's box, wobbled from a sine
-  table) is the engine thread's next step, the PC's is open. Projected pools
+  and PS2; the PC's is open. Projected pools
   on vertex-program-lit
   and bumped bags divide per vertex (coarse on big triangles).
 - Lit spheres in texture-feeds show light stripes on Xbox (a second pass
