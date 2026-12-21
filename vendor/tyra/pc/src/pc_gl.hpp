@@ -69,6 +69,12 @@ enum : GLenum {
   GL_REPLACE = 0x1E01,
   GL_INCR_WRAP = 0x8507,
   GL_DECR_WRAP = 0x8508,
+  GL_FRAMEBUFFER = 0x8D40,
+  GL_RENDERBUFFER = 0x8D41,
+  GL_COLOR_ATTACHMENT0 = 0x8CE0,
+  GL_DEPTH_STENCIL_ATTACHMENT = 0x821A,
+  GL_DEPTH24_STENCIL8 = 0x88F0,
+  GL_FRAMEBUFFER_COMPLETE = 0x8CD5,
 };
 
 #define TYRA_PC_GL_FUNCS(X)                                                  \
@@ -126,7 +132,15 @@ enum : GLenum {
   X(void, TexParameteri, (GLenum, GLenum, GLint))                            \
   X(void, ActiveTexture, (GLenum))                                           \
   X(void, PixelStorei, (GLenum, GLint))                                      \
-  X(void, ReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*))
+  X(void, ReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*)) \
+  X(void, GenFramebuffers, (GLsizei, GLuint*))                               \
+  X(void, BindFramebuffer, (GLenum, GLuint))                                 \
+  X(void, FramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint))     \
+  X(GLenum, CheckFramebufferStatus, (GLenum))                                \
+  X(void, GenRenderbuffers, (GLsizei, GLuint*))                              \
+  X(void, BindRenderbuffer, (GLenum, GLuint))                                \
+  X(void, RenderbufferStorage, (GLenum, GLenum, GLsizei, GLsizei))           \
+  X(void, FramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint))
 
 #define TYRA_PC_GL_DECLARE(ret, name, args) extern ret(*gl##name) args;
 TYRA_PC_GL_FUNCS(TYRA_PC_GL_DECLARE)

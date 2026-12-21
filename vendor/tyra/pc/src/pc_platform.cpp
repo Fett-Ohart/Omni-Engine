@@ -89,6 +89,16 @@ int rasterW = 640, rasterH = 448;  // the PS2 frame buffer (ps2_screenshot)
 // A copy of the last finished frame, for ps2_screenshot (the back buffer is
 // gone after the swap). A GPU-side copy, a frame.
 GLuint shownTex = 0;
+// Render targets (beginTarget): one FBO per PS2 VRAM address, and which
+// address each target texture samples now. targetSize != 0 while a target
+// is bound.
+struct RenderTarget {
+  GLuint fbo = 0, color = 0, depthStencil = 0;
+  int size = 0;
+};
+std::unordered_map<unsigned int, RenderTarget> renderTargets;
+std::unordered_map<const Texture*, unsigned int> shownTargets;
+int targetSize = 0;
 int shownTexW = 0, shownTexH = 0;
 GLint uModel = -1, uViewProj = -1, uScale = -1, uLit = -1, uTextured = -1,
       uLightDirs = -1, uLightCols = -1, uSingleColor = -1, uUseSingle = -1,
@@ -352,6 +362,60 @@ void beginFrame(RendererCore*, const Color& clear) {
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 }
 
+void beginTarget(Texture* target, unsigned int address,
+                 unsigned int shownAddress, int size, const Color& clear,
+                 bool doClear) {
+  Vif1Queue::beforeForeignWork();  // pending draws belong to the frame
+  RenderTarget& t = renderTargets[address];
+  if (t.fbo == 0 || t.size != size) {
+    t.size = size;
+    glGenTextures(1, &t.color);
+    glBindTexture(GL_TEXTURE_2D, t.color);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size, size, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    // Depth plus 8-bit stencil: a view that draws shadow volumes needs it.
+    glGenRenderbuffers(1, &t.depthStencil);
+    glBindRenderbuffer(GL_RENDERBUFFER, t.depthStencil);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, size, size);
+    glGenFramebuffers(1, &t.fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           t.color, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
+                              GL_RENDERBUFFER, t.depthStencil);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+      std::fprintf(stderr, "TyraX PC: render target %u incomplete\n", address);
+  }
+  if (target) shownTargets[target] = shownAddress;
+  glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+  glViewport(0, 0, size, size);
+  targetSize = size;
+  if (doClear) {
+    glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F, 1.0F);
+    glDepthMask(1);
+    glStencilMask(0xFF);
+    glClearStencil(0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+  }
+}
+
+void endTarget() {
+  Vif1Queue::beforeForeignWork();  // the target's draws land in the target
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  int w = 0, h = 0;
+  glfwGetFramebufferSize(gWindow, &w, &h);
+  glViewport(0, 0, w, h);
+  targetSize = 0;
+}
+
+void showTarget(Texture* target, unsigned int shownAddress) {
+  if (target) shownTargets[target] = shownAddress;
+}
+
 void endFrame(RendererCore*) {
   Vif1Queue::beforeForeignWork();  // as alphaMask: nothing recorded is lost
   keepShownFrame();
@@ -472,6 +536,12 @@ void applyMaskState(const StaPipBag* bag) {
 }
 
 GLuint textureFor(Texture* tex) {
+  // A render target (env map, camera feed): the image last rendered there.
+  auto shown = shownTargets.find(tex);
+  if (shown != shownTargets.end()) {
+    auto t = renderTargets.find(shown->second);
+    if (t != renderTargets.end()) return t->second.color;
+  }
   auto it = textures.find(tex);
   if (it != textures.end()) return it->second;
   GLuint id = 0;
@@ -631,9 +701,16 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   // (4:3, or 16:9 in widescreen). A PC window of the same shape shows the
   // raster exactly; a wider one shows more scene at the sides, unstretched
   // (tools/pc-parity.sh measured the PS2 picture this way).
-  const float sx = settings.getProjectionScale() / settings.getRasterWidthF() *
-                   settings.getWindowAspect() / windowAspect();
-  const float sy = -settings.getProjectionScale() / settings.getRasterHeightF();
+  float sx = settings.getProjectionScale() / settings.getRasterWidthF() *
+             settings.getWindowAspect() / windowAspect();
+  float sy = -settings.getProjectionScale() / settings.getRasterHeightF();
+  if (targetSize > 0) {
+    // Inside a render target the raster is targetSize square. Its image is
+    // sampled with the PS2's v = 0 at the top row, and GL keeps row 0 at
+    // the bottom: render it upside down (y not negated) so the two agree.
+    sx = settings.getProjectionScale() / static_cast<float>(targetSize);
+    sy = settings.getProjectionScale() / static_cast<float>(targetSize);
+  }
   const float scale[4] = {sx, sy, 1.0F, 1.0F};
   glUniform4fv(uScale, 1, scale);
   glUniformMatrix4fv(uViewProj, 1, 0, core->renderer3D.getViewProj().data);

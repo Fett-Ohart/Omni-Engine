@@ -29,6 +29,8 @@
 #include <utility>
 #include <vector>
 
+#include "renderer/core/paths/path1/vif1_queue.hpp"
+
 #include "renderer/core/renderer_core.hpp"
 #include "renderer/core/2d/sprite/sprite.hpp"
 #include "renderer/3d/pipeline/static/core/bag/stapip_bag.hpp"
@@ -61,6 +63,27 @@ std::unordered_map<const Texture*, GLuint> textures;
 // and even with contiguous memory and real strides it drew nothing in xemu.
 // See docs/xbox-target.md, "nxdk and pbGL traps".
 std::vector<float> positions;
+
+// Render targets (beginTarget). The NV2A draws into pbkit's extra buffer
+// (screen-sized, linear), in its top-left size x size corner; endTarget waits
+// for the GPU, copies that corner into an ordinary texture, and points the
+// frame back at the back buffer. One texture per PS2 VRAM address.
+struct RenderTarget {
+  GLuint tex = 0;
+  int size = 0;
+};
+std::unordered_map<unsigned int, RenderTarget> renderTargets;
+std::unordered_map<const Texture*, unsigned int> shownTargets;
+unsigned int activeTarget = 0;
+int targetSize = 0;
+std::vector<unsigned char> targetPixels;
+
+void setClearRect(int w, int h) {
+  uint32_t* p = pb_begin();
+  p = pb_push1(p, NV097_SET_CLEAR_RECT_HORIZONTAL, static_cast<DWORD>(w) << 16);
+  p = pb_push1(p, NV097_SET_CLEAR_RECT_VERTICAL, static_cast<DWORD>(h) << 16);
+  pb_end(p);
+}
 std::vector<unsigned char> colors;
 std::vector<float> uvs;
 
@@ -71,6 +94,7 @@ float initWindow(RendererCore*) {
   if (started) return static_cast<float>(kWidth) / kHeight;
   tyraXboxStartPads();
   XVideoSetMode(kWidth, kHeight, 32, REFRESH_DEFAULT);
+  pb_extra_buffers(1);  // the render-target surface (beginTarget)
   // pbgl_init answers 0 on success and a negative code on failure.
   if (const int err = pbgl_init(GL_TRUE)) {
     printf("TyraX Xbox: pbgl_init failed (%d)\n", err);
@@ -88,6 +112,84 @@ void beginFrame(RendererCore*, const Color& clear) {
   glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F, 1.0F);
   glDepthMask(GL_TRUE);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+}
+
+void beginTarget(Texture* target, unsigned int address,
+                 unsigned int shownAddress, int size, const Color& clear,
+                 bool doClear) {
+  Vif1Queue::beforeForeignWork();  // pending draws belong to the frame
+  if (size > kHeight) size = kHeight;
+  if (target) shownTargets[target] = shownAddress;
+  activeTarget = address;
+  targetSize = size;
+  pb_target_extra_buffer(0);
+  // pbGL counts viewport rows from the bottom (GL style): this puts the
+  // square in the surface's first rows, where endTarget copies from.
+  glViewport(0, kHeight - size, size, size);
+  // The viewport only scales and offsets: the NV2A does not clip to it, and
+  // the target shares the frame's depth buffer, so whatever the feed drew
+  // outside its square would hide the main view. The scissor is the clip.
+  glScissor(0, kHeight - size, size, size);
+  glEnable(GL_SCISSOR_TEST);
+  if (doClear) {
+    setClearRect(size, size);
+    glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F, 1.0F);
+    glDepthMask(GL_TRUE);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    setClearRect(kWidth, kHeight);
+  }
+}
+
+void endTarget() {
+  Vif1Queue::beforeForeignWork();  // the target's draws land in the target
+  const int size = targetSize;
+  if (size <= 0) return;
+  while (pb_busy()) {
+  }
+  // The surface is A8R8G8B8 (bytes B, G, R, A); the texture wants R, G, B, A.
+  const auto* src = reinterpret_cast<const unsigned char*>(pb_extra_buffer(0));
+  const DWORD pitch = pb_back_buffer_pitch();
+  targetPixels.resize(static_cast<size_t>(size) * size * 4);
+  for (int y = 0; y < size; y++) {
+    const unsigned char* row = src + static_cast<size_t>(y) * pitch;
+    unsigned char* out = &targetPixels[static_cast<size_t>(y) * size * 4];
+    for (int x = 0; x < size; x++) {
+      out[x * 4 + 0] = row[x * 4 + 2];
+      out[x * 4 + 1] = row[x * 4 + 1];
+      out[x * 4 + 2] = row[x * 4 + 0];
+      out[x * 4 + 3] = 255;
+    }
+  }
+  RenderTarget& t = renderTargets[activeTarget];
+  if (!t.tex || t.size != size) {
+    glGenTextures(1, &t.tex);
+    glBindTexture(GL_TEXTURE_2D, t.tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, size, size, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, targetPixels.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    t.size = size;
+  } else {
+    glBindTexture(GL_TEXTURE_2D, t.tex);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, size, size, GL_RGBA,
+                    GL_UNSIGNED_BYTE, targetPixels.data());
+  }
+  pb_target_back_buffer();
+  glDisable(GL_SCISSOR_TEST);
+  glViewport(0, 0, kWidth, kHeight);
+  // The target's depth sits in the shared buffer's corner: give the main
+  // view back a clean depth and stencil there.
+  setClearRect(size, size);
+  glDepthMask(GL_TRUE);
+  glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+  setClearRect(kWidth, kHeight);
+  targetSize = 0;
+}
+
+void showTarget(Texture* target, unsigned int shownAddress) {
+  if (target) shownTargets[target] = shownAddress;
 }
 
 void endFrame(RendererCore*) {
@@ -145,6 +247,11 @@ std::vector<unsigned char> toRgba(const Texture* tex) {
 }
 
 GLuint textureFor(Texture* tex) {
+  auto shown = shownTargets.find(tex);
+  if (shown != shownTargets.end()) {
+    auto t = renderTargets.find(shown->second);
+    if (t != renderTargets.end() && t->second.tex) return t->second.tex;
+  }
   auto it = textures.find(tex);
   if (it != textures.end()) return it->second;
   GLuint id = 0;
@@ -206,10 +313,16 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
 
   // Projection: Tyra's view-projection in raster units, re-aimed at GL clip
   // space exactly as the PC vertex shader does (x/y scale, depth flipped).
-  const float sx = settings.getProjectionScale() / settings.getRasterWidthF() *
-                   settings.getAspectRatio() /
-                   (static_cast<float>(kWidth) / kHeight);
-  const float sy = -settings.getProjectionScale() / settings.getRasterHeightF();
+  float sx = settings.getProjectionScale() / settings.getRasterWidthF() *
+             settings.getAspectRatio() /
+             (static_cast<float>(kWidth) / kHeight);
+  float sy = -settings.getProjectionScale() / settings.getRasterHeightF();
+  if (targetSize > 0) {
+    // Inside a render target the raster is targetSize square; the buffer's
+    // first row is the image's top, as on the PS2.
+    sx = settings.getProjectionScale() / static_cast<float>(targetSize);
+    sy = -settings.getProjectionScale() / static_cast<float>(targetSize);
+  }
   const float* vp = core->renderer3D.getViewProj().data;
   float proj[16];
   for (int c = 0; c < 4; c++) {

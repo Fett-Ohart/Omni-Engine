@@ -35,6 +35,7 @@ that only touch the PS2 side are offered back upstream.
 | 19 | The fork is named TyraX Omni: README note, NOTICE addendum, this list | Docs |
 | 20 | Soak runs on PC: `TYRAX_SOAK`, `soak.log`, crash and hang reports, PS2-equivalent memory figure | PC target |
 | 25 | Xbox boots in xemu and draws the hello scene; nxdk/pbGL traps fixed and documented | Xbox target |
+| 26 | Camera feeds / hand mirrors on PC and Xbox (render-target hooks), Xbox controllers through the XID driver (pressure, rumble), 128 MB XBE flag | PC + Xbox targets |
 
 ## Platform rule
 

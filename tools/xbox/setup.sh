@@ -8,7 +8,7 @@
 #
 #   tools/xbox/setup.sh [install-dir]      (default ~/.config/tyra-editor/toolchain/xbox)
 #
-# Host needs: git, make, cmake, clang, lld, llvm (llvm-ar), bison, flex.
+# Host needs: git, make, cmake, clang, lld, llvm (llvm-ar), bison, flex, python3.
 # Then build with the lines it prints at the end. Linux (and WSL) only for now.
 set -euo pipefail
 
@@ -17,7 +17,7 @@ NXDK_COMMIT=112f0f4a52076a6db1f8f67c6ca7b118cc9341e9
 PBGL_COMMIT=017ab17c4530bf3e2ad446a50de9b18ea6011548
 PS2SDK_COMMIT=f59ffda0353e847c113978693cf4bce13bf6c22b
 
-for t in git make cmake clang lld llvm-ar bison flex; do
+for t in git make cmake clang lld llvm-ar bison flex python3; do
   command -v "$t" >/dev/null || { echo "[xbox] missing host tool: $t" >&2; exit 1; }
 done
 mkdir -p "$ROOT"
