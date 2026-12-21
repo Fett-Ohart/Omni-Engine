@@ -69,6 +69,7 @@ that only touch the PS2 side are offered back upstream.
 | 57 | Xbox: live reflections (`@sky` materials) read a cube map of the room, one 128 px face redrawn a frame; on a shiny floor the probe stands at the camera's mirror image (exact floor reflections); `TYRA_XBOX_PROBE` | Xbox target |
 | 58 | Xbox: shadow volumes on the stencil buffer (the engine's alpha mask: convex and counted volumes, `dateLit` light passes gated by bit 7), as the PC; pbGL's missing `STENCIL_FUNC_REF` pushed raw; `TYRA_XBOX_MASK_DEBUG` | Xbox target |
 | 59 | Xbox: projected light pools: S/T/Q texture coordinates divided per pixel (NV2A projective 2D stage, S T 0 Q); GS blend FIX over 128 kept (constant clamped to 1.0, the rest in the colour) | Xbox target |
+| 60 | Xbox: the spot light (torch) casts shadows through a 256x256 hardware shadow map read by its beam passes (NV2A depth compare) | Xbox target |
 
 ## Platform rule
 

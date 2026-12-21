@@ -70,7 +70,10 @@ diff:
   now), and the "lamp post drawn twice" was the shadow volumes drawn as
   colour (they write the stencil mask now).
 - Shadow volumes on the stencil buffer and projected pools work
-  (2026-12-21). Left: shadow maps; projected pools on vertex-program-lit
+  (2026-12-21), and the spot light (torch) casts through a hardware
+  shadow map (2026-12-21). Left: shadow maps for lamps (point lights,
+  a cube of maps), a softer edge in xemu (it gives no filtered compare),
+  the map's cost on real hardware; projected pools on vertex-program-lit
   and bumped bags divide per vertex (coarse on big triangles).
 - Lit spheres in texture-feeds show light stripes on Xbox (a second pass
   fighting the first in depth?), not on PC.

@@ -326,6 +326,42 @@ Checked in xemu on the lighting example: the lamp pool, the cyan point
 pool and the lit block match the PC picture
 (`xemu-shadows-and-light-pools.jpg` in the project's shots).
 
+### Spot light shadow map (the torch)
+
+The engine's spot light (the torch the player carries) gets a hardware
+shadow map, something the PS2 has no room for. Each frame:
+
+1. Every bag that can cast into the cone (not sky, not blended, not
+   skinned, bounding sphere within reach of the cone, radius under 4 m so
+   floors and long walls are left out, nothing wrapped round the torch
+   itself) is kept, positions and matrix.
+2. At the end of the frame they are drawn depth-only into a 256x256 Z24S8
+   surface from the torch's point of view, in one surface switch.
+3. Next frame, the torch's beam passes (the additive pools the engine draws
+   on every receiver, told apart by their Q = depth along the torch) read
+   that surface on texture unit 1 as a depth texture. The NV2A compares
+   each pixel's distance from the torch with the stored one; the register
+   combiners multiply the beam by the result. On real hardware the
+   bilinear filter softens the edge (percentage-closer filtering); xemu
+   gives a hard edge.
+
+The map is one frame behind the casters. The lookup pulls each point 2%
+toward the torch so a lit surface does not shadow itself. When no beam
+read last frame's map, the casters are redrawn only every 8th frame.
+
+A torch at the camera hides most of its own shadows behind the casters,
+as a real flashlight does; they show once the light sits off the eye (an
+over-the-shoulder camera). `-DTYRA_XBOX_TORCH_DEBUG=ON` shows the comparison
+as white beams and makes the map 3 m to the side, so the shadows are easy
+to see; `-DTYRA_XBOX_TORCH_SHADOW=OFF` turns the map off.
+
+Cost: in xemu, rendering to the surface and then reading it as a texture
+makes the emulator copy it back, ~30 to ~21 fps on the lighting example
+and 13 to 9 fps on an 80,000-vertex test room (most of it the copy, not
+the casters). On the console both live in the same memory, so the cost is
+the caster vertices (a few thousand a frame). Measure on hardware before
+trimming.
+
 ### Render targets (mirrors, camera feeds)
 
 On the PS2, the env map and the camera feed (CCTV monitors, the hand mirror)
@@ -439,6 +475,10 @@ Each of these cost a debugging session; the fix is in the tree.
 | pbGL `glStencilFunc` | stores the reference but never sends `STENCIL_FUNC_REF`: every stencil test compared against 0 | the mask code pushes `NV097_SET_STENCIL_FUNC_REF` itself |
 | A CLEAR_SURFACE of the stencil | clears all eight bits, whatever the stencil write mask | partial clears (the mask bit, the count bits) are a full-viewport quad with only the stencil written |
 | pbGL `glBlendColor` | converts each float to a byte without clamping: 1.0078 (GS FIX 129) wrapped to 1/255 | the constant is clamped to 1.0; FIX above 128 scales the vertex colour |
+| `pb_target_surface` (copied from pbkit's `set_draw_buffer`) | sets `CONTROL0` bit 16: the surface is w-buffered, so the depth it stores is not the z a lookup computes (the torch map shadowed everything) | the torch map pushes `CONTROL0` without the w-buffer bit after switching |
+| `SHADOW_COMPARE_FUNC` values | nxdk's `nv_regs.h` names 3 GEQUAL; xemu reads the GL order (NEVER 0, LESS 1, EQUAL 2, LEQUAL 3, GREATER 4, NOTEQUAL 5, GEQUAL 6, ALWAYS 7) | 6 = lit where the stored depth is at least the pixel's |
+| A depth texture on the 2D stage program | xemu compares the texel with 0, not with r/q | unit 1 uses stage program 2 (PROJECT3D), which compares with r/q |
+| Swizzled depth textures (`SZ_DEPTH_X8_Y24_FIXED`) | xemu logs "unimplemented texture color format" and the game hangs | the map is linear (`LU_IMAGE_DEPTH_X8_Y24_FIXED`) |
 | A busy-wait on another thread's flag | single core: the waiter spins until the scheduler's quantum ends | `TYRA_PC` branch in `Vif1Queue::start`; the DMA stand-in sleeps |
 
 ## Status
@@ -467,7 +507,8 @@ Each of these cost a debugging session; the fix is in the tree.
 | Live reflections (`@sky` materials) | A cube map of the room, one face redrawn a frame, mirror-true on floors ("Shiny surfaces and the room probe" above); checked in xemu on a test floor and the mansion test scene |
 | Shadow volumes (stencil mask, `dateLit` light passes) | Work ("Shadow volumes" above); checked in xemu on the lighting example against the PC picture |
 | Projected light pools (S/T/Q) | Work ("Projected light pools" above); the lighting example matches the PC picture |
-| Packed meshes, post FX, shadow maps | Not yet (follows the PC target's order) |
+| Spot light shadow map (torch) | Works ("Spot light shadow map" above); checked in xemu on the lighting example with the debug view |
+| Packed meshes, post FX, lamp shadow maps | Not yet (follows the PC target's order) |
 
 ## Plan from here
 
