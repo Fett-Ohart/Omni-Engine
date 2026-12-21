@@ -99,6 +99,13 @@ struct MountDrives {
       logVolume = nullptr;
     std::atexit(flushLog);
     CreateThread(nullptr, 0, flushLoop, nullptr, 0, nullptr);
+    // 64 MB retail console or 128 MB upgrade: the XBE asks for all of it
+    // (tools/xbox/xbe_flags.py), so say what the kernel gave.
+    MM_STATISTICS mm = {};
+    mm.Length = sizeof(mm);
+    if (NT_SUCCESS(MmQueryStatistics(&mm)))
+      printf("TyraX Xbox: %lu MB RAM, %lu MB free\n",
+                  mm.TotalPhysicalPages / 256, mm.AvailablePages / 256);
   }
 } mountDrives;
 

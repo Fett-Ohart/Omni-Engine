@@ -58,6 +58,20 @@ void alphaMask(AlphaMaskStep step);
 /** Draws one 2D sprite over the 3D scene (Renderer2D::render). */
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture);
 
+/** Render-to-texture targets: the env map, the camera feed (hand mirrors,
+ * CCTV) and anything else RendererCoreEnvMap renders into
+ * (docs/pc-target.md, "Render targets"). Between beginTarget and endTarget
+ * every draw lands in a size x size image instead of the frame. `address`
+ * is the VRAM address the PS2 would render into (a double-buffered target
+ * has two); `shownAddress` is the one the texture `target` samples now.
+ * Binding `target` on a bag afterwards samples that image. */
+void beginTarget(Texture* target, unsigned int address,
+                 unsigned int shownAddress, int size, const Color& clear,
+                 bool doClear);
+void endTarget();
+/** A double-buffered target swapped: `target` samples `shownAddress` now. */
+void showTarget(Texture* target, unsigned int shownAddress);
+
 }  // namespace Pc
 }  // namespace Platform
 }  // namespace Tyra

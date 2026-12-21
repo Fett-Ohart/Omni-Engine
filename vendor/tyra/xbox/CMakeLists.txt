@@ -89,13 +89,20 @@ foreach(_d ${PS2SDK_INCLUDE_DIRS})
 endforeach()
 target_include_directories(tyra_xbox PUBLIC
   ${PC_DIR}/src ${TYRAX_DIR}/vendor/stb ${TYRAX_DIR}/vendor/miniaudio
-  ${NXDK_DIR}/lib/sdl/SDL2/include ${NXDK_DIR}/lib/libpng ${NXDK_DIR}/lib/libpng/libpng ${NXDK_DIR}/lib/zlib/zlib)
+  ${NXDK_DIR}/lib/sdl/SDL2/include
+  ${NXDK_DIR}/lib/usb/libusbohci/inc ${NXDK_DIR}/lib/usb/libusbohci_xbox
+  ${NXDK_DIR}/lib/libpng ${NXDK_DIR}/lib/libpng/libpng ${NXDK_DIR}/lib/zlib/zlib)
 # The POSIX calls nxdk lacks, declared for every engine and game source.
 target_compile_options(tyra_xbox PUBLIC -w
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/shim/xbox_compat.h")
 target_link_libraries(tyra_xbox PUBLIC pbgl
   ${NXDK_DIR}/lib/SDL2.lib ${NXDK_DIR}/lib/png.lib ${NXDK_DIR}/lib/zlib.lib
-  ${NXDK_DIR}/lib/pbkit.lib ${NXDK_DIR}/lib/nxdk_automount_d.lib)
+  ${NXDK_DIR}/lib/pbkit.lib ${NXDK_DIR}/lib/nxdk_usb.lib
+  ${NXDK_DIR}/lib/nxdk_automount_d.lib)
+# The controllers are read through nxdk's USB host and XID driver directly
+# (xbox_pad.cpp), configured the way nxdk's own Makefile builds them.
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/xbox_pad.cpp
+  PROPERTIES COMPILE_DEFINITIONS "USBH_USE_EXTERNAL_CONFIG=\"usbh_config_xbox.h\"")
 
 # nxdk's automount_d mounts the XBE's own folder as D: before main(); the
 # linker drops it unless asked for by name (as nxdk's Makefile does).
@@ -113,12 +120,17 @@ set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/xbox_system.cpp
 # that xemu (or a real, modded Xbox) boots. ---
 set(CXBE ${NXDK_DIR}/tools/cxbe/cxbe)
 set(EXTRACT_XISO ${NXDK_DIR}/tools/extract-xiso/build/extract-xiso)
+# cxbe always marks the XBE "limit to 64 MB"; clear it so a 128 MB console
+# (or xemu set to 128 MB) gives the game all its memory.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(XBE_FLAGS ${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/xbox/xbe_flags.py)
 function(tyra_xbox_game target title res)
   set(_dir ${CMAKE_BINARY_DIR}/${target}-disc)
   add_custom_command(TARGET ${target} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory ${_dir}
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${res} ${_dir}
     COMMAND ${CXBE} -OUT:${_dir}/default.xbe -TITLE:${title} $<TARGET_FILE:${target}>
+    COMMAND ${Python3_EXECUTABLE} ${XBE_FLAGS} ${_dir}/default.xbe
     COMMAND ${EXTRACT_XISO} -c ${_dir} ${CMAKE_BINARY_DIR}/${target}.iso
     COMMENT "XBE + ISO: ${target}.iso")
 endfunction()
