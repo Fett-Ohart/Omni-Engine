@@ -164,8 +164,8 @@ const char* reasonDetail(Reason r) {
         case Reason::ModelHasNoParts:
             return "The baked model has no material parts to draw.";
         case Reason::ReflectiveMaterial:
-            return "A reflective material draws a second additive pass per "
-                   "bag, which only a solo bag can do.";
+            return "A reflective or wet (# tyra-wet) material draws a "
+                   "second pass per bag, which only a solo bag can do.";
         case Reason::FootprintTooBigForCell:
             return "Its footprint is over half its grouping cell. Merging it "
                    "would widen the batch's box enough to defeat the "

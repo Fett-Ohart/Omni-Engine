@@ -71,6 +71,37 @@ inline constexpr const char* TEXTURE_ATLAS_INFO = "";
 // textures no bake hint reaches - animated models' extracted images
 inline constexpr unsigned char TEXTURE_FILTER_DEFAULT = 0;
 
+// Materials marked "# tyra-wet" (docs/weather.md "Wet surfaces"): kind 0 =
+// a MODEL_PATHS slot's part, by material name; kind 1 = a MATERIAL_PATHS
+// library. dark: how much darker fully wet (0..1); shine: the share of a
+// refl pass's strength kept while dry.
+struct WetMaterial {
+  short kind, slot;
+  const char* name;
+  float dark, shine;
+};
+inline constexpr int WET_MATERIAL_COUNT = 0;
+inline const WetMaterial WET_MATERIALS[WET_MATERIAL_COUNT > 0 ? WET_MATERIAL_COUNT : 1] = {
+    {-1, -1, "", 0.0F, 0.0F},
+};
+inline bool wetMaterialOf(int kind, int slot, const char* name, float* dark,
+                          float* shine) {
+  for (int i = 0; i < WET_MATERIAL_COUNT; ++i) {
+    const WetMaterial& w = WET_MATERIALS[i];
+    if (w.kind != kind || w.slot != slot) continue;
+    if (kind == 0) {
+      const char* a = w.name;
+      const char* b = name;
+      while (*a && *a == *b) ++a, ++b;
+      if (*a || *b) continue;
+    }
+    *dark = w.dark;
+    *shine = w.shine;
+    return true;
+  }
+  return false;
+}
+
 // Rigid-body shapes (docs/physics.md): convex hulls in mesh-local
 // units with their solid mass properties at unit density - volume,
 // centre of mass and the second moment about it (xx yy zz xy xz yz).

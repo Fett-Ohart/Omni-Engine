@@ -132,6 +132,7 @@ where PCSX2 shows stone, and is on the list.
 | Spot and point lights, the extra light passes, GS fog | Works |
 | Shadow volumes (the counted shadow mask and the lights it gates) | Works, on the stencil buffer |
 | Billboard bags (rain, particle sprites): expanded into quads on the CPU, the way VU1 does (`platform/billboard_expand.hpp`) | Works (tested: the vehicle playground in the rain) |
+| Ground cover (grass cards expanded on the CPU like the VU1 grass program; [ground-cover.md](ground-cover.md) "PC and Xbox") and the GS alpha test (clear cutout texels write no depth) | Works (tested next to PCSX2) |
 | Roads, traffic, weather and street lamps ([roads.md](roads.md), [traffic.md](traffic.md), [weather.md](weather.md)) | Works (tested: the vehicle playground, dry and in the rain, next to PCSX2) |
 | The dynamic pipeline (DynPip), packed (quantized) meshes | Not yet (generated games do not use DynPip) |
 | Mirrors (re-drawn geometry) and camera feeds / hand mirrors (render to texture: `beginTarget`/`endTarget` on an FBO with depth + stencil) | Works (texture-feeds and mirror-room examples match PCSX2's pictures); the raytraced mirror is a sky-only stand-in |
@@ -184,12 +185,22 @@ The project needs the debug profile with the Live Debugger on (that is where
 the screenshot lives). `PCSX2`, `PCSX2_LOG`, `PS2SDK` / `PS2SDK_SRC` and
 `PARITY_TIMEOUT` adapt it to a machine; PCSX2 needs *Host filesystem* on.
 
-![PS2, PC and their difference](img/pc-parity-lighting-room.png)
+![PS2, PC and their difference](img/pc-parity-lighting-example.png)
 
-First result, Lucid's lighting test room at frame 600: cameras identical,
-mean difference 3.8/255 with the HUD left out. The one visible difference is
-the lamp post, lit by its own lamp on PC and dark on PS2 - still being looked
-into.
+`examples/lighting` at frame 600 (a copy switched to the debug profile):
+cameras identical, mean difference 2.7/255 and 0.11% of pixels off by more
+than 48, with the HUD left out. The check has already paid for itself:
+
+- A PS2 bug: draws the stamp pass replays skipped their extra light passes,
+  so a lamp post went dark in PCSX2 (fixed in the engine, fork PR 22).
+- PC fixes: projected textures (the flashlight's pool, a spot lamp's gobo
+  and projected shadows) carry S, T, Q, and the PC now divides by Q per
+  pixel as the GS does; the projected-shadow slots render into their own
+  offscreen targets, cleared transparent.
+
+Run on the other examples: `mirror-room` matches (0.36% of pixels).
+`texture-feeds` matches except the screens that show the VU0 raytraced
+mirror, which is still a sky-only stand-in on PC.
 
 ### What the PC cannot stand in for
 

@@ -18,10 +18,9 @@ in order, each step checked by the same PS2 machine-code diff:
   the PROFILE line, per-minute summary, crash backtrace and hang watchdog.
   The PS2 and Xbox halves of `Tyra::Soak` are header-only stubs: wire the
   PS2 start to a setting and its lines to the host log with the autopilot.
-- PS2 bug found by the side-by-side check: a bag the stamp pass replays
-  never gets its extra light passes (they run only from
-  `StaPipCore::renderNow`), so the lighting room's lamp post is dark in
-  PCSX2. With stamps off, PCSX2 matches the PC.
+- Done since: the stamp-pass lamp-post bug (PS2, fork PR 22); projective
+  S/T/Q on PC and the projected-shadow slots as offscreen targets
+  (`examples/lighting` now 0.11% of pixels off).
 - Side-by-side difference still to explain: the showcase's fountain statue
   (cyan on PC).
 - Done since: billboard bags (rain, particle sprites) and the road set; a
@@ -55,9 +54,33 @@ diff:
   fighting the first in depth?), not on PC.
 - A vertex-program path on the NV2A instead of CPU lighting, and the PC
   target's later pipeline features as they land.
-- Shared with PS2/PC: per-platform button prompts. The hard-drive install is
-  done on Xbox (docs/hdd-install.md); the PS2 HDD half of
-  `platform/install.hpp` is still to write, and no game menu offers it yet.
+- Shared with PS2/PC: per-platform button prompts. The hard-drive install
+  works on Xbox and (opt-in, `TYRA_PS2_HDD_INSTALL`) on PS2
+  (docs/hdd-install.md); still to do: a game menu that offers it, a check on
+  a real PS2 hard disk, and an editor switch instead of the engine define.
+
+## Ground cover: what is left (2026-11-14)
+
+- Push-away: more than one pusher per card block (two players in one 8 m
+  block share the nearer one), and an elongated falloff for cars.
+- 32 cards / m2 on an open field is VU1 / GS bound (30 fps on a PS2): a VU1
+  early-out for cards the fade collapsed, or a cheaper corner cull, would buy
+  headroom.
+- An `.obj` near model rewrites pushed blocks on the EE and loses their baked
+  stream; a VU1 path for small models would make it as cheap as the built-in
+  clump.
+- The grass program is ~150 words; with it the colour billboard program is
+  swapped on demand (1970 of 2042 words resident). A project whose untextured
+  particles draw every frame pays two program swaps a frame - measure that
+  case if one appears.
+- Cards right at the camera that cross the near plane are culled whole
+  (any corner outside the raster window or depth range); a gap can show at
+  the bottom of the screen.
+- Light the cards: at least the day/night ambient and the terrain shade under
+  each card.
+- Hide cards under roads in the editor preview too (the game does).
+- Cover on meshes (bake explicit points on the host, same draw path).
+- PC and Xbox (TyraX Omni): see docs/ground-cover.md "PC and Xbox" for what those targets draw.
 
 ## devlink: what is left (2026-11-08)
 
@@ -371,6 +394,12 @@ verified in PCSX2 only.
 - Reflection views (the env probe) show the wet tint and the puddles, but no
   pools, halos, streaks or rain: those are per-frame bags built for the main
   eye, and a rebuild per view was not worth it yet.
+- ~~**Wet surfaces beyond roads**~~: done (docs/weather.md "Wet surfaces":
+  `# tyra-wet` on any material, Set Weather *Wet* for wetness with no rain;
+  checked in PCSX2 and on PC). Still open: a wet look in the editor viewport,
+  wetness per room or per object (one weather state drives every wet material
+  in the scene), procedural scatter instances and animated models reading the
+  mark, and a physical-PS2 look.
 
 ## Road drawing: what the first version left out (2026-10-03)
 

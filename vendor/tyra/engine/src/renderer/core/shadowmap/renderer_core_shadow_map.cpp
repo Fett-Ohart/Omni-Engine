@@ -8,6 +8,8 @@
 # Added by TyraX: projected silhouette shadows (per-object render targets).
 # Modified by TyraX: GIF-channel sends pass path3Fence() first.
 # Modified by TyraX: stamp record epochs (docs/dod-submission.md, phase 3).
+# Modified by TyraX: PC and Xbox render the slots through the render-target
+# seam (platform/pc.hpp).
 */
 
 #include "renderer/core/draw_epochs.hpp"  // Modified by TyraX
@@ -21,6 +23,8 @@
 #include <gs_psm.h>
 #include "renderer/core/shadowmap/renderer_core_shadow_map.hpp"
 #include "debug/debug.hpp"
+#include "platform/pc.hpp"
+#include "renderer/models/color.hpp"
 
 namespace Tyra {
 
@@ -92,6 +96,14 @@ void RendererCoreShadowMap::allocate() {
 
 void RendererCoreShadowMap::begin(const int slot) {
   TYRA_ASSERT(allocated, "Shadow map used before allocate()!");
+#if defined(TYRA_PC)
+  // PC and Xbox: the slot is an offscreen image, cleared to transparent
+  // black like the GS clear sprite below (alpha 0 = no shadow).
+  Platform::Pc::beginTarget(textures[slot], static_cast<u32>(vramAddress[slot]),
+                            static_cast<u32>(vramAddress[slot]), size,
+                            Color(0.0F, 0.0F, 0.0F, 0.0F), true);
+  return;
+#endif
   // Drain in-flight PATH1 work - the redirect below is global GS state.
   // Called per caster: the previous caster's silhouette must land in ITS
   // target before FRAME moves to the next one.
@@ -147,6 +159,10 @@ void RendererCoreShadowMap::begin(const int slot) {
 }
 
 void RendererCoreShadowMap::end() {
+#if defined(TYRA_PC)
+  Platform::Pc::endTarget();
+  return;
+#endif
   // Drain the last silhouette, then restore the frame drawing environment.
   if (path1->isVU1Configured()) sync->align3D();
 

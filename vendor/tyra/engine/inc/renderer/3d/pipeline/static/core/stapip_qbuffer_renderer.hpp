@@ -873,6 +873,15 @@ class StaPipQBufferRenderer {
   void setResidentClasses(const u32& mask);
   const u32& getResidentClasses() const { return residentClasses; }
 
+  /** TyraX addition: the ground cover program (StaPipBillboardBag::grass,
+   * docs/ground-cover.md) joins the billboard family in the program set -
+   * resident when the whole set fits, swapped on demand with the billboards
+   * otherwise. Off by default: a game without ground cover keeps every word
+   * of micro memory. Call once at boot (a rebuild + upload, like
+   * setResidentClasses). */
+  void setGrassProgram(const bool& enabled);
+  bool getGrassProgram() const { return grassProgram; }
+
   /** TyraX addition: install a game-supplied microprogram over a built-in slot
    * and make it resident (docs/vu-framework.md). Rebuilds the program cache and
    * re-uploads it, so it is safe to call after init - and it must be, because a
@@ -950,6 +959,15 @@ class StaPipQBufferRenderer {
   /** Modified by TyraX: true when the billboard programs sit in the resident
    * set and ensureProgramSet never swaps. */
   bool areBillboardsResident() const { return billboardsResident; }
+  /** Modified by TyraX: whether `bag` needs the swapped (on-demand) program
+   * packet: any billboard while the family is not resident, or an untextured
+   * billboard while only the colour program is on demand. */
+  bool needsSwappedSet(const StaPipBag* bag) const {
+    if (bag->billboard == nullptr) return false;
+    if (!billboardsResident) return true;
+    return colorOnDemand && !bag->billboard->grass &&
+           (bag->texture == nullptr || bag->texture->texture == nullptr);
+  }
 
   void flushBuffers();
 
@@ -1280,6 +1298,9 @@ class StaPipQBufferRenderer {
   bool billboardSetActive = false;
   bool quantizedDecoderResident = false;
   bool billboardsResident = false;
+  /** Modified by TyraX: the colour billboard program lives in the on-demand
+   * packet while the texture and grass programs are resident. */
+  bool colorOnDemand = false;
 
   packet2_t** packets;
   /** Modified by TyraX: how many packet buffers rotate. 2 is the stock
@@ -1329,6 +1350,8 @@ class StaPipQBufferRenderer {
   StaPipProgramsRepository repository;
   /** TyraX addition: see setResidentClasses. */
   u32 residentClasses = StaPipClassAll;
+  /** TyraX addition: see setGrassProgram. */
+  bool grassProgram = false;
   /** TyraX addition: see setVuCustomEnabled. */
   bool vuCustomEnabled = false;
   float vuParams[4] = {0.0F, 0.0F, 0.0F, 0.0F};

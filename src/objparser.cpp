@@ -28,6 +28,8 @@ struct Material {
     std::string refl;          // refl sphere map, relative to the .mtl ("" = none)
     float reflStrength = 0.0f;  // refl -mm gain operand, 0..1
     bool reflRounded = false;   // refl -rounded: centroid-radial env normals
+    float wetDark = -1.0f;      // "# tyra-wet [dark] [dryShine]": -1 = not wet
+    float wetShine = 0.3f;
 };
 
 // Parses the tokens after "map_Kd" into a texture filename (the last token)
@@ -110,7 +112,17 @@ bool parseMtl(const std::filesystem::path& path,
             // has no statement for this, and a comment stays portable.
             std::string what;
             ss >> what;
-            if (what == "tyra-glow-light") {
+            if (what == "tyra-wet") {
+                // "# tyra-wet [dark] [dryShine]" (docs/weather.md "Wet
+                // surfaces"): the material darkens by `dark` (0..1, default
+                // 0.4) when fully wet, and a refl pass shines at `dryShine`
+                // (0..1, default 0.3) of its strength when dry.
+                Material& m = materials[current];
+                float dark = 0.4f, shine = 0.3f;
+                if (ss >> dark) ss >> shine;
+                m.wetDark = std::clamp(dark, 0.0f, 1.0f);
+                m.wetShine = std::clamp(shine, 0.0f, 1.0f);
+            } else if (what == "tyra-glow-light") {
                 Material& m = materials[current];
                 ss >> m.glowRange >> m.glowLight;
             } else if (what == "tyra-glow") {
@@ -159,7 +171,48 @@ bool loadMtl(const std::string& path, std::vector<MtlMaterial>& out) {
         m.refl = materials[name].refl;
         m.reflStrength = materials[name].reflStrength;
         m.reflRounded = materials[name].reflRounded;
+        m.wetDark = materials[name].wetDark;
+        m.wetShine = materials[name].wetShine;
         out.push_back(std::move(m));
+    }
+    return !out.empty();
+}
+
+bool wetMaterials(const std::string& objPath, const std::string& overrideMtl,
+                  std::vector<MtlMaterial>& out) {
+    out.clear();
+    // The libraries load() resolves usemtl names against, in its order (later
+    // ones win on a clash): the override alone, or the sibling .mtl and then
+    // every mtllib line - without parsing a single face.
+    std::vector<std::filesystem::path> libs;
+    const std::filesystem::path dir = std::filesystem::path(objPath).parent_path();
+    if (!overrideMtl.empty()) {
+        libs.push_back(overrideMtl);
+    } else {
+        std::error_code ec;
+        const std::filesystem::path sibling =
+            dir / (std::filesystem::path(objPath).stem().string() + ".mtl");
+        if (std::filesystem::exists(sibling, ec)) libs.push_back(sibling);
+        std::ifstream f(objPath);
+        for (std::string line; std::getline(f, line);) {
+            if (line.rfind("mtllib", 0) != 0) continue;
+            std::istringstream ss(line.substr(6));
+            for (std::string name; ss >> name;) {
+                for (char& c : name)
+                    if (c == '\\') c = '/';
+                libs.push_back(dir / name);
+            }
+        }
+    }
+    std::map<std::string, Material> materials;
+    for (const auto& lib : libs) parseMtl(lib, materials);
+    for (const auto& [name, m] : materials) {
+        if (m.wetDark < 0.0f) continue;
+        MtlMaterial w;
+        w.name = name;
+        w.wetDark = m.wetDark;
+        w.wetShine = m.wetShine;
+        out.push_back(std::move(w));
     }
     return !out.empty();
 }

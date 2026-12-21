@@ -5,6 +5,7 @@
 #include "roadgen.hpp"
 #include "roadstream.hpp"  // the road stream radius's suggestion
 #include "hudanim.hpp"
+#include "groundcover.hpp"
 
 #include "mocap.hpp"
 
@@ -18718,8 +18719,10 @@ void App::applyProjectToViewport() {
     // Scene-visual settings resolve project defaults + this scene's overrides.
     const ProjectSettings rs = project::resolvedSettings(project_, sc);
     viewport_.setProjectDir(project_.dir);
-    const project::TerrainMaterial tm =
+    project::TerrainMaterial tm =
         project::resolveTerrainMaterial(project_, rs.terrainMaterial);
+    // Ground under cover: the Kd the codegen emits (docs/ground-cover.md).
+    groundcover::groundKd(project_, sc, -1, tm, tm.kd);
     // Stochastic base: preview the baked supertile (same pixels the build
     // bakes), tiled at 1/factor so the source keeps its world size.
     if (sc.terrainBaseStochastic && !tm.texture.empty()) {
@@ -18739,6 +18742,7 @@ void App::applyProjectToViewport() {
     // Painted terrain layers: push the resolved layer set + weights (empty
     // layers = the plain single-material terrain above).
     rebakeSplatPreview();
+    applyGroundCoverToViewport();
     viewport_.setSky(rs.skyColor, rs.skyTopColor, rs.skyDome, rs.zenithSize);
     viewport_.setSkyTexture(
         rs.skyTexture.empty() ? std::string() : project_.filePath(rs.skyTexture),
@@ -19303,6 +19307,224 @@ void App::drawTerrainWindow() {
     }
     ImGui::Spacing();
 
+    // --- ground cover (docs/ground-cover.md) ----------------------------------
+    ui::Caption("Ground cover", "grass cards, PS2 VU1");
+    {
+        bool coverChanged = false;  // a committed edit (switch, combo, released slider)
+        bool coverLive = false;     // a dragged value: preview only
+        // One surface's cover: a switch, then its controls while it is on.
+        auto coverControls = [&](const char* surface, GroundCover& c) {
+            ImGui::PushID(surface);
+            char label[96];
+            std::snprintf(label, sizeof(label), "%s", surface);
+            if (ui::Switch(label, &c.enabled)) {
+                coverChanged = true;
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Grow cards wherever this surface shows. They are seeded per\n"
+                                  "2 m tile, so nothing is placed or stored by hand.");
+            if (c.enabled) {
+                ImGui::Indent(fs * 0.8f);
+                ui::InspectorRows rows(scaled(84), scaled(110));
+                const char* builtin = "Built-in grass tuft";
+                std::string cur = c.material.empty() ? builtin : c.material;
+                if (cur.rfind("res/", 0) == 0) cur = cur.substr(4);
+                ImGui::SetNextItemWidth(-fs * 0.8f);
+                if (ui::BeginCombo("Card", cur.c_str())) {
+                    if (ImGui::Selectable(builtin, c.material.empty()) && !c.material.empty()) {
+                        c.material.clear();
+                        coverChanged = true;
+                    }
+                    for (const std::string& rel : listMaterialAssets()) {
+                        if (rel == groundcover::kBuiltinMtl) continue;
+                        if (ImGui::Selectable(rel.substr(4).c_str(), rel == c.material) &&
+                            rel != c.material) {
+                            c.material = rel;
+                            coverChanged = true;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("The card's texture: alpha 0 is cut away (no blending, no\n"
+                                      "sorting). Leave a clear border row at the top and bottom.");
+                auto slider = [&](const char* name, float* v, float lo, float hi, const char* fmt,
+                                  const char* tip, ImGuiSliderFlags flags = 0) {
+                    ImGui::SetNextItemWidth(-fs * 0.8f);
+                    if (ui::SliderFloat(name, v, lo, hi, fmt, flags)) coverLive = true;
+                    if (ImGui::IsItemDeactivatedAfterEdit()) coverChanged = true;
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+                };
+                slider("Density", &c.density, 0.1f, 32.0f, "%.1f / m²",
+                       "Cards per square metre at the camera, where the surface fully shows.\n"
+                       "Each card is one quad on VU1.",
+                       ImGuiSliderFlags_Logarithmic);
+                slider("Width", &c.width, 0.05f, 3.0f, "%.2f m", "Card width.");
+                slider("Height", &c.height, 0.05f, 3.0f, "%.2f m", "Card height.");
+                slider("Size spread", &c.sizeJitter, 0.0f, 1.0f, "%.2f",
+                       "Random size variation per card.");
+                slider("Wind", &c.wind, 0.0f, 0.5f, "%.2f",
+                       "How far the tops sway in the gusts, as a fraction of the\n"
+                       "card height. Computed on VU1: free on the EE.");
+                slider("Ground tint", &c.groundTint, 0.0f, 1.0f, "%.2f",
+                       "Pulls the ground under this cover towards the cards' colour,\n"
+                       "so past the draw distance the ground still reads as grass.\n"
+                       "Static: costs nothing at runtime.");
+                slider("Far density", &c.farDensity, 0.05f, 1.0f, "%.2f",
+                       "Share of the cards left at the draw distance (1 = all).\n"
+                       "Fewer, larger cards far away: the biggest saving at high\n"
+                       "density. Thins from 15% of the distance outwards.");
+                ImGui::SetNextItemWidth(-fs * 0.8f);
+                if (ImGui::ColorEdit3("Tint", c.tint, ImGuiColorEditFlags_NoInputs)) coverLive = true;
+                if (ImGui::IsItemDeactivatedAfterEdit()) coverChanged = true;
+
+                // --- the far ring, the near model, push-away ---
+                if (ui::Switch("Far cards", &c.farCards)) coverChanged = true;
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("A second, sparser ring of larger cards from where the\n"
+                                      "near ones thin out to the far distance.");
+                if (c.farCards) {
+                    slider("Far distance", &c.farDistance, 16.0f, 150.0f, "%.0f m",
+                           "Where the far ring ends (it fades out over its last quarter).");
+                    slider("Far cards / m²", &c.farCardDensity, 0.05f, 4.0f, "%.2f",
+                           "Density of the far ring.", ImGuiSliderFlags_Logarithmic);
+                    slider("Far card size", &c.farCardScale, 0.5f, 6.0f, "%.1fx",
+                           "Far cards' size relative to the near ones.");
+                }
+                if (ui::Switch("Near model", &c.nearModel)) coverChanged = true;
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Real 3D clumps close to the camera, on top of the cards:\n"
+                                      "they do not turn with the view, so the grass at your\n"
+                                      "feet has depth. They fade out at the near distance.");
+                if (c.nearModel) {
+                    const char* clump = "Built-in clump";
+                    std::string mcur = c.nearModelPath.empty() ? clump : c.nearModelPath;
+                    if (mcur.rfind("res/", 0) == 0) mcur = mcur.substr(4);
+                    ImGui::SetNextItemWidth(-fs * 0.8f);
+                    if (ui::BeginCombo("Model", mcur.c_str())) {
+                        if (ImGui::Selectable(clump, c.nearModelPath.empty()) &&
+                            !c.nearModelPath.empty()) {
+                            c.nearModelPath.clear();
+                            coverChanged = true;
+                        }
+                        for (const std::string& rel : listAssetFiles("", ".obj")) {
+                            const std::string full = "res/" + rel;
+                            if (ImGui::Selectable(rel.c_str(), full == c.nearModelPath) &&
+                                full != c.nearModelPath) {
+                                c.nearModelPath = full;
+                                coverChanged = true;
+                            }
+                        }
+                        ImGui::EndCombo();
+                    }
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("Built-in: three crossed planes of the card. An .obj is\n"
+                                          "scaled to the card height, one material, at most %d\n"
+                                          "triangles.",
+                                          groundcover::kMaxProtoTriangles);
+                    if (!c.nearModelPath.empty()) {
+                        const groundcover::NearProto np = groundcover::nearProto(project_, c);
+                        if (np.tris.empty()) {
+                            ImGui::PushStyleColor(ImGuiCol_Text, sem.warn);
+                            ImGui::TextWrapped("Not used: %s", np.error.c_str());
+                            ImGui::PopStyleColor();
+                        }
+                    }
+                    slider("Near distance", &c.nearModelDistance, 1.0f, 8.0f, "%.1f m",
+                           "How far from the camera the clumps reach; they fade out\n"
+                           "over its last quarter.");
+                }
+                if (ui::Switch("Push-away", &c.push)) coverChanged = true;
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Grass leans aside around the players and vehicles.\n"
+                                      "Cards lean on VU1; near clumps are rewritten only\n"
+                                      "where someone stands.");
+                if (c.push) {
+                    slider("Push radius", &c.pushRadius, 0.2f, 3.0f, "%.1f m",
+                           "Around a player; a vehicle parts 2.6 m around its centre.");
+                    slider("Push strength", &c.pushStrength, 0.0f, 2.0f, "%.2f",
+                           "How far the tops lean.");
+                }
+                ImGui::Unindent(fs * 0.8f);
+            }
+            ImGui::PopID();
+        };
+        coverControls("On the base", sc.terrainBaseCover);
+        for (int i = 0; i < nLayers; ++i) {
+            char surface[96];
+            std::snprintf(surface, sizeof(surface), "On %s##cov%d",
+                          sc.terrainLayers[(size_t)i].name.c_str(), i);
+            coverControls(surface, sc.terrainLayers[(size_t)i].cover);
+        }
+        const std::vector<groundcover::Entry> list = groundcover::covers(sc);
+        if (!list.empty()) {
+            ui::InspectorRows rows(scaled(84), scaled(110));
+            ImGui::SetNextItemWidth(-fs * 0.8f);
+            if (ui::SliderFloat("Draw distance", &sc.groundCoverDistance, 4.0f, 60.0f, "%.0f m"))
+                coverLive = true;
+            if (ImGui::IsItemDeactivatedAfterEdit()) coverChanged = true;
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("How far from the camera cards are drawn; the outer quarter\n"
+                                  "thins out card by card.");
+            // What the console holds: the ring of 4x4-tile blocks around the
+            // camera (game_templates.inc, gcover), one qword per card slot.
+            const float upm = project_.settings.unitsPerMeter > 0.0f
+                                  ? project_.settings.unitsPerMeter : 1.0f;
+            const float tile = groundcover::kTileMetres * upm;
+            auto ringTiles = [&](float reachUnits, int blockTiles) {
+                const int hb =
+                    std::clamp((int)std::ceil(reachUnits / (tile * blockTiles)), 1, 8);
+                return (2 * hb + 1) * (2 * hb + 1) * blockTiles * blockTiles;
+            };
+            const int tiles = ringTiles(sc.groundCoverDistance * upm + tile, 4);
+            int cards = 0;
+            float bytes = 0.0f;
+            for (const groundcover::Entry& e : list) {
+                const GroundCover& c = e.cover;
+                const int n = tiles * groundcover::cardsPerTile(c, tile, upm);
+                cards += n;
+                bytes += n * 32.0f;
+                if (c.farCards) {
+                    const float fr = std::max(c.farDistance, sc.groundCoverDistance * 1.25f);
+                    const int fn = ringTiles(fr * upm + tile, 8) *
+                                   groundcover::farCardsPerTile(c, tile, upm);
+                    cards += fn;
+                    bytes += fn * 32.0f;
+                }
+                if (c.nearModel) {
+                    const int clumps = ringTiles(c.nearModelDistance * upm + tile * 0.5f, 1) *
+                                       groundcover::cardsPerTile(c, tile, upm);
+                    const size_t pv = groundcover::nearProto(project_, c).tris.size() / 5;
+                    bytes += clumps * (float)pv * 40.0f;
+                    if (!c.nearModelPath.empty()) {
+                        // Mesh slots share one block of repeated prototype UVs.
+                        const int perBlock = groundcover::cardsPerTile(c, tile, upm);
+                        bytes -= (clumps - perBlock) * (float)pv * 16.0f;
+                    }
+                }
+            }
+            ImGui::PushStyleColor(ImGuiCol_Text, sem.textDim);
+            ImGui::Text("%d card slots · %.0f KB RAM", cards, bytes / 1024.0f);
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("The ring of 8 m blocks around the camera, every cover\n"
+                                  "together: the card array plus the baked VU1 streams\n"
+                                  "of the blocks in view. VU1 fades and thins the cards.");
+        } else if (!sc.terrain.enabled) {
+            ImGui::PushStyleColor(ImGuiCol_Text, sem.textDim);
+            ImGui::TextWrapped("This scene has no terrain - cover grows on terrain only.");
+            ImGui::PopStyleColor();
+        }
+        // A committed edit can change the ground under the cover (groundKd),
+        // which lives on the terrain meshes: refresh the whole picture then.
+        if (coverChanged)
+            applyProjectToViewport();
+        else if (coverLive)
+            applyGroundCoverToViewport();
+        if (coverChanged) commitChange();
+    }
+    ImGui::Spacing();
+
     // --- what the blend costs ---------------------------------------------------
     ui::Caption("Resolution & cost");
     {
@@ -19364,6 +19586,30 @@ std::string App::uploadStochPreview(const std::string& srcRel, float& factor) {
     return key;
 }
 
+// Ground cover preview (docs/ground-cover.md): the active scene's enabled
+// covers. A cover on the built-in tuft needs the texture on disk first.
+void App::applyGroundCoverToViewport() {
+    const SceneData& sc = project_.active();
+    const std::vector<groundcover::Entry> list = groundcover::covers(sc);
+    for (const groundcover::Entry& e : list)
+        if (e.cover.material.empty()) {
+            const bool had = std::filesystem::exists(
+                std::filesystem::path(project_.dir) / groundcover::kBuiltinPng);
+            std::string err;
+            if (!groundcover::writeBuiltin(project_.dir, &err))
+                std::fprintf(stderr, "ground cover: %s\n", err.c_str());
+            else if (!had)
+                viewport_.invalidateAssets();  // a miss on the old path is cached
+            break;
+        }
+    std::vector<groundcover::NearProto> protos;
+    for (const groundcover::Entry& e : list)
+        protos.push_back(e.cover.nearModel ? groundcover::nearProto(project_, e.cover)
+                                           : groundcover::NearProto{});
+    viewport_.setGroundCover(list, sc.groundCoverDistance, project_.settings.unitsPerMeter,
+                             protos);
+}
+
 void App::rebakeSplatPreview() {
     // Two-pass splatting preview: hand the viewport each layer resolved to
     // what it draws (texture / tint / tiling incl. the layer Size and any
@@ -19378,7 +19624,9 @@ void App::rebakeSplatPreview() {
             project::resolveTerrainMaterial(project_, tl.material);
         const float s = tl.scale > 0.0f ? tl.scale : 1.0f;
         if (m.present) {
-            for (int i = 0; i < 3; ++i) d.kd[i] = m.kd[i];
+            // Ground under cover: the Kd the codegen emits.
+            groundcover::groundKd(project_, sc, (int)(&tl - sc.terrainLayers.data()), m,
+                                  d.kd);
             float sf = 1.0f;
             std::string key;
             if (tl.stochastic && !m.texture.empty())

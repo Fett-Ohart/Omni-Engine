@@ -38,15 +38,18 @@ saves byte-identical.
 **Set Weather** (flow node, *Scene* category) changes the weather at runtime. It
 takes three settings:
 
-- *Weather*: Dry or Rain.
-- *Intensity*: 0..100%.
+- *Weather*: Dry, Rain or Wet. *Wet* soaks the surfaces with no rain falling:
+  a shower room, a flooded bathroom, a courtyard after the storm. It also stops
+  any rain.
+- *Intensity*: 0..100%. For Wet, how wet the surfaces get.
 - *Seconds*: how long the rain takes to reach the new intensity.
 
 The roads follow at their own pace. They get wet over about 6 s of rain
 (`kWeatherSoakSeconds`), and dry over about 40 s once it stops
-(`kWeatherDrySeconds`). They never get wetter than the rain makes them. A
-0-second transition switches at once, wet roads included, which is the way to set
-a scene up from On Start. The node writes straight into the game's weather state,
+(`kWeatherDrySeconds`). They never get wetter than the rain, or a Wet request,
+makes them. A Wet request holds until the next Set Weather; then the surfaces
+dry the slow way. A 0-second transition switches at once, wet roads included,
+which is the way to set a scene up from On Start. The node writes straight into the game's weather state,
 not through ScriptContext.
 
 [Live Logic](live-logic.md) hot-patches it (`OP_SetWeather`, the native node's
@@ -56,6 +59,57 @@ had a Set Weather at build time. Such a build writes a `weather` line into
 `src/gen/livelogic.built`. Without it the editor reports the graph as *Set
 Weather (this build has no weather runtime yet)* and the first Set Weather in a
 project needs one build.
+
+### Wet surfaces (any material)
+
+The wetness is not only for roads. Mark any material wet in its `.mtl` with a
+comment line, the way `# tyra-filter` and `# tyra-glow` work:
+
+```
+newmtl shower_tiles
+map_Kd tiles.png
+refl -type sphere -mm 0 0.35 wet_env.png
+# tyra-wet 0.5 0.15
+```
+
+`# tyra-wet [dark] [dryShine]`:
+
+- *dark* (0..1, default 0.4): how much darker the material is fully wet. 0.5
+  halves its colour at wetness 1.
+- *dryShine* (0..1, default 0.3): the share of the material's `refl` strength it
+  keeps while dry. Fully wet, the reflection is at its authored strength. A
+  material without `refl` only darkens.
+
+It works on static models (any material of an `.obj`, through its own `.mtl`
+or an assigned override) and on primitive materials (the library's first
+material). The wetness is the same one the roads use, so a scene that rains, or
+a Set Weather node (Rain or Wet), drives it. A project with no weather at all
+compiles the pass away (`{{WET_LEVEL}}` becomes `0.0F`).
+
+![PCSX2, the same test room dry (left) and after Set Weather Wet 80% (right): the half of the floor and the wall marked wet darken, the floor picks up its sheen; the unmarked half and wall stay as they were](img/wet-surfaces-pcsx2.png)
+
+How it draws: the codegen lists every marked material in
+`inc/model_data.gen.hpp` (`WET_MATERIALS`, by MODEL_PATHS slot and the
+material name the `.tmdl` part carries, or by MATERIAL_PATHS slot), and the
+game looks its parts up once, at load (`wetMaterialOf`). While the wetness is
+above zero, `renderWetPass` draws the part's base bag a second time with the
+subtractive blend (`subtractiveBlendFix`, Cv = Cd - Cs x FIX/128) right after
+the base pass. Over its own pixels that is the base colour times
+`1 - dark x wet`. It goes before the occlusion multiply and the additive
+passes, so it takes exactly the base colour's share. The env pass's FIX is
+scaled by `dryShine + (1 - dryShine) x wet` each frame. Nothing is rewritten per
+vertex and no VU1 program or engine code changed.
+
+What it costs: one extra draw of each wet part while wet, and one compare per
+part while dry. A blend bag takes no extra light passes. Wet parts stay out of
+static batches, like reflective ones (the Static Batching panel lists them as
+*reflective or wet material*). Keep the marks on the surfaces that really get
+wet: floors, tiles, steps, a tub.
+
+Limits: the darkening also darkens fog on a fogged wet surface (the base pass's
+fogged colour is what is subtracted), and the additive light passes drawn after
+it are not darkened. Procedural scatter instances and animated models do not
+read the mark. The editor viewport shows the dry look.
 
 The lamps that light are the road furniture's lamp lines. A lamp placed as an
 ordinary scene object (Big City's are) is still only a model. To light those,
@@ -443,7 +497,8 @@ Nothing here was measured on a physical PS2.
   - the bake is deterministic bit for bit, and the packed UV round-trips.
 - **The weather state machine:** the rain ramps linearly and the roads soak
   after it, then dry slowly; 0 seconds switches at once; the intensity is
-  clamped; dt 0 holds; the lamp level is off by day, on at night and monotone
+  clamped; dt 0 holds; Set Weather Wet soaks the surfaces with no rain and
+  they dry after it; the lamp level is off by day, on at night and monotone
   through the dusk.
 - **Puddles** (the road-details fixture, a kerbed T with zebras and a kerbless
   cross street on rolling ground):

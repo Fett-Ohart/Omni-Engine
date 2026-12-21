@@ -84,6 +84,14 @@ Inputs diskInputs(const Project& p, std::vector<std::string>* warnings) {
         tmdl::Info info;
         if (!bytes.empty() && tmdl::readInfo(bytes, info)) {
             mi.baked = true;
+            // "# tyra-wet" materials redraw their part while wet (docs/
+            // weather.md "Wet surfaces") - the game keeps them solo like refl.
+            std::vector<objparser::MtlMaterial> wet;
+            auto absOf = [&](const std::string& r) {
+                return r.empty() ? std::string()
+                                 : (std::filesystem::path(dir) / r).make_preferred().string();
+            };
+            objparser::wetMaterials(absOf(modelPath), absOf(ovr), wet);
             for (int a = 0; a < 3; ++a) {
                 mi.min[a] = info.min[a];
                 mi.max[a] = info.max[a];
@@ -96,6 +104,8 @@ Inputs diskInputs(const Project& p, std::vector<std::string>* warnings) {
                 mp.texture = pi.texture.empty() ? kNoTexture : pi.texture;
                 mp.textureFilter = pi.texture.empty() ? 0 : pi.textureFilter;
                 mp.reflective = !pi.reflTexture.empty();
+                for (const objparser::MtlMaterial& w : wet)
+                    if (w.name.substr(0, 31) == pi.name) mp.reflective = true;
                 mp.stripRun = pi.stripRun;
                 mp.vertexCount = pi.vertexCount;
                 mp.stripVertexCount = pi.stripVertexCount;
@@ -132,7 +142,7 @@ Inputs diskInputs(const Project& p, std::vector<std::string>* warnings) {
             // A primitive binds ONE material - the library's first entry, the
             // same one gameMaterials records per material path.
             const objparser::MtlMaterial& m = lib.front();
-            mi.reflective = !m.refl.empty();
+            mi.reflective = !m.refl.empty() || m.wetDark >= 0.0f;  // + "# tyra-wet"
             if (m.texture.empty()) {
                 mi.texture = kNoTexture;
             } else {

@@ -1652,6 +1652,7 @@ private:
     // Push the active scene's resolved terrain layers + per-vertex weights to
     // the viewport (two-pass splatting preview). Empty layers clear the passes.
     void rebakeSplatPreview();
+    void applyGroundCoverToViewport();  // docs/ground-cover.md
     // Generate + upload a stochastic-tiling supertile for a terrain texture to
     // the viewport's cache; returns the synthetic texture key + tiling factor.
     std::string uploadStochPreview(const std::string& srcRel, float& factor);
@@ -3635,6 +3636,11 @@ private:
         // 0 = lights nothing.
         float glowRange = 0.0f;
         float glowLight = 1.0f;
+        // Wet surface (docs/weather.md "Wet surfaces"): "# tyra-wet <dark>
+        // <dryShine>" - darker by `wetDark` fully wet, refl kept at
+        // `wetShine` of its strength while dry. wetDark < 0 = not wet.
+        float wetDark = -1.0f;
+        float wetShine = 0.3f;
         std::vector<std::string> extra;  // unrecognized lines, preserved verbatim
     };
     // The resolved emission of one entry: glowColor x glow with the white-hot

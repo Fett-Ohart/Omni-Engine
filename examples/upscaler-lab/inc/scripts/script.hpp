@@ -27,6 +27,19 @@ struct RuntimeObject {
   // clears `visible` so every main-pass system (shadows, picking, lights)
   // treats it as hidden.
   bool feedOnly = false;
+  // Skin overlays on an animated object (docs/skin-overlays.md), set through
+  // ObjectRef::setSkinOverlay and friends. Slot 0 grime, 1 damage: an 8-bit
+  // palette PNG on the part's UVs whose palette alpha is the reveal order.
+  // Slot 2 running water: any streak texture, level = unused, wetness and
+  // panic below. `match` picks the parts by texture path ("" = all).
+  struct SkinOverlayReq {
+    char tex[64] = {0};
+    char match[32] = {0};
+    float level = 0.0F, soft = 0.25F, strength = 0.6F;
+    float wash = -1.0F;  // grime wash front 0..1 (shower progress); < 0 = none
+  };
+  SkinOverlayReq skinOv[3];
+  float skinWet = 0.0F, skinPanic = 0.0F;
   // Runtime gate for an object's AUTHORED Foot IK capability. Scripts may
   // write it directly; the Set Foot IK flow node exposes the same switch.
   // Turning it back on starts from a fresh contact history because the game

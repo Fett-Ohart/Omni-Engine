@@ -224,7 +224,8 @@ void beginTarget(Texture* target, unsigned int address,
   glEnable(GL_SCISSOR_TEST);
   if (doClear) {
     setClearRect(size, size);
-    glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F, 1.0F);
+    glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F,
+                 clear.a >= 128.0F ? 1.0F : clear.a / 128.0F);  // as pc_platform
     glDepthMask(GL_TRUE);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     setClearRect(kWidth, kHeight);
@@ -548,6 +549,14 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
     glDepthFunc(GL_LEQUAL);
   }
   glDepthMask(zType == PipelineZTest_TestOnly ? GL_FALSE : GL_TRUE);
+  // The GS alpha test (pc_platform.cpp's uAlphaTest): clear cutout texels
+  // write neither colour nor depth. Alpha 1.0 here is the GS's 128.
+  if (zType == PipelineZTest_Standard) {
+    glEnable(GL_ALPHA_TEST);
+    glAlphaFunc(GL_GEQUAL, 1.0F / 128.0F);
+  } else {
+    glDisable(GL_ALPHA_TEST);
+  }
 
   const u8 addFix = bag->info ? bag->info->additiveBlendFix : 0;
   const u8 subFix = bag->info ? bag->info->subtractiveBlendFix : 0;

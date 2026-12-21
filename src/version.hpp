@@ -5618,8 +5618,37 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 17
+#define TYRAX_VERSION_MINOR 18
 #define TYRAX_VERSION_PATCH 0
+// 2.18.0 (TyraX Omni fork PR, port of upstream's unmerged branch
+// dynamic-vegetation, upstream 2.16.0-2.17.1): GROUND COVER and instanced far
+// cells. Merged whole onto 2.17.0; its project format v130 is renumbered
+// v148 here (the fork's v130-v147 were already taken). Upstream's notes follow.
+// Independent grass block payloads and shared prototype UVs (docs/ground-cover.md).
+// 2.17.0: instanced far cells (docs/procedural-generation.md, "Far cells") -
+// a ProcInstCell wholly past its copies' distant-version distance and inside
+// its draw distance draws its distant copies from world-space bags baked once
+// per cell (procFarBuild, one per texture/filter), not as an MVP + REF per
+// copy; lazily built, capped at 65,536 vertices, retired through
+// RetiredBatchStreams; copies Z-ordered per cell, bags drawn grouped by
+// texture. PS2 Deep Forest: SCENE 12.9 -> 11.7 ms, +0.9 MB; a VU1/GS-bound
+// frame (the same view with tall grass) is unchanged. --dump-vuframe
+// --camera recovers a capture's eye.
+// 2.16.0: ground cover (docs/ground-cover.md) - grass-like cards that grow by
+// themselves on a painted terrain material (base or layer): seeded per world
+// tile, stood on the drawn terrain triangle, kept in a ring of tiles around
+// the camera and thinned out card by card towards the ring's edge. Drawn on
+// the PS2 by a dedicated VU1 grass program (one qword per card in, a 4-vertex
+// strip out; wind, the per-card fade and the distance LOD on VU1) in
+// world-anchored 4x4-tile blocks grown once and replayed as baked VIF streams
+// (one DMA REF per block). Density peaks at the camera (up to 32 / m²) and
+// thins to GroundCover::farDensity at the draw distance. The ground under a
+// cover is recoloured towards the cards (groundcover::groundKd, emitted into
+// TERRAIN_TINTS / TERRAIN_LAYER_TINTS) so no bald ring shows past the grass.
+// Far cards (a sparser outer ring), near clumps (two world-fixed cards per
+// clump on the grass program, or an .obj as geometry) and push-away by players
+// and vehicles (VU1 lean per card block); the VU1 set keeps the texture and
+// grass billboard programs resident and swaps the colour one on demand.
 // 2.17.0 (TyraX Omni fork PR, port of upstream PR #285): THE ROAD NETWORK.
 // Upstream built it as 2.1.0 on top of 2.0; it lands here on 2.16.1 + the
 // fork's own changes, with its formats renumbered v133..v147 (see below).
@@ -6781,7 +6810,13 @@ inline constexpr const char* kEditorVersion = TYRAX_EDITOR_VERSION;
 // signs, signals) "on" / "speed" / "loss" - holding only what differs from
 // the defaults and written only when any does. Missing = nothing breaks, as
 // before. Additive; no migration step.
-inline constexpr int kFormatVersion = 147;
+// v148 (docs/ground-cover.md; upstream's v130): TerrainLayer::cover ("cover" on a terrain
+// layer, with its "farDensity", "groundTint" and the far / near / push keys),
+// SceneData::terrainBaseCover + groundCoverDistance
+// ("terrainBaseCover" / "groundCoverDistance" on a scene), each written only
+// when it differs from the default. Missing = no cover, which is all an older
+// project could mean. Additive; no migration.
+inline constexpr int kFormatVersion = 148;
 
 // The OLDEST format this editor reads. v0 is "saved before versioning existed"
 // - a handful of shapes that were renamed or moved on their way to v1 (objects

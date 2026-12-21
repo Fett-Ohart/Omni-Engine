@@ -1880,6 +1880,8 @@ void TerrainGame::loadModelAsset(int i,
       gm.texPaths.push_back(path);
     }
     part.reflRounded = mat.reflRounded;
+    // "# tyra-wet" (docs/weather.md "Wet surfaces"): by the part's material name.
+    wetMaterialOf(0, i, mat.name.c_str(), &part.wetDark, &part.wetShine);
     gm.parts.push_back(std::move(part));
   }
   if (MODEL_NEEDS_COLLIDER[i] && !gm.collider.loadBaked(modelPath + ".tcol")) {
@@ -1964,6 +1966,7 @@ void TerrainGame::loadMaterialAsset(int i) {
     gmat.reflStrength = mat.reflStrength;
   }
   gmat.reflRounded = mat.reflRounded;
+  wetMaterialOf(1, i, "", &gmat.wetDark, &gmat.wetShine);  // "# tyra-wet"
 }
 
 
@@ -2225,6 +2228,15 @@ void TerrainGame::applyLayerResidency() {
       if (d.material >= 0 && d.material + f < (int)materialNeed.size())
         materialNeed[d.material + f] = 1;
   }
+#ifdef GROUND_COVER_ON
+  // Ground cover cards (docs/ground-cover.md) draw with their own material.
+  for (int k = 0; k < GROUND_COVER_COUNTS[currentScene]; ++k) {
+    const int mi = GROUND_COVER_DEFS[currentScene][k].material;
+    if (mi >= 0 && mi < (int)materialNeed.size()) materialNeed[mi] = 1;
+    const int ni = GROUND_COVER_DEFS[currentScene][k].nearMaterial;  // near clumps
+    if (ni >= 0 && ni < (int)materialNeed.size()) materialNeed[ni] = 1;
+  }
+#endif
   if (TERRAIN_TEXTURE >= 0 && TERRAIN_TEXTURE < (int)texNeed.size())
     texNeed[TERRAIN_TEXTURE] = 1;
   // Painted terrain layers keep their tiled textures resident with the scene.
