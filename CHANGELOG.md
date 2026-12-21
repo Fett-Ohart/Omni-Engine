@@ -33,6 +33,8 @@ The road network: roads that meet, grow kerbs, pavements and furniture, carry tr
 - Road paint is less cartoonish: lane lines and junction paint cover the asphalt at 78%, so its grain and tone show through. Regenerate a road texture (Tools > Road Texture Generator) to get it on an existing one; junction paint updates on the next build.
 - **Road Texture Generator** (*Tools*): asphalt, setts, gravel, dirt, paving slabs, pavers, rail ballast and lane markings, with wear, grime and cracks, baked into `res/materials/roads`. A new road in a new project starts textured.
 - The `run.sh` / `run.ps1` launchers of new projects close only the PCSX2 running that project, not every one on the machine.
+- **PC and Xbox:** rain and other billboard sprites draw (they need VU1 on the PS2; the PC and Xbox build the quads themselves). The rainy vehicle playground on PC now matches PCSX2 instead of a white screen.
+- **PC:** a game no longer crashes now and then as it closes (the sound device kept running while the program shut down).
 
 ## 2.16.1
 

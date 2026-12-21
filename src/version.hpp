@@ -5623,6 +5623,13 @@
 // 2.17.0 (TyraX Omni fork PR, port of upstream PR #285): THE ROAD NETWORK.
 // Upstream built it as 2.1.0 on top of 2.0; it lands here on 2.16.1 + the
 // fork's own changes, with its formats renumbered v133..v147 (see below).
+// Omni-side fixes in the same step: roadfurnbreak's vehicle-gather anchor
+// follows TyraX 2.11's reused pushIdx vector (the breakable-furniture build
+// failed without it); pushVert keeps the fork's one-rotation-per-object
+// trig; updateObjMat's pose key includes the scale (a shared instance
+// carries it in the matrix); PC and Xbox expand billboard bags into quads
+// (platform/billboard_expand.hpp - rain drew as a white screen on PC); the
+// PC audio device stops in an atexit handler (a rare crash on exit).
 // Upstream's note follows.
 // 2.1.0: THE ROAD NETWORK, merged onto 2.0. The road branch's work - built
 // beside main as 1.170..1.176, never released there - lands as one minor;
