@@ -348,6 +348,14 @@ jobs:
     # A wedged macOS job must not hold the serialised release queue for the
     # 6-hour default (a cold build + notarization is well under an hour).
     timeout-minutes: 90
+    # A BONUS, NOT A GATE, FOR THE RUN'S COLOUR TOO. GitHub's macOS arm64 pool
+    # runs short ("The job was not acquired by Runner of type hosted even after
+    # multiple attempts"); the job then ends cancelled and the whole run went
+    # red although every package shipped. The release job already ignores
+    # this job's result; this keeps the run green as well. A real build
+    # failure still shows on the job itself (docs/updates.md, "When a release
+    # run is red").
+    continue-on-error: true
     env:
       # Signing and notarization (docs/updates.md, "Releasing for macOS"):
       #   MACOS_CERT_P12_BASE64  the "Developer ID Application" certificate +
