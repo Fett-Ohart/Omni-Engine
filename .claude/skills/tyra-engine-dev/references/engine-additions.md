@@ -53,7 +53,7 @@ Layout: `vendor/tyra/engine/{inc,src}/` mirror each other: `audio`, `debug`, `fi
 `PipelineDirLightsBag::signedSH` (default false). Both packet writers set ambient.w = 0 (classic) or -1 (SH); output alpha unchanged. The macro loads ambient.xyzw, uses w as the dot-product floor, clamps the RGB sum before clipping. SH = identity directions + signed RGB axis coefficients. Keep `vugen.cpp`, expanded shared clip C and generated as-is D/TD in sync; run `--vu-check` (incl. its RGB numeric oracle), then rebuild. No extra packet qwords. DMA-lifetime bug it caused: submission-dma.md.
 
 ## Optional boot logo (2.0)
-`EngineOptions::showBanner` (default true): `Engine::init` calls `banner.show()` only when set. Generated `main.cpp` writes it from `ProjectSettings::showEngineLogo` (Loading Screens > First power-on, format 115). Off = the game's first picture is its own splash or loading screen; nothing else about init moves.
+`EngineOptions::showBanner` (default true): `Engine::init` calls `banner.show()` only when set. Since 2.22.0 generated `main.cpp` always writes `false`: `ProjectSettings::showEngineLogo` (Loading Screens > First power-on, format 115) now means the ANIMATED TyraX Omni logo, the first row of `SPLASHES[]` (editor `src/boot_logo.cpp` writes `res/hud/tyrax-omni-logo.tflip` + `res/sfx/tyrax-omni-logo.wav` from `resources/boot-logo/`). Off = the game's first picture is its own splash or loading screen; nothing else about init moves.
 
 
 ### Qualified collision runtime (2.11.0)

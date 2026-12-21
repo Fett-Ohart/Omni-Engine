@@ -1,4 +1,5 @@
 #include "isoexport.hpp"
+#include "boot_logo.hpp"
 #include "esrudf.hpp"
 
 #include <algorithm>
@@ -132,6 +133,10 @@ static std::string orderFiles(const Project& p, std::vector<OrderedFile>& out,
                  "startup");
     }
     // Boot splash images (shown before the first scene) belong to startup too.
+    if (p.settings.showEngineLogo) {  // the animated TyraX logo (src/boot_logo.cpp)
+        take(bootlogo::kAnimBin, "startup");
+        take(bootlogo::kSoundBin, "startup");
+    }
     for (const SplashScreen& s : p.splashScreens) {
         if (!s.image.imagePath.empty()) take(binPathOf(s.image.imagePath), "startup");
         if (!s.animPath.empty()) take(binPathOf(s.animPath), "startup");

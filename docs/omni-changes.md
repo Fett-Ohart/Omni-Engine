@@ -77,6 +77,7 @@ that only touch the PS2 side are offered back upstream.
 | 64 | Heat haze on PS2: each source's screen circle copied tile by tile into the 1/8-res work buffer and drawn back in 4-row strips with a rising sideways sine wobble (bilinear, 7/8 blend), clipped to the circle; 96-blit budget a frame; `RendererCore::applyPostFx` hands the frame's view-projection over (`setHeatHazeView`, none on splash or portal views); post-fx packet 768 -> 2048 qwords | Engine (PS2 post fx; intended PS2 machine-code change) |
 | 65 | Release workflow green again: the Intel macOS job no longer uses Homebrew (no Intel bottles since Sept 2026, so `brew install ccache` compiled for 6 hours and blocked the serialised release queue); Ninja from PyPI there, no ccache; macOS jobs time out at 90 min. VS Code extension tests back-date the build so a same-millisecond edit cannot tie (the "edited after the build" flake) | CI, tests (no engine change) |
 | 66 | `tools/xbox/xemu/`: the headless xemu run, log, profiling and EEPROM scripts the Xbox work was checked with | Xbox tools |
+| 67 | The TyraX logo at power-on is the animated TyraX Omni logo with its sound (replaces Tyra's still banner): `resources/boot-logo/` linked in by `src/boot_logo.cpp`, written to `res/` and played as the first boot splash; an animated studio splash example in `resources/boot-logo/studio-example/`. 2.22.0 | Editor, codegen (no engine change) |
 
 ## Platform rule
 

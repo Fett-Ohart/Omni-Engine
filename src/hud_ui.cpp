@@ -9023,13 +9023,14 @@ void App::drawLoadingScreenWindow() {
             dl->PopClipRect();
             return clicked;
         };
-        // The TyraX logo: the engine's banner, before anything the project
-        // owns. A click switches it off (ProjectSettings::showEngineLogo) -
+        // The TyraX logo: the animated TyraX Omni logo (src/boot_logo.cpp),
+        // before anything the project owns. A click switches it off
+        // (ProjectSettings::showEngineLogo) -
         // the card stays, dashed, so the strip still says what was skipped.
         {
             bool& logo = project_.settings.showEngineLogo;
             const ImVec2 cp = ImGui::GetCursorScreenPos();
-            if (card("TyraX logo", fs * 9.5f, "TyraX logo", logo ? "2.0 s \xC2\xB7 engine" : "skipped \xC2\xB7 0 s",
+            if (card("TyraX logo", fs * 9.5f, "TyraX logo", logo ? "4.1 s \xC2\xB7 engine" : "skipped \xC2\xB7 0 s",
                      logo ? sem.textDim : sem.warn, false, false, [&](ImVec2 a, ImVec2 b) {
                          dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, 255), 4.0f);
                          const float tfs = IM_TRUNC(fs * 0.6f);
@@ -9046,7 +9047,8 @@ void App::drawLoadingScreenWindow() {
             if (!logo)
                 dashedRect(dl, cp, ImVec2(cp.x + fs * 9.5f, cp.y + cardH), tint(sem.warn, 0.6f), fs * 0.3f);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-                ImGui::SetTooltip(logo ? "The engine's logo, held ~2 s at power-on. Click to skip it."
+                ImGui::SetTooltip(logo ? "The animated TyraX Omni logo with its sound, 4.1 s at power-on.\n"
+                                              "Click to skip it."
                                        : "Skipped: the game opens on your splashes. Click to show the logo again.");
         }
         // Splashes, in play order; drag a card sideways to reorder.

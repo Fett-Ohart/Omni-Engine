@@ -5618,8 +5618,16 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 21
+#define TYRAX_VERSION_MINOR 22
 #define TYRAX_VERSION_PATCH 0
+// 2.22.0 (TyraX Omni): THE ANIMATED TYRAX LOGO (docs/loading-screens.md).
+// resources/boot-logo/tyrax-omni.{tflip,wav} are .incbin'd by src/boot_logo.cpp;
+// refreshGenerated writes them to res/hud/tyrax-omni-logo.tflip and
+// res/sfx/tyrax-omni-logo.wav while ProjectSettings::showEngineLogo is on (and
+// removes untouched copies when it is off); loadingDataHeader puts their row
+// first in SPLASHES[] and Tyra's still banner (showBanner) is always off. No
+// project-format change. resources/boot-logo/studio-example/ ships an animated
+// studio splash as a worked example.
 // 2.21.0 (TyraX Omni): SKIN OVERLAYS ON THE VU1 SKIN STEP (docs/vu1-skinning.md).
 // renderSkinOverlays sets bag->skin on every pass of a VU1-skinned part (the
 // compacted grime/damage arrays carry SkinOvPart::cskin, a slice of the part's
