@@ -60,6 +60,7 @@ that only touch the PS2 side are offered back upstream.
 | 47 | Animated boot splashes: a splash can play a `.tflip` flipbook (PNG frames baked to one palette + delta runs) with a sound on its first frame, fade from / to black, and be skipped with START / X; the loading screen and first scene fade back in after the last one. Format v149. PC / Xbox drop a freed texture's GPU copy (`Platform::Pc::forgetTexture`); no PS2 engine machine-code change | Editor + runtime feature |
 | 49 | Xbox: 3D textures are DXT1/DXT5 with full mip chains and trilinear filtering (encoded at load, `xbox_dxt.cpp`), about a third of the memory; `forgetTexture` frees them after the swap. `TYRA_XBOX_RGBA_TEXTURES` keeps the old path | Xbox target |
 | 50 | Xbox: video mode from the dashboard settings: 720p (1280x720) where allowed, else 640x480 (480p where allowed), and 16:9 anamorphic widescreen; `TYRA_XBOX_NO_720P` keeps 640x480 | Xbox target |
+| 51 | PS2: animated characters are skinned on VU1 (`stapip_skin_decode_vu1.vclpp` runs before the draw program; the EE only evaluates the palette; `StaPipSkinBag`, `SkelInstance::vu1Arrays/ensurePalette/vu1Bounds`); objects with skin overlays or RT mirror proxies keep the EE path. 52-bone hero 22.4 -> 12.4 ms in PCSX2 | PS2 performance (intended PS2 machine-code change) |
 
 ## Platform rule
 

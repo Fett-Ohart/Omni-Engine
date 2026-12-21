@@ -47,6 +47,8 @@ On top of TyraX's own features (everything below the line), the fork has:
 - **A world detail dial** that turns the whole world's texture resolution up or
   down while the game runs ([world-detail](docs/world-detail.md)).
 - **Several live lights adding up on one surface** ([multi-light](docs/multi-light.md)).
+- **Animated characters skinned on the PS2's VU1**, not the main CPU: a
+  detailed hero costs about half the frame time it did ([vu1-skinning](docs/vu1-skinning.md)).
 - **Faster streaming**: rooms load from disc in one background sweep as room
   packs with ready-to-use textures, and layers stream in without long frame
   freezes ([streaming-layers](docs/streaming-layers.md)).

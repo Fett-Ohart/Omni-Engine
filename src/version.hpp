@@ -5618,8 +5618,20 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 19
+#define TYRAX_VERSION_MINOR 20
 #define TYRAX_VERSION_PATCH 0
+// 2.20.0 (TyraX Omni): SKINNING ON VU1 (docs/vu1-skinning.md). The EE only
+// evaluates the palette (SkelInstance::ensurePalette); a StaPipSkinBag on the
+// bag sends it to VU1 once per bag (StaPipQBufferRenderer::beginSkinRun moves
+// the double buffer down under it) and each package runs the skin step
+// (programs/skin/stapip_skin_decode_vu1.vclpp: per-corner weights/joints at
+// +2+3N, META at +2+5N naming the draw entry) before the clip/cull program.
+// Bind arrays per corner come from SkelInstance::vu1Arrays; whole visible bags
+// replay from the baked stream. The generated game uses it for objects with no
+// skin overlays and no RT mirror proxy (kVu1Skinning). PC / Xbox unchanged
+// (canSkinOnVU1() false under TYRA_PC). PS2 machine code changes only in
+// stapip_core / qbuffer_renderer / vu1_program / skel_instance and the code
+// that sizes a StaPipBag (one new pointer).
 // 2.19.0 (TyraX Omni): ANIMATED BOOT SPLASHES (docs/loading-screens.md,
 // "Animated splashes"). A splash can play a .tflip flipbook (src/flipbook.cpp:
 // PNG frames -> one median-cut palette with a 4x4 ordered dither, frames as

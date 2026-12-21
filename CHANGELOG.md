@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.20.0
+
+- **Animated characters cost far less on the PS2.** The PS2's main CPU used to re-blend every corner of a moving character by its bones each frame. Now it only works out the bone positions and the vector unit that draws the character (VU1) does the blending on the way to the screen. A detailed 52-bone hero went from 22.4 to 12.4 ms a frame in PCSX2, and from 19.3 to 11.1 ms in a furnished corridor, with the same picture, for about 1.6 MB of RAM. Mirrors, camera feeds and portals showing the character get it too. Characters wearing skin overlays (grime, damage, water) keep the old path for now. Nothing changes on PC or Xbox. See `docs/vu1-skinning.md`.
+
 ## 2.19.0
 
 - **Animated boot logos.** *Tools > Loading Screens* has a new **+ Animated splash** card next to *+ Splash image*: pick any frame of a numbered PNG sequence (`logo_0001.png`, `logo_0002.png`, ...) and the whole run becomes a splash that plays like a studio or engine intro, at its own aspect, on a background that matches it. Give it a sound in the inspector and the sound starts with the first frame. A logo of about 3.5 seconds at 30 fps costs around 300 KB on the disc and two or three small textures while it plays. See `docs/loading-screens.md`, "Animated splashes".

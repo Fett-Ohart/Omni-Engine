@@ -13910,6 +13910,10 @@ void TerrainGame::fillDynLitColors(int i) {
 
 
 
+// VU1 skinning (docs/vu1-skinning.md): animated models bend on VU1 where the
+// engine can (PS2 with VU1 clipping). false = always skin on the EE (VU0).
+static constexpr bool kVu1Skinning = true;
+
 void TerrainGame::updateAndRenderAnimObjects() {
   if (gameAnimModels.empty()) return;
   bool any = false;
@@ -14135,19 +14139,54 @@ void TerrainGame::updateAndRenderAnimObjects() {
 
     ObjectGeometry& owner = objectGeometry[meshOwner];
     SkelInstance* ownerInst = owner.animInst.get();
+    fillAnimLightColors(i);
+    applyLook(i);
+    syncSkinOverlays(i);
+    // VU1 skinning (docs/vu1-skinning.md): the EE evaluates the pose (the
+    // bone palette) and VU1 bends the bind-pose vertices while it draws them.
+    // The EE skin stays for whatever reads the skinned vertices on the EE -
+    // skin overlays and the raytraced mirror's triangle proxies - and on PC
+    // and Xbox, where canSkinOnVU1 is false.
+    bool vuSkin = kVu1Skinning && !g.skinOvAny &&
+                  stapip.core.canSkinOnVU1() && ownerInst->vu1Supported();
+    for (int pi2 = 0; vuSkin && pi2 < RT_ANIM_PROXY_COUNT; ++pi2)
+      if (RT_ANIM_PROXIES[pi2].scene == currentScene &&
+          RT_ANIM_PROXIES[pi2].target == i)
+        vuSkin = false;
+    for (size_t p = 0; vuSkin && p < g.animParts.size(); ++p) {
+      const ObjectGeometry::AnimPart& ap = g.animParts[p];
+      if (ap.bag && !ap.hidden && (!ap.texBag || !ap.texBag->texture))
+        vuSkin = false;  // the skin step needs a textured part
+    }
     // a tier switch always re-skins (the other tier's buffers hold an older
     // skin, or the bind pose before their first ever use)
     bool reskinned = false;
     if (meshOwner == i && (allowSkin || inst->currentLod() != meshLod)) {
       if (!splitSecondPass) applyFootIk(i, o, g, *inst);
-      reskinned = inst->ensurePose(meshLod);
+      reskinned = vuSkin ? inst->ensurePalette() : inst->ensurePose(meshLod);
     }
-    fillAnimLightColors(i);
-    applyLook(i);
-    syncSkinOverlays(i);
+    // an EE follower of a VU1 owner: the owner's EE arrays may be behind
+    if (!vuSkin && meshOwner != i) ownerInst->ensurePose(meshLod);
     for (size_t p = 0; p < g.animParts.size(); ++p) {
       ObjectGeometry::AnimPart& ap = g.animParts[p];
       if (!ap.bag || ap.hidden) continue;
+      if (vuSkin) {
+        const SkelInstance::Vu1Arrays va = ownerInst->vu1Arrays(p, meshLod);
+        ap.bag->vertices = va.vertices;
+        ap.bag->count = va.count;
+        ap.lightBag->normals = va.normals;
+        ap.texBag->coordinates = va.textureCoords;
+        if (!ap.vuSkin) ap.vuSkin.reset(new StaPipSkinBag());
+        ap.vuSkin->stream = va.stream;
+        ap.vuSkin->palette = ownerInst->paletteData();
+        ap.vuSkin->boneCount = ownerInst->paletteSize();
+        ap.vuSkin->packageBounds =
+            ownerInst->vu1Bounds(p, meshLod, &ap.vuSkin->bounds);
+        ap.bag->skin = ap.vuSkin.get();
+        renderObjectBag(i, ap.bag.get());
+        continue;
+      }
+      ap.bag->skin = nullptr;
       // bags may point at another frame's group leader or tier - re-aim
       const SkelInstance::LodArrays la = ownerInst->lodArrays(p, meshLod);
       ap.bag->vertices = la.vertices;

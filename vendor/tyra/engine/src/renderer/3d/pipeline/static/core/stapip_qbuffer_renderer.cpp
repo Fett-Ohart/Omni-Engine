@@ -2097,7 +2097,8 @@ void StaPipQBufferRenderer::setProgramsCache() {
   // as_is twin - and a class the project never draws can be dropped to buy
   // micro memory for a program the user wrote. Every class is kept unless a
   // game says otherwise, so this is the old hardcoded ten by default.
-  VU1Program* programs[14];  // ten class programs, the billboards (+ grass), one decoder
+  // Modified by TyraX: + the VU1 skin step (docs/vu1-skinning.md).
+  VU1Program* programs[15];  // ten class programs, the billboards (+ grass), two decoders
   u32 count = 0;
   const struct {
     u32 bit;
@@ -2157,6 +2158,14 @@ void StaPipQBufferRenderer::setProgramsCache() {
   quantizedDecoderResident = vu1Clipping &&
       programSetWords(programs, count) + decoder.getProgramSize() <= path1->getDrawFinishAddr();
   if (quantizedDecoderResident) programs[count++] = &decoder;
+  // Added by TyraX: the VU1 skin step rides with the clip programs - a
+  // crossing skinned package is clipped whole, so without VU1 clipping there
+  // is no route for it and the game keeps skinning on the EE
+  // (docs/vu1-skinning.md).
+  auto& skinStep = StaPipVU1Program::skinDecoder();
+  skinDecoderResident = vu1Clipping &&
+      programSetWords(programs, count) + skinStep.getProgramSize() <= path1->getDrawFinishAddr();
+  if (skinDecoderResident) programs[count++] = &skinStep;
   programsPacket = path1->createProgramsCache(programs, count, 0);
 
   // createProgramsCache assigns each program's micro-memory address, so the
@@ -3572,6 +3581,12 @@ bool StaPipQBufferRenderer::replayWholeBakedBag() {
 
   baked.countHit();
   objectDataPending = true;
+  // Added by TyraX: a VU1-skinned bag replays inside its skin run, and the
+  // send below is the run's last packet - it carries the layout restore.
+  if (skinRun) {
+    addSkinRestore(currentPacket);
+    skinRun = false;
+  }
   // MANDATORY, not bookkeeping: flushPendingPacket() RESETS the packet when
   // submissionBatchBags is 0, which would throw this REF away. A replayed bag
   // consumes no qbuffer slot, so flushBuffers() - where the ordinary route
@@ -6467,7 +6482,13 @@ void StaPipQBufferRenderer::addBuffersDataToPacket(const u32& from,
 
     Verbose("Send ", program->getStringName(), "[", i, "]: ", buffers[i]->size);
 
-    if (buffers[i]->nativePacked) {
+    if (skinRun && buffers[i]->bag->skin != nullptr) {
+      // Added by TyraX: VU1 skinning (docs/vu1-skinning.md). The package's
+      // weights and joints by pointer behind its own streams, then META, then
+      // the skin step - which bends the package and jumps to `program`.
+      addSkinPackage(currentPacket, buffers[i], program);
+      lastProgramName = program->getName();
+    } else if (buffers[i]->nativePacked) {
       // The decoder jumps to the selected draw entry within this MSCAL.
       packet2_utils_vu_add_start_program(
           currentPacket, StaPipVU1Program::quantizedDecoder().getDestinationAddress());
@@ -6507,8 +6528,118 @@ void StaPipQBufferRenderer::addBuffersDataToPacket(const u32& from,
 #endif
   }
 
+  // Added by TyraX: the skinned bag's last packet carries the layout restore
+  // (endSkinRun), so it costs no packet of its own.
+  if (finalize && skinRun && skinEnding) {
+    addSkinRestore(currentPacket);
+    skinRun = false;
+  }
   if (finalize) packet2_utils_vu_add_end_tag(currentPacket);
   if (telemetry) telemetry->packetBuildTicks += readTelemetryTicks()-buildStart;
+}
+
+// Added by TyraX: VU1 skinning (docs/vu1-skinning.md).
+//
+// The run is one bag. Its uniforms are already in the packet (sendObjectData),
+// pending bags were flushed before it (a skinned bag is never a batch
+// candidate), so what is appended here is the head of this bag's own chain.
+// The FLUSH matters: the palette lands where the second half of the ordinary
+// double buffer was (StaPipSkinLayout), and both a microprogram still running and an XGKICK still
+// reading that half must be done with it first. BASE/OFFSET then shrink the
+// double buffer below the palette; endSkinRun puts them back.
+void StaPipQBufferRenderer::beginSkinRun(const StaPipSkinBag* skin) {
+  TYRA_ASSERT(skinDecoderResident, "VU1 skin step is not resident");
+  TYRA_ASSERT(objectDataPending, "beginSkinRun before sendObjectData");
+  TYRA_ASSERT(skin->boneCount > 0 && skin->boneCount <= VU1_SKIN_MAX_BONES,
+              "VU1 skinning takes 1..VU1_SKIN_MAX_BONES bones");
+  auto* packet = packets[context];
+  packet2_chain_open_cnt(packet, 0, 0, 0);
+  packet2_vif_flush(packet, 0);
+  packet2_vif_base(packet, VU1_STAPIP_LAST_ITEM_ADDR + 1, 0);
+  packet2_vif_offset(packet, StaPipSkinLayout::half(skin->boneCount), 0);
+  packet2_vif_nop(packet, 0);
+  packet2_vif_nop(packet, 0);  // 2 + 4 VIF words: the tag's two, one qword
+  packet2_vif_nop(packet, 0);
+  packet2_chain_close_tag(packet);
+  // Inline, not by REF: the game rewrites the palette next frame while this
+  // chain may still be queued (rule 3 in the engine skill).
+  const u32 qw = skin->boneCount * 4;
+  packet2_utils_vu_open_unpack(packet, StaPipSkinLayout::paletteAddr(skin->boneCount),
+                              false);
+  for (u32 b = 0; b < skin->boneCount; ++b) {
+    const float* m = skin->palette[b].data;
+    for (u32 c = 0; c < 4; ++c)
+      packet2_add_2x_s64(packet,
+                         *reinterpret_cast<const u64*>(m + c * 4),
+                         *reinterpret_cast<const u64*>(m + c * 4 + 2));
+  }
+  packet2_utils_vu_close_unpack(packet);
+  (void)qw;
+  skinRun = true;
+  clearLastProgramName();
+}
+
+void StaPipQBufferRenderer::endSkinRun() {
+  skinEnding = false;
+  if (!skinRun) return;  // the bag's last packet carried the restore
+  skinRun = false;
+  // The last flush fell on a half boundary and sent nothing: the restore
+  // travels alone.
+  auto* packet = packets[context];
+  if (!objectDataPending) {
+    startPacket(packet);
+    packetWrapSet = false;
+  }
+  addSkinRestore(packet);
+  packet2_utils_vu_add_end_tag(packet);
+  objectDataPending = false;
+  sendPacket();
+  clearLastProgramName();
+}
+
+// FLUSH: every half of the shrunken layout must be drawn and kicked before
+// the ordinary layout's unpacks can land there (the OFFSET write also points
+// TOPS back at the first half).
+void StaPipQBufferRenderer::addSkinRestore(packet2_t* packet) {
+  packet2_chain_open_cnt(packet, 0, 0, 0);
+  packet2_vif_flush(packet, 0);
+  packet2_vif_base(packet, VU1_STAPIP_LAST_ITEM_ADDR + 1, 0);
+  packet2_vif_offset(packet, (VU1_STAPIP_DBUFFER_END - (VU1_STAPIP_LAST_ITEM_ADDR + 1)) / 2, 0);
+  packet2_vif_nop(packet, 0);
+  packet2_vif_nop(packet, 0);  // 2 + 4 VIF words: the tag's two, one qword
+  packet2_vif_nop(packet, 0);
+  packet2_chain_close_tag(packet);
+  clearLastProgramName();
+}
+
+void StaPipQBufferRenderer::addSkinPackage(packet2_t* packet,
+                                           StaPipQBuffer* buffer,
+                                           StaPipVU1Program* program) {
+  const StaPipBag* bag = buffer->bag;
+  const u32 n = buffer->size;
+  const u32 offset = static_cast<u32>(buffer->vertices - bag->vertices);
+  TYRA_ASSERT(offset + n <= bag->count, "Skinned package outside its bag");
+  // Weights and joints: one quadword a vertex in EE memory, two after the
+  // V4-16 unpack (unsigned - USN - so 32768 stays 32768).
+  packet2_chain_ref(packet,
+                    const_cast<StaPipSkinVertex*>(bag->skin->stream + offset),
+                    n, 0, 0, 0);
+  packet2_vif_stcycl(packet, 0, 0x0101, 0);
+  packet2_vif_open_unpack(packet, P2_UNPACK_V4_16,
+                          VU1_STAPIP_VERT_DATA_ADDR + 3 * n, 1, 0, 1, 0);
+  packet2_vif_close_unpack_manual(packet, 2 * n);
+  // META, then the skin step. No FLUSH before the MSCAL: the step only
+  // touches this package's half, like an MSCNT would.
+  packet2_utils_vu_open_unpack(packet, VU1_STAPIP_VERT_DATA_ADDR + 5 * n, true);
+  packet2_add_u32(packet, program->getDestinationAddress());
+  packet2_add_u32(packet, 0);
+  packet2_add_u32(packet, 0);
+  packet2_add_u32(packet, 0);
+  packet2_utils_vu_close_unpack(packet);
+  packet2_chain_open_cnt(packet, 0, 0, 0);
+  packet2_vif_nop(packet, 0);
+  packet2_vif_mscal(packet, StaPipVU1Program::skinDecoder().getDestinationAddress(), 0);
+  packet2_chain_close_tag(packet);
 }
 
 void StaPipQBufferRenderer::beginSubmissionBatch() {

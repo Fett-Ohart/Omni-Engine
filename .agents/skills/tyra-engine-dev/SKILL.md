@@ -66,6 +66,7 @@ EE clipper with Cohen–Sutherland outcodes and static pools; StaPip `clip` VU1 
 - Giant textured wedges near the near plane on strips → odd strip primitives expanded without swapping first two vertices → static-pipeline.md
 - Holes in roads, per camera → retained block replayed with position-dependent `EMIT_STATE_FLAG` → submission-dma.md
 - Culling with stale boxes after moving geometry → `bboxVersion` not bumped (cache keyed by vertex pointer) → static-pipeline.md
+- Everything after a skinned character is garbage / lands in the bone palette → a VU1 skin run exited without `addSkinRestore` (BASE/OFFSET left shrunk) → SKILL.md "Skinning on VU1"
 - Stale lighting from the baked stream → in-place colour rewrite without `contentVersion`/`BagArray` → submission-dma.md
 - A stamped bag keeps an old MVP/texture/light/fog/info after a state change → its writer does not bump its `DrawEpochs` epoch (or a game writer of a revision-tagged bag its class) → submission-dma.md "Stamp record epochs"
 - Corona sliver to the screen corner / screen-sized slabs, console only → slot-pool REF race (pool not double-buffered) → submission-dma.md
@@ -3239,6 +3240,30 @@ fails `poseEquals`, so it never shares a skinned mesh - drop them with
 `clearRotationOverrides()` when the effect stops mattering (the living face
 does at 10 m). `nodeGlobal(i)` is the last EVALUATED pose: one frame old when
 read before `ensurePose`, garbage (zero) before the first skin.
+
+### Skinning on VU1 (2.20.0, TyraX Omni)
+
+docs/vu1-skinning.md. A bag with `skin` set (`StaPipSkinBag`: palette, per-
+corner `StaPipSkinVertex` stream, bone count, per-package boxes) is drawn by
+`StaPipCore::renderSkinned`: `beginSkinRun` FLUSHes, sets `BASE 22` /
+`OFFSET StaPipSkinLayout::half(bones)` and unpacks the palette at
+`VU1_STAPIP_DBUFFER_END - 4*bones` (NOT double-buffered: it must not move while
+a package still runs); each package adds its stream at `+2+3N` and a META qw at
+`+2+5N` whose x is the draw program's address, then `MSCAL`s the skin step,
+which blends in place and `jr`s there. `addSkinRestore` puts `BASE 22` /
+`OFFSET 461` back - every exit (last package, `endSkinRun`, a whole baked
+replay) must restore it or the next bag's packages land in the palette.
+Rules: VIF code after a chain-open tag must total 2 + 4k words (the CNT with
+FLUSH/BASE/OFFSET is padded with NOPs) or `close_tag` asserts; package size
+comes from `packageVerts(bones)` (54 at 52 bones), never `maxVertCount` of a
+normal bag; the bake key stays stable because the EE corners never change, so
+do NOT bump `bboxVersion` per pose on the VU1 path (that rebakes every frame).
+The skin step is 50 words: micro memory is 2030 of 2042 with it, and it is
+resident only when it fits (`hasSkinDecoder()`). PC/Xbox: `canSkinOnVU1()` is
+false under `TYRA_PC`; the `StaPipVU1SkinDecode_CodeStart/End` symbols are
+stubbed in `vendor/tyra/pc/src/ps2sdk_stubs.cpp` (a new VU1 program needs its
+stub there too). Overlays and RT mirror proxies read EE corners and keep the
+EE path (`kVu1Skinning` gate in `src/game_templates.inc`).
 
 ### Palette variants and shared skinning data (1.171.0)
 
