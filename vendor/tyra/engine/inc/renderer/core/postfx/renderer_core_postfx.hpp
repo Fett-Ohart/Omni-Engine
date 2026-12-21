@@ -258,7 +258,7 @@ class RendererCorePostFx {
   qword_t* blit(qword_t* q, int srcVram, int srcBufW, int texW, int texH,
                 int u0, int v0, int u1, int v1, int dstVram, int dstBufW,
                 int x0, int y0, int x1, int y1, bool linear, bool wrap,
-                int abe, u64 alpha, u32 z = 0xFFFFFFFFu);
+                int abe, u64 alpha, u32 z = 0xFFFFFFFFu, int shift16 = 0);
 
   // One untextured full-screen sprite: flat RGBAQ color, blended over the
   // frame by `alpha`; `fbmsk` bits protect framebuffer bits from the write

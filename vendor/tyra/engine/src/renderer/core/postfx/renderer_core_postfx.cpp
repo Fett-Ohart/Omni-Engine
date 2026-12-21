@@ -52,7 +52,7 @@ RendererCorePostFx::RendererCorePostFx() {
   fbPsm = 0;  // GS_PSM_32 until init() reads the real colour depth
   // Sized for every pass at once: DoF (8 blits) + bloom (downsample + the
   // optional bright-pass quad + up to 4 soften rounds of 4 blits + the
-  // add-back = 18 primitives at full spread) + god rays (downsample + a
+  // add-back = 22 primitives at full spread) + god rays (downsample + a
   // bright-pass quad + 2 zoom rounds of 2 blits + the composite = 7 blits
   // and a quad) + grading (6 quads) + grain (2) + motion blur (1) +
   // setup/teardown. A blit is
@@ -129,7 +129,8 @@ qword_t* RendererCorePostFx::blit(qword_t* q, int srcVram, int srcBufW,
                                   int texW, int texH, int u0, int v0, int u1,
                                   int v1, int dstVram, int dstBufW, int x0,
                                   int y0, int x1, int y1, bool linear,
-                                  bool wrap, int abe, u64 alpha, u32 z) {
+                                  bool wrap, int abe, u64 alpha, u32 z,
+                                  int shift16) {
   PACK_GIFTAG(q, GIF_SET_TAG(11, 0, 0, 0, GIF_FLG_PACKED, 1), GIF_REG_AD);
   q++;
   // The previous blit's output is this blit's input - invalidate the cache.
@@ -161,12 +162,18 @@ qword_t* RendererCorePostFx::blit(qword_t* q, int srcVram, int srcBufW,
   q++;
   PACK_GIFTAG(q, GS_SET_UV(u0, v0), GS_REG_UV);
   q++;
-  PACK_GIFTAG(q, GS_SET_XYZ((2048 + x0) << 4, (2048 + y0) << 4, z),
+  // shift16: the whole sprite moves by this many 1/16 pixels (both axes) -
+  // the bloom soften rounds use it to centre their taps (see apply()).
+  PACK_GIFTAG(q,
+              GS_SET_XYZ(((2048 + x0) << 4) + shift16,
+                         ((2048 + y0) << 4) + shift16, z),
               GS_REG_XYZ2);
   q++;
   PACK_GIFTAG(q, GS_SET_UV(u1, v1), GS_REG_UV);
   q++;
-  PACK_GIFTAG(q, GS_SET_XYZ((2048 + x1) << 4, (2048 + y1) << 4, z),
+  PACK_GIFTAG(q,
+              GS_SET_XYZ(((2048 + x1) << 4) + shift16,
+                         ((2048 + y1) << 4) + shift16, z),
               GS_REG_XYZ2);
   q++;
   return q;
@@ -696,22 +703,31 @@ void RendererCorePostFx::apply(int passes) {
     // texel offsets. Iterating with DOUBLED offsets each round grows the halo
     // geometrically (1 texel, then 2, then 4...) for 4 sprites a round, which
     // is what turns a tight fringe into a corona; the buffers ping-pong so
-    // every round reads the previous one's result. Round 1 alone is the
-    // original blur, so spread 1 is bit-identical to the old behavior.
+    // every round reads the previous one's result.
+    // Modified by TyraX Omni: the taps sit at 0 and +o, so their mean is
+    // half a step right and down and every round used to slide the image
+    // up-left (3.5 low-res texels, ~28 px at spread 3: halos drifted off
+    // their lights). UV cannot go negative, so the four tap sprites are
+    // drawn shifted by +o/2 instead (taps at -o/2 and +o/2, centred); one
+    // unshifted base write first fills the o/2 strip the shifted ones leave
+    // at the top/left edge.
     int src = 0, dst = 1;
     for (int it = 0; it < bloomSpread; it++) {
       const int o = 16 << it;  // 1/16 texel units: 1 texel, 2, 4, 8
+      const int h = o >> 1;    // the centring shift, 1/16 pixels
       q = blit(q, lowVram[src], lowBufW, lowW, lowH, 0, 0, w4, h4, lowVram[dst],
                lowBufW, 0, 0, lowW, lowH, true, false, 0, 0);
+      q = blit(q, lowVram[src], lowBufW, lowW, lowH, 0, 0, w4, h4, lowVram[dst],
+               lowBufW, 0, 0, lowW, lowH, true, false, 0, 0, 0xFFFFFFFFu, h);
       q = blit(q, lowVram[src], lowBufW, lowW, lowH, o, o, w4 + o, h4 + o,
                lowVram[dst], lowBufW, 0, 0, lowW, lowH, true, false, 1,
-               GS_SET_ALPHA(0, 1, 2, 1, 64));
+               GS_SET_ALPHA(0, 1, 2, 1, 64), 0xFFFFFFFFu, h);
       q = blit(q, lowVram[src], lowBufW, lowW, lowH, o, 0, w4 + o, h4,
                lowVram[dst], lowBufW, 0, 0, lowW, lowH, true, false, 1,
-               GS_SET_ALPHA(0, 1, 2, 1, 43));
+               GS_SET_ALPHA(0, 1, 2, 1, 43), 0xFFFFFFFFu, h);
       q = blit(q, lowVram[src], lowBufW, lowW, lowH, 0, o, w4, h4 + o,
                lowVram[dst], lowBufW, 0, 0, lowW, lowH, true, false, 1,
-               GS_SET_ALPHA(0, 1, 2, 1, 32));
+               GS_SET_ALPHA(0, 1, 2, 1, 32), 0xFFFFFFFFu, h);
       src ^= 1, dst ^= 1;
     }
     // Add the blur back over the frame: Cd + Cs * bloom / 128. bloom may
