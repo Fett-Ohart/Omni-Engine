@@ -144,9 +144,22 @@ draws' textures go around it (`xbox_dxt.cpp`):
 - `-DTYRA_XBOX_RGBA_TEXTURES=ON` keeps the old uncompressed path to
   compare.
 
-Higher-resolution textures for the Xbox than the PS2 build ships (the
-"sharper textures" pick) are the next step: the same encoder, fed by a
-larger source the build puts on the Xbox disc.
+**Sharper textures than the PS2's.** A game can give any 3D texture a
+higher-resolution twin that only the Xbox disc carries:
+
+- Put it in the project's `xbox-res/` folder, at the same path the texture
+  has under `bin/`, with `.hd` before the extension:
+  `bin/textures/wall.png` (the PS2's, at most 512x512) gets
+  `xbox-res/textures/wall.hd.png`. The Xbox build copies `xbox-res/` over
+  `bin/` onto its disc; the PS2 and PC builds never see it.
+- When the engine first draws `wall.png` in 3D it looks for `wall.hd.png`
+  next to it, and encodes that instead (DXT + mips, as above). Sides must
+  be powers of two from 4 to 2048; the shape may differ from the PS2 copy,
+  since UVs are 0..1. The log names each one:
+  `D:\textures/wall.hd.png 512x512 (PS2 copy 128x128)`.
+- Sprites and fonts keep the PS2 copy (their sizes are in its pixels).
+- Memory: a 1024x1024 texture is ~0.7 MB as DXT1 with mips (1.4 MB as
+  DXT5). Encoding runs at load on the CPU, so large sets lengthen loading.
 
 ### Skinning (GPU)
 
