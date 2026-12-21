@@ -28,6 +28,7 @@ a GPU, and puts only the console-specific parts in `vendor/tyra/xbox`:
 | `vendor/tyra/xbox/shim/` | `xbox_compat.h` (included before every source: the POSIX calls above, and the PS2-vs-Win32 `CreateThread`/`ExitThread`/`GetThreadId` names kept apart), plus `syslimits.h`, `memory.h`, `fcntl.h` and `sys/stat.h`. |
 | Shared with PC, unchanged in behaviour | `pc_kernel.cpp` (threads, semaphores), `pc_memcard.cpp` (saves, here in `E:\UDATA\54595258`), `pc_hw_shadow.cpp`, `ps2sdk_stubs.cpp`, `pc_audio.cpp` (miniaudio, silent device for now), `disc_map_pc.cpp`, `vu0_raytracer_pc.cpp`, `pc/shim/`. |
 
+| `vendor/tyra/xbox/src/xbox_install.cpp` | The optional hard-drive install ([hdd-install.md](hdd-install.md)): copies the disc to `E:` on a background thread, and redirects reads of `D:\` paths to the copy once it is complete. |
 | `tools/xbox/xbe_flags.py` | Run after `cxbe`: clears the XBE's "limit to 64 MB" flag, so a console with a 128 MB upgrade gives the game all of it. A 64 MB console runs it as before. |
 
 ### Render targets (mirrors, camera feeds)
@@ -141,6 +142,7 @@ Each of these cost a debugging session; the fix is in the tree.
 | Sprites (the logo) | Works |
 | Controllers | XID driver: a controller plugs in under xemu and its reports arrive; button and pressure mapping not yet checked with a pad (xemu ignored synthetic key presses) |
 | 128 MB consoles | The XBE asks for all memory; needs an upgraded console + modded BIOS to get it |
+| Install to hard drive | Works in xemu: copies the disc to `E:`, the next boot reads from it ([hdd-install.md](hdd-install.md)) |
 | Memory card saves on the hard disk | Written; not yet run |
 | Audio | SDL2 audio device under the shared mixer; not yet listened to |
 | Skinned meshes, fog, extra lights, billboards, packed meshes, post FX, shadows | Not yet (follows the PC target's order) |
@@ -159,11 +161,10 @@ Each of these cost a debugging session; the fix is in the tree.
    - *Button prompts per platform*: the game asks the engine which button set
      it runs on (PS2, Xbox, PC keyboard, PC pad) and shows prompts and
      controller pictures drawn for the project, never copied.
-   - *Optional hard-drive install / cache*: a file layer under the engine's
-     loaders (including the sliced `.tmdl` streaming) that reads a complete
-     hard-disk copy when one is there, and the disc otherwise; a game menu
-     option to install, with a free-space check. The Xbox installs to `E:`;
-     the PS2 caches to its HDD. The game always runs fully from the disc.
+   - *Optional hard-drive install / cache*: done on Xbox
+     ([hdd-install.md](hdd-install.md), `platform/install.hpp`); the PS2 HDD
+     cache implements the same calls next. The game always runs fully from
+     the disc.
 
 Risks: pbGL is young (no non-power-of-two textures, partial GL), so a gap may
 mean drawing through pbkit directly. xemu is more lenient than the console, so

@@ -37,6 +37,7 @@ that only touch the PS2 side are offered back upstream.
 | 25 | Xbox boots in xemu and draws the hello scene; nxdk/pbGL traps fixed and documented | Xbox target |
 | 26 | Front page: TyraX Omni engine logo banner, three-systems picture, status per system | Docs |
 | 27 | Camera feeds / hand mirrors on PC and Xbox (render-target hooks), Xbox controllers through the XID driver (pressure, rumble), 128 MB XBE flag | PC + Xbox targets |
+| 28 | Optional hard-drive install (`platform/install.hpp`, docs/hdd-install.md): Xbox copies the disc to `E:` and reads from it once complete | Xbox target |
 
 ## Platform rule
 
