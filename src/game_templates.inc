@@ -13843,6 +13843,7 @@ void TerrainGame::updateAndRenderAnimObjects() {
     }
     fillAnimLightColors(i);
     applyLook(i);
+    syncSkinOverlays(i);
     for (size_t p = 0; p < g.animParts.size(); ++p) {
       ObjectGeometry::AnimPart& ap = g.animParts[p];
       if (!ap.bag || ap.hidden) continue;
@@ -13860,9 +13861,275 @@ void TerrainGame::updateAndRenderAnimObjects() {
         ap.bag->bboxVersion = owner.animParts[p].bag->bboxVersion;
       }
       renderObjectBag(i, ap.bag.get());
+      if (g.skinOvAny) renderSkinOverlays(i, (int)p, false);
     }
     rendered.push_back({i, meshOwner, meshLod});
   }
+}
+
+
+
+// Skin overlays (docs/skin-overlays.md). Extra blended passes over the
+// skinned parts of one object, drawn right after each part:
+//   slot 0 grime, slot 1 damage - an 8-bit palette texture on the part's own
+//     UVs whose palette ALPHA is the reveal order (high = shows first). A
+//     level 0..1 picks one of kSkinOvStages palette variants, so a level
+//     change costs a 1 KB CLUT, never new texels. Grime can carry a wash
+//     front (shower progress): per-vertex alpha clears it from the top down,
+//     with streaks running ahead of the clean line.
+//   slot 2 running water - any RGBA streak texture, mapped by a vertical
+//     projection that scrolls down every frame; tinted from clear to blood by
+//     the object's panic. Mirrors and camera feeds (truth views) always get
+//     the clear tint.
+// The passes are unlit (the lit programs ignore vertex colour, and vertex
+// alpha is how the wash front works): their colour is one light sample at
+// the object, so grime does not glow in a dark room.
+static constexpr int kSkinOvStages = 32;
+
+TerrainGame::SkinOvTex* TerrainGame::skinOvTexture(const char* path, float soft,
+                                                   float strength) {
+  char key[96];
+  snprintf(key, sizeof(key), "%s|%.3f|%.3f", path, soft, strength);
+  auto it = skinOvTextures.find(key);
+  if (it != skinOvTextures.end()) return &it->second;
+  SkinOvTex& e = skinOvTextures[key];
+  e.base = acquireTexture(path);
+  if (!e.base || !e.base->clut || e.base->clut->width * e.base->clut->height != 256) {
+    if (e.base) TYRA_WARN("Skin overlay needs an 8-bit palette PNG: ", path);
+    e.base = nullptr;
+    return &e;
+  }
+  // The CLUT as PngLoader left it: CSM1 order (entries 8-15 of every 32
+  // swapped with 16-23) and alpha halved (0x80 = opaque).
+  const unsigned char* c = e.base->clut->data;
+  unsigned char rgb[256 * 3];
+  float order[256];
+  for (int i = 0; i < 256; ++i) {
+    int s = i;
+    if ((i & 0x18) == 8) s = i + 8;
+    else if ((i & 0x18) == 16) s = i - 8;
+    rgb[i * 3 + 0] = c[s * 4 + 0];
+    rgb[i * 3 + 1] = c[s * 4 + 1];
+    rgb[i * 3 + 2] = c[s * 4 + 2];
+    const int a = c[s * 4 + 3] >= 0x80 ? 255 : c[s * 4 + 3] * 2;
+    order[i] = a / 255.0F;
+  }
+  const float sf = soft > 0.001F ? soft : 0.001F;
+  unsigned char pal[256 * 4];
+  for (int st = 0; st < kSkinOvStages; ++st) {
+    const float level = st / (float)(kSkinOvStages - 1);
+    for (int i = 0; i < 256; ++i) {
+      float a = (order[i] - (1.0F - level)) / sf;
+      a = a < 0.0F ? 0.0F : a > 1.0F ? 1.0F : a;
+      a *= strength;
+      pal[i * 4 + 0] = rgb[i * 3 + 0];
+      pal[i * 4 + 1] = rgb[i * 3 + 1];
+      pal[i * 4 + 2] = rgb[i * 3 + 2];
+      // the variant constructor halves alpha (255 = 0x80); stay below 255
+      pal[i * 4 + 3] = (unsigned char)(a * 254.0F);
+    }
+    e.stages.push_back(new Texture(e.base, pal, 256));
+  }
+  return &e;
+}
+
+void TerrainGame::syncSkinOverlays(int i) {
+  RuntimeObject& o = runtimeObjects[i];
+  ObjectGeometry& g = objectGeometry[i];
+  g.skinOvAny = false;
+  g.skinOvTime += g_frameDt;
+  if (o.data.animModel < 0 || o.data.animModel >= (int)gameAnimModels.size()) return;
+  const GameAnimModel& gam = gameAnimModels[o.data.animModel];
+  for (int s = 0; s < 3; ++s) {
+    const RuntimeObject::SkinOverlayReq& r = o.skinOv[s];
+    ObjectGeometry::SkinOverlay& ov = g.skinOv[s];
+    if (r.tex[0] == 0) {
+      ov.parts.clear();
+      ov.tex = nullptr;
+      continue;
+    }
+    const bool water = s == 2;
+    const float soft = water ? 1.0F : r.soft, strength = water ? 1.0F : r.strength;
+    if (strcmp(ov.texKey, r.tex) != 0 || strcmp(ov.match, r.match) != 0 ||
+        ov.soft != soft || ov.strength != strength || ov.partCount != g.animParts.size()) {
+      snprintf(ov.texKey, sizeof(ov.texKey), "%s", r.tex);
+      snprintf(ov.match, sizeof(ov.match), "%s", r.match);
+      ov.soft = soft;
+      ov.strength = strength;
+      ov.partCount = g.animParts.size();
+      ov.tex = nullptr;
+      ov.water = nullptr;
+      if (water) ov.water = acquireTexture(r.tex);
+      else ov.tex = skinOvTexture(r.tex, soft, strength);
+      ov.parts.clear();
+      for (size_t m = 0; m < g.animParts.size() && m < gam.src->parts.size(); ++m) {
+        if (!g.animParts[m].bag) continue;
+        if (!water && !g.animParts[m].texBag) continue;  // overlays ride the part's UVs
+        if (r.match[0] && gam.src->parts[m].texturePath.find(r.match) == std::string::npos)
+          continue;
+        ov.parts.emplace_back();
+        ObjectGeometry::SkinOvPart& sp = ov.parts.back();
+        sp.part = (int)m;
+        sp.bag = std::make_unique<StaPipBag>();
+        sp.truthBag = std::make_unique<StaPipBag>();
+        sp.texBag = std::make_unique<StaPipTextureBag>();
+        sp.texBag->filter = TEXTURE_FILTER_DEFAULT;
+        sp.colorBag = std::make_unique<StaPipColorBag>();
+        sp.truthColorBag = std::make_unique<StaPipColorBag>();
+      }
+    }
+    if ((ov.tex && ov.tex->base) || ov.water) g.skinOvAny = !ov.parts.empty() || g.skinOvAny;
+  }
+  if (g.skinOvAny && !g.skinOvInfo) {
+    g.skinOvInfo = std::make_unique<StaPipInfoBag>();
+    StaPipInfoBag& in = *g.skinOvInfo;
+    in.model = &g.animMat;
+    in.shadingType = TyraShadingGouraud;
+    in.frustumCulling = PipelineInfoBagFrustumCulling_Precise;
+    in.fullClipChecks = true;
+    in.blendingEnabled = true;
+    // the same triangles again: test against the skin's depth, never write
+    in.zTestType = PipelineZTest_TestOnly;
+    in.dynLightPick = false;
+    in.dynamicLightReceive = false;
+    in.spotLit = false;
+    in.torchPerPixel = false;
+  }
+}
+
+// After part `p` of object `i` has drawn. truth = a mirror or camera feed.
+void TerrainGame::renderSkinOverlays(int i, int p, bool truth) {
+  ObjectGeometry& g = objectGeometry[i];
+  if (!g.skinOvAny || !g.skinOvInfo || p < 0 || p >= (int)g.animParts.size()) return;
+  RuntimeObject& o = runtimeObjects[i];
+  ObjectGeometry::AnimPart& ap = g.animParts[p];
+  if (!ap.bag || ap.bag->count == 0) return;
+  g.skinOvInfo->model = ap.bag->info->model;  // the mirror swaps it in
+  // one light sample for every pass of this object (unlit passes)
+  float dl[3];
+  dynLightAt(engine, o.data.position[0], o.data.position[1] + o.data.scale[1] * 0.5F,
+             o.data.position[2], dl, true);
+  float lum[3];
+  for (int c = 0; c < 3; ++c) {
+    float v = SCENE_BRIGHTNESS * (SCENE_AMBIENT + 0.5F * SCENE_DIFFUSE) + dl[c];
+    lum[c] = (v > 1.0F ? 1.0F : v) * 128.0F;
+  }
+  const Vec4* verts = ap.bag->vertices;
+  const u32 count = ap.bag->count;
+  StaPipBag* draw[3];
+  int draws = 0;
+  u32 pinKey = count * 64u;
+  for (int s = 0; s < 3; ++s) {
+    ObjectGeometry::SkinOverlay& ov = g.skinOv[s];
+    const RuntimeObject::SkinOverlayReq& r = o.skinOv[s];
+    const bool water = s == 2;
+    if (water ? (ov.water == nullptr || o.skinWet <= 0.0F)
+              : (ov.tex == nullptr || ov.tex->base == nullptr || r.level <= 0.0F))
+      continue;
+    for (ObjectGeometry::SkinOvPart& sp : ov.parts) {
+      if (sp.part != p) continue;
+      // Truth views draw through their own bag and colour: a main-view draw
+      // may still be recorded (docs/dod-submission.md) when a mirror or feed
+      // draws, so neither may rewrite what the other's packets read.
+      StaPipBag& b = truth ? *sp.truthBag : *sp.bag;
+      StaPipColorBag& cb = truth ? *sp.truthColorBag : *sp.colorBag;
+      Color& tint = truth ? sp.truthTint : sp.tint;
+      b.info = g.skinOvInfo.get();
+      b.vertices = const_cast<Vec4*>(verts);
+      b.count = count;
+      b.bboxVersion = ap.bag->bboxVersion;  // same array: share the boxes
+      b.lighting = nullptr;
+      b.texture = sp.texBag.get();
+      b.color = &cb;
+      bool perVertex = false;
+      if (water) {
+        sp.texBag->texture = ov.water;
+        if (!truth) {  // the main pass projects; reflections reuse it
+          if (sp.sts.size() != count) sp.sts.resize(count);
+          auto st = sp.sts.span(0, count);
+          const float t = g.skinOvTime;
+          for (u32 v = 0; v < count; ++v)
+            st[v].set((verts[v].x * 0.8F + verts[v].z * 0.6F) * 3.0F,
+                      verts[v].y * 1.5F + t * 1.8F, 1.0F, 0.0F);
+        }
+        sp.sts.bind(sp.texBag);
+        float pn = o.skinPanic < 0.0F ? 0.0F : o.skinPanic > 1.0F ? 1.0F : o.skinPanic;
+        pn = pn * pn;  // clear for most of the dial, red near full panic
+        const float wet = o.skinWet > 1.0F ? 1.0F : o.skinWet;
+        const float a = wet * (r.strength > 0.0F ? r.strength : 0.5F) * 128.0F;
+        const float clear[3] = {0.80F, 0.84F, 0.90F}, blood[3] = {0.62F, 0.03F, 0.03F};
+        float tc[3];
+        for (int c = 0; c < 3; ++c)
+          tc[c] = truth ? clear[c] : clear[c] + (blood[c] - clear[c]) * pn;
+        tint.set(lum[0] * tc[0], lum[1] * tc[1], lum[2] * tc[2], a);
+        cb.single = &tint;
+        cb.many = nullptr;
+        cb.contentVersion = nullptr;
+      } else {
+        int st = (int)(r.level * (kSkinOvStages - 1) + 0.5F);
+        st = st < 0 ? 0 : st >= kSkinOvStages ? kSkinOvStages - 1 : st;
+        sp.texBag->texture = ov.tex->stages[st];
+        sp.texBag->coordinates = ap.texBag->coordinates;
+        sp.texBag->contentVersion = ap.texBag->contentVersion;
+        tint.set(lum[0], lum[1], lum[2], 128.0F);
+        cb.single = &tint;
+        if (r.wash >= 0.0F && r.wash < 1.0F) {
+          perVertex = true;
+          if (!truth) {
+            // wash order: 1 at the lowest point of the part, 0 at the top,
+            // minus a per-column streak so rivulets run ahead of the line.
+            // Built once from the pose the wash starts in.
+            if (sp.order.size() != count || sp.orderFor != verts) {
+              sp.order.resize(count);
+              sp.orderFor = verts;
+              float lo = 1e30F, hi = -1e30F, cx = 0.0F, cz = 0.0F;
+              for (u32 v = 0; v < count; ++v) {
+                lo = verts[v].y < lo ? verts[v].y : lo;
+                hi = verts[v].y > hi ? verts[v].y : hi;
+                cx += verts[v].x;
+                cz += verts[v].z;
+              }
+              cx /= count;
+              cz /= count;
+              const float span = hi - lo > 1e-4F ? hi - lo : 1e-4F;
+              for (u32 v = 0; v < count; ++v) {
+                const float h = (verts[v].y - lo) / span;
+                const float ang = atan2f(verts[v].x - cx, verts[v].z - cz);
+                u32 k = (u32)((ang + 3.14159265F) * (48.0F / 6.2831853F));
+                k = k * 2654435761u;
+                const float n = ((k >> 8) & 1023) / 1023.0F;
+                sp.order[v] = 1.0F - h - 0.45F * n;
+              }
+            }
+            if (sp.vcol.size() != count) sp.vcol.resize(count);
+            auto vc = sp.vcol.span(0, count);
+            const float thr = r.wash * 1.6F - 0.5F;
+            for (u32 v = 0; v < count; ++v) {
+              float a = (sp.order[v] - thr) * (1.0F / 0.06F);
+              a = a < 0.0F ? 0.0F : a > 1.0F ? 1.0F : a;
+              vc[v].set(lum[0], lum[1], lum[2], a * 128.0F);
+            }
+          }
+          sp.vcol.bind(&cb);
+        } else {
+          cb.many = nullptr;
+          cb.contentVersion = nullptr;
+        }
+      }
+      pinKey |= ((perVertex ? 1u : 0u) << s) | (8u << s);
+      draw[draws++] = &b;
+      break;
+    }
+  }
+  if (draws == 0) return;
+  // coplanar passes over one array must split it into the same packages
+  if (ap.skinOvPinned != pinKey + (truth ? 0x80000000u : 0u)) {
+    std::vector<StaPipBag*> pin = {ap.bag.get()};
+    for (int d = 0; d < draws; ++d) pin.push_back(draw[d]);
+    pinPackageSize(pin, 0);
+    ap.skinOvPinned = pinKey + (truth ? 0x80000000u : 0u);
+  }
+  for (int d = 0; d < draws; ++d) renderObjectBag(i, draw[d]);
 }
 
 
@@ -33434,8 +33701,12 @@ void TerrainGame::renderMirroredObject(int index) {
     mirrorAnimMat = mirrorMat * g.animMat;
     g.animInfoBag->model = &mirrorAnimMat;
     if (g.animClearInfoBag) g.animClearInfoBag->model = &mirrorAnimMat;
-    for (ObjectGeometry::AnimPart& ap : g.animParts)
-      if (ap.bag && !ap.hidden && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
+    for (size_t p = 0; p < g.animParts.size(); ++p) {
+      ObjectGeometry::AnimPart& ap = g.animParts[p];
+      if (!ap.bag || ap.hidden || ap.bag->count == 0) continue;
+      renderObjectBag(index, ap.bag.get());
+      if (g.skinOvAny) renderSkinOverlays(index, (int)p, true);  // mirrors show the truth
+    }
     stapip.core.flushDeferred();  // see above
     g.animInfoBag->model = &g.animMat;
     if (g.animClearInfoBag) g.animClearInfoBag->model = &g.animMat;
@@ -33826,8 +34097,12 @@ void TerrainGame::renderFeedObject(int index) {
   for (GeoPart& part : og.parts)
     if (part.bag && !part.lodHidden) renderObjectBag(index, part.bag.get());
   if (og.animInfoBag && !og.animParts.empty())
-    for (ObjectGeometry::AnimPart& ap : og.animParts)
-      if (ap.bag && !ap.hidden && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
+    for (size_t p = 0; p < og.animParts.size(); ++p) {
+      ObjectGeometry::AnimPart& ap = og.animParts[p];
+      if (!ap.bag || ap.hidden || ap.bag->count == 0) continue;
+      renderObjectBag(index, ap.bag.get());
+      if (og.skinOvAny) renderSkinOverlays(index, (int)p, true);  // feeds show the truth
+    }
 }
 
 

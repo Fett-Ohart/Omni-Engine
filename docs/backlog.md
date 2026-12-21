@@ -55,9 +55,10 @@ diff:
   fighting the first in depth?), not on PC.
 - A vertex-program path on the NV2A instead of CPU lighting, and the PC
   target's later pipeline features as they land.
-- Shared with PS2/PC: per-platform button prompts. The hard-drive install is
-  done on Xbox (docs/hdd-install.md); the PS2 HDD half of
-  `platform/install.hpp` is still to write, and no game menu offers it yet.
+- Shared with PS2/PC: per-platform button prompts. The hard-drive install
+  works on Xbox and (opt-in, `TYRA_PS2_HDD_INSTALL`) on PS2
+  (docs/hdd-install.md); still to do: a game menu that offers it, a check on
+  a real PS2 hard disk, and an editor switch instead of the engine define.
 
 ## devlink: what is left (2026-11-08)
 
