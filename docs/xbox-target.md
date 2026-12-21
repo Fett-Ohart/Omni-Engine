@@ -277,6 +277,36 @@ heights fall back to room mode), 128 px faces, the sky dome is not
 reflected (the clear colour stands in), and the game's own reflection pass
 (the PS2 sphere-map render) still runs on Xbox though nothing reads it.
 
+### Shadow volumes (the stencil mask)
+
+The engine's shadow mask (`RendererCoreAlphaMask`: on the PS2 a bit in the
+framebuffer's alpha that light passes test with TEST.DATE) runs on the
+NV2A's stencil buffer, the same arrangement as the PC (`pc_platform.cpp`):
+bit 7 is the mask bit (1 = shadow), bits 0-6 count.
+
+- `alphaMask` steps: `Begin`/`MaskClear` zero bit 7, `CountBegin` zeroes
+  bits 0-6, `CountResolve` sets bit 7 wherever the count is not zero (an
+  OR, like the GS's resolve sprite). A CLEAR_SURFACE always takes all
+  eight bits, so these partial clears are a full-viewport quad with only
+  the stencil written.
+- Volume bags (drawn between `Begin`/`End` or `CountBegin`/`CountResolve`)
+  write only the stencil: convex volumes set or clear bit 7 by their
+  vertex alpha, counted volumes add (front faces) or subtract (back faces,
+  `subtractiveBlendFix`). The count saturates at 0 like the GS's, and in
+  xemu the wrapping ops left stray counts where the saturating ones match
+  the PC picture.
+- Light passes with `dateLit` draw only where bit 7 is 0. In the room
+  probe's redraw they draw ungated (the probe has no mask).
+- pbGL keeps the stencil state but never sends `STENCIL_FUNC_REF`, so the
+  reference goes out as a raw method.
+- The 5-second log line counts `shadow-mask draws a frame`.
+- Debug: build with `TYRA_XBOX_MASK_DEBUG` defined to paint the mask red
+  after every count resolve.
+
+Checked in xemu on the lighting example: the volumes are no longer drawn
+as visible geometry (they were the "lamp post drawn twice"), and the lit
+pedestal and post match the PC picture.
+
 ### Render targets (mirrors, camera feeds)
 
 On the PS2, the env map and the camera feed (CCTV monitors, the hand mirror)
@@ -387,6 +417,8 @@ Each of these cost a debugging session; the fix is in the tree.
 | CMake does not relink when nxdk's libraries change | a re-patched `pdclib.lib` is not picked up | delete the build's `.exe` (or the build folder) after re-running `setup.sh` |
 | pbkit draws only into its own screen-sized buffers | no way to point the GPU at a multisampled (bigger) surface | `setup.sh` appends `pb_target_surface` / `pb_target_back_surface` to pbkit (`tools/xbox/pbkit_surface.c`); they leave pbGL's depth/stencil test flags alone |
 | pbGL fog | no distance or start/end setting, no fog term in its final combiner, and `glFogfv` packs the colour red-high where the NV2A wants red in the low byte | fogged draws set `FOG_MODE`/`FOG_GEN_MODE`/`FOG_PARAMS`/`FOG_COLOR` and the final combiner themselves, then switch fog off ("Fog and dynamic lights") |
+| pbGL `glStencilFunc` | stores the reference but never sends `STENCIL_FUNC_REF`: every stencil test compared against 0 | the mask code pushes `NV097_SET_STENCIL_FUNC_REF` itself |
+| A CLEAR_SURFACE of the stencil | clears all eight bits, whatever the stencil write mask | partial clears (the mask bit, the count bits) are a full-viewport quad with only the stencil written |
 | A busy-wait on another thread's flag | single core: the waiter spins until the scheduler's quantum ends | `TYRA_PC` branch in `Vif1Queue::start`; the DMA stand-in sleeps |
 
 ## Status
@@ -413,7 +445,8 @@ Each of these cost a debugging session; the fix is in the tree.
 | Fog, dynamic lights (spot, point) | Work ("Fog and dynamic lights" above); checked in xemu on the lighting example |
 | Bump mapping | Works under spot/point lights from `.nrm.png` twins ("Bump mapping" above); checked in xemu on a mansion test scene (80,000 vertices, 20 bumped draws a frame) |
 | Live reflections (`@sky` materials) | A cube map of the room, one face redrawn a frame, mirror-true on floors ("Shiny surfaces and the room probe" above); checked in xemu on a test floor and the mansion test scene |
-| Packed meshes, post FX, shadows | Not yet (follows the PC target's order) |
+| Shadow volumes (stencil mask, `dateLit` light passes) | Work ("Shadow volumes" above); checked in xemu on the lighting example against the PC picture |
+| Packed meshes, post FX, projected pools and shadow maps | Not yet (follows the PC target's order) |
 
 ## Plan from here
 

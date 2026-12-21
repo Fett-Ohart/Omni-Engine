@@ -743,6 +743,13 @@ struct TargetEye {
 std::unordered_map<unsigned int, TargetEye> targetEyes;
 RoomProbe probe;
 unsigned long frameProbeVerts = 0;
+unsigned long frameMaskDraws = 0;  // shadow-volume bags (alphaMask)
+// The shadow mask's state (see the mask section above drawStaticBag).
+enum class MaskMode { Colour, Convex, Count };
+MaskMode maskMode = MaskMode::Colour;
+DWORD stencilRef = 0xFFFFFFFFu;  // what the GPU holds; unknown at first
+bool stencilOn = false;          // a bag left the stencil test running
+bool maskGate = false;           // this bag is gated (probe redraws drop it)
 
 // Each face's major axis and its texture s and t directions (the GL/D3D
 // cube-map convention: s = sc / |ma|, t = tc / |ma|, t growing down rows).
@@ -808,6 +815,8 @@ void probeTarget() {
   glViewport(0, kHeight - kProbeSize, kProbeSize, kProbeSize);
   glScissor(0, kHeight - kProbeSize, kProbeSize, kProbeSize);
   glEnable(GL_SCISSOR_TEST);
+  // The probe has no shadow mask: gated light passes land ungated there.
+  if (maskGate) glDisable(GL_STENCIL_TEST);
 }
 
 void probeBack() {
@@ -818,6 +827,7 @@ void probeBack() {
   }
   glDisable(GL_SCISSOR_TEST);
   glViewport(0, 0, kWidth, kHeight);
+  if (maskGate) glEnable(GL_STENCIL_TEST);
 }
 
 // At the start of a frame with a face to draw: the camera's position (or
@@ -1010,6 +1020,7 @@ void probeFinishFrame() {
 
 void startAa(bool hd);
 void resolveAa();
+void maskIdle();
 
 }  // namespace
 
@@ -1074,6 +1085,7 @@ void beginFrame(RendererCore* core, const Color& clear) {
                std::min(settings.getFar(), 400.0F));
   }
   if (aa.color) targetFrame();  // the swap left pbkit's back buffer bound
+  maskIdle();
   glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F, 1.0F);
   glDepthMask(GL_TRUE);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
@@ -1083,6 +1095,7 @@ void beginTarget(Texture* target, unsigned int address,
                  unsigned int shownAddress, int size, const Color& clear,
                  bool doClear) {
   Vif1Queue::beforeForeignWork();  // pending draws belong to the frame
+  maskIdle();
   if (size > kHeight) size = kHeight;
   if (target) shownTargets[target] = shownAddress;
   activeTarget = address;
@@ -1168,6 +1181,7 @@ void endFrame(RendererCore*) {
   // "foreign" GS work: on the PS2 a sprite, a mask or the flip. The same
   // here, or a pipelined frame's scene lands after the next frame's clear.
   Vif1Queue::beforeForeignWork();
+  maskIdle();
   if (aa.color) resolveAa();
   pbgl_swap_buffers();  // waits for the GPU and rewinds the push buffer
   probeFinishFrame();
@@ -1176,28 +1190,31 @@ void endFrame(RendererCore*) {
   pushHead = pushCursor();
   // Once every 5 s: frame rate and load, for xemu runs and soak logs.
   static unsigned frames = 0;
-  static unsigned long verts = 0, rewinds = 0, bumps = 0, probeVerts = 0;
+  static unsigned long verts = 0, rewinds = 0, bumps = 0, probeVerts = 0,
+                       maskDraws = 0;
   static DWORD since = GetTickCount();
   frames++;
   verts += frameVerts;
   rewinds += frameRewinds;
   bumps += frameBumps;
   probeVerts += frameProbeVerts;
-  frameVerts = frameRewinds = frameBumps = frameProbeVerts = 0;
+  maskDraws += frameMaskDraws;
+  frameVerts = frameRewinds = frameBumps = frameProbeVerts = frameMaskDraws = 0;
   const DWORD now = GetTickCount();
   if (now - since >= 5000) {
     uint32_t dxtBytes = 0, rgbaBytes = 0, dxtCount = 0;
     XboxDxt::totals(&dxtBytes, &rgbaBytes, &dxtCount);
     printf("TyraX Xbox: %u fps, %lu vertices a frame, %lu push rewinds, "
            "%u DXT textures %u KB (RGBA %u KB), %lu bump draws a frame, "
-           "room probe %s (%lu vertices a frame)\n",
+           "room probe %s (%lu vertices a frame), %lu shadow-mask draws a "
+           "frame\n",
            frames * 1000 / (now - since), verts / frames, rewinds, dxtCount,
            dxtBytes / 1024, rgbaBytes / 1024, bumps / frames,
            !probeReady() ? (probe.color ? "filling" : "off")
            : probe.floor ? "on, floor mode" : "on",
-           probeVerts / frames);
+           probeVerts / frames, maskDraws / frames);
     frames = 0;
-    verts = rewinds = bumps = probeVerts = 0;
+    verts = rewinds = bumps = probeVerts = maskDraws = 0;
     since = now;
   }
 }
@@ -1478,6 +1495,117 @@ void setModulate2x(bool on) {
 // image, N facing the camera), the light's direction in it, and the
 // light's cone x falloff, all into bumpLight as specular colour bytes.
 // `s` is one light's constants as drawStaticBag builds them.
+namespace {
+
+// --- The shadow mask on the stencil buffer, as pc_platform.cpp runs it
+// (RendererCoreAlphaMask on the GS): bit 7 = the framebuffer alpha's mask
+// bit (1 = shadow), bits 0-6 = the count target. pbGL keeps the stencil
+// state but never sends STENCIL_FUNC_REF, so the reference goes out raw.
+
+void setStencilRef(DWORD ref) {
+  if (ref == stencilRef) return;
+  stencilRef = ref;
+  uint32_t* p = pb_begin();
+  p = pb_push1(p, NV097_SET_STENCIL_FUNC_REF, ref);
+  pb_end(p);
+}
+
+// Back to what every other draw expects: colour on, no stencil test.
+void maskIdle() {
+  maskGate = false;
+  if (!stencilOn) return;
+  stencilOn = false;
+  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+  glDisable(GL_STENCIL_TEST);
+}
+
+// One quad over the whole viewport, untextured and depth-blind: the
+// stencil-only clears and the count resolve. pbGL's z for z 0 is mid-range;
+// with the depth test off it does not matter.
+void stencilQuad() {
+  glMatrixMode(GL_PROJECTION);
+  glLoadIdentity();
+  glMatrixMode(GL_MODELVIEW);
+  glLoadIdentity();
+  glDisable(GL_TEXTURE_2D);
+  glDisable(GL_DEPTH_TEST);
+  glDepthMask(GL_FALSE);
+  glDisable(GL_ALPHA_TEST);
+  glDisable(GL_BLEND);
+  glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+  glEnable(GL_STENCIL_TEST);
+  pendingDxt = nullptr;
+  const Vec4 pos[4] = {Vec4(-1.0F, -1.0F, 0.0F, 1.0F),
+                       Vec4(1.0F, -1.0F, 0.0F, 1.0F),
+                       Vec4(1.0F, 1.0F, 0.0F, 1.0F),
+                       Vec4(-1.0F, 1.0F, 0.0F, 1.0F)};
+  const unsigned char white[16] = {255, 255, 255, 255, 255, 255, 255, 255,
+                                   255, 255, 255, 255, 255, 255, 255, 255};
+  drawInline(GL_QUADS, 4, pos, white, nullptr);
+  glDepthMask(GL_TRUE);
+  stencilOn = true;
+  maskIdle();
+}
+
+// Zero the stencil bits in `bits` only (a CLEAR_SURFACE takes all eight).
+void clearStencilBits(DWORD bits) {
+  glStencilMask(bits);
+  glStencilFunc(GL_ALWAYS, 0, 0xFF);
+  glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+  setStencilRef(0);
+  stencilQuad();
+}
+
+// The bag's stencil state; true = the bag only writes the mask.
+bool applyMaskState(const StaPipBag* bag) {
+  const PipelineInfoBag* info = bag->info;
+  if (maskMode == MaskMode::Convex) {
+    // Camera-front faces carry alpha 0x80 (set the bit), back faces 0
+    // (clear it), where they pass the depth test.
+    float a = 128.0F;
+    if (bag->color && bag->color->single) a = bag->color->single->a;
+    else if (bag->color && bag->color->many) a = bag->color->many[0].a;
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glEnable(GL_STENCIL_TEST);
+    glStencilMask(0x80);
+    glStencilFunc(GL_ALWAYS, 0, 0xFF);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+    setStencilRef(a >= 64.0F ? 0x80 : 0);
+    stencilOn = true;
+    frameMaskDraws++;
+    return true;
+  }
+  if (maskMode == MaskMode::Count) {
+    // Front faces add (additiveBlendFix), back faces subtract. Saturating,
+    // like the GS's count (which clamps at 0): in xemu the wrapping ops the
+    // PC uses left stray counts around the casters.
+    const bool down = info && info->subtractiveBlendFix != 0;
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glEnable(GL_STENCIL_TEST);
+    glStencilMask(0x7F);
+    glStencilFunc(GL_ALWAYS, 0, 0xFF);
+    glStencilOp(GL_KEEP, GL_KEEP, down ? GL_DECR : GL_INCR);
+    stencilOn = true;
+    frameMaskDraws++;
+    return true;
+  }
+  if (info && info->dateLit) {
+    // TEST.DATE: draw only where the mask bit is 0 (no shadow).
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glEnable(GL_STENCIL_TEST);
+    glStencilMask(0);
+    glStencilFunc(GL_EQUAL, 0, 0x80);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    setStencilRef(0);
+    stencilOn = true;
+    maskGate = true;
+  } else {
+    maskIdle();
+  }
+  return false;
+}
+}  // namespace
+
 static void buildBumpLight(const float* s, bool strip, u32 n, const Vec4* pos,
                     const float* m, const float* uv, const float* view) {
   bumpLight.resize(static_cast<size_t>(n) * 4);
@@ -1926,10 +2054,17 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   } else {
     glDisable(GL_BLEND);
   }
+  // The shadow mask (alphaMask): volume bags write only the stencil.
+  const bool maskOnly = applyMaskState(bag);
+  if (maskOnly) {
+    glDisable(GL_ALPHA_TEST);
+    pendingAlphaKill = false;
+  }
   // GS fog: F/255 = w * scale/255 + offset/255, as the NV2A's linear fog
   // p0 + w * p1 - 1 (pendingFog), in render targets too, as on the PC.
   const auto& fogState = core->fog;
-  pendingFog.on = fogState.enabled && !(bag->info && bag->info->fogDisabled);
+  pendingFog.on = fogState.enabled && !maskOnly &&
+                 !(bag->info && bag->info->fogDisabled);
   if (pendingFog.on) {
     pendingFog.p1 = fogState.scale / 255.0F;
     pendingFog.p0 = fogState.offset / 255.0F + 1.0F;
@@ -1943,7 +2078,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   // The room probe's face this frame (see RoomProbe): the same draw again
   // into the probe's surface, unfogged, with the face's camera.
   const XboxDxt::Texture* mainDxt = pendingDxt;
-  const bool toProbe = probe.begun && targetSize == 0 && !env &&
+  const bool toProbe = probe.begun && targetSize == 0 && !env && !maskOnly &&
                        zType != PipelineZTest_AllPass &&
                        probeSees(positions, n, m,
                                  core->renderer3D.getView().data);
@@ -2086,6 +2221,7 @@ void forgetTexture(const Texture* texture) {
 
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
   Vif1Queue::beforeForeignWork();  // the 3D recorded before it goes first
+  maskIdle();
   const auto& settings = core->getSettings();
   const float texW = static_cast<float>(texture->getWidth());
   const float texH = static_cast<float>(texture->getHeight());
@@ -2132,12 +2268,64 @@ void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
   glEnd();
 }
 
-// The shadow mask: not on Xbox yet (the PC runs it on the stencil buffer).
-// Light passes gated by it draw ungated.
-void alphaMask(AlphaMaskStep) {
-  // No stencil mask on the Xbox yet (docs/xbox-target.md), but the recorded
-  // scene still goes first, as on the PC.
+// The shadow mask steps (pc.hpp AlphaMaskStep), on the stencil buffer as on
+// the PC: see the mask section above drawStaticBag.
+void alphaMask(AlphaMaskStep step) {
+  // Foreign GS work on the PS2 submits StaPip's recorded draws first: the
+  // scene is drawn before the mask brackets, not inside them.
   Vif1Queue::beforeForeignWork();
+  switch (step) {
+    case AlphaMaskStep::Begin:
+      clearStencilBits(0x80);
+      maskMode = MaskMode::Convex;
+      break;
+    case AlphaMaskStep::MaskClear:
+      clearStencilBits(0x80);
+      break;
+    case AlphaMaskStep::BeginKeep:
+      maskMode = MaskMode::Convex;
+      break;
+    case AlphaMaskStep::CountBegin:
+      clearStencilBits(0x7F);
+      maskMode = MaskMode::Count;
+      break;
+    case AlphaMaskStep::CountResolve:
+      // count != 0 -> set the mask bit (an OR, like the GS resolve sprite).
+      glStencilMask(0x80);
+      glStencilFunc(GL_NOTEQUAL, 0, 0x7F);
+      glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+      setStencilRef(0x80);
+      stencilQuad();
+#ifdef TYRA_XBOX_MASK_DEBUG
+      {
+        glStencilMask(0);
+        glStencilFunc(GL_EQUAL, 0, 0x80);
+        glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+        setStencilRef(0x80);
+        glMatrixMode(GL_PROJECTION); glLoadIdentity();
+        glMatrixMode(GL_MODELVIEW); glLoadIdentity();
+        glDisable(GL_TEXTURE_2D); glDisable(GL_DEPTH_TEST);
+        glDisable(GL_ALPHA_TEST); glEnable(GL_BLEND);
+        glBlendEquation(GL_FUNC_ADD);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glEnable(GL_STENCIL_TEST);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        pendingDxt = nullptr;
+        const Vec4 pos[4] = {Vec4(-1.0F, -1.0F, 0.0F, 1.0F), Vec4(1.0F, -1.0F, 0.0F, 1.0F),
+                             Vec4(1.0F, 1.0F, 0.0F, 1.0F), Vec4(-1.0F, 1.0F, 0.0F, 1.0F)};
+        const unsigned char red[16] = {255, 0, 0, 128, 255, 0, 0, 128, 255, 0, 0, 128, 255, 0, 0, 128};
+        drawInline(GL_QUADS, 4, pos, red, nullptr);
+      }
+#endif
+      maskMode = MaskMode::Colour;
+      break;
+    case AlphaMaskStep::End:
+    case AlphaMaskStep::CountAbort:
+      maskMode = MaskMode::Colour;
+      break;
+  }
+  stencilOn = true;
+  maskIdle();
 }
 
 }  // namespace Pc
