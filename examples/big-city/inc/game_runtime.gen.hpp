@@ -3683,7 +3683,7 @@ struct ShadowSubBox {
 // keyed by gameModels index; cleared whenever the model table changes size.
 inline std::vector<std::vector<ShadowSubBox>> g_shadowSubBoxes;
 
-// Modified by TyraX (GoBox): a stripped part drops its triangle list after
+// Modified by TyraX Omni: a stripped part drops its triangle list after
 // load (see loadModel); the rare consumers that want triangles get them
 // back from the strip here. Runs are `run` vertices long and independent;
 // joins and padding make zero-area triangles, which are skipped.

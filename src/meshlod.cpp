@@ -285,7 +285,7 @@ void decimate(Mesh& w, size_t targetVerts, bool lockBorders) {
 // Modified by TyraX: seam-aware tiers for meshes that keep their authored
 // normals (smoothModelNormals). The half-edge collapse below locks every UV
 // seam, and a scanned or AI-generated prop is mostly seams: measured on the
-// GoBox safe-room props, its first tier kept 63% of the strip vertices and
+// AI-generated furniture props, its first tier kept 63% of the strip vertices and
 // the second never shrank enough to keep. meshoptimizer's simplifier moves
 // seam vertices in pairs along the seam instead (MIT, vendor/meshoptimizer),
 // and reaches 50% / 25% of the triangles at ~0.5% / ~1.5-4% of the object's

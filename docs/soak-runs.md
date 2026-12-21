@@ -86,7 +86,7 @@ parts:
 
 So the HUD's MEM and the PROFILE line's MEM use the same rule on both
 targets. Growth over hours means the same thing on both. The absolute
-numbers do not match: in Lucid's lighting room the PC reads about 21 MB where
+numbers do not match: in a lighting test room the PC reads about 21 MB where
 PCSX2 reads about 29 MB. The PS2-only buffers (VU1 packets, stamp records)
 do not exist on PC, and a software GL driver keeps texture copies in the heap.
 Use the PC for trends and leaks. Use PCSX2 for the budget.
