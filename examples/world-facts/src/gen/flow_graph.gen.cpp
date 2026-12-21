@@ -7,6 +7,7 @@
 #include "scripts/flow_nodes.hpp"  // custom-node C++ bodies
 #include "input_map.gen.hpp"  // On Action / Set Input Preset
 #include "facts.gen.hpp"  // World Facts store + save walks
+#include "txiop.gen.hpp"  // IOP Available / Run IOP Job
 #include "scripts/live_debug.gen.hpp"  // Live Debugger hits / halt / force-fire
 #include "scripts/live_logic.gen.hpp"  // Live Logic: a patched graph runs on the interpreter
 
@@ -60,10 +61,25 @@ static inline void flowSetDynText(ScriptContext& ctx, int slot,
 
 // Graph events (Send Event / On Event), one game-global namespace:
 // power-on
+// The arrays are the script API's (tyrax.hpp), so tyrax::sendEvent
+// and an On Event node meet on the same bus.
+#if defined(TYRAX_SCRIPT_API)
+static unsigned char* const flowEvtCur = tyrax::detail::g_evtCur;
+static float* const flowEvtCurVal = tyrax::detail::g_evtCurVal;
+static unsigned char* const flowEvtNext = tyrax::detail::g_evtNext;
+static float* const flowEvtNextVal = tyrax::detail::g_evtNextVal;
+static_assert(tyrax::EVENT_COUNT == 1, "tyrax/names.gen.hpp is stale");
+// Mail a script's onStart sent into the scene just loaded.
+static inline bool flowEvtSentThisScene(int i, unsigned int gen) {
+  return tyrax::detail::g_evtNextGen[i] == gen;
+}
+#else  // an owned pre-API script.hpp: the graphs' own arrays
 static unsigned char flowEvtCur[1] = {};
 static float flowEvtCurVal[1] = {};
 static unsigned char flowEvtNext[1] = {};
 static float flowEvtNextVal[1] = {};
+static inline bool flowEvtSentThisScene(int, unsigned int) { return false; }
+#endif
 
 // The bus. Registered before every graph script, so `cur` is
 // already this frame's mail by the time any receiver looks.
@@ -75,11 +91,18 @@ class FlowEventBus : public Script {
     // while the author was looking at it.
     if (livedbg::halted()) return;
     if (ctx.sceneGeneration != generation_) {
-      // A scene (re)load must not deliver the old scene's mail.
+      // A scene (re)load must not deliver the old scene's mail -
+      // but a script's onStart may already have sent this scene's
+      // (tyrax::sendEvent stamps the generation): that is kept for
+      // the next frame.
       generation_ = ctx.sceneGeneration;
       for (int i = 0; i < 1; ++i) {
-        flowEvtCur[i] = flowEvtNext[i] = 0;
-        flowEvtCurVal[i] = flowEvtNextVal[i] = 0.0F;
+        flowEvtCur[i] = 0;
+        flowEvtCurVal[i] = 0.0F;
+        if (!flowEvtSentThisScene(i, ctx.sceneGeneration)) {
+          flowEvtNext[i] = 0;
+          flowEvtNextVal[i] = 0.0F;
+        }
       }
       return;
     }
@@ -120,6 +143,10 @@ static inline void factWritePos(int slot, float x, float y,
   factPos[slot][0] = x;
   factPos[slot][1] = y;
   factPos[slot][2] = z;
+}
+void factStore(int slot, float v) { factWrite(slot, v, -1000); }
+void factStorePos(int slot, float x, float y, float z) {
+  factWritePos(slot, x, y, z, -1000);
 }
 static const char* const factEnum1[3] = {"Broken", "Powered", "Overloaded"};  // world.power.state
 static inline std::string flowEnumText(float v,

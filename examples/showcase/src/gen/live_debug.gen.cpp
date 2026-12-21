@@ -253,6 +253,11 @@ void pollCommand() {
     // as PCSX2 does.
     got = (size_t)Tyra::DevLink::readCommand(c, (int)sizeof(c));
   } else {
+    // A disc boot has no editor on the other end - and every failed open
+    // on cdrom0: is a directory read plus a seek (~100 ms with real disc
+    // timing) that also stalls any background disc read.
+    static const bool onDisc = Tyra::FileUtils::getCwd().rfind("cdrom", 0) == 0;
+    if (onDisc) return;
     FILE* f = fopen(Tyra::FileUtils::fromCwd("livedbg.cmd").c_str(), "rb");
     if (!f) return;  // no editor attached (or a shipped build)
     got = fread(c, 1, sizeof(c), f);
@@ -612,6 +617,18 @@ void tickImpl(ScriptContext& ctx) {
   // The self-screenshot runs HERE for the same reason the VU capture's write
   // does: the tick sits between frames, so the buffer it reads is finished and
   // no renderer DMA is in flight to race the reverse FIFO.
+#if defined(TYRAX_PARITY_FRAME)
+  // Side by side (docs/pc-target.md): the same frame photographed on PC and
+  // in PCSX2, with the camera it was drawn from, for tools/pc-parity.sh.
+  if (frameNo == (unsigned int)(TYRAX_PARITY_FRAME) && ctx.engine) {
+    frameShotWanted = true;
+    const float* m = ctx.engine->renderer.core.renderer3D.getViewProj().data;
+    printf("PARITY frame %u viewproj", frameNo);
+    for (int i = 0; i < 16; ++i) printf(" %.4f", m[i]);
+    printf("\n");
+    fflush(stdout);
+  }
+#endif
   if (frameShotWanted) {
     frameShotWanted = false;
     writeFrameCapture(ctx);

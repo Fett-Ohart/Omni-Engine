@@ -29,6 +29,7 @@
 #define MA_IMPLEMENTATION
 #include "miniaudio.h"
 #if defined(NXDK)
+#include <cstdlib>
 #include <SDL.h>
 #endif
 
@@ -261,6 +262,20 @@ bool startDevice() {
   }
   ma_device_start(&device);
   deviceUp = true;
+  // Modified by TyraX Omni: stop the device before the program's statics go.
+  // std::exit (window closed, TYRA_PC_SCREENSHOT) destroys the kernel
+  // stand-in's semaphore table while the device thread could still be in
+  // the callback signalling one (SignalSema), which crashed on exit now and
+  // then. An atexit handler registered here runs before the statics built
+  // earlier are destroyed.
+  static bool exitHook = false;
+  if (!exitHook) {
+    exitHook = true;
+    std::atexit([] {
+      if (deviceUp) ma_device_uninit(&device);
+      deviceUp = false;
+    });
+  }
   return true;
 }
 #endif

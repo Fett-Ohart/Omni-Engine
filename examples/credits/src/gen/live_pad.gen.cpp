@@ -88,6 +88,10 @@ void applyState(const unsigned char* b) {
 
 void poll() {
   static unsigned char b[PAD_FILE_SIZE];
+  // Disc boot: no editor can write livepad.bin there, and each poll would
+  // cost a disc seek (~200 ms with real timing) - skip the file channel.
+  static const bool onDisc = Tyra::FileUtils::getCwd().rfind("cdrom", 0) == 0;
+  if (onDisc) return;
   FILE* f = fopen(Tyra::FileUtils::fromCwd("livepad.bin").c_str(), "rb");
   if (!f) {  // nobody is driving (or this is a shipped build)
     if (active) dropOverlay();

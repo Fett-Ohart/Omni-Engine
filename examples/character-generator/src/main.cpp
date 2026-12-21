@@ -3,6 +3,7 @@
 #include <cstring>
 #include <graph.h>  // graph_get_region - the PAL-picture promotion below
 #include "terrain_game.hpp"
+#include "txiop.gen.hpp"
 
 int main(int argc, char** argv) {
   // "Run on PS2" launches this game over the network (ps2client execee).
@@ -73,6 +74,10 @@ int main(int argc, char** argv) {
   // map, a feed camera for the camera feed. Computed at build time - see
   // projectNeedsEnvMap / projectNeedsCamFeed in the editor's templates.cpp.
   options.envMapTarget = false;
+  // A second 64 KB env target: the shared reflection probe is captured over
+  // two frames into it and swapped in, so no frame pays the whole capture
+  // (docs/reflective-materials.md, "Amortised capture").
+  options.envMapDoubleBuffered = false;
   options.camFeedTarget = false;
   // Triple buffering (Preferences > Display > Triple buffering, docs/
   // frame-pacing.md): present from a vblank interrupt instead of stalling
@@ -90,7 +95,16 @@ int main(int argc, char** argv) {
   // (tools/ps2link), which bakes usbd+ps2kbd+ps2mouse into its own boot - it
   // loads none of its own. See docs/ps2link-setup.md and docs/keyboard-mouse.md.
   options.loadUsbKbdMouseUnderPs2Link = false;
+  // Tools > Loading Screens > Boot sequence: the engine's logo on or off.
+  options.showBanner = true;
   Tyra::Engine engine(options);
+  // IOP co-processor compute (docs/iop-compute.md). Must come AFTER the Engine
+  // is built: its IrxLoader is what resets the IOP and applies the SBV patch
+  // that makes loading a module from a buffer possible at all. Doing it here
+  // rather than in a frame is deliberate - init() loads the module and spends
+  // ~10 ms calibrating the IOP, which belongs in the boot. With the preference
+  // off this is an inline no-op, so the line is emitted unconditionally.
+  Character_generator::txiop::init();
   Character_generator::TerrainGame game(&engine);
   engine.run(&game);
   SleepThread();

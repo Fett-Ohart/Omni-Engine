@@ -1,9 +1,9 @@
-name: character-generator-c78c1d4f
+name: character-generator-84459313
 volumes:
   tyra-game-volume:
   tyra-engine:
     external: true
-    name: tyra-engine-5de0959b
+    name: tyra-engine-0e3f1590
 services:
   compiler:
     environment:
@@ -17,4 +17,4 @@ services:
       - tyra-game-volume:/src
       - tyra-engine:/tyra
       - ./:/host
-      - "F:/Projects/tyra-editor/vendor/tyra:/engine-src:ro"
+      - "/tmp/p285/vendor/tyra:/engine-src:ro"

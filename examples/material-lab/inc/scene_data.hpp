@@ -21,6 +21,10 @@ struct SceneObjectData {
              //    baked clone objects via SCROLLERS/SCROLLER_CLONES)
              // 20=comment (an editor-only note: no geometry, no
              //    collision, and its text never leaves the editor)
+             // 23=cloth (a simulated sheet: its mesh is rebuilt
+             //    every frame by updateCloths - see CLOTHS below)
+             // 24=wind (a source that blows cloth along its own
+             //    +Z; invisible, no geometry - see WINDS below)
   float position[3];
   float rotation[3];  // degrees
   float scale[3];
@@ -107,13 +111,21 @@ struct SceneObjectData {
   float modelYaw; // content-forward correction (deg around model Y),
                   // between scale and rotation - X-forward-authored models
                   // set +-90; runtime facing (faceYaw/AI) stays pure
+  int footIk;     // terrain-aware post-animation two-leg solver
+  int ikNeural;   // learned VU0 landing predictor (raycast-gated)
+  float ikNeuralStrength; // 0..1 residual influence
+  const char *ikLeftHip, *ikLeftKnee, *ikLeftAnkle;
+  const char *ikRightHip, *ikRightKnee, *ikRightAnkle;
+  float ikSole, ikProbeUp, ikProbeDown, ikPlant, ikRelease, ikPelvis;
+  float ikMaxFootAngle, ikToeClearance;
   int primDetail;        // segments (curved) or box subdivisions/edge
   int primRings;  // cylinders: 1 = also subdivide the side along
                   // the axis (one ring per four segments), which is
                   // what a light overhead needs to shade smoothly
   int layer;      // streaming layer (SCENE_LAYER_* tables), -1 = none:
                   // always resident, never streamed out
-  int batchStatic; // 1 = may merge into a combined static batch bag
+  int batchStatic; // 1 = may merge into a combined static batch bag,
+                   // 2 = drawn instanced (one shared model copy)
                    // (build-time verdict: non-moving primitive or
                    // compact model with no special runtime path)
   float vuParams[4]; // the four numbers this mesh hands to the
@@ -130,6 +142,12 @@ struct SceneObjectData {
   int emitAdditive = 0; // emitters: 1 = additive blending (fire)
   int emitFrames = 1;   // flipbook frames: MATERIAL_PATHS material..+N-1
   float emitFps = 0.0F; // flipbook frames per second
+  int damageable;  // 1 = takes weapon damage (docs/weapons.md);
+                   // 0 = scenery, bullets only leave an impact
+  float health;    // hit points at scene start (damageable only)
+  int deathAct;    // at 0 hp: 0 hide, 1 despawn, 2 stay, 3 knock over
+  int hitFx;       // impact burst override: 0 = the weapon decides,
+                   // 1 sparks, 2 blood, 3 dust, 4 none
 };
 
 // An Area object's box (type 17): the unit cube under
@@ -247,7 +265,22 @@ inline constexpr EmitterLayerData EMITTER_LAYERS[1] = {
     {-1, -1, {0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 1.0F}}
 };
 inline constexpr SceneObjectData EMITTER_LAYER_OBJECTS[1] = {
-    {0, {0.0F, 0.5F, 0.0F}, {0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 1.0F}, {0.6F, 0.6F, 0.6F}, 0, 1.0F, 0.35F, 0.5F, 1, 3.0F, -1, -1, 0, 0, 0, 0, 24, 0.5F, 1, 0, 3.0F, 20.0F, 9.8F, 1.0F, 1.5F, 1.0F, 0.6F, 0, -1, 1, 15.0F, 0.0F, 0, 1, 0, 1.0F, 8.0F, 0, 0.0F, 0, 25.0F, 0, 0, 0, 0, 0.0F, 0, 0, 0, 0, 0, 0, -1, "", 1, 1, 1.0F, -1.0F, -1.0F, 0.0F, 16, 0, -1, 0, {0.0F, 0.0F, 0.0F, 0.0F}, -1, 0.0F, false, 8, 0, 1, 12.0F},
+    {0, {0.0F, 0.5F, 0.0F}, {0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 1.0F}, {0.6F, 0.6F, 0.6F}, 0, 1.0F, 0.35F, 0.5F, 1, 1.0F, -1, -1, 0, 0, 0, 0, 24, 0.5F, 1, 0, 3.0F, 20.0F, 9.8F, 1.0F, 1.5F, 1.0F, 0.6F, 0, -1, 1, 15.0F, 0.0F, 0, 1, 0, 1.0F, 8.0F, 0, 0.0F, 0, 25.0F, 0, 0, 0, 0, 0.0F, 0, 0, 0, 0, 0, 0, -1, "", 1, 1, 1.0F, -1.0F, -1.0F, 0.0F, 0, 0, 0.65F, "", "", "", "", "", "", 0.08F, 0.35F, 0.75F, 0.12F, 0.22F, 0.35F, 35.0F, 0.1F, 16, 0, -1, 0, {0.0F, 0.0F, 0.0F, 0.0F}, -1, 0.0F, false, 8, 0, 1, 12.0F, 0, 100.0F, 0, 0},
+};
+
+struct LipSyncData { int scene; int emitter; int speaker; int first; int count; };
+inline constexpr int LIP_SYNC_RATE = 30;  // envelope samples per second
+inline constexpr int LIP_SYNC_COUNT = 0;
+inline constexpr LipSyncData LIP_SYNCS[1] = {
+    {-1, -1, -1, 0, 0}
+};
+inline constexpr unsigned char LIP_ENVELOPES[1] = {0
+};
+
+struct ObjectPaletteData { int scene; int object; int variant; };
+inline constexpr int OBJECT_PALETTE_COUNT = 0;
+inline constexpr ObjectPaletteData OBJECT_PALETTES[1] = {
+    {-1, -1, 0}
 };
 
 extern const unsigned long long SCENE_0_OBJECT_ID_HASHES[];
@@ -342,6 +375,43 @@ inline constexpr ReverbZoneData REVERB_ZONES[1] = {
     {0, -1, 0, 0, 0, 0, 0}
 };
 
+// A simulated sheet (type 23). The grid is integrated every
+// frame on VU0 (COP2 macro mode) and the player is a collider,
+// so walking into a curtain lifts it. What is NOT here is the
+// sheet's size or place: that is the object's own transform,
+// read live every step.
+struct ClothData {
+  int scene;       // scene index
+  int object;      // the cloth's index in its scene table
+  int cols, rows;  // particles across and down
+  int pin;         // 0 none, 1 top edge, 2 top corners,
+                   // 3 top+bottom, 4 left edge, 5 four corners
+  int iterations;  // relaxation sweeps per step (stiffness)
+  float damping;   // velocity lost per step, 0..1
+  float gravity;   // units/s^2 down
+  float wind;      // gust acceleration amplitude
+  float windDir;   // gust bearing, degrees around world Y
+  float push;      // the player's radius to this cloth
+};
+inline constexpr int CLOTH_COUNT = 0;
+inline constexpr ClothData CLOTHS[1] = {
+    {0, -1, 2, 2, 1, 2, 0.03F, 9.8F, 0.0F, 0.0F, 0.9F}
+};
+
+// A placed source of wind. It blows every Cloth within reach
+// along its own local +Z, and sources ADD UP on each sheet.
+// Hiding the object switches it off.
+struct WindData {
+  int scene;       // scene index
+  int object;      // the source's index in its scene table
+  float strength;  // acceleration at the source, units/s^2
+  float radius;    // reach; 0 = the whole scene, no falloff
+};
+inline constexpr int WIND_COUNT = 0;
+inline constexpr WindData WINDS[1] = {
+    {0, -1, 0.0F, 0.0F}
+};
+
 // Raytraced-mirror model proxies: decimated triangle lists
 // in MODEL LOCAL space, 15 floats per triangle (pos + uv
 // per corner). The game transforms them by the target's
@@ -434,7 +504,12 @@ struct PortalData {
   int candCount;
 };
 inline constexpr int PORTAL_COUNT = 0;
-inline constexpr PortalData PORTALS[1] = {
+// PORTALS is writable: Set Portal Target rewires an entry at
+// runtime. PORTALS_AUTHORED keeps the editor's answer.
+inline constexpr PortalData PORTALS_AUTHORED[1] = {
+    {0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0}
+};
+inline PortalData PORTALS[1] = {
     {0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0}
 };
 inline constexpr int PORTAL_VIEW_OBJECTS[1] = {-1};
@@ -586,8 +661,8 @@ inline constexpr int BLOB_SHADOWS = 0;
 inline constexpr float PROJ_SHADOW_DISTANCE = 50.0F;
 inline constexpr int BLOB_SHADOWS_USED = 0;
 inline constexpr int BLSS_ADAPTIVE = 0;
+inline constexpr int BLSS_PARTICLES = 0;
 #define BLSS_SCENE_ON 0
-#define BLSS_SCENE_NET 0
 inline constexpr int PROJ_SHADOWS_USED = 0;
 inline constexpr bool SPOT_SHADOW_VOLUMES_USED = false;
 inline constexpr int POSTFX_DOFS[SCENE_COUNT] = {0};
