@@ -84,6 +84,8 @@ Environment variables the PC build reads:
 | Variable | Effect |
 |---|---|
 | `TYRA_PC_WIDTH`, `TYRA_PC_HEIGHT` | Window size (default 1280x720). A window wider than 3:2 switches the engine to widescreen. |
+| `TYRA_PC_FULLSCREEN=1` | Full screen on the main monitor at its own resolution (overrides the size above). |
+| `TYRA_PC_TITLE` | Window title (default `TyraX (PC)`). |
 | `TYRA_PC_SCREENSHOT=path.png@N` | Saves frame N (default 120) as a PNG and exits. Frames are counted from the engine's start, so the first ~120 are the start-up banner. |
 | `TYRA_PC_DEBUG=1` | Prints the first few static-pipeline draws. |
 | `TYRA_PC_BAGDUMP=N` | Prints every static bag drawn in frame N with what it asks of the GS (texture, colours, env mapping, blend, depth, shadow-mask gate) and the dynamic lights it gets. The first thing to read when the PC picture differs from PCSX2. |
@@ -108,6 +110,7 @@ Without a controller, the keyboard is pad 1:
 | Space / Backspace / R / E | Cross / Circle / Square / Triangle |
 | 1 / 2 / 3 / 4 | L1 / L2 / R1 / R2 |
 | Enter / Tab | Start / Select |
+| Esc | Quit the game (PC only) |
 | F / G | L3 / R3 |
 
 ## Status
