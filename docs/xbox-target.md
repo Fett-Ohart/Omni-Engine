@@ -35,6 +35,7 @@ a GPU, and puts only the console-specific parts in `vendor/tyra/xbox`:
 | `vendor/tyra/xbox/src/xbox_strtod.cpp` | Real `strtod`/`strtof`/`strtold` (nxdk's are `assert(0)` stubs): every float read from text goes through them. |
 | `tools/xbox/pdclib_float.py`, `pdclib_float.c` | Run by `setup.sh`: give PDCLib's `printf` family `%f`, `%e` and `%g`. |
 | `tools/xbox/pbkit_surface.py`, `pbkit_surface.c` | Run by `setup.sh`: give pbkit `pb_target_surface` / `pb_target_back_surface` (anti-aliasing). |
+| `tools/xbox/normal_from_color.py` | Makes `xbox-res/<path>.nrm.png` normal-map twins from colour textures (bump mapping). |
 | `tools/xbox/xbe_flags.py` | Run after `cxbe`: clears the XBE's "limit to 64 MB" flag, so a console with a 128 MB upgrade gives the game all of it. A 64 MB console runs it as before. |
 
 ### Vertex program (GPU lighting)
@@ -216,6 +217,31 @@ and turns fog off after it, keeping pbGL's sprites and text unfogged.
 unlit, non-env bags, cone and distance falloff on top of the vertex
 colour, no N.L. They run in the CPU colour loop those bags already have.
 
+### Bump mapping (normal-map twins)
+
+A 3D texture `x.png` with an `x.nrm.png` twin in the project's `xbox-res/`
+folder (beside `x.hd.png`, Xbox disc only) is drawn bumpy under spot and
+point lights. The twin is an ordinary tangent-space normal map, OpenGL
+convention (green = up the image), encoded DXT like any other texture and
+bound on texture unit 1.
+
+- Per draw, the light that reaches the bag best (cone x distance falloff x
+  colour, sampled over its vertices) is picked; the others stay in the
+  per-vertex colour as before ("Fog and dynamic lights").
+- The CPU builds each triangle's tangent frame from positions and UVs and
+  sends the light direction in that frame as the vertex's specular colour.
+- Register combiners: `colour = texture * 2 * (vertex + lightColour *
+  dot(normal, lightVector))`. The vector's length carries the falloff and
+  its z component equals it, so a flat texel gets exactly the light the PS2
+  adds (no N.L there); bumps only tilt it brighter or darker.
+- Lit (vertex-program) bags and the lightmap-style projected pools
+  (a flashlight drawn as a gobo pool) are not bumped yet.
+
+`tools/xbox/normal_from_color.py <project> <paths under bin/>` makes a twin
+from a colour texture's brightness (`--strength`, `--size`, `--invert`).
+A real normal map (for example a CC0 set's `_nor_gl` file) is better: copy
+it to `xbox-res/<path>.nrm.png`.
+
 ### Render targets (mirrors, camera feeds)
 
 On the PS2, the env map and the camera feed (CCTV monitors, the hand mirror)
@@ -350,6 +376,7 @@ Each of these cost a debugging session; the fix is in the tree.
 | Ground cover (grass cards) and the GS alpha test | Grass expanded on the CPU like the PC ([ground-cover.md](ground-cover.md) "PC and Xbox"); clear cutout texels dropped with `GL_ALPHA_TEST` (GEQUAL 1/128); the grass test project builds as an ISO, not yet seen in xemu |
 | Skinned characters (SkelInstance) | Work, skinned on the GPU ("Skinning" above); the character-generator example matches the CPU-skinned picture |
 | Fog, dynamic lights (spot, point) | Work ("Fog and dynamic lights" above); checked in xemu on the lighting example |
+| Bump mapping | Works under spot/point lights from `.nrm.png` twins ("Bump mapping" above); checked in xemu on a mansion test scene (80,000 vertices, 20 bumped draws a frame) |
 | Packed meshes, post FX, shadows | Not yet (follows the PC target's order) |
 
 ## Plan from here

@@ -309,7 +309,7 @@ void release(Texture* t) {
   *t = Texture{};
 }
 
-uint32_t* push(uint32_t* p, const Texture& t, bool alphaKill) {
+uint32_t* push(uint32_t* p, const Texture& t, bool alphaKill, unsigned unit) {
   auto mask = [](uint32_t m, uint32_t v) {
     return (v << (__builtin_ffs(static_cast<int>(m)) - 1)) & m;
   };
@@ -328,12 +328,13 @@ uint32_t* push(uint32_t* p, const Texture& t, bool alphaKill) {
                      mask(NV097_SET_TEXTURE_CONTROL0_MIN_LOD_CLAMP, 0) |
                      mask(NV097_SET_TEXTURE_CONTROL0_MAX_LOD_CLAMP, 4095);
   if (alphaKill) control |= mask(NV097_SET_TEXTURE_CONTROL0_ALPHA_KILL_ENABLE, 1);
-  p = pb_push1(p, NV097_SET_TEXTURE_OFFSET, t.offset);
-  p = pb_push1(p, NV097_SET_TEXTURE_FORMAT, t.format);
-  p = pb_push1(p, NV097_SET_TEXTURE_PALETTE, 0);
-  p = pb_push1(p, NV097_SET_TEXTURE_ADDRESS, kWrap);
-  p = pb_push1(p, NV097_SET_TEXTURE_CONTROL0, control);
-  p = pb_push1(p, NV097_SET_TEXTURE_FILTER, filter);
+  const uint32_t u = unit * 64;  // the next unit's methods start 0x40 on
+  p = pb_push1(p, NV097_SET_TEXTURE_OFFSET + u, t.offset);
+  p = pb_push1(p, NV097_SET_TEXTURE_FORMAT + u, t.format);
+  p = pb_push1(p, NV097_SET_TEXTURE_PALETTE + u, 0);
+  p = pb_push1(p, NV097_SET_TEXTURE_ADDRESS + u, kWrap);
+  p = pb_push1(p, NV097_SET_TEXTURE_CONTROL0 + u, control);
+  p = pb_push1(p, NV097_SET_TEXTURE_FILTER + u, filter);
   return p;
 }
 

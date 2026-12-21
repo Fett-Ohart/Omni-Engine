@@ -106,6 +106,7 @@ std::vector<unsigned char> colors;
 std::vector<float> uvs;
 std::vector<Vec4> skinned;  // a GPU-skinned part drawn by another pass
 std::vector<float> fogWs;    // per-vertex fog distance (clip w)
+std::vector<unsigned char> bumpLight;  // per-vertex tangent light + falloff
 
 // --- The push buffer. pbkit's default is 512 KB, rewound once a frame (at
 // the swap): pbGL's immediate mode spends ~17 words a vertex, so a scene
@@ -115,7 +116,7 @@ std::vector<float> fogWs;    // per-vertex fog distance (clip w)
 constexpr DWORD kPushBytes = 4 * 1024 * 1024;
 constexpr size_t kPushSlack = 64 * 1024 / 4;  // words kept free for state
 uint32_t* pushHead = nullptr;                // where the buffer starts
-unsigned long frameVerts = 0, frameRewinds = 0;
+unsigned long frameVerts = 0, frameRewinds = 0, frameBumps = 0;
 
 uint32_t* pushCursor() {
   uint32_t* p = pb_begin();
@@ -327,6 +328,166 @@ void drawInline(GLenum prim, u32 n, const Vec4* pos,
   pb_end(p);
   endPendingTexture();
   frameVerts += n;
+}
+
+// --- Bump mapping (docs/xbox-target.md, "Bump mapping"). One light (the
+// first dynamic light on the bag: the flashlight or a lamp) is added per
+// pixel through the texture's normal map instead of per vertex. Per vertex
+// the CPU hands over a light vector in the triangle's tangent space: the
+// light's direction along the surface in x, y and 1 in z, all scaled by the
+// light's cone x falloff, as the specular colour (0..255 = -1..1; the fixed
+// pipeline does not pass specular alpha through). The combiners do, per
+// pixel:
+//   colour = base * (vertex colour + light colour * max(N.V, 0)) * 2
+// with N the normal map's texel: a flat texel gets exactly the PS2's light,
+// relief catches more or less of it. Texture unit 1 holds the normal map, read
+// with the same UVs as unit 0.
+const XboxDxt::Texture* pendingNormalMap = nullptr;
+float pendingBumpColor[3] = {0, 0, 0};  // light colour, 0..1 of the half scale
+
+// Register-combiner words: an input is source (4 bits), alpha (1 bit) and
+// mapping (3 bits); A is the top byte.
+constexpr DWORD kRcZero = 0x0, kRcC0 = 0x1, kRcV0 = 0x4, kRcV1 = 0x5,
+                kRcT0 = 0x8, kRcT1 = 0x9, kRcSpare0 = 0xC;
+constexpr DWORD kMapUnsigned = 0, kMapInvert = 1, kMapExpand = 2;
+constexpr DWORD rcIn(DWORD src, bool alpha, DWORD map) {
+  return src | (alpha ? 0x10u : 0u) | (map << 5);
+}
+constexpr DWORD rcInputs(DWORD a, DWORD b, DWORD c, DWORD d) {
+  return (a << 24) | (b << 16) | (c << 8) | d;
+}
+
+uint32_t* pushBumpCombiner(uint32_t* p) {
+  const DWORD one = rcIn(kRcZero, false, kMapInvert);
+  // Stage 0: spare0.rgb = expand(T1) . expand(V1) (N.L, all three
+  // channels); spare0.a = T0.a * V0.a * 2 (the GS's alpha modulate).
+  p = pb_push1(p, NV097_SET_COMBINER_COLOR_ICW + 0,
+               rcInputs(rcIn(kRcT1, false, kMapExpand),
+                        rcIn(kRcV1, false, kMapExpand), 0, 0));
+  p = pb_push1(p, NV097_SET_COMBINER_COLOR_OCW + 0,
+               NvMask(NV097_SET_COMBINER_COLOR_OCW_AB_DST, kRcSpare0) |
+                   NvMask(NV097_SET_COMBINER_COLOR_OCW_AB_DOT_ENABLE, 1));
+  p = pb_push1(p, NV097_SET_COMBINER_ALPHA_ICW + 0,
+               rcInputs(rcIn(kRcT0, true, kMapUnsigned),
+                        rcIn(kRcV0, true, kMapUnsigned), 0, 0));
+  p = pb_push1(p, NV097_SET_COMBINER_ALPHA_OCW + 0,
+               NvMask(NV097_SET_COMBINER_ALPHA_OCW_AB_DST, kRcSpare0) |
+                   NvMask(NV097_SET_COMBINER_ALPHA_OCW_OP, 2));  // x2
+  // Stage 1: spare0.rgb = max(N.L, 0) * C0 + V0 (the unsigned read of
+  // spare0 clamps it at 0).
+  p = pb_push1(p, NV097_SET_COMBINER_COLOR_ICW + 4,
+               rcInputs(rcIn(kRcSpare0, false, kMapUnsigned),
+                        rcIn(kRcC0, false, kMapUnsigned),
+                        rcIn(kRcV0, false, kMapUnsigned), one));
+  p = pb_push1(p, NV097_SET_COMBINER_COLOR_OCW + 4,
+               NvMask(NV097_SET_COMBINER_COLOR_OCW_SUM_DST, kRcSpare0));
+  // Stage 2: spare0.rgb = spare0 * T0 * 2.
+  p = pb_push1(p, NV097_SET_COMBINER_COLOR_ICW + 8,
+               rcInputs(rcIn(kRcSpare0, false, kMapUnsigned),
+                        rcIn(kRcT0, false, kMapUnsigned), 0, 0));
+  p = pb_push1(p, NV097_SET_COMBINER_COLOR_OCW + 8,
+               NvMask(NV097_SET_COMBINER_COLOR_OCW_AB_DST, kRcSpare0) |
+                   NvMask(NV097_SET_COMBINER_COLOR_OCW_OP, 2));
+  for (DWORD s = 1; s < 3; s++) {  // alpha: spare0.a kept from stage 0
+    p = pb_push1(p, NV097_SET_COMBINER_ALPHA_ICW + s * 4, 0);
+    p = pb_push1(p, NV097_SET_COMBINER_ALPHA_OCW + s * 4, 0);
+  }
+  const DWORD c0 = 0xFF000000u |
+                   (static_cast<DWORD>(pendingBumpColor[0] * 255.0F) << 16) |
+                   (static_cast<DWORD>(pendingBumpColor[1] * 255.0F) << 8) |
+                   static_cast<DWORD>(pendingBumpColor[2] * 255.0F);
+  p = pb_push1(p, NV097_SET_COMBINER_FACTOR0, c0);
+  p = pb_push1(p, NV097_SET_COMBINER_CONTROL,
+               NvMask(NV097_SET_COMBINER_CONTROL_FACTOR0,
+                      NV097_SET_COMBINER_CONTROL_FACTOR0_SAME_FACTOR_ALL) |
+                   NvMask(NV097_SET_COMBINER_CONTROL_FACTOR1,
+                          NV097_SET_COMBINER_CONTROL_FACTOR1_SAME_FACTOR_ALL) |
+                   NvMask(NV097_SET_COMBINER_CONTROL_ITERATION_COUNT, 3));
+  // Final combiner: out = spare0 (pushFog replaces CW0 when fogged).
+  p = pb_push1(p, NV097_SET_COMBINER_SPECULAR_FOG_CW0,
+               NvMask(NV097_SET_COMBINER_SPECULAR_FOG_CW0_D_SOURCE, kRcSpare0));
+  p = pb_push1(p, NV097_SET_COMBINER_SPECULAR_FOG_CW1,
+               NvMask(NV097_SET_COMBINER_SPECULAR_FOG_CW1_G_SOURCE, kRcSpare0) |
+                   NvMask(NV097_SET_COMBINER_SPECULAR_FOG_CW1_G_ALPHA, 1));
+  p = pb_push1(p, NV097_SET_SHADER_STAGE_PROGRAM,
+               NvMask(NV097_SET_SHADER_STAGE_PROGRAM_STAGE0, 1) |  // 2D
+                   NvMask(NV097_SET_SHADER_STAGE_PROGRAM_STAGE1, 1));
+  return p;
+}
+
+// After a bump draw: unit 1 off again (pbGL believes it is), and pbGL's own
+// combiner back at its next flush (a texenv change marks it dirty).
+void endBump() {
+  uint32_t* p = pb_begin();
+  p = pb_push1(p, NV097_SET_TEXTURE_CONTROL0 + 64, 0);
+  pb_end(p);
+  const GLfloat kick[4] = {1.0F / 255.0F, 0.0F, 0.0F, 0.0F};
+  const GLfloat none[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+  glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, kick);
+  glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, none);
+  pendingNormalMap = nullptr;
+}
+
+// A bump-mapped draw: position (0), colour (3), light vector + falloff
+// (4, specular), fog (5, optional), UV for both units (9, 10).
+void drawInlineBump(GLenum prim, u32 n, const Vec4* pos,
+                    const unsigned char* rgba, const unsigned char* light,
+                    const float* uv, const float* fog) {
+  if (!fog) pendingFog.on = false;
+  const DWORD words = 9 + (fog ? 1 : 0);
+  reservePush(static_cast<size_t>(n) * words + n * words / 2040 + 128);
+  pbgl_state_flush();
+  const DWORD stride = words * 4;
+  constexpr DWORD kAttrSpecular = 4, kAttrTex1 = 10;
+  uint32_t* p = pb_begin();
+  if (pendingDxt) p = XboxDxt::push(p, *pendingDxt, pendingAlphaKill);
+  p = XboxDxt::push(p, *pendingNormalMap, false, 1);
+  p = pushBumpCombiner(p);
+  p = pushFog(p);
+  p = pushFormat(p, kAttrPos, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
+                 stride);
+  p = pushFormat(p, kAttrColor, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_D3D,
+                 4, stride);
+  p = pushFormat(p, kAttrSpecular,
+                 NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_D3D, 4, stride);
+  p = pushFormat(p, kAttrFog, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F,
+                 fog ? 1 : 0, fog ? stride : 0);
+  p = pushFormat(p, kAttrTex0, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 2,
+                 stride);
+  p = pushFormat(p, kAttrTex1, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 2,
+                 stride);
+  p = pb_push1(p, NV097_SET_BEGIN_END, prim + 1);
+  const u32 perSlice = 2040 / words;
+  auto bgra = [](const unsigned char* c) {
+    return static_cast<uint32_t>(c[2]) | (static_cast<uint32_t>(c[1]) << 8) |
+           (static_cast<uint32_t>(c[0]) << 16) |
+           (static_cast<uint32_t>(c[3]) << 24);
+  };
+  for (u32 first = 0; first < n; first += perSlice) {
+    const u32 count = std::min(perSlice, n - first);
+    pb_push(p++, NV2A_SUPPRESS_COMMAND_INCREMENT(NV097_INLINE_ARRAY),
+            count * words);
+    for (u32 i = first; i < first + count; i++) {
+      std::memcpy(p, pos[i].xyzw, 12);
+      p += 3;
+      *p++ = bgra(&rgba[i * 4]);
+      *p++ = bgra(&light[i * 4]);
+      if (fog) std::memcpy(p++, &fog[i], 4);
+      std::memcpy(p, &uv[i * 2], 8);
+      std::memcpy(p + 2, &uv[i * 2], 8);
+      p += 4;
+    }
+  }
+  p = pb_push1(p, NV097_SET_BEGIN_END, NV097_SET_BEGIN_END_OP_END);
+  for (DWORD attr : {kAttrPos, kAttrColor, kAttrSpecular, kAttrFog, kAttrTex0,
+                     kAttrTex1})
+    p = pushFormat(p, attr, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0, 0);
+  p = endFog(p);
+  pb_end(p);
+  endBump();
+  endPendingTexture();
+  frameVerts += n;
+  frameBumps++;
 }
 
 
@@ -680,22 +841,23 @@ void endFrame(RendererCore*) {
   pushHead = pushCursor();
   // Once every 5 s: frame rate and load, for xemu runs and soak logs.
   static unsigned frames = 0;
-  static unsigned long verts = 0, rewinds = 0;
+  static unsigned long verts = 0, rewinds = 0, bumps = 0;
   static DWORD since = GetTickCount();
   frames++;
   verts += frameVerts;
   rewinds += frameRewinds;
-  frameVerts = frameRewinds = 0;
+  bumps += frameBumps;
+  frameVerts = frameRewinds = frameBumps = 0;
   const DWORD now = GetTickCount();
   if (now - since >= 5000) {
     uint32_t dxtBytes = 0, rgbaBytes = 0, dxtCount = 0;
     XboxDxt::totals(&dxtBytes, &rgbaBytes, &dxtCount);
     printf("TyraX Xbox: %u fps, %lu vertices a frame, %lu push rewinds, "
-           "%u DXT textures %u KB (RGBA %u KB)\n",
+           "%u DXT textures %u KB (RGBA %u KB), %lu bump draws a frame\n",
            frames * 1000 / (now - since), verts / frames, rewinds, dxtCount,
-           dxtBytes / 1024, rgbaBytes / 1024);
+           dxtBytes / 1024, rgbaBytes / 1024, bumps / frames);
     frames = 0;
-    verts = rewinds = 0;
+    verts = rewinds = bumps = 0;
     since = now;
   }
 }
@@ -779,23 +941,21 @@ GLuint textureFor(Texture* tex) {
   return id;
 }
 
-// The 3D draws' textures, compressed (xbox_dxt.hpp) unless the build asks
-// for the uncompressed path (TYRA_XBOX_RGBA_TEXTURES) or the texture cannot
-// be (a render target, a size that is not a power of two).
-// A higher-resolution source for a 3D texture (docs/xbox-target.md,
-// "Textures"): next to `wall.png` the Xbox disc may carry `wall.hd.png`
+// An Xbox-only twin of a texture's source file (docs/xbox-target.md,
+// "Textures"): next to `wall.png` the Xbox disc may carry `wall<suffix>.png`
 // (from the project's xbox-res/ folder), up to 2048x2048, power-of-two
-// sides. UVs are 0..1, so only the detail changes. Sprites keep the
-// original: their sizes are in its pixels.
-bool loadHdSource(const Texture* tex, std::vector<unsigned char>* rgba, int* w,
-                  int* h) {
+// sides: `.hd` a sharper copy (UVs are 0..1, so only the detail changes;
+// sprites keep the original, their sizes are in its pixels), `.nrm` a
+// normal map.
+bool loadTwin(const Texture* tex, const char* suffix,
+              std::vector<unsigned char>* rgba, int* w, int* h) {
   const std::string& src = tex->sourcePath;
   const size_t dot = src.find_last_of('.');
   const size_t slash = src.find_last_of("/\\");
   if (src.empty() || dot == std::string::npos ||
       (slash != std::string::npos && dot < slash))
     return false;
-  const std::string hd = src.substr(0, dot) + ".hd" + src.substr(dot);
+  const std::string hd = src.substr(0, dot) + suffix + src.substr(dot);
   if (FILE* f = std::fopen(hd.c_str(), "rb")) {
     std::fclose(f);
   } else {
@@ -832,6 +992,9 @@ bool loadHdSource(const Texture* tex, std::vector<unsigned char>* rgba, int* w,
   return true;
 }
 
+// The 3D draws' textures, compressed (xbox_dxt.hpp) unless the build asks
+// for the uncompressed path (TYRA_XBOX_RGBA_TEXTURES) or the texture cannot
+// be (a render target, a size that is not a power of two).
 const XboxDxt::Texture* dxtFor(Texture* tex) {
 #if defined(TYRA_XBOX_RGBA_TEXTURES)
   (void)tex;
@@ -844,13 +1007,36 @@ const XboxDxt::Texture* dxtFor(Texture* tex) {
   XboxDxt::Texture& t = dxtTextures[tex];
   int w = 0, h = 0;
   std::vector<unsigned char> rgba;
-  if (loadHdSource(tex, &rgba, &w, &h)) {
+  if (loadTwin(tex, ".hd", &rgba, &w, &h)) {
     if (!XboxDxt::make(rgba.data(), w, h, &t)) t = XboxDxt::Texture{};
   }
   if (!t.offset && tex->core && tex->core->data) {
     rgba = toRgba(tex);
     if (!XboxDxt::make(rgba.data(), tex->core->width, tex->core->height, &t))
       t = XboxDxt::Texture{};
+  }
+  return t.offset ? &t : nullptr;
+#endif
+}
+
+// A 3D texture's normal map (docs/xbox-target.md, "Bump mapping"):
+// `wall.nrm.png` next to `wall.png` (from xbox-res/), tangent space, +Y up
+// in the image (OpenGL style), encoded like the colour textures.
+std::unordered_map<const Texture*, XboxDxt::Texture> normalMaps;
+const XboxDxt::Texture* normalMapFor(const Texture* tex) {
+#if defined(TYRA_XBOX_RGBA_TEXTURES)
+  (void)tex;
+  return nullptr;
+#else
+  auto it = normalMaps.find(tex);
+  if (it != normalMaps.end())
+    return it->second.offset ? &it->second : nullptr;
+  XboxDxt::Texture& t = normalMaps[tex];
+  int w = 0, h = 0;
+  std::vector<unsigned char> rgba;
+  if (loadTwin(tex, ".nrm", &rgba, &w, &h)) {
+    for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 255;  // opaque: DXT1
+    if (!XboxDxt::make(rgba.data(), w, h, &t)) t = XboxDxt::Texture{};
   }
   return t.offset ? &t : nullptr;
 #endif
@@ -946,6 +1132,99 @@ void setModulate2x(bool on) {
 }
 
 }  // namespace
+
+// Bump mapping's per-vertex half (drawInlineBump): for each vertex, its
+// triangle's tangent frame from positions and UVs (T along +u, B up the
+// image, N facing the camera), the light's direction in it, and the
+// light's cone x falloff, all into bumpLight as specular colour bytes.
+// `s` is one light's constants as drawStaticBag builds them.
+static void buildBumpLight(const float* s, bool strip, u32 n, const Vec4* pos,
+                    const float* m, const float* uv, const float* view) {
+  bumpLight.resize(static_cast<size_t>(n) * 4);
+  // The camera's world position: -R^T t of the view matrix.
+  float eye[3];
+  for (int j = 0; j < 3; j++)
+    eye[j] = -(view[j * 4 + 0] * view[12] + view[j * 4 + 1] * view[13] +
+               view[j * 4 + 2] * view[14]);
+  auto world = [&](u32 i, float* w) {
+    const Vec4& v = pos[i];
+    for (int r = 0; r < 3; r++)
+      w[r] = m[r] * v.x + m[4 + r] * v.y + m[8 + r] * v.z + m[12 + r];
+  };
+  auto dot = [](const float* a, const float* b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  };
+  auto normalize = [&](float* a) {
+    const float l2 = dot(a, a);
+    if (l2 < 1e-20F) return false;
+    const float k = 1.0F / std::sqrt(l2);
+    a[0] *= k; a[1] *= k; a[2] *= k;
+    return true;
+  };
+  float T[3] = {1, 0, 0}, B[3] = {0, 1, 0}, N[3] = {0, 0, 1};
+  int frameTri = -1;
+  for (u32 i = 0; i < n; i++) {
+    const int tri = strip ? static_cast<int>(std::min(i, n >= 3 ? n - 3 : 0))
+                          : static_cast<int>(i / 3) * 3;
+    if (tri != frameTri && static_cast<u32>(tri) + 2 < n) {
+      float p0[3], p1[3], p2[3];
+      world(tri, p0); world(tri + 1, p1); world(tri + 2, p2);
+      const float e1[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+      const float e2[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+      const float du1 = uv[(tri + 1) * 2] - uv[tri * 2];
+      const float dv1 = uv[(tri + 1) * 2 + 1] - uv[tri * 2 + 1];
+      const float du2 = uv[(tri + 2) * 2] - uv[tri * 2];
+      const float dv2 = uv[(tri + 2) * 2 + 1] - uv[tri * 2 + 1];
+      float n2[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
+                     e1[0] * e2[1] - e1[1] * e2[0]};
+      const float det = du1 * dv2 - du2 * dv1;
+      if (normalize(n2) && std::fabs(det) > 1e-12F) {
+        const float r = 1.0F / det;
+        float t2[3], bv[3];  // dP/du, dP/dv
+        for (int k = 0; k < 3; k++) {
+          t2[k] = (e1[k] * dv2 - e2[k] * dv1) * r;
+          bv[k] = (e2[k] * du1 - e1[k] * du2) * r;
+        }
+        const float toEye[3] = {eye[0] - p0[0], eye[1] - p0[1], eye[2] - p0[2]};
+        if (dot(n2, toEye) < 0.0F)
+          for (float& c : n2) c = -c;
+        // Gram-Schmidt T against N; "up the image" is -v (rows go down).
+        const float tn = dot(t2, n2);
+        for (int k = 0; k < 3; k++) t2[k] -= n2[k] * tn;
+        if (normalize(t2)) {
+          float b2[3] = {n2[1] * t2[2] - n2[2] * t2[1],
+                         n2[2] * t2[0] - n2[0] * t2[2],
+                         n2[0] * t2[1] - n2[1] * t2[0]};
+          if (dot(b2, bv) > 0.0F)
+            for (float& c : b2) c = -c;
+          for (int k = 0; k < 3; k++) {
+            T[k] = t2[k]; B[k] = b2[k]; N[k] = n2[k];
+          }
+        }
+      }
+      frameTri = tri;
+    }
+    float w[3];
+    world(i, w);
+    const float d[3] = {w[0] - s[0], w[1] - s[1], w[2] - s[2]};
+    const float dist2 = dot(d, d);
+    const float t = std::max(d[0] * s[4] + d[1] * s[5] + d[2] * s[6], 0.0F);
+    const float cone = std::clamp((t * t - s[7] * dist2) * s[3], 0.0F, 1.0F);
+    const float axial = std::clamp(1.0F - dist2 * s[11], 0.0F, 1.0F);
+    float L[3] = {-d[0], -d[1], -d[2]};
+    if (!normalize(L)) L[2] = 1.0F;
+    // The vector is the light's sideways lean along the surface, plus 1 up
+    // the normal: a flat texel (0, 0, 1) then gets exactly the light the PS2
+    // adds (no N.L in its colour paths), and a tilted one more or less as
+    // it faces the light along the surface.
+    const float k = 127.5F * cone * axial;
+    unsigned char* o = &bumpLight[static_cast<size_t>(i) * 4];
+    o[0] = toByte(127.5F + k * dot(L, T));
+    o[1] = toByte(127.5F + k * dot(L, B));
+    o[2] = toByte(127.5F + k);
+    o[3] = 255;
+  }
+}
 
 // Dynamic lights (spot and point: the flashlight, lamps) as the PC's vertex
 // shader adds them: on unlit, non-env bags, cone and distance falloff added
@@ -1059,6 +1338,38 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
     o[11] = 1.0F / range2;
   }
 
+  // Bump mapping: the first dynamic light goes per pixel through the
+  // texture's normal map (drawInlineBump) instead of into the colours.
+  const XboxDxt::Texture* normalMap =
+      spots && textured && !gpuLit ? normalMapFor(bag->texture->texture)
+                                   : nullptr;
+  const unsigned int firstVertexSpot = normalMap ? 1 : 0;
+  if (normalMap && spots > 1) {
+    // The bump light is the one that reaches this bag most (sampled).
+    float best = -1.0F;
+    unsigned int bestK = 0;
+    for (unsigned int k = 0; k < spots; k++) {
+      const float* s = spot[k];
+      float sum = 0.0F;
+      for (u32 i = 0; i < n; i += 7) {
+        const Vec4& v = positions[i];
+        const float dx = m[0] * v.x + m[4] * v.y + m[8] * v.z + m[12] - s[0];
+        const float dy = m[1] * v.x + m[5] * v.y + m[9] * v.z + m[13] - s[1];
+        const float dz = m[2] * v.x + m[6] * v.y + m[10] * v.z + m[14] - s[2];
+        const float dist2 = dx * dx + dy * dy + dz * dz;
+        const float t = std::max(dx * s[4] + dy * s[5] + dz * s[6], 0.0F);
+        sum += std::clamp((t * t - s[7] * dist2) * s[3], 0.0F, 1.0F) *
+               std::clamp(1.0F - dist2 * s[11], 0.0F, 1.0F);
+      }
+      sum *= s[8] + s[9] + s[10];
+      if (sum > best) {
+        best = sum;
+        bestK = k;
+      }
+    }
+    for (int c = 0; c < 12; c++) std::swap(spot[0][c], spot[bestK][c]);
+  }
+
   colors.resize(static_cast<size_t>(gpuLit ? 0 : n) * 4);
   for (u32 i = 0; i < (gpuLit ? 0U : n); i++) {
     float r, g, b, a;
@@ -1091,7 +1402,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
       const float wx = m[0] * v.x + m[4] * v.y + m[8] * v.z + m[12];
       const float wy = m[1] * v.x + m[5] * v.y + m[9] * v.z + m[13];
       const float wz = m[2] * v.x + m[6] * v.y + m[10] * v.z + m[14];
-      for (unsigned int k = 0; k < spots; k++) {
+      for (unsigned int k = firstVertexSpot; k < spots; k++) {
         const float* s = spot[k];
         const float dx = wx - s[0], dy = wy - s[1], dz = wz - s[2];
         const float dist2 = dx * dx + dy * dy + dz * dz;
@@ -1205,6 +1516,16 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
       }
       fogW = fogWs.data();
     }
+    if (normalMap) {
+      buildBumpLight(spot[0], prim == GL_TRIANGLE_STRIP, n, positions, m,
+                     uvs.data(), core->renderer3D.getView().data);
+      pendingNormalMap = normalMap;
+      for (int k = 0; k < 3; k++)
+        pendingBumpColor[k] = std::min(spot[0][8 + k] / 256.0F, 1.0F);
+      drawInlineBump(prim, n, positions, colors.data(), bumpLight.data(),
+                     uvs.data(), fogW);
+      return;
+    }
     drawInline(prim, n, positions, colors.data(),
                textured ? uvs.data() : nullptr, fogW);
     return;
@@ -1277,6 +1598,11 @@ void forgetTexture(const Texture* texture) {
   if (dxt != dxtTextures.end()) {
     if (dxt->second.memory) dxtGraveyard.push_back(dxt->second);
     dxtTextures.erase(dxt);
+  }
+  auto nrm = normalMaps.find(texture);
+  if (nrm != normalMaps.end()) {
+    if (nrm->second.memory) dxtGraveyard.push_back(nrm->second);
+    normalMaps.erase(nrm);
   }
 }
 
