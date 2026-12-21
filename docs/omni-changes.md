@@ -61,6 +61,7 @@ that only touch the PS2 side are offered back upstream.
 | 49 | Xbox: 3D textures are DXT1/DXT5 with full mip chains and trilinear filtering (encoded at load, `xbox_dxt.cpp`), about a third of the memory; `forgetTexture` frees them after the swap. `TYRA_XBOX_RGBA_TEXTURES` keeps the old path | Xbox target |
 | 50 | Xbox: video mode from the dashboard settings: 720p (1280x720) where allowed, else 640x480 (480p where allowed), and 16:9 anamorphic widescreen; `TYRA_XBOX_NO_720P` keeps 640x480 | Xbox target |
 | 51 | Xbox: 4x anti-aliasing at 640x480 (multisampled surface averaged into the back buffer at the swap); `TYRA_XBOX_AA` = 4, 2 or 0; `setup.sh` adds a surface switch to nxdk's pbkit | Xbox target |
+| 53 | Xbox: sharper textures: a project's `xbox-res/` folder is copied over `bin/` on the Xbox disc only, and a 3D texture `x.png` with an `x.hd.png` twin there (up to 2048x2048) is drawn from the twin | Xbox target |
 
 ## Platform rule
 

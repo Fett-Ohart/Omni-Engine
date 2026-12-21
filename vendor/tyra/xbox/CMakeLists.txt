@@ -194,11 +194,18 @@ set(EXTRACT_XISO ${NXDK_DIR}/tools/extract-xiso/build/extract-xiso)
 # (or xemu set to 128 MB) gives the game all its memory.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(XBE_FLAGS ${CMAKE_CURRENT_SOURCE_DIR}/../../../tools/xbox/xbe_flags.py)
+# Extra folders after `res` are copied over it, in order (a game's Xbox-only
+# files, e.g. higher-resolution textures: docs/xbox-target.md, "Textures").
 function(tyra_xbox_game target title res)
   set(_dir ${CMAKE_BINARY_DIR}/${target}-disc)
+  set(_overlays)
+  foreach(_extra ${ARGN})
+    list(APPEND _overlays COMMAND ${CMAKE_COMMAND} -E copy_directory ${_extra} ${_dir})
+  endforeach()
   add_custom_command(TARGET ${target} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory ${_dir}
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${res} ${_dir}
+    ${_overlays}
     COMMAND ${CXBE} -OUT:${_dir}/default.xbe -TITLE:${title} $<TARGET_FILE:${target}>
     COMMAND ${Python3_EXECUTABLE} ${XBE_FLAGS} ${_dir}/default.xbe
     COMMAND ${EXTRACT_XISO} -c ${_dir} ${CMAKE_BINARY_DIR}/${target}.iso
@@ -218,5 +225,10 @@ if(TYRA_XBOX_GAME)
   add_executable(tyra-xbox-game ${GAME_SOURCES})
   target_include_directories(tyra-xbox-game PRIVATE ${TYRA_XBOX_GAME}/inc ${TYRA_XBOX_GAME}/src)
   target_link_libraries(tyra-xbox-game PRIVATE tyra_xbox)
-  tyra_xbox_game(tyra-xbox-game "TyraX game" ${TYRA_XBOX_GAME}/bin)
+  # <project>/xbox-res mirrors bin/ with files only the Xbox disc carries.
+  set(_xbox_res)
+  if(EXISTS ${TYRA_XBOX_GAME}/xbox-res)
+    set(_xbox_res ${TYRA_XBOX_GAME}/xbox-res)
+  endif()
+  tyra_xbox_game(tyra-xbox-game "TyraX game" ${TYRA_XBOX_GAME}/bin ${_xbox_res})
 endif()

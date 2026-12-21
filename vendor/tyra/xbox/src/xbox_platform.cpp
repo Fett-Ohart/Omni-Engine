@@ -21,6 +21,7 @@
 #include <pbkit/pbkit.h>
 #include <pbkit/nv_regs.h>
 #include <xboxkrnl/xboxkrnl.h>
+#include <png.h>
 #define GL_GLEXT_PROTOTYPES
 #include <pbgl.h>
 #include <GL/gl.h>
@@ -34,6 +35,7 @@ extern "C" GLboolean pbgl_state_flush(void);
 #include <cstdlib>
 #include <cstring>
 #include <unordered_map>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -718,6 +720,56 @@ GLuint textureFor(Texture* tex) {
 // The 3D draws' textures, compressed (xbox_dxt.hpp) unless the build asks
 // for the uncompressed path (TYRA_XBOX_RGBA_TEXTURES) or the texture cannot
 // be (a render target, a size that is not a power of two).
+// A higher-resolution source for a 3D texture (docs/xbox-target.md,
+// "Textures"): next to `wall.png` the Xbox disc may carry `wall.hd.png`
+// (from the project's xbox-res/ folder), up to 2048x2048, power-of-two
+// sides. UVs are 0..1, so only the detail changes. Sprites keep the
+// original: their sizes are in its pixels.
+bool loadHdSource(const Texture* tex, std::vector<unsigned char>* rgba, int* w,
+                  int* h) {
+  const std::string& src = tex->sourcePath;
+  const size_t dot = src.find_last_of('.');
+  const size_t slash = src.find_last_of("/\\");
+  if (src.empty() || dot == std::string::npos ||
+      (slash != std::string::npos && dot < slash))
+    return false;
+  const std::string hd = src.substr(0, dot) + ".hd" + src.substr(dot);
+  if (FILE* f = std::fopen(hd.c_str(), "rb")) {
+    std::fclose(f);
+  } else {
+    return false;
+  }
+  png_image image;
+  std::memset(&image, 0, sizeof(image));
+  image.version = PNG_IMAGE_VERSION;
+  if (!png_image_begin_read_from_file(&image, hd.c_str())) {
+    printf("TyraX Xbox: %s: %s\n", hd.c_str(), image.message);
+    return false;
+  }
+  const auto pow2 = [](png_uint_32 v) {
+    return v >= 4 && v <= 2048 && !(v & (v - 1));
+  };
+  if (!pow2(image.width) || !pow2(image.height)) {
+    printf("TyraX Xbox: %s is %ux%u, needs power-of-two sides 4..2048\n",
+           hd.c_str(), static_cast<unsigned>(image.width),
+           static_cast<unsigned>(image.height));
+    png_image_free(&image);
+    return false;
+  }
+  image.format = PNG_FORMAT_RGBA;
+  rgba->resize(PNG_IMAGE_SIZE(image));
+  if (!png_image_finish_read(&image, nullptr, rgba->data(), 0, nullptr)) {
+    printf("TyraX Xbox: %s: %s\n", hd.c_str(), image.message);
+    png_image_free(&image);
+    return false;
+  }
+  *w = static_cast<int>(image.width);
+  *h = static_cast<int>(image.height);
+  printf("TyraX Xbox: %s %dx%d (PS2 copy %dx%d)\n", hd.c_str(), *w, *h,
+         tex->core ? tex->core->width : 0, tex->core ? tex->core->height : 0);
+  return true;
+}
+
 const XboxDxt::Texture* dxtFor(Texture* tex) {
 #if defined(TYRA_XBOX_RGBA_TEXTURES)
   (void)tex;
@@ -728,8 +780,13 @@ const XboxDxt::Texture* dxtFor(Texture* tex) {
   if (it != dxtTextures.end())
     return it->second.offset ? &it->second : nullptr;
   XboxDxt::Texture& t = dxtTextures[tex];
-  if (tex->core && tex->core->data) {
-    const auto rgba = toRgba(tex);
+  int w = 0, h = 0;
+  std::vector<unsigned char> rgba;
+  if (loadHdSource(tex, &rgba, &w, &h)) {
+    if (!XboxDxt::make(rgba.data(), w, h, &t)) t = XboxDxt::Texture{};
+  }
+  if (!t.offset && tex->core && tex->core->data) {
+    rgba = toRgba(tex);
     if (!XboxDxt::make(rgba.data(), tex->core->width, tex->core->height, &t))
       t = XboxDxt::Texture{};
   }
@@ -753,9 +810,6 @@ unsigned char toByte(float v) {
   return static_cast<unsigned char>(std::clamp(v, 0.0F, 255.0F));
 }
 
-// Texturing as the GS does it: texel * colour / 128. GL 1.x vertex colours
-// stop at 1.0, so the colour goes in at half (c / 256) and the combiner
-// doubles the result (RGB_SCALE / ALPHA_SCALE 2).
 void startAa(bool hd) {
   if (TYRA_XBOX_AA < 2 || hd) return;  // 720p: no memory or fill rate to spare
   aa.scaleX = 2;
@@ -810,6 +864,9 @@ void resolveAa() {
   glDepthMask(GL_TRUE);
 }
 
+// Texturing as the GS does it: texel * colour / 128. GL 1.x vertex colours
+// stop at 1.0, so the colour goes in at half (c / 256) and the combiner
+// doubles the result (RGB_SCALE / ALPHA_SCALE 2).
 void setModulate2x(bool on) {
   if (on) {
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);

@@ -61,9 +61,11 @@ diff:
   Left: 2D (HUD, menus) at 720p is the PS2 raster stretched.
 - Anti-aliasing: 4x multisampling at 640x480 (2026-12-21). Left: measure
   its fill-rate cost on a real console (xemu's cost is not the GPU's).
-- Textures are DXT1/DXT5 with mipmaps (2026-12-21). Next: higher-res
-  Xbox-only texture sources on the disc (the editor's build writes them),
-  encoded by the same code.
+- Textures are DXT1/DXT5 with mipmaps (2026-12-21), and a project's
+  `xbox-res/<path>.hd.png` twins give the Xbox sharper ones (2026-12-21).
+  Left: the editor writing those twins itself (e.g. a GLB's embedded
+  texture over 512 px, which the PS2 build halves); encoding them at build
+  time instead of at load.
 - The cube example's runtime procedural rooms do not appear on Xbox (only
   the floor draws); not yet looked into.
 - Shared with PS2/PC: per-platform button prompts. The hard-drive install
