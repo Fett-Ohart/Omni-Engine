@@ -25,6 +25,14 @@ inline constexpr int ANIM_MODEL_COUNT = 1;
 inline const char* ANIM_MODEL_PATHS[ANIM_MODEL_COUNT > 0 ? ANIM_MODEL_COUNT : 1] = {
     "models/cat.tskl",
 };
+inline const int ANIM_MODEL_VARIANTS[ANIM_MODEL_COUNT > 0 ? ANIM_MODEL_COUNT : 1] = {0};
+
+struct CreatorLabel {
+  const char* id;
+  const char* label;
+};
+inline constexpr int CREATOR_LABEL_COUNT = 0;
+inline const CreatorLabel CREATOR_LABELS[CREATOR_LABEL_COUNT > 0 ? CREATOR_LABEL_COUNT : 1] = {{"", ""}};
 
 // .mtl libraries assigned to primitives (first material = surface)
 inline constexpr int MATERIAL_COUNT = 0;

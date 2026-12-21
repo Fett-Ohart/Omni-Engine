@@ -13,8 +13,12 @@ namespace livedbg {
 
 inline void hit(int) {}
 inline unsigned int takeRenderCostRequest() { return 0; }
+inline bool writeDevFile(const char*, const void*, int) { return false; }
+inline bool vuFrameTagging() { return false; }
+inline void vuFrameMark(const char*, int) {}
 inline bool halted() { return false; }
 inline bool attached() { return false; }
+inline bool needsFrameYield() { return false; }
 inline bool forced(int) { return false; }
 inline void timer(int, int) {}
 inline void factWrite(int, float, int) {}

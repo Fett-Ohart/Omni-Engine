@@ -146,7 +146,8 @@ Each of these cost a debugging session; the fix is in the tree.
 | Install to hard drive | Works in xemu: copies the disc to `E:`, the next boot reads from it ([hdd-install.md](hdd-install.md)) |
 | Memory card saves on the hard disk | Written; not yet run |
 | Audio | SDL2 audio device under the shared mixer; not yet listened to |
-| Skinned meshes, fog, extra lights, billboards, packed meshes, post FX, shadows | Not yet (follows the PC target's order) |
+| Billboard bags (rain, particle sprites) | Expanded into quads on the CPU like the PC (`platform/billboard_expand.hpp`); built, not yet seen in xemu |
+| Skinned meshes, fog, extra lights, packed meshes, post FX, shadows | Not yet (follows the PC target's order) |
 
 ## Plan from here
 

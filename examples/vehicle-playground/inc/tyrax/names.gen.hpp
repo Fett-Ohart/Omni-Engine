@@ -150,6 +150,17 @@ inline constexpr ObjectId Ravager1 = {0, 131};  // ravager-1
 inline constexpr ObjectId Pica1 = {0, 132};  // pica-1
 inline constexpr ObjectId Strix1 = {0, 133};  // strix-1
 inline constexpr ObjectId NightGarageBladeCopy = {0, 134};  // Night garage blade-copy
+inline constexpr ObjectId OrchardLane = {0, 135};  // Orchard lane
+inline constexpr ObjectId OrchardNorth = {0, 136};  // Orchard north
+inline constexpr ObjectId OrchardEast = {0, 137};  // Orchard east
+inline constexpr ObjectId ServiceRamp = {0, 138};  // Service ramp
+inline constexpr ObjectId QuarryRoad = {0, 139};  // Quarry road
+inline constexpr ObjectId QuarrySpur = {0, 140};  // Quarry spur
+inline constexpr ObjectId FreightLine = {0, 141};  // Freight line
+inline constexpr ObjectId ServiceLaneFlyover = {0, 142};  // Service lane flyover
+inline constexpr ObjectId Traffic0 = {0, 143};  // ~traffic-0
+inline constexpr ObjectId Traffic1 = {0, 144};  // ~traffic-1
+inline constexpr ObjectId Traffic2 = {0, 145};  // ~traffic-2
 }  // namespace Main
 
 namespace Dense {
@@ -393,6 +404,9 @@ inline constexpr ObjectId DenseWorkshop104 = {1, 236};  // Dense Workshop 104
 inline constexpr ObjectId DenseLoft105 = {1, 237};  // Dense Loft 105
 inline constexpr ObjectId DenseLoft106 = {1, 238};  // Dense Loft 106
 inline constexpr ObjectId DenseLoft107 = {1, 239};  // Dense Loft 107
+inline constexpr ObjectId Traffic0 = {1, 240};  // ~traffic-0
+inline constexpr ObjectId Traffic1 = {1, 241};  // ~traffic-1
+inline constexpr ObjectId Traffic2 = {1, 242};  // ~traffic-2
 }  // namespace Dense
 
 namespace Procedural {
@@ -510,6 +524,9 @@ inline constexpr ObjectId PaintedDistrictScatterTreeParkPineLargeX2zm1 = {2, 110
 inline constexpr ObjectId PaintedDistrictScatterTreeParkPineLargeX2z0 = {2, 111};  // Painted district scatter#tree-park-pine-large-x2z0
 inline constexpr ObjectId PaintedDistrictScatterTreeParkPineLargeX2z1 = {2, 112};  // Painted district scatter#tree-park-pine-large-x2z1
 inline constexpr ObjectId PaintedDistrictScatterTreeParkPineLargeX2z2 = {2, 113};  // Painted district scatter#tree-park-pine-large-x2z2
+inline constexpr ObjectId Traffic0 = {2, 114};  // ~traffic-0
+inline constexpr ObjectId Traffic1 = {2, 115};  // ~traffic-1
+inline constexpr ObjectId Traffic2 = {2, 116};  // ~traffic-2
 }  // namespace Procedural
 }  // namespace Objects
 
@@ -530,6 +547,7 @@ inline constexpr SoundId EngineIdle = {0};  // engine_idle
 inline constexpr SoundId EngineHigh = {1};  // engine_high
 inline constexpr SoundId TiresScreech = {2};  // tires_screech
 inline constexpr SoundId GearShift = {3};  // gear-shift
+inline constexpr SoundId PropBreak = {4};  // prop-break
 }  // namespace Sounds
 
 namespace Music {
@@ -606,7 +624,7 @@ namespace FactPositions {
 
 inline constexpr int EVENT_COUNT = 0;
 inline constexpr int HUD_BAR_SAVE_VALUE[1] = {-1};
-inline constexpr uint32_t OBJECT_NAME_HASH_0[135] = {
+inline constexpr uint32_t OBJECT_NAME_HASH_0[146] = {
     3580794642U, 1537549403U, 1554327022U, 1571104641U, 1587882260U, 490692690U, 473915071U, 457137452U,
     2425875246U, 2409097627U, 2392320008U, 2509763341U, 3987690535U, 3088789338U, 771972100U, 2330875958U,
     1176250954U, 1021384906U, 3909735537U, 417894066U, 11394321U, 4106947852U, 1252745466U, 4157280709U,
@@ -623,8 +641,10 @@ inline constexpr uint32_t OBJECT_NAME_HASH_0[135] = {
     3764171150U, 2492985722U, 2476208103U, 2459430484U, 2308431913U, 2291654294U, 2274876675U, 1794000395U,
     966995768U, 2442013656U, 3275682290U, 2240797550U, 3517775529U, 108022027U, 719448697U, 4272163513U,
     643193545U, 3747665612U, 2381570502U, 2807211438U, 2790433819U, 2773656200U, 2891099533U, 2874321914U,
-    2857544295U, 2840766676U, 2689768105U, 4152096167U, 2421553920U, 1291924023U, 4194341722U};
-inline constexpr uint32_t OBJECT_NAME_HASH_1[240] = {
+    2857544295U, 2840766676U, 2689768105U, 4152096167U, 2421553920U, 1291924023U, 4194341722U, 4214229806U,
+    609656983U, 4217390849U, 107564828U, 947868785U, 2355022327U, 1345727894U, 4039121081U, 627525895U,
+    610748276U, 661081133U};
+inline constexpr uint32_t OBJECT_NAME_HASH_1[243] = {
     3580794642U, 1537549403U, 1554327022U, 1571104641U, 1587882260U, 490692690U, 473915071U, 457137452U,
     2425875246U, 2409097627U, 2392320008U, 2509763341U, 3987690535U, 3088789338U, 771972100U, 2330875958U,
     1176250954U, 1021384906U, 3909735537U, 595062886U, 417894066U, 11394321U, 4106947852U, 1252745466U,
@@ -654,8 +674,9 @@ inline constexpr uint32_t OBJECT_NAME_HASH_1[240] = {
     1211302644U, 2261548417U, 2144105084U, 1060304073U, 940742169U, 1893573632U, 907186931U, 890409312U,
     1007852645U, 991075026U, 974297407U, 957519788U, 1074963121U, 1058185502U, 3642470014U, 856706979U,
     873484598U, 3625692395U, 2279311774U, 923817455U, 940595074U, 957372693U, 2212201298U, 3525026681U,
-    3868255448U, 247303497U, 3901810686U, 213748259U, 297636354U, 3952143543U, 3968921162U, 3985698781U};
-inline constexpr uint32_t OBJECT_NAME_HASH_2[114] = {
+    3868255448U, 247303497U, 3901810686U, 213748259U, 297636354U, 3952143543U, 3968921162U, 3985698781U,
+    627525895U, 610748276U, 661081133U};
+inline constexpr uint32_t OBJECT_NAME_HASH_2[117] = {
     3580794642U, 3987690535U, 3088789338U, 771972100U, 2330875958U, 1176250954U, 1021384906U, 3909735537U,
     4152096167U, 2421553920U, 1291924023U, 811038802U, 3890950396U, 3941283253U, 1190800141U, 1174022522U,
     1250755466U, 2775207784U, 2791985403U, 707041265U, 2159100960U, 2045592865U, 2028815246U, 1899338150U,
@@ -670,9 +691,9 @@ inline constexpr uint32_t OBJECT_NAME_HASH_2[114] = {
     581007299U, 564229680U, 1768399102U, 1751621483U, 3521922536U, 3538700155U, 3555477774U, 1224712156U,
     1241489775U, 1258267394U, 1275952274U, 1292729893U, 1242397036U, 2000206622U, 2016984241U, 1966651384U,
     3298451015U, 3281673396U, 1556493842U, 1539716223U, 71039420U, 87817039U, 104594658U, 1010143872U,
-    1026921491U, 1043699110U};
+    1026921491U, 1043699110U, 627525895U, 610748276U, 661081133U};
 inline const uint32_t* const OBJECT_NAME_HASHES[3] = {OBJECT_NAME_HASH_0, OBJECT_NAME_HASH_1, OBJECT_NAME_HASH_2};
-inline constexpr int OBJECT_NAME_COUNTS[3] = {135, 240, 114};
+inline constexpr int OBJECT_NAME_COUNTS[3] = {146, 243, 117};
 
 }  // namespace tyrax
 }  // namespace Vehicle_playground

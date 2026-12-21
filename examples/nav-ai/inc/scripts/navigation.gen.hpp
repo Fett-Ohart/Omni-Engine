@@ -16,6 +16,10 @@ void navChase(ScriptContext& ctx, int obj, float speed, float stopDist,
               float giveUpDist);
 void navFlee(ScriptContext& ctx, int obj, float speed, float safeDist);
 void navStop(ScriptContext& ctx, int obj);
+// A pedestrian: walks to random spots within `radius` of where it stands now,
+// "walk" while moving, "idle" while it pauses, yielding to anyone in front.
+// Objects with the Wander property start it by themselves (WANDERERS).
+void navWander(ScriptContext& ctx, int obj, float radius, float speed);
 
 // True while `obj` sees the player: within range, inside the vision cone of
 // fovDeg around the object's facing (+Z rotated by its Y rotation), and with

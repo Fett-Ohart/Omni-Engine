@@ -262,6 +262,76 @@ class TerrainGame : public Tyra::Game {
   void setupShadowDecals();   // per scene load: build the bags, take the pages
   void renderShadowDecals();  // per frame: one submit per resident group
 
+  // Instance sharing (INSTANCE_SHARING, docs/instance-sharing.md). A static
+  // model instance used to bake its own WORLD-space copy of every vertex:
+  // position, lit colour and ST, 48 bytes a vertex, per instance. A shared
+  // instance instead draws ONE model-space bake of the part (positions + STs,
+  // owned by the model, built on first use) under its own objMat, and owns
+  // only what really differs - its lit colours, which are themselves pooled
+  // by content, so instances that light identically share those too.
+  // Reference-counted on purpose: the model, every instance part and every
+  // pooled colour array hold their own reference, so whichever of
+  // freeModelAsset and the last GeoPart goes first, the arrays outlive every
+  // bag that points at them.
+  //
+  // NOT std::shared_ptr. This toolchain builds libstdc++'s shared_ptr with
+  // the MUTEX lock policy, so every control block runs pthread_mutex_init -
+  // one EE kernel semaphore each - and a city's few hundred shared parts ran
+  // the kernel out of semaphores mid-load: host: I/O (the log, Live
+  // Debugger, lazily loaded HUD textures) stopped dead while the game kept
+  // drawing. A plain counter is all a single-threaded owner needs.
+  template <class T>
+  class ShRef {
+   public:
+    ShRef() = default;
+    explicit ShRef(T* p) : p_(p) { if (p_) ++p_->refs; }
+    ShRef(const ShRef& o) : p_(o.p_) { if (p_) ++p_->refs; }
+    ShRef(ShRef&& o) noexcept : p_(o.p_) { o.p_ = nullptr; }
+    ShRef& operator=(ShRef o) {
+      T* t = p_;
+      p_ = o.p_;
+      o.p_ = t;
+      return *this;
+    }
+    ~ShRef() { reset(); }
+    void reset() {
+      if (p_ && --p_->refs == 0) delete p_;
+      p_ = nullptr;
+    }
+    T* get() const { return p_; }
+    T* operator->() const { return p_; }
+    T& operator*() const { return *p_; }
+    explicit operator bool() const { return p_ != nullptr; }
+    int useCount() const { return p_ ? p_->refs : 0; }
+
+   private:
+    T* p_ = nullptr;
+  };
+  struct SharedGeo {
+    int refs = 0;  // ShRef's count
+    BagArray<Tyra::Vec4> vertices;  // model space, UNSCALED (objMat scales)
+    BagArray<Tyra::Vec4> sts;
+    unsigned int stripRun = 0;  // as GeoPart::stripRun: 0 = triangle list
+    unsigned int stamp = 0;     // ONE bboxVersion for every instance
+    float mn[3] = {0.0F, 0.0F, 0.0F}, mx[3] = {0.0F, 0.0F, 0.0F};
+    // Distance LOD tiers, model space too, built the first time any instance
+    // needs one (index lod - 1). `strip` = drawn as a strip (an authored
+    // vehicle far tier only; never shared, so always false here in practice).
+    struct Tier {
+      BagArray<Tyra::Vec4> vertices;
+      BagArray<Tyra::Vec4> sts;
+      bool strip = false;
+      bool built = false;
+      unsigned int stamp = 0;
+    };
+    std::vector<Tier> tiers;
+  };
+  struct SharedColors {
+    int refs = 0;  // ShRef's count; the pool's own reference is one of them
+    BagArray<Tyra::Color> colors;
+    unsigned int hash = 0;
+  };
+
   // Scene objects at runtime (mutable by scripts/physics); geometry per
   // object, one draw part per model material (primitives use parts[0])
   struct GeoPart {
@@ -298,6 +368,14 @@ class TerrainGame : public Tyra::Game {
     // the shading bake, the env normals, the coarse AABB - does not.
     // Tier 0 only: applyGeoLod clears it while a LOD tier is shown.
     unsigned int stripRun = 0;
+    // Instance sharing: non-null = `vertices`/`sts` above are EMPTY and the
+    // bags draw the model's shared model-space arrays under the object's
+    // objMat; the colours are `sharedCols` (pooled), `colors` stays empty.
+    // Anything that walks this part's vertices must read them through the
+    // bag (bag->vertices / bag->count), or unshare the object first
+    // (ObjectGeometry::noShare) when it needs WORLD space.
+    ShRef<SharedGeo> shared;
+    ShRef<SharedColors> sharedCols;
     std::unique_ptr<Tyra::StaPipBag> bag;
     std::unique_ptr<Tyra::StaPipInfoBag> infoBag;
     std::unique_ptr<Tyra::StaPipColorBag> colorBag;
@@ -382,6 +460,10 @@ class TerrainGame : public Tyra::Game {
       BagArray<Tyra::Vec4> envNormals;
       BagArray<Tyra::Color> envColors;
       u32 stamp = 0;  // bboxVersion of these buffers
+      // A shared part's tier: positions/STs live in SharedGeo::tiers and
+      // only this instance's pooled colours here (the arrays above stay
+      // empty).
+      ShRef<SharedColors> sharedCols;
     };
     std::vector<Lod> lods;
     int shownLod = 0;  // tier the bags currently point at
@@ -451,6 +533,14 @@ class TerrainGame : public Tyra::Game {
     // settled body gets correct rest-pose shading back.
     Tyra::M4x4 objMat;
     bool matrixMode = false;
+    // Instance sharing (SharedGeo above): every part draws the model's
+    // shared model-space bake under objMat, which - unlike the physics path
+    // - carries the object's SCALE too. Static: objMat is set at rebuild.
+    // Not matrixMode, because everything that tests matrixMode means "a
+    // moving body"; consumers that need WORLD-space vertices set noShare
+    // and rebuild, after which this object bakes world space for good.
+    bool shared = false;
+    bool noShare = false;
     // Reflected-probe mode: the matcap ST basis must be the PROBE camera's
     // right/up, not the main camera's - a probe looking back at the player
     // has its left on the player's right, and sampling its map with the
@@ -499,6 +589,52 @@ class TerrainGame : public Tyra::Game {
     Tyra::M4x4 animMat;
     Tyra::M4x4 animLightMat;  // rotation/reflection only; scale is not light gain
     u32 animLastTick = 0;  // animLodTick of the last in-view frame; 0 = never
+    struct FootState {
+      Tyra::Vec4 previousWorld;
+      Tyra::Vec4 lockedWorld;
+      Tyra::Vec4 lockedNormal = Tyra::Vec4(0.0F, 1.0F, 0.0F, 0.0F);
+      Tyra::Vec4 plannedWorld;
+      Tyra::Vec4 plannedNormal = Tyra::Vec4(0.0F, 1.0F, 0.0F, 0.0F);
+      Tyra::Vec4 filteredKnee;
+      bool ready = false;
+      bool kneeReady = false;
+      bool locked = false;
+      bool restLocked = false;
+      bool releasing = false;
+      bool planReady = false;
+      float contactTime = 0.0F;
+      float plantCandidateTime = 0.0F;
+      float releaseTime = 0.0F;
+      float releaseStartWeight = 0.0F;
+      float weight = 0.0F;
+      float previousVy = 0.0F;
+      float clearance = 0.0F;
+      float downReach = 0.0F;
+      float filteredGap = 0.0F;
+      float filteredVy = 0.0F;
+      float lipMemory = 0.0F;
+      float swingTime = 0.0F;
+      float planScore = -1000.0F;
+      float planWeight = 0.0F;
+      float previousDirX = 0.0F;
+      float previousDirZ = 1.0F;
+    };
+    struct FootIkRuntime {
+      bool resolved = false;
+      bool valid = false;
+      bool objectReady = false;
+      int pelvis = -1;
+      int hip[2] = {-1, -1};
+      int knee[2] = {-1, -1};
+      int ankle[2] = {-1, -1};
+      Tyra::Vec4 previousObject;
+      float objectStillTime = 0.0F;
+      float pelvisWorld = 0.0F;
+      Tyra::Vec4 pelvisOffsetWorld = Tyra::Vec4(0.0F, 0.0F, 0.0F, 0.0F);
+      float bodyPitch = 0.0F;
+      float bodyRoll = 0.0F;
+      FootState foot[2];
+    } footIk;
     // A generated character's living face (updateFace): rig nodes found by
     // name at setup (-1 = this rig has no such bone - any .glb works, a rig
     // without them simply keeps a still face), plus the smoothed state.
@@ -613,10 +749,45 @@ class TerrainGame : public Tyra::Game {
     std::vector<float> shadowVerts;
     Tyra::CollisionMesh collider;  // built only when a scene needs mesh mode
     std::vector<std::string> texPaths;  // texture-cache refs this model holds
+    // Instance sharing: the model-space bake of each part, built when the
+    // first shared instance asks (acquireSharedGeo). Instances hold their own
+    // references, so freeing the model never pulls an array from under a bag.
+    std::vector<ShRef<SharedGeo>> sharedParts;
   };
   std::vector<GameModel> gameModels;
-  void loadModelAsset(int index);
+  void loadModelAsset(int index,
+                      std::unique_ptr<Tyra::LeanObjMesh> preloaded = nullptr);
+  // Modified by TyraX: a streamed layer's .tmdl, read a slice per frame
+  // (processOneStreamJob) so a door swap never freezes a frame on the disc.
+  Tyra::TmdlStream modelStream;
+  int modelStreamIndex = -1;
   void freeModelAsset(int index);
+  // Instance sharing (docs/instance-sharing.md).
+  ShRef<SharedGeo> acquireSharedGeo(int model, int part);
+  // A colour array equal to `cols` from the pool, or `cols` itself adopted
+  // into it. Pooled by content, so equally lit instances share one array.
+  ShRef<SharedColors> poolColors(BagArray<Tyra::Color>& cols);
+  std::map<unsigned int, std::vector<ShRef<SharedColors>>> colorPool;
+  unsigned int colorPoolAdds = 0;  // every 256th adoption sweeps the pool
+  // Frees the pooled arrays no instance draws any more (the pool's own
+  // reference is the last one) - also run after a layer streams out.
+  void pruneColorPool();
+  bool instanceShareEligible(int index) const;
+  void bakeSharedObject(int index, const GameModel& gm);
+  // A pass that needs this object's WORLD-space vertices (the torch's
+  // receiver and wall patches, the projected-shadow floor clamp): a shared
+  // object is rebuilt unshared, for good. Cheap no-op otherwise.
+  void unshareObject(int index);
+  // The shading globals rebuildObjectGeometry stages for an imported model
+  // (analytic-light pruning, GI route, pre-lit), for a bake that happens
+  // OUTSIDE it - a distance LOD tier. Reset with resetModelShading().
+  void stageModelShading(int index);
+  void resetModelShading();
+  // Debug builds (DEBUG_SHOW_MEM): MEMSTAT lines in bin/log.txt 60, 300, 900 and
+  // 1500 frames after a scene load - EE RAM in use and what object geometry
+  // holds. memStatCountdown counts those frames (-1 = done / off).
+  void logGeometryMemory();
+  int memStatCountdown = -1;
   // Animated .glb models: serialized by the editor to .tskl skeletal files
   // (paths in model_data.gen.hpp) - bone keyframe tracks + bind-pose mesh.
   // Poses are evaluated and skinned on the EE/VU0 (SkelInstance) for the
@@ -744,6 +915,13 @@ class TerrainGame : public Tyra::Game {
   void procGenerateVolume(int volume, int seed);
   void procClearVolume(int volume);
   void despawnObjectAt(int index);
+  // One-shot particle burst (ScriptContext::spawnFx) and a one-shot sound
+  // from the table loaded at boot (ScriptContext::playSound) - both reached
+  // from the free-function thunks in the game cpp, so both must be public.
+  void spawnFxBurst(int kind, const float* pos, const float* dir,
+                    const float* color, float size, int count, float life,
+                    float speed);
+  void playSoundIndex(int soundIndex, int volume, int channel);
 
  private:
   // Primitive materials: .mtl assigned to a box/sphere/... - the file's
@@ -799,6 +977,7 @@ class TerrainGame : public Tyra::Game {
   void updateLayerStreaming();
   std::vector<unsigned char> layerState;   // 0 unloaded, 1 loading, 2 loaded
   std::vector<unsigned char> layerTarget;  // desired residency per layer
+  std::vector<int> layerPack;  // disc room pack id per layer, -1 = none
   std::vector<signed char> layerRequest;   // script requests (-1 = none)
   std::vector<unsigned char> layerAutoInside;  // auto zones: focus inside?
   std::vector<int> streamQueue;            // (kind << 16) | asset index
@@ -970,6 +1149,12 @@ class TerrainGame : public Tyra::Game {
     float mx[3];
     short owner;     // procedural volume, -1 = a script-spawned prefab
     short instance;  // prefab instance handle, -1 = a volume's own geometry
+    // An ORIENTED box (bridge parapets and piers, docs/roads.md "Bridges"):
+    // lhx/lhz > 0 are its half extents in its own yaw frame (lx = dx*yc -
+    // dz*ys, lz = dx*ys + dz*yc about the mn/mx centre, the object boxes'
+    // convention); mn/mx stay its world AABB for the cheap rejects. 0 = the
+    // plain axis-aligned box mn/mx describe.
+    float lhx = 0.0F, lhz = 0.0F, yc = 1.0F, ys = 0.0F;
   };
   std::vector<StaticBox> procColliders;
   // Distant-version switch groups of runtime volumes: the reference point of
@@ -1136,14 +1321,16 @@ class TerrainGame : public Tyra::Game {
   std::vector<unsigned char> ilPortalTopology;
   // `grip`, when given, receives the answering road's grip (1 when none);
   // `cover` how much of the road is there (1, or a soft edge's fade).
+  // `maxY` (docs/roads.md "Bridges"): the highest surface NOT above it - a
+  // wheel, a walker or a shadow under a bridge deck keeps its own road.
   float roadSurfaceAt(float x, float z, float* grip = nullptr,
-                      float* cover = nullptr) const;
+                      float* cover = nullptr, float maxY = 1.0e30F) const;
   void buildRoadHeightIndex() const;
   // The pre-grid exhaustive walk, defined only under TYRA_ROAD_INDEX_VERIFY
   // (see roadSurfaceAt) - it is the oracle that gate compares against.
   float roadSurfaceScan(float x, float z) const;
   // roadSurfaceAt's uniform XZ grid over the road triangles: prefix offsets
-  // per cell, and entries packing (chunk << 22 | last vertex of a triangle).
+  // per cell, and entries packing (chunk << 19 | last vertex of a triangle).
   // Built once after the roads are, and again if the chunk list changes.
   mutable std::vector<unsigned int> roadIdxStart;
   mutable std::vector<unsigned int> roadIdxItems;
@@ -1151,7 +1338,8 @@ class TerrainGame : public Tyra::Game {
   mutable float roadIdxMinX = 0.0F, roadIdxMinZ = 0.0F, roadIdxInv = 0.0F;
   mutable int roadIdxN = 0;
   mutable bool roadIdxDirty = true;
-  float groundSurfaceAt(float x, float z) const;
+  float groundSurfaceAt(float x, float z, float maxY = 1.0e30F) const;
+  float walkGroundAt(float x, float z, float feetY) const;
   void liftLatticeOverRoadStep(Tyra::Vec4* grid, int nx, int nz) const;
   // The painted terrain layers' tyre grip at (x, z), 1 without any
   // (1.142.0; the host twin is Viewport::terrainLayerGrip).
@@ -1542,6 +1730,12 @@ class TerrainGame : public Tyra::Game {
   struct PlayerCtl {
     int objIndex = -1;  // scene object index, -1 = this player doesn't exist
     float x = 0, y = 0, z = 0, velY = 0, yaw = 0, pitch = 0;
+    // Collision owns y and may step it up in one frame.  visualY is the
+    // presentation root used by the avatar/camera, eased across walkable
+    // ledges while the physical capsule is already safely on top.
+    float visualY = 0;
+    bool visualYReady = false;
+    bool grounded = false;
     // Third-person only: yaw/pitch orbit the camera, faceYaw is the avatar's
     // own facing (turns toward the walk direction). Clip indices are resolved
     // from the model's clip table at scene load; -1 = unmapped.
@@ -1608,6 +1802,10 @@ class TerrainGame : public Tyra::Game {
   // facing (moveLocal, radians, 0 = straight ahead), cross-fading on change.
   void drivePlayerAnim(PlayerCtl& P, RuntimeObject& body, float speedFrac,
                        bool grounded, float moveLocal, bool sprinting);
+  void applyFootIk(int objectIndex, RuntimeObject& object,
+                   ObjectGeometry& geometry, Tyra::SkelInstance& instance);
+  bool footGroundAt(float x, float z, float top, float bottom, int skipIndex,
+                    float* y, Tyra::Vec4* normal = nullptr) const;
   // Spring arm: the distance down the boom (from the head, along d) at which
   // the camera would enter geometry or the terrain. camBoom is the smoothed
   // boom length actually used - whisker casts ease it in ahead of a hit, a
@@ -1777,9 +1975,89 @@ class TerrainGame : public Tyra::Game {
     int layer = -1;
   };
   std::vector<ParticleSystem> particles;
+  // Cloth / soft bodies (type 23, docs/cloth.md). The one SURFACE in this
+  // engine that moves: a grid of particles integrated every frame (Verlet,
+  // four independent constraint batches) with the player's own body as a
+  // collider, so walking into a curtain lifts it. Positions live in world
+  // space and the bag draws under the shared identity model matrix, like a
+  // projected decal's baked mesh - there is nothing to transform, the
+  // simulation already put every vertex where it belongs.
+  //
+  // Everything here is a numeric TWIN of src/cloth.cpp in the editor, which
+  // is what the viewport preview runs: same fixed step, same batch order,
+  // same gust. Change one and change the other, or what an author lays out
+  // stops being what the console swings.
+  //
+  // The arithmetic is Tyra::Vec4, i.e. COP2 macro mode - VU0. One particle is
+  // one quadword and every line below is one vector operation on it.
+  struct ClothSystem {
+    int objectIndex = -1;
+    int cols = 0, rows = 0, iterations = 2, pin = 1;
+    float restX = 0.25F, restY = 0.25F;
+    float damping = 0.03F, gravity = 9.8F, pushRadius = 0.9F;
+    // The sheet's OWN draught, baked. The wind it actually feels is this plus
+    // every Wind entity in reach, resolved into windAccel once per frame.
+    Tyra::Vec4 ownWind, windAccel;
+    float time = 0.0F, carry = 0.0F;
+    std::vector<Tyra::Vec4> pos, prev, nrm;
+    std::vector<unsigned char> pinned;
+    std::vector<float> rowSin, rowCos;  // baked gust phase, one per row
+    std::vector<Tyra::Vec4> verts, sts;
+    std::vector<Tyra::Color> cols3;     // one per emitted vertex
+    // Shade per PARTICLE, not per emitted vertex. Every vertex a particle
+    // appears in shares its normal, and a particle appears in up to six of
+    // them, so shading per vertex did the same arithmetic six times over. The
+    // result is identical by construction - which is what makes this free
+    // rather than a trade-off - and it is worth 25 %: measured on the CLOTH
+    // profiler phase over two sheets / 242 particles in PCSX2, 1.51 -> 1.13 ms
+    // (three samples each, +-0.02). Note what that also says: shading was a
+    // quarter of the bill and not most of it, so what is left IS the solver's
+    // arithmetic - which is the half a VU0 microprogram would fuse
+    // (docs/backlog.md).
+    std::vector<Tyra::Color> pcols;
+    std::unique_ptr<Tyra::StaPipBag> bag;
+    std::unique_ptr<Tyra::StaPipInfoBag> infoBag;
+    std::unique_ptr<Tyra::StaPipColorBag> colorBag;
+    std::unique_ptr<Tyra::StaPipTextureBag> texBag;
+  };
+  std::vector<ClothSystem> cloths;
+  void buildCloths();
+  void updateCloths();
+  // Wind sources (type 24): the acceleration a point feels, summed over every
+  // active source. Reads their LIVE transforms, so a carried fan blows where
+  // it points now.
+  Tyra::Vec4 clothWindAt(const Tyra::Vec4& point) const;
+
   void buildParticles();
   void buildParticleSystem(int objectIndex, int layer);  // layer -1 = own
   void updateParticles();
+
+  // One-shot particle bursts (ScriptContext::spawnFx, docs/weapons.md). ONE
+  // pool for the whole game: a burst has no owner, it is fired at a world
+  // point and dies. Slots are handed out round-robin and a burst fired into a
+  // full pool steals the stalest ones - a muzzle flash that silently does not
+  // appear reads as a bug, so dropping is never the right answer. Shares the
+  // VU1 billboard path with the emitters above (one submit per frame).
+  static constexpr int FX_MAX = 128;
+  struct FxPool {
+    std::vector<Tyra::Vec4> pos, vel;
+    std::vector<float> life, maxLife;
+    std::vector<Tyra::Vec4> params;  // per-particle (m00, m01, m10, m11)
+    std::vector<Tyra::Color> cols;
+    // Authored per particle: (r, g, b, size) - the per-frame simulation
+    // derives the live color/alpha/size from these and the life fraction.
+    std::vector<Tyra::Vec4> base;
+    std::vector<unsigned char> kind;
+    unsigned int rng = 9781u;
+    int cursor = 0;
+    std::unique_ptr<Tyra::StaPipBag> bag;
+    std::unique_ptr<Tyra::StaPipInfoBag> infoBag;
+    std::unique_ptr<Tyra::StaPipColorBag> colorBag;
+    std::unique_ptr<Tyra::StaPipTextureBag> texBag;
+    std::unique_ptr<Tyra::StaPipBillboardBag> billboardBag;
+  } fx;
+  void buildFxPool();
+  void updateFxBursts();
 
   // Sound emitters (type 8): distance-attenuated one-shots on channels 16-23
   std::vector<audsrv_adpcm_t*> sndSamples;  // scene_data.hpp SND_PATHS order
@@ -2241,15 +2519,18 @@ class TerrainGame : public Tyra::Game {
     const Tyra::Vec4* src = nullptr;
     u32 count = 0, bbox = 0, content = 0, stamp = 0;
     float floorY = 0.0F;
+    float mat[16] = {};  // a shared instance's objMat the copy was made under
   };
-  std::map<const Tyra::StaPipBag*, ProjClampEntry> projClampCache;
+  // Keyed by the bag and, for a shared instance (whose bag is the model's),
+  // by the instance too.
+  std::map<std::pair<const Tyra::StaPipBag*, const void*>, ProjClampEntry> projClampCache;
   void setupProjShadows();   // per scene load
   void renderProjShadows();  // per frame, end of renderScene
   // The floor a shadow lands on. Terrain OR geometry: an indoor level's real
   // floor is boxes metres above the heightfield, and a patch built on the
   // heightfield alone ends up underneath it (see projCollectReceivers).
   void projCollectReceivers(float cx, float cz, float reach, float yMax);
-  float projSurfaceAt(float x, float z);
+  float projSurfaceAt(float x, float z, float maxY = 1.0e30F);
   // ...and the same objects as full boxes, walls included, for the flashlight's
   // pool: shine a beam at a wall and the light belongs ON the wall, which the
   // receiver list cannot say (it drops anything taller than the caster) and the

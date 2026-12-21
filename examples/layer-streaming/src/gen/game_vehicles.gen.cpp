@@ -12,6 +12,23 @@ void TerrainGame::renderRoadChunks() {
 #if TYRA_FRAME_PROFILE
   stapip.core.setTelemetryProducer(Tyra::StaPipProducerRoads);
 #endif
+#if TYRA_STAPIP_RECORD_LISTS
+  if (procChunks.empty()) return;
+  syncProcRecords(roadRecs, procRecs, false);
+  Tyra::StaPipRecordView v;
+  recordViewBase(v);
+  const unsigned int n = cullRecords(roadRecs, v);
+#if TYRA_STAPIP_RECORD_LIST_VERIFY
+  recVerify(2, roadRecs, n, &TerrainGame::renderRoadChunksLegacy);
+#endif
+  for (unsigned int k = 0; k < n; ++k)
+    submitHeavy(roadRecs.bag(recVisible[k]), recVis(roadRecs, recVisible[k]));
+#else
+  renderRoadChunksLegacy();
+#endif
+}
+
+void TerrainGame::renderRoadChunksLegacy() {
   // Main and reflection views need the asphalt without paying for every
   // procedural volume and prefab in the scene. Roads own the reserved -3
   // producer id, which also gives the profiler an honest standalone phase.
@@ -49,7 +66,8 @@ void TerrainGame::renderRoadChunks() {
             engine->renderer.core.renderer3D.frustumPlanes.getAll(), mn, mx) ==
         Tyra::CoreBBoxFrustum::OUTSIDE_FRUSTUM)
       continue;
-    submitHeavy(c.bag.get());
+    c.bag->revisionClass = DrawEpochs::kClassRoadChunk;  // see static batches
+    recEmitHeavy(c.bag.get());
   }
 }
 
@@ -65,11 +83,13 @@ void TerrainGame::renderRoadChunks() {
 // Terrain stays where it is: it is EE-heavy outdoors, and deferring it cost
 // more than it saved there.
 
-void TerrainGame::submitHeavy(Tyra::StaPipBag* bag) {
-  if (heavyCollect)
+void TerrainGame::submitHeavy(Tyra::StaPipBag* bag, unsigned char recordVis) {
+  if (heavyCollect) {
     heavyBags.push_back(bag);
-  else
-    renderWorldBag(bag);
+    heavyVis.push_back(recordVis);
+  } else {
+    renderWorldBag(bag, recordVis);
+  }
 }
 
 
@@ -88,7 +108,8 @@ void TerrainGame::dripHeavy(bool all) {
     const size_t even = (total + objs - 1) / objs;
     if (even < want) want = even;
   }
-  for (size_t k = 0; k < want; ++k) renderWorldBag(heavyBags[heavyNext++]);
+  for (size_t k = 0; k < want; ++k, ++heavyNext)
+    renderWorldBag(heavyBags[heavyNext], heavyVis[heavyNext]);
 }
 
 
@@ -107,6 +128,7 @@ void TerrainGame::ilReset() {
 
 bool TerrainGame::interleaveBegin(bool serializedCost) {
   heavyBags.clear();
+  heavyVis.clear();
   heavyNext = 0;
   heavyDrawn = 0;
   if (INTERLEAVE_PASSES == 0 || splitPassActive) {
@@ -312,7 +334,7 @@ float TerrainGame::roadSurfaceScan(float x, float z) const {
     if (y > best) best = y;
   };
   for (const ProcChunk& c : procChunks) {
-    if (c.owner != -3 || c.vertices.size() < 3) continue;
+    if ((c.owner != -3 && c.owner != -4) || c.vertices.size() < 3) continue;
     if (x < c.aabbMin[0] || x > c.aabbMax[0] ||
         z < c.aabbMin[2] || z > c.aabbMax[2])
       continue;
@@ -342,7 +364,7 @@ void TerrainGame::buildRoadHeightIndex() const {
   float mnx = 1.0e30F, mxx = -1.0e30F, mnz = 1.0e30F, mxz = -1.0e30F;
   bool any = false;
   for (const ProcChunk& c : procChunks) {
-    if (c.owner != -3 || c.vertices.size() < 3) continue;
+    if ((c.owner != -3 && c.owner != -4) || c.vertices.size() < 3) continue;
     any = true;
     if (c.aabbMin[0] < mnx) mnx = c.aabbMin[0];
     if (c.aabbMax[0] > mxx) mxx = c.aabbMax[0];
@@ -364,14 +386,24 @@ void TerrainGame::buildRoadHeightIndex() const {
   // the triangles exactly the way roadSurfaceAt used to, so every triangle
   // that was reachable before is reachable now.
   std::vector<unsigned int> cursor;
+  // An entry packs 13 bits of chunk index and 19 of vertex index. It was 10/22
+  // until examples/big-city: a city has more than 1024 proc chunks (roads,
+  // kerbs, rails, details), and every road chunk past the 1024th was silently
+  // missing from the index - wheels and walkers fell through to the terrain.
+  // No chunk comes near 2^19 vertices (road, kerb and patch chunks are capped
+  // at ~1800). Anything still out of range is COUNTED and logged, not lost
+  // silently.
+  int skipped = 0;
   for (int pass = 0; pass < 2; ++pass) {
     unsigned int ci = 0;
     for (const ProcChunk& c : procChunks) {
       const unsigned int chunk = ci++;
-      if (c.owner != -3 || c.vertices.size() < 3) continue;
-      if (chunk >= 1024U) continue;  // the entry packs 10 bits of chunk index
+      if ((c.owner != -3 && c.owner != -4) || c.vertices.size() < 3) continue;
       const size_t count = c.vertices.size();
-      if (count >= (size_t)(1U << 22)) continue;  // ...and 22 of vertex index
+      if (chunk >= (1U << 13) || count >= (size_t)(1U << 19)) {
+        if (pass == 0) ++skipped;
+        continue;
+      }
       const size_t run = c.stripRun > 0 ? (size_t)c.stripRun : count;
       const size_t step = c.stripRun > 0 ? (size_t)1 : (size_t)3;
       for (size_t first = 0; first < count; first += run) {
@@ -397,7 +429,7 @@ void TerrainGame::buildRoadHeightIndex() const {
           if (ix1 > n - 1) ix1 = n - 1;
           if (iz1 > n - 1) iz1 = n - 1;
           if (ix1 < ix0 || iz1 < iz0) continue;
-          const unsigned int entry = (chunk << 22) | (unsigned int)i;
+          const unsigned int entry = (chunk << 19) | (unsigned int)i;
           for (int iz = iz0; iz <= iz1; ++iz)
             for (int ix = ix0; ix <= ix1; ++ix) {
               const size_t k = (size_t)iz * (size_t)n + (size_t)ix;
@@ -418,12 +450,15 @@ void TerrainGame::buildRoadHeightIndex() const {
   }
   TYRA_LOG("ROADINDEX cells ", roadIdxN, "x", roadIdxN, " entries ",
            (int)roadIdxItems.size());
+  if (skipped > 0)
+    TYRA_LOG("ROADINDEX skipped ", skipped,
+             " chunk(s) past the 8192-chunk / 2^19-vertex packing");
 }
 
 
 
 float TerrainGame::roadSurfaceAt(float x, float z, float* grip,
-                                 float* cover) const {
+                                 float* cover, float maxY) const {
   float best = -1.0e30F;
   if (grip) *grip = 1.0F;
   if (cover) *cover = 1.0F;
@@ -456,7 +491,7 @@ float TerrainGame::roadSurfaceAt(float x, float z, float* grip,
     // crack to a six-vertex light/shadow patch on their shared edge.
     if (wa < -0.0001F || wb < -0.0001F || wc < -0.0001F) return;
     const float y = wa * a.y + wb * b.y + wc * c.y;
-    if (y > best) {
+    if (y > best && y <= maxY) {
       best = y;
       if (grip) *grip = wa * ga + wb * gb + wc * gc;
       if (cover) *cover = wa * ca + wb * cb + wc * cc;
@@ -472,8 +507,8 @@ float TerrainGame::roadSurfaceAt(float x, float z, float* grip,
   const size_t k = (size_t)iz * (size_t)roadIdxN + (size_t)ix;
   for (unsigned int e = roadIdxStart[k]; e < roadIdxStart[k + 1]; ++e) {
     const unsigned int item = roadIdxItems[e];
-    const ProcChunk& c = procChunks[(size_t)(item >> 22)];
-    const size_t i = (size_t)(item & 0x3FFFFFU);
+    const ProcChunk& c = procChunks[(size_t)(item >> 19)];
+    const size_t i = (size_t)(item & 0x7FFFFU);
     float ga = c.roadGrip, gb = ga, gc = ga;
     if (c.roadBlend) {
       // The spill's fade blends its grip over the road under it.
@@ -492,7 +527,7 @@ float TerrainGame::roadSurfaceAt(float x, float z, float* grip,
                  ca, cb, cc);
   }
 #if TYRA_ROAD_INDEX_VERIFY
-  {
+  if (maxY > 1.0e29F) {  // the scan oracle answers the uncapped question
     static unsigned int checked = 0, bad = 0;
     static float worst = 0.0F;
     const float ref = roadSurfaceScan(x, z);
@@ -552,13 +587,28 @@ float TerrainGame::terrainGripAt(float x, float z) const {
 
 
 
-float TerrainGame::groundSurfaceAt(float x, float z) const {
+// `maxY` (docs/roads.md "Bridges"): only a road surface at or below it - the
+// one a caster, a wheel or a mark is actually on, never a deck overhead.
+float TerrainGame::groundSurfaceAt(float x, float z, float maxY) const {
   const float terrain = terrainHeightAt(x, z);
-  const float road = roadSurfaceAt(x, z);
+  const float road = roadSurfaceAt(x, z, nullptr, nullptr, maxY);
   return road > terrain ? road : terrain;
 }
 
 
+
+// The walker's floor (docs/roads.md "Kerbs"): the terrain, or a road, kerb or
+// pavement top under the feet - but only one within a step up of them, so a
+// road on a ramp or a bridge overhead never teleports a walker onto it. The
+// same 0.5-unit step collidePlayer allows onto objects.
+float TerrainGame::walkGroundAt(float x, float z, float feetY) const {
+  const float terrain = terrainHeightAt(x, z);
+  // The highest road surface within the step - so a walker under a bridge
+  // keeps the road it is on, not the terrain beneath both.
+  const float road = roadSurfaceAt(x, z, nullptr, nullptr, feetY + 0.5F);
+  if (road > terrain) return road;
+  return terrain;
+}
 
 // A ground-conforming lattice (headlight beam, light pool, blob shadow) takes
 // its corner heights from groundSurfaceAt. A road is a decal 0.12 over the
@@ -688,6 +738,7 @@ void TerrainGame::procClearVolume(int volume) {
 
 
 void TerrainGame::procGenerateVolume(int volume, int seed) {
+  DrawEpochs::ClassWriter epochWriter(DrawEpochs::kMaskStaticBatch | DrawEpochs::kMaskRoadChunk);  // stamp revision class
   if (!procrt::ENABLED) return;
   if (volume < 0 || volume >= procrt::VOLUME_COUNT) return;
   const procrt::VolumeDef& V = procrt::VOLUMES[volume];
@@ -894,15 +945,71 @@ void TerrainGame::procGenerateVolume(int volume, int seed) {
   procFinishChunks();
   if (V.drawMode == 1)
     procFinishInstances(volume, V.cell, V.drawDist, instFrom);
+
+#ifndef TYRAX_PACKED_PROCEDURAL
+#define TYRAX_PACKED_PROCEDURAL 1
+#endif
+#if TYRAX_PACKED_PROCEDURAL
+#ifndef TYRAX_QUANTIZED_PROCEDURAL
+#define TYRAX_QUANTIZED_PROCEDURAL 0
+#endif
+  // This volume replaces its chunks wholesale when regenerated. Roads,
+  // explicitly spawned prefabs and chunks that baked lamps can recolor keep
+  // their editable arrays.
+  if (!BAKE_STATIC_LAMPS) {
+    u32 packedCount = 0, packedBytes = 0, quantizedCount = 0;
+    for (auto& c : procChunks) {
+      if (c.owner != volume || !c.bag || c.packed ||
+          !stapip.core.canPackGeometry(*c.bag))
+        continue;
+      const auto& vertices = std::as_const(c.vertices);
+      const auto& colors = std::as_const(c.colors);
+      const auto& sts = std::as_const(c.sts);
+      c.packed = Tyra::StaPipPackedMesh::build(
+          vertices.data(), colors.data(), c.bag->texture ? sts.data() : nullptr,
+          c.bag->count, TYRAX_QUANTIZED_PROCEDURAL != 0);
+      if (!c.packed) continue;
+      if (c.packed->isQuantized()) {
+        ++quantizedCount;
+        // The procedural visibility pass also reads these bounds. Keep the
+        // union so rounding outward cannot hide a vertex at a culling plane.
+        const auto& bounds = c.packed->mainBounds();
+        for (int axis = 0; axis < 3; ++axis) {
+          c.aabbMin[axis] = std::min(c.aabbMin[axis], bounds[0].xyzw[axis]);
+          c.aabbMax[axis] = std::max(c.aabbMax[axis], bounds[7].xyzw[axis]);
+        }
+      }
+      c.bag->releaseImmutableStreams();
+      c.bag->immutableStreams = false;
+      c.bag->packedMesh = c.packed.get();
+      c.bag->vertices = nullptr;
+      c.bag->contentVersion = nullptr;
+      c.colorBag->many = nullptr;
+      c.colorBag->contentVersion = nullptr;
+      if (c.texBag) {
+        c.texBag->coordinates = nullptr;
+        c.texBag->contentVersion = nullptr;
+      }
+      c.vertices = BagArray<Vec4>();
+      c.colors = BagArray<Color>();
+      c.sts = BagArray<Vec4>();
+      ++packedCount;
+      packedBytes += c.packed->bytes();
+    }
+    if (packedCount)
+      TYRA_LOG("PROCPACK chunks=", packedCount, " bytes=", packedBytes,
+               " quantized=", quantizedCount);
+  }
+#endif
   {
     // How the merge came out: every chunk with geometry is one bag (one
     // submit when on screen), and switch groups multiply them.
     int chunks = 0, lodChunks = 0, verts = 0;
     for (const ProcChunk& pc : procChunks) {
-      if (pc.owner != volume || pc.vertices.empty()) continue;
+      if (pc.owner != volume || !pc.bag || !pc.bag->count) continue;
       ++chunks;
       if (pc.lodTier >= 0) ++lodChunks;
-      verts += (int)pc.vertices.size();
+      verts += (int)pc.bag->count;
     }
     TYRA_LOG("Procedural ", V.name, ": ", chunks, " chunks (", lodChunks,
              " switching), ", verts, " vertices");
@@ -915,6 +1022,8 @@ void TerrainGame::procGenerateVolume(int volume, int seed) {
 int TerrainGame::spawnPrefabAt(int prefabIndex, float x, float y, float z,
                                float yaw, float scale, int mergeOwner,
                                int lodModel, float lodDist) {
+  DrawEpochs::ClassWriter epochWriter(DrawEpochs::kMaskStaticBatch |
+                                      DrawEpochs::kMaskRoadChunk);  // stamp revision class
   if (PREFAB_COUNT <= 0) return -1;
   if (prefabIndex < 0 || prefabIndex >= PREFAB_COUNT) return -1;
   const int first = PREFAB_FIRST[prefabIndex];

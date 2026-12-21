@@ -8,6 +8,12 @@
 
 namespace Nav_ai {
 
+struct WandererData { int scene; int object; float radius; float speed; };
+constexpr int WANDERER_COUNT = 0;
+constexpr WandererData WANDERERS[1] = {
+    {-1, -1, 0.0F, 0.0F}
+};
+
 namespace {
 
 constexpr float NAV_PI = 3.14159265F;
@@ -127,7 +133,7 @@ inline unsigned short navHeuristic(int x0, int z0, int x1, int z1) {
 // One AI agent per runtime object. The flow-node commands fill this in; the
 // per-frame tick below moves the object along its path.
 struct NavAgent {
-  unsigned char mode = 0;  // 0 idle, 1 patrol, 2 chase, 3 flee
+  unsigned char mode = 0;  // 0 idle, 1 patrol, 2 chase, 3 flee, 4 wander
   unsigned char wantPath = 0;
   unsigned char once = 0;      // patrol: stop after the last waypoint
   unsigned char pathLen = 0, pathPos = 0;
@@ -141,8 +147,14 @@ struct NavAgent {
   float pauseLeft = 0.0F;
   float yOff = 0.0F;           // authored height above the terrain
   float repathLeft = 0.0F;     // seconds until the next repath (chase/flee)
+  // wander: home and radius, the clip it is showing, its own dice
+  float homeX = 0.0F, homeZ = 0.0F, radius = 0.0F;
+  unsigned char walking = 0;   // 1 = "walk" is playing, 0 = "idle"
+  unsigned int seed = 1;
+  float stuck = 0.0F;          // seconds spent giving way
   unsigned short path[NAV_PATH_MAX];
 };
+unsigned int navWanderGeneration = 0xFFFFFFFFu;
 
 NavAgent navAgents[NAV_MAX_AGENTS];
 unsigned int navGeneration = 0xFFFFFFFFu;
@@ -323,6 +335,24 @@ void navFlee(ScriptContext& ctx, int obj, float speed, float safeDist) {
   a->p0 = safeDist > 0.01F ? safeDist : 15.0F;
 }
 
+void navWander(ScriptContext& ctx, int obj, float radius, float speed) {
+  NavAgent* a = navBegin(ctx, obj, 4, speed > 0.05F ? speed : 1.3F);
+  if (!a) return;
+  a->homeX = ctx.objects[obj].data.position[0];
+  a->homeZ = ctx.objects[obj].data.position[2];
+  a->radius = radius > 0.5F ? radius : 0.5F;
+  a->seed = 2654435761u * (unsigned int)(obj + 1);
+  // a first pause of 0-3 s, so a crowd does not set off in step
+  a->pauseLeft = (float)((a->seed >> 20) & 1023) * (3.0F / 1023.0F);
+  a->walking = 1;  // forces the idle clip on the first tick
+  // Phase lock: every walker of a model walks (and idles) in step, so they
+  // share one skinned pose per clip and mesh-LOD tier (animSync). Measured
+  // with 30 pedestrians: three phase groups split them into too many
+  // (model x clip x phase x tier) to share at all - 66.8 ms; one phase,
+  // 50.9 ms. Random pauses and headings keep it from reading as a march.
+  ctx.objects[obj].animSync = 0.0F;
+}
+
 void navStop(ScriptContext& ctx, int obj) {
   navSyncGeneration(ctx);
   if (obj < 0 || obj >= ctx.objectCount || obj >= NAV_MAX_AGENTS) return;
@@ -417,6 +447,13 @@ class NavAiScript : public Script {
  public:
   void update(ScriptContext& ctx) override {
     navSyncGeneration(ctx);
+    // pedestrians of this scene start walking once per scene (re)load
+    if (navWanderGeneration != ctx.sceneGeneration) {
+      navWanderGeneration = ctx.sceneGeneration;
+      for (int k = 0; k < WANDERER_COUNT; ++k)
+        if (WANDERERS[k].scene == ctx.scene)
+          navWander(ctx, WANDERERS[k].object, WANDERERS[k].radius, WANDERERS[k].speed);
+    }
     float px, py, pz;
     navPlayerPos(ctx, &px, &py, &pz);
     const int count =
@@ -493,6 +530,96 @@ class NavAiScript : public Script {
           }
           a.repathLeft = 1.0F;
         }
+        navMoveAgent(ctx, i);
+      } else if (a.mode == 4) {  // wander: a pedestrian
+        auto rnd = [&a]() {
+          a.seed = a.seed * 1664525u + 1013904223u;
+          return (float)((a.seed >> 8) & 0xFFFF) / 65535.0F;
+        };
+        auto show = [&](bool walk) {  // switch clips on the transitions only
+          if ((a.walking != 0) == walk) return;
+          a.walking = walk ? 1 : 0;
+          playAnimation(ctx, i, walk ? "walk" : "idle", true,
+                        walk ? a.speed / 1.3F : 1.0F, 0.25F);
+        };
+        if (a.pauseLeft > 0.0F) {
+          a.pauseLeft -= g_frameDt;
+          show(false);
+          continue;
+        }
+        if (a.pathPos >= a.pathLen && !a.wantPath) {
+          if (a.goalCell >= 0) {
+            // arrived: stand a while (now and then a long one)
+            a.goalCell = -1;
+            a.pauseLeft = rnd() < 0.2F ? 5.0F + rnd() * 6.0F : 1.0F + rnd() * 3.0F;
+            show(false);
+            continue;
+          }
+          // somewhere new within the radius of home, on walkable ground
+          for (int tries = 0; tries < 4; ++tries) {
+            const float ang = rnd() * 2.0F * NAV_PI;
+            const float r = a.radius * sqrtf(rnd());
+            int gx = navCellX(a.homeX + sinf(ang) * r);
+            int gz = navCellZ(a.homeZ + cosf(ang) * r);
+            if (navNearestWalkable(&gx, &gz, 2)) {
+              a.goalCell = gz * navW() + gx;
+              a.wantPath = 1;
+              break;
+            }
+          }
+          if (!a.wantPath) a.pauseLeft = 2.0F;  // nowhere to go: wait, retry
+          continue;
+        }
+        // Give way: someone within ~1 unit ahead (another walker, the
+        // player) - stop and let them pass rather than walk through them.
+        bool blocked = false;
+        {
+          const float yaw = o.data.rotation[1] * NAV_PI / 180.0F;
+          const float fx = sinf(yaw), fz = cosf(yaw);
+          auto ahead = [&](float x, float z) {
+            const float dx = x - o.data.position[0], dz = z - o.data.position[2];
+            const float d2 = dx * dx + dz * dz;
+            return d2 < 1.0F && d2 > 1e-6F && (dx * fx + dz * fz) > 0.5F * sqrtf(d2);
+          };
+          blocked = ahead(px, pz);
+          for (int j = 0; j < count && !blocked; ++j)
+            if (j != i && navAgents[j].mode != 0 && ctx.objects[j].active)
+              blocked = ahead(ctx.objects[j].data.position[0],
+                              ctx.objects[j].data.position[2]);
+        }
+        if (blocked) {
+          // Pass them on the right, slowing down: two walkers meeting head
+          // on both step right and slide past - stopping instead (the first
+          // version) left a knot of people each waiting for the other.
+          a.stuck += g_frameDt;
+          const float yaw = o.data.rotation[1] * NAV_PI / 180.0F;
+          const float rx = -cosf(yaw), rz = sinf(yaw);  // the walker's right
+          const float side = a.speed * 0.7F * g_frameDt;
+          const float nx = o.data.position[0] + rx * side;
+          const float nz = o.data.position[2] + rz * side;
+          if (navWalkableCell(navCellX(nx), navCellZ(nz))) {
+            o.data.position[0] = nx;
+            o.data.position[2] = nz;
+            o.dirty = true;
+          }
+          if (a.stuck > 4.0F) {  // wedged for good: somewhere else
+            a.stuck = 0.0F;
+            a.pathLen = a.pathPos = 0;
+            a.goalCell = -1;
+            a.pauseLeft = 0.3F + rnd();
+            show(false);
+            continue;
+          }
+          const float full = a.speed;
+          a.speed = full * 0.35F;
+          show(true);
+          navMoveAgent(ctx, i);
+          a.speed = full;
+          continue;
+        }
+        if (a.stuck > 0.0F) a.stuck -= g_frameDt * 0.5F;
+        if (a.stuck < 0.0F) a.stuck = 0.0F;
+        show(true);
         navMoveAgent(ctx, i);
       } else if (a.mode == 1) {  // patrol
         if (!a.wps || a.wpCount <= 0) { a.mode = 0; continue; }

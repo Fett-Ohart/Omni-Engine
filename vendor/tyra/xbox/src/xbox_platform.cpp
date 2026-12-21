@@ -11,6 +11,7 @@
 # per-vertex colour array, giving the same colours as the PS2 and the PC.
 */
 
+#include "platform/billboard_expand.hpp"
 #include "platform/pc.hpp"
 
 #include <hal/video.h>
@@ -414,6 +415,10 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
                    unsigned int lightCount) {
   (void)lights;
   (void)lightCount;
+  // Billboard bags (rain, particles) carry centres; VU1 expands them into
+  // quads, so expand them here (platform/billboard_expand.hpp).
+  static Platform::BillboardExpander billboards;
+  bag = billboards.expand(bag);
   if (!bag || bag->count == 0 || !bag->vertices) return;
   const u32 n = bag->count;
   const auto& settings = core->getSettings();

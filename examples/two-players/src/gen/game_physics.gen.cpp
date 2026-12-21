@@ -170,6 +170,10 @@ int TerrainGame::physBodyFor(int index) {
                      b.lastRot[1] != d.rotation[1] ||
                      b.lastRot[2] != d.rotation[2];
   if (moved) {
+    // World-contact reuse: a teleport, a carry, a script or a rebuilt shape
+    // starts this body's world contacts over (docs/physics.md).
+    const size_t slot = (size_t)physSlotOf[index];
+    if (slot < physWorldCache.size()) physWorldCache[slot].valid = false;
     float m[9];
     rbEulerToMat(d.rotation, m);
     rbMatToQuat(m, b.q);
@@ -605,6 +609,78 @@ void TerrainGame::updateObjectPhysics() {
     }
   };
 
+  // World-contact reuse (TYRA_PHYS_WORLD_REUSE, docs/physics.md, "World-
+  // contact reuse"). A body whose pose is within tolerance of the pose its
+  // world contacts were last computed at (the reference), and moved less
+  // than every count margin measured on that query, re-emits them carried
+  // rigidly to the current pose: p' = x1 + R1 R1ref^T (p - x1ref),
+  // depth' = depth - n.(p' - p), n unchanged. Count-stable: the margins are
+  // the distances from each threshold that decides the contact COUNT (the
+  // terrain gate, every corner's height above the ground, rbReduce's choice,
+  // the static obstacles within reach). The reference is replaced only by a
+  // fresh query (a miss), so drift is bounded by the tolerance. Invalidated
+  // by physWorldVersion (static obstacles changed, see broadPhaseRefresh),
+  // an external pose write (physBodyFor), a new scene; a moving static
+  // obstacle (bpMovingList) whose box reaches the body's query area, and a
+  // portal (swallow or doorway aim) this frame, force a fresh query.
+  const bool wrOn = TYRA_PHYS_WORLD_REUSE && !kBroadPhaseVerify && !bpVerifyAll;
+  static std::vector<Tyra::BroadBox> wrMovingStatic;
+  if (wrOn) {
+    // The refresh the first broadPhaseWorldNear below would do, here: a
+    // frame where every body reuses still sees this frame's obstacles.
+    if (bpFrame != g_frameStamp) broadPhaseRefresh();
+    if (physWorldCacheGen != sceneGeneration) {
+      physWorldCache.clear();
+      physWorldCacheGen = sceneGeneration;
+    }
+    if (physWorldCache.size() < physBodies.size()) physWorldCache.resize(physBodies.size());
+    wrMovingStatic.clear();
+    for (int j : bpMovingList)
+      if (!runtimeObjects[j].data.physics) wrMovingStatic.push_back(bpCache[(size_t)j].box);
+  }
+  static unsigned wrHits = 0, wrTried = 0, wrChecks = 0, wrCountMis = 0, wrLogAt = 0;
+  static float wrMaxN = 0.0F, wrMaxP = 0.0F, wrMaxD = 0.0F;
+  float wrMT = 1e30F, wrMS = 1e30F, wrSf = 5.0F;  // this body's margins
+  // Would body S reuse its cached world contacts this frame?
+  auto wrProbe = [&](const RbStep& S, float reach) -> bool {
+    if ((size_t)S.slot >= physWorldCache.size()) return false;
+    const PhysWorldContacts& e = physWorldCache[(size_t)S.slot];
+    if (!e.valid || e.obj != S.obj || e.version != physWorldVersion) return false;
+    const float tp = PHYS_WORLD_REUSE_TOL_POS;
+    const RbV d1 = rbSub(S.x1, e.x1), d0 = rbSub(S.x0, e.x0);
+    if (fabsf(d1.x) > tp || fabsf(d1.y) > tp || fabsf(d1.z) > tp ||
+        fabsf(d0.x) > tp || fabsf(d0.y) > tp || fabsf(d0.z) > tp)
+      return false;
+    float dr = 0.0F;
+    for (int k = 0; k < 9; ++k) dr = fmaxf(dr, fabsf(S.R1[k] - e.R1[k]));
+    if (dr > PHYS_WORLD_REUSE_TOL_ROT) return false;
+    // the count-stable rule: moved less than every margin since the reference
+    const float d = sqrtf(fmaxf(rbDot(d1, d1), rbDot(d0, d0))) + 3.0F * dr * e.rmax;
+    if (d * e.sf + PHYS_WORLD_REUSE_EPS >= e.mT || d + PHYS_WORLD_REUSE_EPS >= e.mS)
+      return false;
+    // a moving static obstacle whose box reaches this body's query area
+    for (const Tyra::BroadBox& m : wrMovingStatic)
+      if (m.mn[0] <= S.x1.x + reach && m.mx[0] >= S.x1.x - reach &&
+          m.mn[1] <= S.x1.y + reach && m.mx[1] >= S.x1.y - reach &&
+          m.mn[2] <= S.x1.z + reach && m.mx[2] >= S.x1.z - reach)
+        return false;
+    return true;
+  };
+  // The cached contacts of step si, carried to its current pose.
+  auto wrCarry = [&](int si, const RbStep& S, RbContact* out) -> int {
+    const PhysWorldContacts& e = physWorldCache[(size_t)S.slot];
+    for (int k = 0; k < e.n; ++k) {
+      RbContact c = e.c[k];
+      c.a = (short)si;
+      const RbV l = rbMatT(e.R1, rbSub(c.p, e.x1));
+      const RbV p2 = rbAdd(S.x1, rbMat(S.R1, l));
+      c.depth -= rbDot(c.n, rbSub(p2, c.p));
+      c.p = p2;
+      if (out) out[k] = c; else contacts.push_back(c);
+    }
+    return e.n;
+  };
+
   // --- 2. contacts against the world ----------------------------------------
   for (int si = 0; si < awakeCount; ++si) {
     RbStep& S = steps[si];
@@ -634,37 +710,6 @@ void TerrainGame::updateObjectPhysics() {
         }
       }
     }
-    const float hC = terrainHeightAt(x1.x, x1.z);
-    if (!swallowed && x1.y - B.radius < hC + B.radius + 0.1F) {
-      const float hs = 0.35F;
-      RbV nT = rbV(terrainHeightAt(x1.x - hs, x1.z) - terrainHeightAt(x1.x + hs, x1.z),
-                   2.0F * hs,
-                   terrainHeightAt(x1.x, x1.z - hs) - terrainHeightAt(x1.x, x1.z + hs));
-      nT = rbMul(nT, 1.0F / sqrtf(rbDot(nT, nT)));
-      int n = 0;
-      if (S.sphere) {
-        const RbV bottom = rbSub(x1, rbMul(nT, S.sphereR));
-        const float h = terrainHeightAt(bottom.x, bottom.z);
-        if (bottom.y < h) {
-          cand[n].n = nT;
-          cand[n].p = bottom;
-          cand[n].depth = (h - bottom.y) * nT.y;
-          ++n;
-        }
-      } else {
-        for (int k = 0; k < S.nv && n < 48; ++k) {
-          const RbV p = S.wv[k];
-          const float h = terrainHeightAt(p.x, p.z);
-          if (p.y >= h) continue;
-          cand[n].n = nT;
-          cand[n].p = p;
-          cand[n].depth = (h - p.y) * nT.y;
-          ++n;
-        }
-      }
-      if (n) emit(si, -1, cand, n);
-    }
-
     // Aiming into a linked opening this frame: solids the opening is cut
     // into stop blocking this body (the walkers' doorway rule, shared through
     // portalDoorwayOpens). The segment is padded by the body's extent, since
@@ -692,6 +737,55 @@ void TerrainGame::updateObjectPhysics() {
     }
 
     const float reach = B.radius + sqrtf(rbDot(S.v, S.v)) + 0.05F;
+
+    // World-contact reuse: portals are not modelled by the margins, so a
+    // body with a portal at work this frame always queries fresh.
+    const size_t wrC0 = contacts.size();
+    const bool wrHit = wrOn && !swallowed && !aimOn && wrProbe(S, reach);
+    if (wrOn) ++wrTried;
+    if (wrHit) ++wrHits;
+    if (wrHit && !TYRA_PHYS_WORLD_REUSE_VERIFY) {
+      wrCarry(si, S, nullptr);
+      continue;
+    }
+    wrMT = 1e30F, wrMS = 1e30F, wrSf = 5.0F;
+
+    const float hC = terrainHeightAt(x1.x, x1.z);
+    wrMT = fminf(wrMT, fabsf(x1.y - B.radius - (hC + B.radius + 0.1F)));  // the gate
+    if (!swallowed && x1.y - B.radius < hC + B.radius + 0.1F) {
+      const float hs = 0.35F;
+      RbV nT = rbV(terrainHeightAt(x1.x - hs, x1.z) - terrainHeightAt(x1.x + hs, x1.z),
+                   2.0F * hs,
+                   terrainHeightAt(x1.x, x1.z - hs) - terrainHeightAt(x1.x, x1.z + hs));
+      nT = rbMul(nT, 1.0F / sqrtf(rbDot(nT, nT)));
+      wrSf = 1.0F + 2.0F * sqrtf(nT.x * nT.x + nT.z * nT.z) / fmaxf(nT.y, 0.2F);
+      int n = 0;
+      if (S.sphere) {
+        const RbV bottom = rbSub(x1, rbMul(nT, S.sphereR));
+        const float h = terrainHeightAt(bottom.x, bottom.z);
+        wrMT = fminf(wrMT, fabsf(bottom.y - h));
+        if (bottom.y < h) {
+          cand[n].n = nT;
+          cand[n].p = bottom;
+          cand[n].depth = (h - bottom.y) * nT.y;
+          ++n;
+        }
+      } else {
+        for (int k = 0; k < S.nv && n < 48; ++k) {
+          const RbV p = S.wv[k];
+          const float h = terrainHeightAt(p.x, p.z);
+          wrMT = fminf(wrMT, fabsf(p.y - h));  // every corner, contact or not
+          if (p.y >= h) continue;
+          cand[n].n = nT;
+          cand[n].p = p;
+          cand[n].depth = (h - p.y) * nT.y;
+          ++n;
+        }
+      }
+      if (n > 4) wrMT = fminf(wrMT, rbReduceMargin(cand, n));
+      if (n) emit(si, -1, cand, n);
+    }
+
     // Broad phase: the candidates within the body's reach (in 3D); then a
     // centre + reject radius from the collision box, no trigonometry.
     {
@@ -719,6 +813,28 @@ void TerrainGame::updateObjectPhysics() {
                   dz = s.data.position[2] - x1.z;
       const float rr = sqrtf(sc2) + sqrtf(sh2) + reach;
       if (dx * dx + dy * dy + dz * dz > rr * rr) continue;
+      // World-contact reuse: every count threshold below needs the body's
+      // sphere, swept by its motion, to reach the obstacle's box. A mesh or
+      // a moving obstacle gives no margin (never reused from this query).
+      if (wrOn) {
+        const bool mesh = s.data.collision == 1 && s.data.type == 5 &&
+                          s.data.model >= 0 && s.data.model < (int)gameModels.size() &&
+                          !gameModels[s.data.model].collider.empty();
+        if (mesh || (j < (int)bpMovingNow.size() && bpMovingNow[(size_t)j])) {
+          wrMS = 0.0F;
+        } else {
+          const RbV l = rbMatT(staticShape.matrix, rbSub(x1, staticShape.centre));
+          const float lv[3] = {l.x, l.y, l.z};
+          float d2 = 0.0F;
+          for (int k = 0; k < 3; ++k) {
+            const float e = fabsf(lv[k]) - staticShape.half[k];
+            if (e > 0.0F) d2 += e * e;
+          }
+          const RbV mv = rbSub(x1, S.x0);
+          const float gap = sqrtf(d2) - B.radius - sqrtf(rbDot(mv, mv)) - 0.15F;
+          wrMS = fminf(wrMS, gap > 0.0F ? gap : 0.0F);
+        }
+      }
       const GameModel* sgm = nullptr;
       if (s.data.type == 5 && s.data.model >= 0 &&
           s.data.model < (int)gameModels.size())
@@ -937,7 +1053,64 @@ void TerrainGame::updateObjectPhysics() {
       }
       if (n) emit(si, -1, cand, n);
     }
+
+    // World-contact reuse: a fresh query (a miss) becomes the reference.
+    if (wrOn && !wrHit) {
+      PhysWorldContacts& e = physWorldCache[(size_t)S.slot];
+      const int n = (int)(contacts.size() - wrC0);
+      e.valid = n <= PHYS_WORLD_REUSE_MAX;
+      if (e.valid) {
+        e.obj = S.obj;
+        e.version = physWorldVersion;
+        e.x0 = S.x0;
+        e.x1 = S.x1;
+        for (int k = 0; k < 9; ++k) e.R1[k] = S.R1[k];
+        e.n = n;
+        for (int k = 0; k < n; ++k) e.c[k] = contacts[wrC0 + (size_t)k];
+        e.mT = (swallowed || aimOn) ? 0.0F : wrMT;
+        e.mS = wrMS;
+        e.sf = wrSf;
+        e.rmax = B.radius;
+      }
+    }
+#if TYRA_PHYS_WORLD_REUSE_VERIFY
+    // The oracle: what reuse would have emitted against the fresh contacts.
+    if (wrHit) {
+      RbContact rc[PHYS_WORLD_REUSE_MAX];
+      const int m = wrCarry(si, S, rc);
+      const int nf = (int)(contacts.size() - wrC0);
+      ++wrChecks;
+      if (m != nf) {
+        ++wrCountMis;
+      } else {
+        auto mx = [](float& acc, float a, float b) {
+          const float d = fabsf(a - b);
+          if (d > acc || d != d) acc = d != d ? 1e30F : d;
+        };
+        for (int k = 0; k < m; ++k) {
+          const RbContact& f = contacts[wrC0 + (size_t)k];
+          const RbContact& r = rc[k];
+          mx(wrMaxN, f.n.x, r.n.x); mx(wrMaxN, f.n.y, r.n.y); mx(wrMaxN, f.n.z, r.n.z);
+          mx(wrMaxP, f.p.x, r.p.x); mx(wrMaxP, f.p.y, r.p.y); mx(wrMaxP, f.p.z, r.p.z);
+          mx(wrMaxD, f.depth, r.depth);
+        }
+      }
+    }
+#endif
   }
+#if TYRA_PHYS_WORLD_REUSE_VERIFY
+  if (g_frameStamp - wrLogAt >= 300u) {  // every ~300 frames, cumulative
+    wrLogAt = g_frameStamp;
+    char line[200];
+    snprintf(line, sizeof(line),
+             "WORLDREUSE tried=%u hits=%u checks=%u countMismatch=%u maxN=%g maxP=%g maxD=%g",
+             wrTried, wrHits, wrChecks, wrCountMis, (double)wrMaxN, (double)wrMaxP,
+             (double)wrMaxD);
+    TYRA_LOG(line);
+  }
+#else
+  (void)wrChecks, (void)wrCountMis, (void)wrLogAt, (void)wrMaxN, (void)wrMaxP, (void)wrMaxD;
+#endif
 
   // --- 3. contacts between bodies -------------------------------------------
   // A sleeping partner is immovable this frame; a hit hard enough wakes it
@@ -963,6 +1136,196 @@ void TerrainGame::updateObjectPhysics() {
     for (int si = 0; si < awakeCount; ++si) pairGridObj.push_back(steps[si].obj);
   else
     pairGridObj.assign(bodies.begin(), bodies.end());
+  // The pair-candidate cache (TYRA_PHYS_PAIR_CACHE, docs/physics.md, "The
+  // pair-candidate cache"). Per awake body: an inflated box ib (its pair box
+  // +- PHYS_PAIR_CACHE_MARGIN), the awake bodies whose ib overlaps it
+  // (pair-grid slots, ascending, a symmetric relation) and the sleepers the
+  // scene broad phase returns for ib (+ the live query's 1e-3 widening).
+  // While every awake body's box stays inside its ib, its live candidates
+  // are a subset of its lists: the lists are filtered by the EXACT tests the
+  // live queries apply (inclusive overlap with the current boxes, the
+  // scene's always-entries kept) and merged in object order as the live
+  // merge does - same list, same order, no grid build, no broadPhaseNear.
+  // A body that left its ib is re-inflated and re-listed (O(awake) each).
+  // More than PHYS_PAIR_CACHE_MAX_ESCAPES of them, a new awake set, a new
+  // scene or a bpVersion bump rebuild the cache whole (about the live
+  // path's cost). The live path runs instead while a physics body outside
+  // the awake set is in the moving index (a held or settling body: its box
+  // can change without a bpVersion bump), and under either verify switch.
+  struct PairCacheBody {
+    Tyra::BroadBox ib;
+    std::vector<short> grid;  // awake partners: pair-grid slots, ascending
+    std::vector<int> sleep;   // sleeper candidates: objects, ascending
+  };
+  static std::vector<PairCacheBody> pcBody;
+  static std::vector<int> pcObjs, pcTmp, pcEsc, pcCheck;
+  static std::vector<short> pcNear;
+  static std::vector<unsigned char> pcAlways;
+  static std::vector<Tyra::BroadBox> pcCur;
+  static Tyra::BroadPhase pcGrid;
+  static unsigned pcGen = ~0u, pcVersion = ~0u;
+  static bool pcValid = false;
+  static unsigned pcHit = 0, pcPartial = 0, pcFull = 0, pcFallback = 0;
+  bool pcReady = false;  // the cache holds this frame's lists
+  auto pcOverlap = [](const Tyra::BroadBox& a, const Tyra::BroadBox& b) {
+    return a.mn[0] <= b.mx[0] && a.mx[0] >= b.mn[0] && a.mn[1] <= b.mx[1] &&
+           a.mx[1] >= b.mn[1] && a.mn[2] <= b.mx[2] && a.mx[2] >= b.mn[2];
+  };
+  auto pcInside = [](const Tyra::BroadBox& in, const Tyra::BroadBox& out) {
+    for (int k = 0; k < 3; ++k)
+      if (in.mn[k] < out.mn[k] || in.mx[k] > out.mx[k]) return false;
+    return true;
+  };
+  auto pcInflate = [](const Tyra::BroadBox& b, float m) {
+    Tyra::BroadBox r;
+    for (int k = 0; k < 3; ++k) { r.mn[k] = b.mn[k] - m; r.mx[k] = b.mx[k] + m; }
+    return r;
+  };
+  // Pair slot p's sleepers: the scene broad phase over its inflated box,
+  // physics bodies outside the awake set (data.physics flips bump bpVersion).
+  auto pcSleepers = [&](int p) {
+    const Tyra::BroadBox q = pcInflate(pcBody[(size_t)p].ib, 1e-3F);
+    broadPhaseNear(q, pcTmp);
+    std::vector<int>& sl = pcBody[(size_t)p].sleep;
+    sl.clear();
+    for (int j : pcTmp) {
+      if (!runtimeObjects[j].data.physics) continue;
+      if (stepOf[j] >= 0 && !steps[stepOf[j]].asleep) continue;
+      sl.push_back(j);
+    }
+  };
+  // Awake body si's candidates from the cache, filtered by the live tests
+  // and merged in object order exactly as the live LEAN merge below.
+  auto pcEmit = [&](int si, const Tyra::BroadBox& area, std::vector<int>& out) {
+    const PairCacheBody& b = pcBody[(size_t)si];
+    out.clear();
+    pcNear.clear();
+    for (short k : b.grid)
+      if (pcOverlap(area, pcCur[(size_t)k])) pcNear.push_back(k);
+    const Tyra::BroadBox wide = pcInflate(area, 1e-3F);
+    size_t a = 0;
+    for (int j : b.sleep) {
+      const BroadPhaseCache& e = bpCache[(size_t)j];
+      if (!pcAlways[(size_t)j] && !(e.present && pcOverlap(wide, e.box))) continue;
+      if (!runtimeObjects[j].data.physics) continue;
+      if (stepOf[j] >= 0 && !steps[stepOf[j]].asleep) continue;  // awake: from the grid
+      while (a < pcNear.size() && pairGridObj[(size_t)pcNear[a]] < j)
+        out.push_back(pairGridObj[(size_t)pcNear[a++]]);
+      out.push_back(j);
+    }
+    while (a < pcNear.size()) out.push_back(pairGridObj[(size_t)pcNear[a++]]);
+  };
+  if (TYRA_PHYS_PAIR_CACHE && PHYS_LEAN_BOOKKEEPING && !kBroadPhaseVerify &&
+      !bpVerifyAll && awakeCount > 0) {
+    const int pcNa = (int)pairGridObj.size();
+    const int pcN = (int)runtimeObjects.size();
+    pcCur.resize((size_t)pcNa);
+    bool pcAnyObstacle = false;
+    for (int p = 0; p < pcNa; ++p) {
+      // exactly the box the live pair grid below is handed (LEAN: every
+      // pair-grid body is an awake step)
+      const int j = pairGridObj[(size_t)p];
+      const RbStep& st = steps[stepOf[j]];
+      Tyra::BroadBox& box = pcCur[(size_t)p];
+      if (coherence) {
+        const auto& tight = st.bounds;
+        const float lo[3] = {tight.mn.x, tight.mn.y, tight.mn.z};
+        const float hi[3] = {tight.mx.x, tight.mx.y, tight.mx.z};
+        for (int k = 0; k < 3; ++k) { box.mn[k] = lo[k] - 1e-4F; box.mx[k] = hi[k] + 1e-4F; }
+      } else {
+        const PhysBody& B = physBodies[physSlotOf[j]];
+        const float v[3] = {st.x1.x, st.x1.y, st.x1.z};
+        const float prev[3] = {st.x0.x, st.x0.y, st.x0.z};
+        for (int k = 0; k < 3; ++k) {
+          box.mn[k] = std::min(v[k], prev[k]) - B.radius;
+          box.mx[k] = std::max(v[k], prev[k]) + B.radius;
+        }
+      }
+      pcAnyObstacle = pcAnyObstacle || physObstacle(runtimeObjects[j].data);
+    }
+    // No awake obstacle: the live loop queries nothing either (and refreshes
+    // nothing); the cache is left as it is, still checked next frame.
+    if (pcAnyObstacle) {
+      // the refresh the live path's first broadPhaseNear would do, here
+      if (bpFrame != g_frameStamp) broadPhaseRefresh();
+      bool unsafe = pcNa > 32767;
+      for (int j : bpMovingList) {
+        if (unsafe) break;
+        if (j < pcN && runtimeObjects[j].data.physics &&
+            !(stepOf[j] >= 0 && !steps[stepOf[j]].asleep))
+          unsafe = true;
+      }
+      bool full = !pcValid || pcGen != sceneGeneration || pcObjs != pairGridObj ||
+                  pcVersion != bpVersion;
+      if (!unsafe && !full) {
+        pcEsc.clear();
+        for (int p = 0; p < pcNa; ++p)
+          if (!pcInside(pcCur[(size_t)p], pcBody[(size_t)p].ib)) pcEsc.push_back(p);
+        full = (int)pcEsc.size() > PHYS_PAIR_CACHE_MAX_ESCAPES;
+      }
+      if (unsafe) {
+        pcValid = false;
+        ++pcFallback;
+      } else if (full) {
+        // Whole rebuild: the inflated boxes, a grid over them, one query each.
+        pcValid = false;
+        pcBody.resize((size_t)pcNa);
+        pcGrid.begin(pcNa);
+        for (int p = 0; p < pcNa; ++p) {
+          pcBody[(size_t)p].ib = pcInflate(pcCur[(size_t)p], PHYS_PAIR_CACHE_MARGIN);
+          pcGrid.set(p, pcBody[(size_t)p].ib, false);
+        }
+        pcGrid.commit();
+        Tyra::BroadBox far;
+        for (int k = 0; k < 3; ++k) far.mn[k] = far.mx[k] = 3e29F;
+        pcGrid.queryBox(far, pcTmp);  // its always-entries: not exact, so live
+        if (!pcTmp.empty()) {
+          ++pcFallback;
+        } else {
+          for (int p = 0; p < pcNa; ++p) {
+            pcGrid.queryBox(pcBody[(size_t)p].ib, pcTmp);
+            std::vector<short>& g = pcBody[(size_t)p].grid;
+            g.clear();
+            for (int k : pcTmp) g.push_back((short)k);
+          }
+          // the scene's always-entries: what a query off every grid returns
+          broadPhaseNear(far, pcTmp);
+          pcAlways.assign((size_t)pcN, 0);
+          for (int j : pcTmp) pcAlways[(size_t)j] = 1;
+          for (int p = 0; p < pcNa; ++p) pcSleepers(p);
+          pcObjs = pairGridObj;
+          pcGen = sceneGeneration;
+          pcVersion = bpVersion;
+          pcValid = true;
+          pcReady = true;
+          ++pcFull;
+        }
+      } else {
+        // Partial: the escaped bodies only, by brute force over the awake set.
+        if (pcEsc.empty()) ++pcHit; else ++pcPartial;
+        for (int e : pcEsc) {
+          PairCacheBody& be = pcBody[(size_t)e];
+          be.ib = pcInflate(pcCur[(size_t)e], PHYS_PAIR_CACHE_MARGIN);
+          be.grid.clear();
+          for (int k = 0; k < pcNa; ++k) {
+            const bool ov = pcOverlap(be.ib, pcBody[(size_t)k].ib);
+            if (ov) be.grid.push_back((short)k);
+            if (k == e) continue;
+            std::vector<short>& gk = pcBody[(size_t)k].grid;
+            auto it = std::lower_bound(gk.begin(), gk.end(), (short)e);
+            const bool has = it != gk.end() && *it == (short)e;
+            if (ov && !has) gk.insert(it, (short)e);
+            else if (!ov && has) gk.erase(it);
+          }
+          pcSleepers(e);
+        }
+        pcReady = true;
+      }
+    }
+  }
+  // The verify build keeps the cache but lets the live path decide.
+  const bool pcUse = pcReady && !TYRA_PHYS_PAIR_CACHE_VERIFY;
+  if (!pcUse) {
   bodyPairs.begin((int)pairGridObj.size());
   for (size_t pairIndex=0; pairIndex<pairGridObj.size(); ++pairIndex) {
     const int j=pairGridObj[pairIndex];
@@ -1010,6 +1373,7 @@ void TerrainGame::updateObjectPhysics() {
     bodyPairs.set((int)pairIndex, box, false);
   }
   bodyPairs.commit();
+  }
   for (int si = 0; si < awakeCount; ++si) {
     const int i = steps[si].obj;
     if (!physObstacle(runtimeObjects[i].data)) continue;
@@ -1026,6 +1390,9 @@ void TerrainGame::updateObjectPhysics() {
       pairArea.mn[k] = std::min(queryCentre[k],queryPrev[k]) - queryRadius;
       pairArea.mx[k] = std::max(queryCentre[k],queryPrev[k]) + queryRadius;
     }
+    if (pcUse) {
+      pcEmit(si, pairArea, pairObjs);
+    } else {
     bodyPairs.queryBox(pairArea, nearBodies);
     pairObjs.clear();
     if (PHYS_LEAN_BOOKKEEPING) {
@@ -1045,6 +1412,27 @@ void TerrainGame::updateObjectPhysics() {
       while (a < nearBodies.size()) pairObjs.push_back(pairGridObj[(size_t)nearBodies[a++]]);
     } else {
       for (int candidate : nearBodies) pairObjs.push_back(pairGridObj[(size_t)candidate]);
+    }
+#if TYRA_PHYS_PAIR_CACHE_VERIFY
+    if (pcReady) {
+      static unsigned pcChkBodies = 0, pcChkMis = 0, pcChkLogged = 0, pcChkAt = 0;
+      pcEmit(si, pairArea, pcCheck);
+      ++pcChkBodies;
+      if (pcCheck != pairObjs) {
+        ++pcChkMis;
+        if (pcChkLogged < 8) {
+          ++pcChkLogged;
+          TYRA_LOG("PAIRCACHE mismatch frame=", (unsigned)g_frameStamp, " body=", i,
+                   " live=", (int)pairObjs.size(), " cache=", (int)pcCheck.size());
+        }
+      }
+      if (g_frameStamp - pcChkAt >= 300u) {  // every ~300 frames, cumulative
+        pcChkAt = g_frameStamp;
+        TYRA_LOG("PAIRCACHE bodies=", pcChkBodies, " mismatch=", pcChkMis, " hit=", pcHit,
+                 " partial=", pcPartial, " full=", pcFull, " fallback=", pcFallback);
+      }
+    }
+#endif
     }
     for (int j : pairObjs) {
       if (j == i) continue;
@@ -1675,8 +2063,17 @@ void TerrainGame::renderScene() {
   std::vector<CostRow> costRows;
   if (costSeq) { costRows.reserve(runtimeObjects.size()+20); engine->renderer.core.sync.align3D(); }
   auto costStart = [&]() -> u32 { return (costSeq || (Tyra::HardwareTrace::active && Tyra::HardwareTrace::detailed)) ? profTicks() : 0; };
+  // The whole-frame geometry capture (docs/devkit.md) names every VU1 chain
+  // after the stage that sent it: for that one frame each stage closes its
+  // batch and drains at its end, exactly as the cost capture does, and marks
+  // the boundary.
+  const bool vuTag = livedbg::vuFrameTagging();
   auto costEnd = [&](const char* label, int object, u32 start) {
     if (Tyra::HardwareTrace::active && Tyra::HardwareTrace::detailed) Tyra::HardwareTrace::record(label, start, profTicks(), object + 1);
+    if (vuTag) {
+      engine->renderer.core.sync.align3D();
+      livedbg::vuFrameMark(label, object);
+    }
     if (!costSeq) return;
     engine->renderer.core.sync.align3D();
     if (costRows.size() < 4088) costRows.push_back({object,label,profTicks()-start});
@@ -2276,7 +2673,21 @@ void TerrainGame::renderScene() {
   heavyActive = interleaveBegin(costSeq != 0);
   heavyCollect = heavyActive;
   heavyBlendAt = -1;
+  // No submission batch around these two when they are drawn here: tried
+  // on a PS2 (2026-11-11, vehicle-playground) - it halved the frame's
+  // flushes, 84 -> 40, and the frame's work did not move
+  // (docs/devkit.md, "What a flush costs").
   { const u32 ct=costStart(); renderStaticBatches(); costEnd("Static_batches",-1,ct); }
+  // MEMSTAT 60, 300, 900 and 1500 frames after the load: the early ones once
+  // everything resident has baked, the later two once load-time scratch has
+  // gone - the number to compare with the HUD's MEM.
+  if (DEBUG_SHOW_MEM && !splitSecondPass && memStatCountdown >= 0) {
+    ++memStatCountdown;
+    if (memStatCountdown == 60 || memStatCountdown == 300 ||
+        memStatCountdown == 900 || memStatCountdown == 1500)
+      logGeometryMemory();
+    if (memStatCountdown > 1500) memStatCountdown = -1;
+  }
   // Roads are generated once at scene load, but their ready bags still incur
   // per-frame culling and submission. Price that work separately: otherwise a
   // road-only scene misleadingly reports the whole cost as "Procedural".
@@ -2829,7 +3240,7 @@ void TerrainGame::renderScene() {
         renderEnvPass(i, objectGeometry[i], part);
         if (lp) lpCompanion += profTicks() - lpB;
       }
-    if (costSeq) stapip.core.endSubmissionBatch();
+    if (costSeq || vuTag) stapip.core.endSubmissionBatch();
     costEnd("Object",i,costObjectStart);
     // 3600: the Obj_* detail gives way first, so a big scene keeps its
     // Object rows and every phase after them under the 4088-row cap.
@@ -2861,7 +3272,7 @@ void TerrainGame::renderScene() {
       costRows.push_back({i,"Obj_render_total",t.attrib.renderTicks});
 #endif
     }
-    if (costSeq) stapip.core.beginSubmissionBatch();
+    if (costSeq || vuTag) stapip.core.beginSubmissionBatch();
     if (lp) lpT = profTicks();
     // Back to zero the moment this object's bags are out. The numbers are
     // RENDERER STATE, not a property of the bag, so everything drawn after an
@@ -2988,6 +3399,11 @@ void TerrainGame::renderScene() {
   // around. The split's second half is the same case with ITS camera.
   // Centres are view-independent, so two Vec4 writes per system replace any
   // re-simulation (the portal through-view trick).
+  // Cloth before the particles (docs/cloth.md): opaque geometry that belongs
+  // with the scene; drawn after the alpha-blended quads a curtain would erase
+  // the smoke in front of it. World-space vertices, identity model matrix.
+  for (ClothSystem& cs : cloths)
+    if (cs.bag && cs.bag->count > 0) renderWorldBag(cs.bag.get());
   if (!particles.empty()) {
     Vec4 fwd = cameraLookAt - cameraPosition;
     const float fl = sqrtf(fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z);
@@ -3025,6 +3441,9 @@ void TerrainGame::renderScene() {
   }
   for (ParticleSystem& ps : particles)
     if (ps.bag && ps.bag->count > 0) renderWorldBag(ps.bag.get());
+  // One-shot bursts share the emitters' slot in the frame: after the
+  // scene, before the HUD, so they blend over solid geometry.
+  if (fx.bag && fx.bag->count > 0) renderWorldBag(fx.bag.get());
 
   if (blssParts) engine->renderer.core.blss.endParticles();
   if (DEBUG_SHOW_PROFILER) g_profParticles += profTicks() - profPart0;
@@ -3089,14 +3508,20 @@ void TerrainGame::renderScene() {
     }
     stapip.core.setTelemetryEnabled(costOldTelemetry);
     // Finish footer last; the host rejects partial transfers and old sequences.
-    FILE* f=fopen(FileUtils::fromCwd("rendercost.txt").c_str(),"wb");
-    if (f) {
-      fprintf(f,"TXRP 1 %u %d %u %.3f\n",costSeq,currentScene,(unsigned)costRows.size(),totalMs);
-      for (const CostRow& r:costRows)
-        fprintf(f,"%d %s %.3f\n",r.object,r.label,r.ticks/294912.0F);
-      fprintf(f,"END %u\n",costSeq);
-      fclose(f);
+    // One buffer, handed to the devkit's file channel: devlink on a console,
+    // a host: write elsewhere (docs/devlink.md).
+    std::string report;
+    report.reserve(64 + costRows.size()*48);
+    char line[160];
+    snprintf(line,sizeof(line),"TXRP 1 %u %d %u %.3f\n",costSeq,currentScene,(unsigned)costRows.size(),totalMs);
+    report += line;
+    for (const CostRow& r:costRows) {
+      snprintf(line,sizeof(line),"%d %s %.3f\n",r.object,r.label,r.ticks/294912.0F);
+      report += line;
     }
+    snprintf(line,sizeof(line),"END %u\n",costSeq);
+    report += line;
+    livedbg::writeDevFile("rendercost.txt",report.data(),(int)report.size());
   }
 
 }
@@ -3235,20 +3660,23 @@ void TerrainGame::renderMirroredObject(int index) {
   RuntimeObject& o = runtimeObjects[index];
   // no mirror-in-mirror: a mirror listing another mirror would recurse the
   // illusion with a matrix that is only valid for the outer plane
-  if (!o.active || !o.visible || o.data.type == 15) return;
+  // feed-only objects show in reflections though hidden in the main view
+  if (!o.active || (!o.visible && !o.feedOnly) || o.data.type == 15) return;
   if (beyondDrawDistance(o.data, cameraPosition)) return;
   ObjectGeometry& g = objectGeometry[index];
   // Fast-path bodies hold local vertices under objMat - the copy composes
   // reflection * objMat, exactly like the animated path right below.
-  if (g.matrixMode) mirrorObjMat = mirrorMat * g.objMat;
+  // Shared instances (model-space bake under objMat) compose the same way.
+  const bool local = g.matrixMode || g.shared;
+  if (local) mirrorObjMat = mirrorMat * g.objMat;
   for (GeoPart& part : g.parts) {
     if (!part.bag) continue;
-    part.infoBag->model = g.matrixMode ? &mirrorObjMat : &mirrorMat;
+    part.infoBag->model = local ? &mirrorObjMat : &mirrorMat;
     renderObjectBag(index, part.bag.get());
     // A recorded draw reads its matrix at submit: submit it before the
     // shared mirror matrix and the info move on (docs/dod-submission.md).
     stapip.core.flushDeferred();
-    part.infoBag->model = g.matrixMode ? &g.objMat : &model;
+    part.infoBag->model = local ? &g.objMat : &model;
   }
   if (g.animInfoBag && !g.animParts.empty()) {
     // The anim bags point at whatever updateAndRenderAnimObjects last
@@ -3256,10 +3684,12 @@ void TerrainGame::renderMirroredObject(int index) {
     // target that skipped this frame's skinning reflects its held pose.
     mirrorAnimMat = mirrorMat * g.animMat;
     g.animInfoBag->model = &mirrorAnimMat;
+    if (g.animClearInfoBag) g.animClearInfoBag->model = &mirrorAnimMat;
     for (ObjectGeometry::AnimPart& ap : g.animParts)
-      if (ap.bag && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
+      if (ap.bag && !ap.hidden && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
     stapip.core.flushDeferred();  // see above
     g.animInfoBag->model = &g.animMat;
+    if (g.animClearInfoBag) g.animClearInfoBag->model = &g.animMat;
   }
 }
 
@@ -3637,7 +4067,9 @@ void TerrainGame::renderFeedObject(int index) {
   if (index < 0 || index >= (int)runtimeObjects.size()) return;
   RuntimeObject& ro = runtimeObjects[index];
   // no mirrors/portals in a feed: their surfaces are main-pass tricks
-  if (!ro.active || !ro.visible || ro.data.type == 15 || ro.data.type == 16)
+  // feed-only objects are hidden in the main view and drawn only here
+  if (!ro.active || (!ro.visible && !ro.feedOnly) || ro.data.type == 15 ||
+      ro.data.type == 16)
     return;
   if (ro.dirty) rebuildObjectGeometry(index);
   ObjectGeometry& og = objectGeometry[index];
@@ -3646,7 +4078,7 @@ void TerrainGame::renderFeedObject(int index) {
     if (part.bag && !part.lodHidden) renderObjectBag(index, part.bag.get());
   if (og.animInfoBag && !og.animParts.empty())
     for (ObjectGeometry::AnimPart& ap : og.animParts)
-      if (ap.bag && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
+      if (ap.bag && !ap.hidden && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
 }
 
 
@@ -4347,7 +4779,7 @@ bool TerrainGame::renderOnePortalView(int pi) {
     }
     if (g.animInfoBag)
       for (ObjectGeometry::AnimPart& ap : g.animParts)
-        if (ap.bag && ap.bag->count > 0) renderObjectBag(ti, ap.bag.get());
+        if (ap.bag && !ap.hidden && ap.bag->count > 0) renderObjectBag(ti, ap.bag.get());
   };
   // Two-sided carry: if the object in the hands is passing through THIS
   // portal, its through-view draws it mapped to the FAR side - the half that
@@ -5373,12 +5805,22 @@ void TerrainGame::buildHighlightProxy(int index) {
 
   if (o.data.type == 5) {
     size_t total = 0;
-    for (const GeoPart& part : g.parts) total += part.vertices.size();
-    g.hullProxyVerts.reserve(total);
     for (const GeoPart& part : g.parts)
-      if (part.bag)
+      total += part.shared ? part.shared->vertices.size() : part.vertices.size();
+    g.hullProxyVerts.reserve(total);
+    for (const GeoPart& part : g.parts) {
+      if (!part.bag) continue;
+      if (part.shared) {
+        // The shells are drawn in WORLD space (renderOutlineShells scales
+        // them about the eye), so a shared instance's model-space bake goes
+        // through its objMat on the way in. Built once per rebuild.
+        for (const Vec4& v : part.shared->vertices)
+          g.hullProxyVerts.push_back(g.objMat * v);
+      } else {
         g.hullProxyVerts.insert(g.hullProxyVerts.end(), part.vertices.begin(),
                                 part.vertices.end());
+      }
+    }
   } else {
     SceneObjectData low = o.data;
     low.primDetail = 1;
@@ -5575,11 +6017,20 @@ void TerrainGame::resetTerrainChunks() {
     // two disjoint rects.
     const float spanX = TERRAIN_CHUNK_CELLS * ((float)TERRAIN_WIDTH / cellsX);
     const float spanZ = TERRAIN_CHUNK_CELLS * ((float)TERRAIN_DEPTH / cellsZ);
-    const int nx = (int)(2.0F * TERRAIN_VIEW_DISTANCE / spanX) + 3;
-    const int nz = (int)(2.0F * TERRAIN_VIEW_DISTANCE / spanZ) + 3;
+    int nx = (int)(2.0F * TERRAIN_VIEW_DISTANCE / spanX) + 3;
+    int nz = (int)(2.0F * TERRAIN_VIEW_DISTANCE / spanZ) + 3;
+    // Budgeted building looks up to one chunk ahead of the view rect.
+    if (TERRAIN_CHUNK_BUDGET_US > 0) ++nx, ++nz;
     const int rects = (MULTIPLAYER_MODE != 0 && PLAYER2_INDEX >= 0) ? 2 : 1;
     if (nx * nz * rects < pool) pool = nx * nz * rects;
   }
+  // ...and builds into a slot nobody draws, so a rebuild needs one spare.
+  if (TERRAIN_CHUNK_BUDGET_US > 0) pool += 1;
+  terrainJob = TerrainBuildJob();
+  terrainLeadX = terrainLeadZ = 0.0F;
+  terrainPrevFocusValid = false;
+  terrainAheadSlot = -1;
+  terrainAheadBag = 0;
 
   terrainChunks.clear();
   terrainChunks.resize(pool);  // sized once per scene - slots stay put
@@ -5670,6 +6121,7 @@ int TerrainGame::terrainLodStep(int cx, int cz) const {
 // checker colors and baked shading the old whole-map build used - a chunk
 // streamed in later is pixel-identical to one built at scene load.
 void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
+  DrawEpochs::ClassWriter epochWriter(DrawEpochs::kMaskTerrainChunk);  // stamp revision class
   TerrainChunk& ch = terrainChunks[slot];
   ++terrainBuiltThisFrame;
   g_terrainBuiltSlots.push_back(slot);
@@ -5678,6 +6130,36 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
   ch.cx = cx;
   ch.cz = cz;
   terrainChunkSlot[cz * terrainChunksX + cx] = (short)slot;
+  TerrainBuildJob job;
+  job.slot = slot;
+  job.cx = cx;
+  job.cz = cz;
+  terrainChunkWork(job, 0, 0);  // no budget: the whole chunk, now
+}
+
+// The body of a chunk build, resumable (docs/terrain.md, "Built to a time
+// budget"). Stage 0 sets the chunk up, stage 1 emits quad rows, stage 2 binds
+// the bags (the tail); returns true once the tail has run. With budgetT 0 it
+// runs straight through - buildTerrainChunk, byte for byte the old build.
+// Otherwise a row (and the tail) starts only while this frame's settle,
+// begun at t0, stays inside budgetT ticks with the last row's cost added -
+// or when it is the frame's first unit of terrain work, so a job always
+// moves. Everything a later call needs is in the job or the slot itself; the
+// cheap per-chunk constants are simply derived again.
+bool TerrainGame::terrainChunkWork(TerrainBuildJob& job, u32 t0, u32 budgetT) {
+  TerrainChunk& ch = terrainChunks[(size_t)job.slot];
+  const int slot = job.slot, cx = job.cx, cz = job.cz;
+  const bool begin = job.stage == 0;
+  auto mayStart = [&](u32 predicted) -> bool {
+    if (!budgetT || g_terrainFrameUnits == 0) return true;
+    return profTicks() - t0 + predicted <= budgetT;
+  };
+  u32 rowT0 = 0;
+  auto rowDone = [&]() {
+    if (!budgetT) return;
+    job.rowTicks = profTicks() - rowT0;
+    ++g_terrainFrameUnits;
+  };
 
   const int cellsX = HM_W - 1;
   const int cellsZ = HM_D - 1;
@@ -5693,7 +6175,7 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
     if (iz > HM_D - 1) iz = HM_D - 1;
     return TERRAIN_HEIGHTS[iz * HM_W + ix];
   };
-  {
+  if (begin) {
     // Height extent over this chunk's vertex grid - the portal dead-zone
     // test in renderTerrain does an exact AABB-vs-plane check with it.
     const int mgx0 = cx * TERRAIN_CHUNK_CELLS;
@@ -5832,8 +6314,10 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
   // that never happens draws the whole terrain at HALF brightness. That is
   // invisible in PCSX2, where host: always serves the file, and shows up on a
   // real console the moment an asset does not arrive.
-  const bool textured =
-      TERRAIN_TEXTURE >= 0 && loadedTextures[TERRAIN_TEXTURE] != nullptr;
+  if (begin)
+    job.textured =
+        TERRAIN_TEXTURE >= 0 && loadedTextures[TERRAIN_TEXTURE] != nullptr;
+  const bool textured = job.textured;
   const bool hasMat = TERRAIN_HAS_MATERIAL;
   const float k = textured ? 128.0F : 255.0F;
   const float baseA[3] = {hasMat ? TERRAIN_TINT_R * k : 96.0F,
@@ -5860,12 +6344,14 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
   // rather than uniformly. Gameplay never notices - terrainHeightAt samples
   // TERRAIN_HEIGHTS and not the mesh - and with the feature off every stride is
   // 1 and this whole build is the pre-LOD one, quad for quad.
-  const int lod = terrainLodStep(cx, cz);
-  ch.lod = (unsigned char)lod;
-  ch.lodW = (unsigned char)terrainLodStep(cx - 1, cz);
-  ch.lodE = (unsigned char)terrainLodStep(cx + 1, cz);
-  ch.lodN = (unsigned char)terrainLodStep(cx, cz - 1);
-  ch.lodS = (unsigned char)terrainLodStep(cx, cz + 1);
+  if (begin) {
+    ch.lod = (unsigned char)terrainLodStep(cx, cz);
+    ch.lodW = (unsigned char)terrainLodStep(cx - 1, cz);
+    ch.lodE = (unsigned char)terrainLodStep(cx + 1, cz);
+    ch.lodN = (unsigned char)terrainLodStep(cx, cz - 1);
+    ch.lodS = (unsigned char)terrainLodStep(cx, cz + 1);
+  }
+  const int lod = ch.lod;
   // A vertex on an edge whose neighbour is COARSER has to sit on the
   // NEIGHBOUR's segment, or the two meshes disagree along that line and the
   // difference shows as a hairline of background - the classic geomipmap crack.
@@ -5932,7 +6418,8 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
   // Applied AFTER the shade cache (which stays sun-independent), so a sunset
   // only re-colours chunks (groundShadowFoldWanted / the stale check in
   // updateTerrainChunks) instead of re-shading the map.
-  const bool foldOn = groundShadowFoldWanted(currentScene);
+  if (begin) job.foldOn = groundShadowFoldWanted(currentScene);
+  const bool foldOn = job.foldOn;
 #ifdef GROUND_SHADOWS_ON
   // The chunk masks the fold samples: acquired on first use and held for the
   // scene (the game already pins them all on a small map).
@@ -6037,20 +6524,23 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
   // representation too: a stripped chunk is a THIRD of the list's vertices,
   // and reserving the list size for it would hand back the RAM the change was
   // meant to save on every resident chunk of a streamed map.
-  const bool strips = hasMat && minPackageSize() >= 75U;
+  if (begin) job.strips = hasMat && minPackageSize() >= 75U;
+  const bool strips = job.strips;
   const u32 stripRun = 75U;
   const size_t reserveN =
       strips ? (size_t)quadsZ * (size_t)(2 * (quadsX + 1) + 2) + 3
              : (size_t)quadsX * quadsZ * 6;
 
-  ch.vertices.clear();
-  ch.colors.clear();
-  ch.sts.clear();
-  ch.emisCols.clear();
-  if (terrainMapLit) ch.emisCols.reserve(reserveN);
-  ch.vertices.reserve(reserveN);
-  ch.colors.reserve(reserveN);
-  if (textured) ch.sts.reserve(reserveN);
+  if (begin) {
+    ch.vertices.clear();
+    ch.colors.clear();
+    ch.sts.clear();
+    ch.emisCols.clear();
+    if (terrainMapLit) ch.emisCols.reserve(reserveN);
+    ch.vertices.reserve(reserveN);
+    ch.colors.reserve(reserveN);
+    if (textured) ch.sts.reserve(reserveN);
+  }
 
   // Painted terrain layers: find which layers have any weight on this chunk's
   // vertices - each gets one extra alpha-blended pass sharing ch.vertices.
@@ -6060,6 +6550,10 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
   const unsigned char* splatW8 = TERRAIN_SPLAT_WEIGHTS;
   int activeLayers[TERRAIN_MAX_LAYERS] = {};
   int activeN = 0;
+  if (!begin) {  // the layer set was chosen when the job began
+    activeN = (int)ch.layerPasses.size();
+    for (int a = 0; a < activeN; ++a) activeLayers[a] = ch.layerPasses[a].layer;
+  } else {
   if (layerN > 0 && splatW8) {
     for (int l = 0; l < layerN; ++l) {
       bool any = false;
@@ -6080,6 +6574,10 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
     lp.sts.clear();
     lp.colors.reserve(reserveN);
     lp.sts.reserve(reserveN);
+  }
+  job.stage = 1;
+  job.row = gz0;
+  job.runStart = 0;
   }
   // Per-layer constants, hoisted out of the vertex loops: the tint scaled for
   // modulate, the tiling and the whole-repeat UV rebase are properties of the
@@ -6141,7 +6639,7 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
       return w > 255.0F ? 255.0F : w;
     };
     const Color ec(tintC(0), tintC(1), tintC(2), 128.0F);
-    size_t runStart = 0;
+    size_t& runStart = job.runStart;  // carried across a budgeted job's frames
     auto runLen = [&]() { return ch.vertices.size() - runStart; };
     // Repeat one already-emitted vertex across EVERY parallel array the
     // chunk keeps - they are all indexed by the same vertex, so padding one
@@ -6196,7 +6694,10 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
       carry();
       repeatAt(idx);
     };
-    for (int z = gz0; z < gz1; z += lod) {
+    for (; job.row < gz1; job.row += lod) {
+      if (!mayStart(job.rowTicks)) return false;
+      rowT0 = budgetT ? profTicks() : 0;
+      const int z = job.row;
       const int zN = z + lod > gz1 ? gz1 : z + lod;
       // Each quad ROW is one strip; consecutive rows are joined inside the
       // run by repeating a vertex either side of the seam (four zero-area
@@ -6212,6 +6713,7 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
         pushRaw(xN, z);
         pushRaw(xN, zN);
       }
+      rowDone();
     }
     // The chunk's last run owes the multiple of 3; a count that is not one
     // runs the VU1 vertex loop off into micro memory. The padding repeats the
@@ -6219,7 +6721,10 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
     while (!ch.vertices.empty() && runLen() % 3 != 0)
       repeatAt(ch.vertices.size() - 1);
   } else {
-    for (int z = gz0; z < gz1; z += lod) {
+    for (; job.row < gz1; job.row += lod) {
+      if (!mayStart(job.rowTicks)) return false;
+      rowT0 = budgetT ? profTicks() : 0;
+      const int z = job.row;
       for (int x = gx0; x < gx1; x += lod) {
         // The far corner, clamped: an edge chunk covers the map's remainder, so
         // the last quad of a row may be shorter than the stride.
@@ -6315,8 +6820,13 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
           lst(x0, z1);
         }
       }
+      rowDone();
     }
   }
+  // Every row is in; the tail binds the bags (about two rows' worth).
+  job.stage = 2;
+  if (!mayStart(2U * job.rowTicks)) return false;
+  rowT0 = budgetT ? profTicks() : 0;
 
   // Terrain lightmap STs: the chunk's world XZ normalized over the terrain
   // extent - one map covers the whole terrain, sampled per pixel. Both
@@ -6444,14 +6954,14 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
     std::string want;
     const unsigned short* gsRows = nullptr;
 #ifdef GROUND_SHADOWS_ON
-    if (SCENE_GROUND && layerInfoBag && ch.cx < SCENE_GROUND_CHUNKS_X) {
+    if (SCENE_GROUND && layerInfoBag && cx < SCENE_GROUND_CHUNKS_X) {
       gsRows = SCENE_GROUND +
-               (ch.cz * SCENE_GROUND_CHUNKS_X + ch.cx) * TERRAIN_CHUNK_CELLS;
+               (cz * SCENE_GROUND_CHUNKS_X + cx) * TERRAIN_CHUNK_CELLS;
       bool any = false;
       for (int r = 0; r < TERRAIN_CHUNK_CELLS; ++r) any = any || gsRows[r];
       if (any)
         want = "gshadow/s" + std::to_string(g_activeScene) + "_" +
-               std::to_string(ch.cx) + "_" + std::to_string(ch.cz) + ".png";
+               std::to_string(cx) + "_" + std::to_string(cz) + ".png";
     }
 #endif
     if (want != ch.gsTexPath) {
@@ -6590,6 +7100,9 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
       if (v.z > ch.aabbMax[2]) ch.aabbMax[2] = v.z;
     }
   }
+  rowDone();  // the tail counts as one unit too
+  job.stage = 3;
+  return true;
 }
 
 
@@ -6658,6 +7171,10 @@ bool TerrainGame::objectDrawnInstanced(int i) const {
 void TerrainGame::settleTerrainChunks() {
   g_terrainBuiltSlots.clear();
   terrainBuiltThisFrame = 0;
+  if (TERRAIN_CHUNK_BUDGET_US > 0) {
+    settleTerrainChunksBudgeted();
+    return;
+  }
   const bool p2Focus = playerTwoActive && players[1].objIndex >= 0;
   updateTerrainChunks(terrainFocusX, terrainFocusZ,
                       p2Focus ? players[1].x : 0.0F,
@@ -6706,6 +7223,375 @@ void TerrainGame::settleTerrainChunks() {
   if (next >= 0) bakeChunk(next);
 }
 
+// A resident chunk whose detail has gone stale - its own band moved, or a
+// NEIGHBOUR's did, which is a crack along the edge they share. An edge is only
+// ever snapped to a COARSER neighbour (edgeMix), so what the mesh depends on
+// is max(own, neighbour) per edge: a neighbour that stays at or below this
+// chunk's stride changes nothing, and rebuilding for it was 26% of a drive's
+// rebuilds.
+bool TerrainGame::terrainChunkStale(const TerrainChunk& ch) const {
+  const int lod = terrainLodStep(ch.cx, ch.cz);
+  auto edge = [&](int was, int now) {
+    return (was > ch.lod ? was : ch.lod) == (now > lod ? now : lod);
+  };
+  return !(ch.lod == lod && edge(ch.lodW, terrainLodStep(ch.cx - 1, ch.cz)) &&
+           edge(ch.lodE, terrainLodStep(ch.cx + 1, ch.cz)) &&
+           edge(ch.lodN, terrainLodStep(ch.cx, ch.cz - 1)) &&
+           edge(ch.lodS, terrainLodStep(ch.cx, ch.cz + 1)));
+}
+
+// --- Built to a time budget (docs/terrain.md; TERRAIN_CHUNK_BUDGET_US) -------
+// The measured problem (docs/architecture-loop.md, R9-A): at ~22 u/s the
+// Motor District drive rebuilt one chunk a frame for long stretches, 1.0-3.8 ms
+// each (build + pre-bake), and the frames where that met a crash missed the
+// vsync. The work is the same; it is now spread: one job at a time, rows into
+// a slot nobody draws, then its bags pre-baked one by one, then live.
+
+// The chunk's bags in pre-bake order: base, layers, occlusion, shadow, light.
+Tyra::StaPipBag* TerrainGame::terrainChunkBagAt(TerrainChunk& ch, int i) {
+  const int layers = (int)ch.layerPasses.size();
+  if (i == 0) return ch.bag.get();
+  if (i <= layers) return ch.layerPasses[(size_t)(i - 1)].bag.get();
+  if (i == layers + 1) return ch.aoBag.get();
+  if (i == layers + 2) return ch.gsBag.get();
+  if (i == layers + 3) return ch.emisBag.get();
+  return nullptr;
+}
+
+// One bag's pre-bake as a unit of budgeted work. False = it would not fit in
+// what is left of this frame's budget (predicted from the measured cost per
+// vertex); the first unit of a frame always runs. budgetT 0 = no budget.
+bool TerrainGame::terrainBakeBudgeted(Tyra::StaPipBag* b, u32 t0, u32 budgetT) {
+  if (!b || b->count == 0) return true;
+  if (budgetT && g_terrainFrameUnits > 0 &&
+      profTicks() - t0 + (u32)(g_terrainBakeTicksPerVert * (float)b->count) > budgetT)
+    return false;
+  const u32 b0 = profTicks();
+  stapip.core.prebakeBag(b);
+  const float per = (float)(profTicks() - b0) / (float)b->count;
+  g_terrainBakeTicksPerVert = g_terrainBakeTicksPerVert > 0.0F
+      ? 0.75F * g_terrainBakeTicksPerVert + 0.25F * per : per;
+  ++g_terrainFrameUnits;
+  return true;
+}
+
+// The job still describes what the map wants: its chunk is still unbuilt (or
+// still drawn by the slot it replaces), still inside the ring, and - once its
+// rows began - still at the detail, texture and shadow fold they were cut for.
+// Anything else and the half-built chunk is dropped; the picker starts over.
+bool TerrainGame::terrainJobValid() const {
+  const TerrainBuildJob& j = terrainJob;
+  if (j.slot < 0 || j.slot >= (int)terrainChunks.size()) return false;
+  if (terrainChunks[(size_t)j.slot].cx >= 0) return false;
+  const short mapped = terrainChunkSlot[j.cz * terrainChunksX + j.cx];
+  if (j.replaces >= 0 ? mapped != j.replaces : mapped >= 0) return false;
+  bool inRing = false;
+  for (int r = 0; r < terrainBuildRectCount && !inRing; ++r)
+    inRing = j.cx >= terrainBuildRect[r][0] - 1 && j.cx <= terrainBuildRect[r][2] + 1 &&
+             j.cz >= terrainBuildRect[r][1] - 1 && j.cz <= terrainBuildRect[r][3] + 1;
+  if (!inRing) return false;
+  if (j.stage >= 1) {
+    const TerrainChunk& b = terrainChunks[(size_t)j.slot];
+    if (b.lod != terrainLodStep(j.cx, j.cz) ||
+        b.lodW != terrainLodStep(j.cx - 1, j.cz) ||
+        b.lodE != terrainLodStep(j.cx + 1, j.cz) ||
+        b.lodN != terrainLodStep(j.cx, j.cz - 1) ||
+        b.lodS != terrainLodStep(j.cx, j.cz + 1))
+      return false;
+    const bool textured =
+        TERRAIN_TEXTURE >= 0 && loadedTextures[TERRAIN_TEXTURE] != nullptr;
+    if (textured != j.textured) return false;
+    if (groundShadowFoldWanted(currentScene) != j.foldOn) return false;
+  }
+  return true;
+}
+
+// The next job, in the old order of importance: a missing chunk of the
+// (look-ahead-widened) ring, nearest the predicted focus first; a chunk on the
+// wrong side of a sunrise/sunset fold; a chunk whose detail is stale, nearest
+// the focus first. Each needs a free slot to be built into.
+bool TerrainGame::terrainPickJob() {
+  int freeSlot = -1;
+  for (int s = 0; s < (int)terrainChunks.size() && freeSlot < 0; ++s)
+    if (terrainChunks[(size_t)s].cx < 0) freeSlot = s;
+  if (freeSlot < 0) return false;
+  const int cellsX = HM_W - 1;
+  const int cellsZ = HM_D - 1;
+  const float spanX = TERRAIN_CHUNK_CELLS * ((float)TERRAIN_WIDTH / cellsX);
+  const float spanZ = TERRAIN_CHUNK_CELLS * ((float)TERRAIN_DEPTH / cellsZ);
+  const float startX = -TERRAIN_WIDTH * 0.5F;
+  const float startZ = -TERRAIN_DEPTH * 0.5F;
+  const float px = terrainFocusX + terrainLeadX, pz = terrainFocusZ + terrainLeadZ;
+  auto dist2 = [&](int cx, int cz) {
+    const float dx = startX + (cx + 0.5F) * spanX - px;
+    const float dz = startZ + (cz + 0.5F) * spanZ - pz;
+    return dx * dx + dz * dz;
+  };
+  auto start = [&](int cx, int cz, int replaces) {
+    terrainJob = TerrainBuildJob();
+    terrainJob.slot = freeSlot;
+    terrainJob.cx = cx;
+    terrainJob.cz = cz;
+    terrainJob.replaces = replaces;
+    return true;
+  };
+  int bestCx = -1, bestCz = -1;
+  float bestD = 0.0F;
+  for (int r = 0; r < terrainBuildRectCount; ++r)
+    for (int cz = terrainBuildRect[r][1]; cz <= terrainBuildRect[r][3]; ++cz)
+      for (int cx = terrainBuildRect[r][0]; cx <= terrainBuildRect[r][2]; ++cx) {
+        if (terrainChunkSlot[cz * terrainChunksX + cx] >= 0) continue;
+        const float d = dist2(cx, cz);
+        if (bestCx < 0 || d < bestD) bestCx = cx, bestCz = cz, bestD = d;
+      }
+  if (bestCx >= 0) return start(bestCx, bestCz, -1);
+#ifdef GROUND_SHADOWS_ON
+  if (g_groundShadowFold) {
+    const signed char want = groundShadowFoldWanted(currentScene) ? 1 : 0;
+    for (int s = 0; s < (int)terrainChunks.size(); ++s)
+      if (terrainChunks[(size_t)s].cx >= 0 && s < (int)g_terrainFoldState.size() &&
+          g_terrainFoldState[(size_t)s] != want)
+        return start(terrainChunks[(size_t)s].cx, terrainChunks[(size_t)s].cz, s);
+  }
+#endif
+  if (TERRAIN_LOD_DISTANCE <= 0.0F) return false;
+  int best = -1;
+  for (int s = 0; s < (int)terrainChunks.size(); ++s) {
+    const TerrainChunk& ch = terrainChunks[(size_t)s];
+    if (ch.cx < 0 || !terrainChunkStale(ch)) continue;
+    const float d = dist2(ch.cx, ch.cz);
+    if (best < 0 || d < bestD) best = s, bestD = d;
+  }
+  if (best < 0) return false;
+  return start(terrainChunks[(size_t)best].cx, terrainChunks[(size_t)best].cz, best);
+}
+
+// The finished chunk takes its place: the slot it replaces is freed (its
+// buffers keep their capacity for the next job) and the new one is mapped.
+void TerrainGame::terrainJobGoLive() {
+  DrawEpochs::ClassWriter epochWriter(DrawEpochs::kMaskTerrainChunk);  // the drawn set changed
+  TerrainBuildJob& j = terrainJob;
+  if (g_terrainAhead.size() < terrainChunks.size())
+    g_terrainAhead.resize(terrainChunks.size(), 0);
+  if (j.replaces >= 0) {
+    TerrainChunk& old = terrainChunks[(size_t)j.replaces];
+    old.cx = old.cz = -1;
+    g_terrainAhead[(size_t)j.replaces] = 0;
+  }
+  TerrainChunk& ch = terrainChunks[(size_t)j.slot];
+  ch.cx = j.cx;
+  ch.cz = j.cz;
+  terrainChunkSlot[j.cz * terrainChunksX + j.cx] = (short)j.slot;
+  g_terrainAhead[(size_t)j.slot] = 1;  // every bag was pre-baked
+  ++g_terrainBudgetStats.built;
+  terrainJob = TerrainBuildJob();
+}
+
+// Moves the job as far as the budget allows (budgetT 0: to the end). True =
+// it went live.
+bool TerrainGame::terrainJobAdvance(u32 t0, u32 budgetT) {
+  TerrainBuildJob& j = terrainJob;
+  if (j.stage < 3) {
+    if (!terrainChunkWork(j, t0, budgetT)) return false;
+  }
+  TerrainChunk& ch = terrainChunks[(size_t)j.slot];
+  const int bags = (int)ch.layerPasses.size() + 4;
+  while (j.bake < bags) {
+    if (!terrainBakeBudgeted(terrainChunkBagAt(ch, j.bake), t0, budgetT)) return false;
+    ++j.bake;
+  }
+  terrainJobGoLive();
+  return true;
+}
+
+void TerrainGame::settleTerrainChunksBudgeted() {
+  const u32 t0 = profTicks();
+  const u32 budgetT = (u32)TERRAIN_CHUNK_BUDGET_US * 294912U / 1000U;
+  g_terrainFrameUnits = 0;
+  g_terrainSettled = 0;
+  g_terrainSettleRan = true;
+  if (terrainChunksX <= 0 || terrainChunksZ <= 0 || !infoBag) return;
+  const int cellsX = HM_W - 1;
+  const int cellsZ = HM_D - 1;
+  const float spanX = TERRAIN_CHUNK_CELLS * ((float)TERRAIN_WIDTH / cellsX);
+  const float spanZ = TERRAIN_CHUNK_CELLS * ((float)TERRAIN_DEPTH / cellsZ);
+  const float startX = -TERRAIN_WIDTH * 0.5F;
+  const float startZ = -TERRAIN_DEPTH * 0.5F;
+
+  // Look-ahead: the focus' travel this frame, projected TERRAIN_CHUNK_LEAD_FRAMES
+  // ahead and clamped to one chunk. A jump of more than a chunk is a teleport
+  // or a scene cut, not travel.
+  {
+    float dx = terrainFocusX - terrainPrevFocusX;
+    float dz = terrainFocusZ - terrainPrevFocusZ;
+    if (!terrainPrevFocusValid || fabsf(dx) > spanX || fabsf(dz) > spanZ) dx = dz = 0.0F;
+    terrainPrevFocusX = terrainFocusX;
+    terrainPrevFocusZ = terrainFocusZ;
+    terrainPrevFocusValid = true;
+    auto clampTo = [](float v, float m) { return v > m ? m : (v < -m ? -m : v); };
+    terrainLeadX = clampTo(dx * (float)TERRAIN_CHUNK_LEAD_FRAMES, spanX);
+    terrainLeadZ = clampTo(dz * (float)TERRAIN_CHUNK_LEAD_FRAMES, spanZ);
+  }
+  // The ring: rects, LOD foci, eviction. Budget 0 = it builds nothing itself.
+  const bool p2Focus = playerTwoActive && players[1].objIndex >= 0;
+  updateTerrainChunks(terrainFocusX, terrainFocusZ,
+                      p2Focus ? players[1].x : 0.0F,
+                      p2Focus ? players[1].z : 0.0F, p2Focus, 0);
+  const bool wholeMap = terrainWholeMapResident();
+  if (g_terrainAhead.size() < terrainChunks.size())
+    g_terrainAhead.resize(terrainChunks.size(), 0);
+  int forced = 0;
+
+  // Correctness first. A missing chunk INSIDE the view rect is a hole the
+  // camera can see: it is finished now, whatever it costs (the old one or two
+  // a frame). The job's own chunk is finished in place; anything else is built
+  // whole into a free slot, taking the job's slot if it must.
+  for (int n = 0; n < (wholeMap ? 1 : 2); ++n) {
+    int hx = -1, hz = -1;
+    float hd = 0.0F;
+    for (int r = 0; r < terrainDrawRectCount; ++r)
+      for (int cz = terrainDrawRect[r][1]; cz <= terrainDrawRect[r][3]; ++cz)
+        for (int cx = terrainDrawRect[r][0]; cx <= terrainDrawRect[r][2]; ++cx) {
+          if (terrainChunkSlot[cz * terrainChunksX + cx] >= 0) continue;
+          const float dx = startX + (cx + 0.5F) * spanX - terrainFocusX;
+          const float dz = startZ + (cz + 0.5F) * spanZ - terrainFocusZ;
+          const float d = dx * dx + dz * dz;
+          if (hx < 0 || d < hd) hx = cx, hz = cz, hd = d;
+        }
+    if (hx < 0) break;
+    if (terrainJob.slot >= 0 && !terrainJobValid()) {
+      terrainJob = TerrainBuildJob();
+      ++g_terrainBudgetStats.aborted;
+    }
+    if (terrainJob.slot >= 0 && terrainJob.cx == hx && terrainJob.cz == hz) {
+      terrainJobAdvance(t0, 0);
+      ++forced;
+      continue;
+    }
+    int slot = -1;
+    for (int s = 0; s < (int)terrainChunks.size() && slot < 0; ++s)
+      if (terrainChunks[(size_t)s].cx < 0 && s != terrainJob.slot) slot = s;
+    if (slot < 0 && terrainJob.slot >= 0) {
+      slot = terrainJob.slot;  // a hole beats a chunk being built ahead
+      terrainJob = TerrainBuildJob();
+      ++g_terrainBudgetStats.aborted;
+    }
+    if (slot < 0) break;
+    buildTerrainChunk(slot, hx, hz);
+    ++forced;
+  }
+  // ...and the chunk each focus stands in, if its detail is stale: the old
+  // stride is not drawn under the camera while a job works elsewhere.
+  if (TERRAIN_LOD_DISTANCE > 0.0F) {
+    const int foci = p2Focus ? 2 : 1;
+    for (int f = 0; f < foci; ++f) {
+      const float fx = f ? players[1].x : terrainFocusX;
+      const float fz = f ? players[1].z : terrainFocusZ;
+      int cx = (int)((fx - startX) / spanX), cz = (int)((fz - startZ) / spanZ);
+      if (cx < 0 || cz < 0 || cx >= terrainChunksX || cz >= terrainChunksZ) continue;
+      const int s = terrainChunkSlot[cz * terrainChunksX + cx];
+      if (s < 0 || !terrainChunkStale(terrainChunks[(size_t)s])) continue;
+      if (terrainJob.slot >= 0 && terrainJob.cx == cx && terrainJob.cz == cz &&
+          terrainJobValid()) {
+        terrainJobAdvance(t0, 0);
+      } else {
+        buildTerrainChunk(s, cx, cz);  // in place, the old way
+      }
+      ++forced;
+    }
+  }
+  // Forced builds bake now, as the unbudgeted settle does.
+  for (int slot : g_terrainBuiltSlots)
+    if (slot >= 0 && slot < (int)terrainChunks.size() &&
+        terrainChunks[(size_t)slot].cx >= 0) {
+      TerrainChunk& ch = terrainChunks[(size_t)slot];
+      const int bags = (int)ch.layerPasses.size() + 4;
+      for (int i = 0; i < bags; ++i) terrainBakeBudgeted(terrainChunkBagAt(ch, i), t0, 0);
+      g_terrainAhead[(size_t)slot] = 1;
+    }
+  g_terrainBuiltSlots.clear();
+  if (forced > 0) ++g_terrainFrameUnits;  // forced work spent this frame's share
+
+  // The budget. Units of work (a row, a tail, a bag's pre-bake) run while the
+  // settle stays inside it; the first unit of the frame always runs.
+  bool hit = false;
+  for (int guard = 0; guard < 64; ++guard) {
+    if (g_terrainFrameUnits > 0 && profTicks() - t0 >= budgetT) {
+      hit = terrainJob.slot >= 0;
+      break;
+    }
+    if (terrainJob.slot >= 0 && !terrainJobValid()) {
+      terrainJob = TerrainBuildJob();
+      ++g_terrainBudgetStats.aborted;
+    }
+    if (terrainJob.slot < 0 && !terrainPickJob()) break;
+    if (!terrainJobAdvance(t0, budgetT)) {
+      hit = true;
+      break;
+    }
+  }
+
+  // A resident map draws only the chunks inside the view rect, and a chunk
+  // drawn for the first time (or after its baked stream expired unseen)
+  // baked it inside the frame. Chunks within one chunk of the rect are baked
+  // here before they are drawn - bag by bag, with what is left of the budget.
+  if (wholeMap && terrainDrawRectCount > 0 && !hit) {
+    int next = -1;
+    for (int s = 0; s < (int)terrainChunks.size(); ++s) {
+      const TerrainChunk& ch = terrainChunks[(size_t)s];
+      if (ch.cx < 0 || !ch.bag || ch.bag->count == 0) continue;
+      bool near = false;
+      for (int r = 0; r < terrainDrawRectCount && !near; ++r)
+        near = ch.cx >= terrainDrawRect[r][0] - 1 &&
+               ch.cx <= terrainDrawRect[r][2] + 1 &&
+               ch.cz >= terrainDrawRect[r][1] - 1 &&
+               ch.cz <= terrainDrawRect[r][3] + 1;
+      if (!near) g_terrainAhead[(size_t)s] = 0;
+      else if (!g_terrainAhead[(size_t)s] && next < 0) next = s;
+    }
+    if (next != terrainAheadSlot) terrainAheadSlot = next, terrainAheadBag = 0;
+    if (next >= 0) {
+      TerrainChunk& ch = terrainChunks[(size_t)next];
+      const int bags = (int)ch.layerPasses.size() + 4;
+      while (terrainAheadBag < bags &&
+             terrainBakeBudgeted(terrainChunkBagAt(ch, terrainAheadBag), t0, budgetT))
+        ++terrainAheadBag;
+      if (terrainAheadBag >= bags) {
+        g_terrainAhead[(size_t)next] = 1;
+        terrainAheadSlot = -1;
+        terrainAheadBag = 0;
+      } else {
+        hit = true;
+      }
+    }
+  }
+
+  // Forced work is unbudgeted by definition; the reflection capture still
+  // waits a frame after it (terrainBuiltThisFrame), as it did after any build.
+  terrainBuiltThisFrame = forced;
+  g_terrainSettled = forced;
+  TerrainBudgetStats& st = g_terrainBudgetStats;
+  ++st.frames;
+  if (g_terrainFrameUnits > 0 || forced > 0) ++st.workFrames;
+  if (hit) ++st.budgetHits;
+  st.forced += (unsigned)forced;
+  const unsigned us = (unsigned)((unsigned long long)(profTicks() - t0) * 1000U / 294912U);
+  if (forced > 0) {
+    if (us > st.forcedMaxUs) st.forcedMaxUs = us;
+  } else if (us > st.maxUs) {
+    st.maxUs = us;
+  }
+#if TERRAIN_CHUNK_BUDGET_REPORT
+  if (st.frames % 300 == 0) {
+    TYRA_LOG("TERRAINBUDGET frames ", st.frames, " work ", st.workFrames, " hit ",
+             st.budgetHits, " built ", st.built, " forced ", st.forced,
+             " aborted ", st.aborted, " max_us ", st.maxUs, " forced_max_us ",
+             st.forcedMaxUs, " budget_us ", (int)TERRAIN_CHUNK_BUDGET_US);
+    st.maxUs = st.forcedMaxUs = 0;
+  }
+#endif
+}
+
 // Keeps the resident chunk set centered on the view focus. View distance off
 // (0) = the whole map stays resident (small maps - matches the old
 // behavior). Otherwise chunks outside the focus rect are freed - with one
@@ -6731,9 +7617,12 @@ void TerrainGame::updateTerrainChunks(float focusX, float focusZ,
     int cx0, cz0, cx1, cz1;
     float fx, fz;
   };
-  Rect rects[2];
+  Rect rects[2], views[2];
   int rectCount = 0;
+  // With a look-ahead (budgeted building) the first focus' rect is widened
+  // to cover the predicted focus too; `views` keeps the plain view rects.
   auto addRect = [&](float fx, float fz) {
+    auto viewRect = [&](float fx, float fz) {
     Rect r = {0, 0, terrainChunksX - 1, terrainChunksZ - 1, fx, fz};
     if (TERRAIN_VIEW_DISTANCE > 0.0F) {
       auto clampX = [&](int v) {
@@ -6747,6 +7636,17 @@ void TerrainGame::updateTerrainChunks(float focusX, float focusZ,
       r.cz0 = clampZ((int)((fz - TERRAIN_VIEW_DISTANCE - startZ) / spanZ));
       r.cz1 = clampZ((int)((fz + TERRAIN_VIEW_DISTANCE - startZ) / spanZ));
     }
+    return r;
+    };
+    Rect r = viewRect(fx, fz);
+    views[rectCount] = r;
+    if (rectCount == 0 && (terrainLeadX != 0.0F || terrainLeadZ != 0.0F)) {
+      const Rect a = viewRect(fx + terrainLeadX, fz + terrainLeadZ);
+      if (a.cx0 < r.cx0) r.cx0 = a.cx0;
+      if (a.cz0 < r.cz0) r.cz0 = a.cz0;
+      if (a.cx1 > r.cx1) r.cx1 = a.cx1;
+      if (a.cz1 > r.cz1) r.cz1 = a.cz1;
+    }
     rects[rectCount++] = r;
   };
   addRect(focusX, focusZ);
@@ -6759,10 +7659,10 @@ void TerrainGame::updateTerrainChunks(float focusX, float focusZ,
   // anyway. The view rects then only cull what renderTerrain draws.
   terrainDrawRectCount = rectCount;
   for (int r = 0; r < rectCount; ++r) {
-    terrainDrawRect[r][0] = rects[r].cx0;
-    terrainDrawRect[r][1] = rects[r].cz0;
-    terrainDrawRect[r][2] = rects[r].cx1;
-    terrainDrawRect[r][3] = rects[r].cz1;
+    terrainDrawRect[r][0] = views[r].cx0;
+    terrainDrawRect[r][1] = views[r].cz0;
+    terrainDrawRect[r][2] = views[r].cx1;
+    terrainDrawRect[r][3] = views[r].cz1;
   }
   const bool wholeMap = terrainWholeMapResident();
   if (wholeMap)
@@ -6771,6 +7671,13 @@ void TerrainGame::updateTerrainChunks(float focusX, float focusZ,
       rects[r].cx1 = terrainChunksX - 1;
       rects[r].cz1 = terrainChunksZ - 1;
     }
+  terrainBuildRectCount = rectCount;
+  for (int r = 0; r < rectCount; ++r) {
+    terrainBuildRect[r][0] = rects[r].cx0;
+    terrainBuildRect[r][1] = rects[r].cz0;
+    terrainBuildRect[r][2] = rects[r].cx1;
+    terrainBuildRect[r][3] = rects[r].cz1;
+  }
 
   // The LOD bands' own foci, SNAPPED to half a chunk. Detail is a step
   // function, so its input may as well be one: without the snap the field
@@ -6827,7 +7734,7 @@ void TerrainGame::updateTerrainChunks(float focusX, float focusZ,
 
     int slot = -1;
     for (int s = 0; s < (int)terrainChunks.size(); ++s)
-      if (terrainChunks[s].cx < 0) {
+      if (terrainChunks[s].cx < 0 && s != terrainJob.slot) {
         slot = s;
         break;
       }
@@ -6862,20 +7769,7 @@ void TerrainGame::updateTerrainChunks(float focusX, float focusZ,
     int slot = -1;
     for (int s = 0; s < (int)terrainChunks.size(); ++s) {
       const TerrainChunk& ch = terrainChunks[s];
-      if (ch.cx < 0) continue;
-      // An edge is only ever snapped to a COARSER neighbour (edgeMix), so
-      // what the mesh depends on is max(own, neighbour) per edge: a
-      // neighbour that stays at or below this chunk's stride changes
-      // nothing, and rebuilding for it was 26% of a drive's rebuilds.
-      const int lod = terrainLodStep(ch.cx, ch.cz);
-      auto edge = [&](int was, int now) {
-        return (was > ch.lod ? was : ch.lod) == (now > lod ? now : lod);
-      };
-      if (ch.lod == lod && edge(ch.lodW, terrainLodStep(ch.cx - 1, ch.cz)) &&
-          edge(ch.lodE, terrainLodStep(ch.cx + 1, ch.cz)) &&
-          edge(ch.lodN, terrainLodStep(ch.cx, ch.cz - 1)) &&
-          edge(ch.lodS, terrainLodStep(ch.cx, ch.cz + 1)))
-        continue;
+      if (ch.cx < 0 || !terrainChunkStale(ch)) continue;
       slot = s;
       break;
     }
@@ -6973,10 +7867,193 @@ bool TerrainGame::objectOutsideSplitBand(int i) const {
 
 
 
+// ---------------------------------------------------------------------------
+// Retained draw records (docs/record-renderer.md, phase 1)
+// ---------------------------------------------------------------------------
+// Terrain chunks, static batches, road and procedural chunks keep one record
+// per bag in a StaPipRecordList, at a position that is the draw order (chunk
+// slot x pass, batch index, procChunks index). A list is rewritten when its
+// producer's revision class moves - every writer of these bags already bumps
+// it for the stamp pass (DrawEpochs::ClassWriter) - and culled in one pass a
+// view, with the producer's own rules as record data. The old loops stay as
+// the kill switch (TYRA_STAPIP_RECORD_LISTS 0) and as the verify oracle.
+
+void TerrainGame::recordViewBase(Tyra::StaPipRecordView& v) {
+  v.frustum = engine->renderer.core.renderer3D.frustumPlanes.getAll();
+  v.eye[0] = cameraPosition.x;
+  v.eye[1] = cameraPosition.y;
+  v.eye[2] = cameraPosition.z;
+  v.splitBand = splitBandActive;
+  if (splitBandActive)
+    for (int k = 0; k < 3; ++k) {
+      v.bandP[k] = splitBandP[k];
+      v.bandN[0][k] = splitBandN[0][k];
+      v.bandN[1][k] = splitBandN[1][k];
+    }
+  v.groundRadius = g_groundDrawRadius;
+  v.occluded = [](void* self, const float* mn, const float* mx) {
+    return static_cast<TerrainGame*>(self)->occlusionHiddenAabb(mn, mx);
+  };
+  v.occCtx = this;
+}
+
+unsigned int TerrainGame::cullRecords(Tyra::StaPipRecordList& list,
+                                      const Tyra::StaPipRecordView& v) {
+  if (recVisible.size() < list.size()) recVisible.resize(list.size());
+  return list.cull(v, recVisible.data());
+}
+
+#if TYRA_STAPIP_RECORD_LIST_VERIFY
+// Verify: the old loop, dry, must produce exactly the records' sequence; and
+// the retained list must equal one rebuilt from the live state right now (a
+// writer that skipped its class bump shows as recBad even when the culled
+// sequence happens to agree this frame).
+void TerrainGame::recVerify(int which, Tyra::StaPipRecordList& list,
+                            unsigned int n, void (TerrainGame::*legacy)()) {
+  struct Stat { unsigned frames, draws, seqBad, recBad; };
+  static Stat st[4] = {};
+  static const char* names[4] = {"terrain", "batches", "roads", "proc"};
+  Stat& t = st[which];
+  std::vector<Tyra::StaPipBag*> dry;
+  recDry = &dry;
+  (this->*legacy)();
+  recDry = nullptr;
+  bool seqOk = dry.size() == n;
+  for (unsigned int k = 0; seqOk && k < n; ++k)
+    seqOk = dry[k] == list.bag(recVisible[k]);
+  Tyra::StaPipRecordList fresh, freshB;
+  if (which == 0) syncTerrainRecords(fresh, true);
+  else if (which == 1) syncBatchRecords(fresh, true);
+  else if (which == 2) syncProcRecords(fresh, freshB, true);
+  else syncProcRecords(freshB, fresh, true);
+  unsigned int first = 0;
+  const unsigned int rb = list.diff(fresh, &first);
+  ++t.frames;
+  t.draws += n;
+  if (!seqOk) {
+    ++t.seqBad;
+    if (t.seqBad <= 8)
+      printf("RECLISTVERIFY BUG seq list=%s records=%u legacy=%u\n",
+             names[which], n, (unsigned)dry.size());
+  }
+  if (rb != 0) {
+    ++t.recBad;
+    if (t.recBad <= 8)
+      printf("RECLISTVERIFY BUG rec list=%s diff=%u first=%u\n", names[which],
+             rb, first);
+  }
+  if (t.frames % 600 == 0)
+    printf("RECLISTVERIFY list=%s frames=%u draws=%u seqBad=%u recBad=%u\n",
+           names[which], t.frames, t.draws, t.seqBad, t.recBad);
+}
+#endif
+
+void TerrainGame::syncTerrainRecords(Tyra::StaPipRecordList& L, bool force) {
+  const unsigned int tok = DrawEpochs::g.cls[DrawEpochs::kClassTerrainChunk];
+  size_t maxLayers = 0;
+  for (const TerrainChunk& ch : terrainChunks)
+    if (ch.layerPasses.size() > maxLayers) maxLayers = ch.layerPasses.size();
+  const int stride = (int)maxLayers + 4;  // base, layers, ao, gs, emis
+  const unsigned int want = (unsigned int)(terrainChunks.size() * stride);
+  if (!force && L.synced && L.syncToken == tok && stride == terrainRecStride &&
+      L.size() == want)
+    return;
+  terrainRecStride = stride;
+  L.clear();
+  L.resize(want);
+  const int cellsX = HM_W - 1, cellsZ = HM_D - 1;
+  const float stepX = (float)TERRAIN_WIDTH / cellsX;
+  const float stepZ = (float)TERRAIN_DEPTH / cellsZ;
+  for (size_t si = 0; si < terrainChunks.size(); ++si) {
+    TerrainChunk& ch = terrainChunks[si];
+    if (ch.cx < 0 || !ch.bag || ch.bag->count == 0) continue;
+    const unsigned int base = (unsigned int)(si * stride);
+    Tyra::StaPipRecordList::Record r;
+    for (int k = 0; k < 3; ++k) {
+      r.mn[k] = ch.aabbMin[k];
+      r.mx[k] = ch.aabbMax[k];
+    }
+    r.rules = Tyra::StaPipRecordList::kRuleFrustum |
+              Tyra::StaPipRecordList::kRuleSplit |
+              Tyra::StaPipRecordList::kRuleGround |
+              Tyra::StaPipRecordList::kRuleRing |
+              Tyra::StaPipRecordList::kRuleExit;
+    r.cx = ch.cx;
+    r.cz = ch.cz;
+    // The portal exit test's box: the chunk's cell rect at its built height
+    // extent (renderTerrainLegacy's x0w..x1w, minY..maxY, z0w..z1w).
+    const int gx0 = ch.cx * TERRAIN_CHUNK_CELLS;
+    const int gz0 = ch.cz * TERRAIN_CHUNK_CELLS;
+    const int gx1 = gx0 + TERRAIN_CHUNK_CELLS > cellsX
+                        ? cellsX
+                        : gx0 + TERRAIN_CHUNK_CELLS;
+    const int gz1 = gz0 + TERRAIN_CHUNK_CELLS > cellsZ
+                        ? cellsZ
+                        : gz0 + TERRAIN_CHUNK_CELLS;
+    r.auxMn[0] = -TERRAIN_WIDTH * 0.5F + gx0 * stepX;
+    r.auxMx[0] = -TERRAIN_WIDTH * 0.5F + gx1 * stepX;
+    r.auxMn[1] = ch.minY;
+    r.auxMx[1] = ch.maxY;
+    r.auxMn[2] = -TERRAIN_DEPTH * 0.5F + gz0 * stepZ;
+    r.auxMx[2] = -TERRAIN_DEPTH * 0.5F + gz1 * stepZ;
+    r.bag = ch.bag.get();
+    ch.bag->revisionClass = DrawEpochs::kClassTerrainChunk;  // see static batches
+    L.set(base, r);
+    for (size_t a = 0; a < ch.layerPasses.size(); ++a) {
+      TerrainChunk::LayerPass& lp = ch.layerPasses[a];
+      if (!lp.bag || lp.bag->count == 0) continue;
+      r.bag = lp.bag.get();
+      L.set(base + 1 + (unsigned int)a, r);
+    }
+    if (ch.aoBag && ch.aoBag->count > 0) {
+      r.bag = ch.aoBag.get();
+      L.set(base + (unsigned int)stride - 3, r);
+    }
+    if (ch.gsBag && ch.gsBag->count > 0) {
+      r.bag = ch.gsBag.get();
+      r.group = 1;  // only while there is a sun (renderTerrain's group mask)
+      L.set(base + (unsigned int)stride - 2, r);
+      r.group = 0;
+    }
+    if (ch.emisBag && ch.emisBag->count > 0) {
+      r.bag = ch.emisBag.get();
+      L.set(base + (unsigned int)stride - 1, r);
+    }
+  }
+  L.syncToken = tok;
+  L.synced = true;
+}
+
 void TerrainGame::renderTerrain() {
 #if TYRA_FRAME_PROFILE
   stapip.core.setTelemetryProducer(Tyra::StaPipProducerTerrain);
 #endif
+#if TYRA_STAPIP_RECORD_LISTS
+  syncTerrainRecords(terrainRecs, false);
+  Tyra::StaPipRecordView v;
+  recordViewBase(v);
+  if (terrainWholeMapResident() && terrainDrawRectCount > 0) {
+    v.rects = terrainDrawRect;
+    v.nRects = terrainDrawRectCount;
+  }
+  v.exitPlane = portalExitPlaneOn;
+  for (int k = 0; k < 4; ++k) v.exitPlaneV[k] = portalExitPlane[k];
+  // The ground shadow pass only while there IS a sun (renderTerrainLegacy).
+  v.groupMask = (!daynight::active(currentScene) || daynight::g_sun[1] >= 0.0F)
+                    ? 0xFF : 0xFE;
+  const unsigned int n = cullRecords(terrainRecs, v);
+#if TYRA_STAPIP_RECORD_LIST_VERIFY
+  recVerify(0, terrainRecs, n, &TerrainGame::renderTerrainLegacy);
+#endif
+  for (unsigned int k = 0; k < n; ++k)
+    renderWorldBag(terrainRecs.bag(recVisible[k]),
+                   recVis(terrainRecs, recVisible[k]));
+#else
+  renderTerrainLegacy();
+#endif
+}
+
+void TerrainGame::renderTerrainLegacy() {
   const bool ringCull = terrainWholeMapResident() && terrainDrawRectCount > 0;
   for (TerrainChunk& ch : terrainChunks) {
     if (ch.cx < 0 || !ch.bag || ch.bag->count == 0) continue;
@@ -7045,16 +8122,17 @@ void TerrainGame::renderTerrain() {
               tmx) == Tyra::CoreBBoxFrustum::OUTSIDE_FRUSTUM)
         continue;
     }
-    renderWorldBag(ch.bag.get());
+    ch.bag->revisionClass = DrawEpochs::kClassTerrainChunk;  // see static batches
+    recEmitWorld(ch.bag.get());
     // Painted layers: alpha-blend over the base pass right away (same
     // geometry = equal depth passes the GS >= z-test; keeping base + layers
     // adjacent also keeps the texture cache warm per chunk).
     for (TerrainChunk::LayerPass& lp : ch.layerPasses)
-      if (lp.bag && lp.bag->count > 0) renderWorldBag(lp.bag.get());
+      if (lp.bag && lp.bag->count > 0) recEmitWorld(lp.bag.get());
     // Terrain lightmap, last and in this order: the occlusion multiplies
     // base + layers per pixel, then the baked emissive light is added on top
     // (a light pool must not be darkened by its own surroundings' occlusion).
-    if (ch.aoBag && ch.aoBag->count > 0) renderWorldBag(ch.aoBag.get());
+    if (ch.aoBag && ch.aoBag->count > 0) recEmitWorld(ch.aoBag.get());
     // The sun's shadow darkens the sunlit ground, not the lamps' light - and
     // only while there IS a sun: with the day cycle running and the sun below
     // the horizon (the moon owns the light, daynight::tick's handover) the
@@ -7063,9 +8141,9 @@ void TerrainGame::renderTerrain() {
     // (docs/shadows.md, "Ground shadow maps").
     if (ch.gsBag && ch.gsBag->count > 0 &&
         (!daynight::active(currentScene) || daynight::g_sun[1] >= 0.0F))
-      renderWorldBag(ch.gsBag.get());
+      recEmitWorld(ch.gsBag.get());
     if (ch.emisBag && ch.emisBag->count > 0)
-      renderWorldBag(ch.emisBag.get());
+      recEmitWorld(ch.emisBag.get());
   }
 }
 }
