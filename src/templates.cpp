@@ -1881,6 +1881,9 @@ class TerrainGame : public Tyra::Game {
   struct SkinOvTex {
     Tyra::Texture* base = nullptr;
     std::vector<Tyra::Texture*> stages;  // palette variants, one per level step
+    // CPU copy of the order map (per texel, 0..255) for triangle culling
+    std::vector<unsigned char> order;
+    int w = 0, h = 0;
   };
   struct ObjectGeometry {
     std::vector<GeoPart> parts;
@@ -1979,6 +1982,20 @@ class TerrainGame : public Tyra::Game {
       BagArray<Tyra::Vec4> sts;    // water: projected, scrolling streak UVs
       std::vector<float> order;    // wash order per vertex
       const Tyra::Vec4* orderFor = nullptr;
+      // Compacted draw (grime/damage): only the triangles that can show at
+      // the current level / wash. triMax = highest order under each triangle.
+      std::vector<unsigned char> triMax;
+      const Tyra::Vec4* triFor = nullptr;
+      BagArray<Tyra::Vec4> cpos, cuv;
+      BagArray<Tyra::Color> ccol;
+      // While washing, the triangles fully under grime come first (one
+      // colour, cheap) and the thin band at the wash line after them; the
+      // band is the only part drawn with per-vertex alpha, through these.
+      u32 cfull = 0;  // vertices in the fully-dirty run
+      std::unique_ptr<Tyra::StaPipBag> ebag, etruthBag;
+      std::unique_ptr<Tyra::StaPipTextureBag> etexBag;
+      std::unique_ptr<Tyra::StaPipColorBag> ecolorBag, etruthColorBag;
+      u32 srcBBox = 0xFFFFFFFFu, setKey = 0xFFFFFFFFu, cbbox = 0;
     };
     struct SkinOverlay {
       char texKey[64] = {0}, match[32] = {0};
@@ -2289,8 +2306,12 @@ class TerrainGame : public Tyra::Game {
   // Skin overlays (docs/skin-overlays.md): grime, damage, running water.
   std::map<std::string, SkinOvTex> skinOvTextures;  // kept for the session
   SkinOvTex* skinOvTexture(const char* path, float soft, float strength);
+  SkinOvTex* skinOvWater(const char* path);
   void syncSkinOverlays(int i);
   void renderSkinOverlays(int i, int p, bool truth);
+  void compactSkinOverlay(ObjectGeometry::SkinOvPart& sp, const SkinOvTex& tex,
+                          ObjectGeometry::AnimPart& ap, int stage, float wash,
+                          const float lum[3]);
   unsigned int dynamicReceiverGeneration_ = ~0U;
   void updateDynLitObjects();
   void fillDynLitColors(int index);
@@ -4585,6 +4606,9 @@ class TerrainGame : public Tyra::Game {
   struct SkinOvTex {
     Tyra::Texture* base = nullptr;
     std::vector<Tyra::Texture*> stages;  // palette variants, one per level step
+    // CPU copy of the order map (per texel, 0..255) for triangle culling
+    std::vector<unsigned char> order;
+    int w = 0, h = 0;
   };
   struct ObjectGeometry {
     std::vector<GeoPart> parts;
@@ -4683,6 +4707,20 @@ class TerrainGame : public Tyra::Game {
       BagArray<Tyra::Vec4> sts;    // water: projected, scrolling streak UVs
       std::vector<float> order;    // wash order per vertex
       const Tyra::Vec4* orderFor = nullptr;
+      // Compacted draw (grime/damage): only the triangles that can show at
+      // the current level / wash. triMax = highest order under each triangle.
+      std::vector<unsigned char> triMax;
+      const Tyra::Vec4* triFor = nullptr;
+      BagArray<Tyra::Vec4> cpos, cuv;
+      BagArray<Tyra::Color> ccol;
+      // While washing, the triangles fully under grime come first (one
+      // colour, cheap) and the thin band at the wash line after them; the
+      // band is the only part drawn with per-vertex alpha, through these.
+      u32 cfull = 0;  // vertices in the fully-dirty run
+      std::unique_ptr<Tyra::StaPipBag> ebag, etruthBag;
+      std::unique_ptr<Tyra::StaPipTextureBag> etexBag;
+      std::unique_ptr<Tyra::StaPipColorBag> ecolorBag, etruthColorBag;
+      u32 srcBBox = 0xFFFFFFFFu, setKey = 0xFFFFFFFFu, cbbox = 0;
     };
     struct SkinOverlay {
       char texKey[64] = {0}, match[32] = {0};
@@ -4993,8 +5031,12 @@ class TerrainGame : public Tyra::Game {
   // Skin overlays (docs/skin-overlays.md): grime, damage, running water.
   std::map<std::string, SkinOvTex> skinOvTextures;  // kept for the session
   SkinOvTex* skinOvTexture(const char* path, float soft, float strength);
+  SkinOvTex* skinOvWater(const char* path);
   void syncSkinOverlays(int i);
   void renderSkinOverlays(int i, int p, bool truth);
+  void compactSkinOverlay(ObjectGeometry::SkinOvPart& sp, const SkinOvTex& tex,
+                          ObjectGeometry::AnimPart& ap, int stage, float wash,
+                          const float lum[3]);
   unsigned int dynamicReceiverGeneration_ = ~0U;
   void updateDynLitObjects();
   void fillDynLitColors(int index);
