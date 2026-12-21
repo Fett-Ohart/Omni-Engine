@@ -951,6 +951,8 @@ std::string objectJson(const SceneObject& o) {
         // Both omitted at their default, so an emitter authored before the
         // particle library resaves byte for byte.
         if (o.emitterAdditive) json += ", \"additive\": true";
+        if (o.emitterStretch != 1.0f)
+            json += ", \"stretch\": " + fmtFloat(o.emitterStretch);
         if (!o.particleEffect.empty())
             json += ", \"effect\": \"" + jsonEscape(o.particleEffect) + "\"";
         if (o.emitterFrames > 1)
@@ -6544,6 +6546,10 @@ static void readObjectsArray(const json::Value& arr, std::vector<SceneObject>& o
             if (o.emitterFrames != 2 && o.emitterFrames != 4 && o.emitterFrames != 8)
                 o.emitterFrames = 1;
             if (const auto* v = em->find("fps")) o.emitterFps = (float)v->numberOr(12);
+            if (const auto* v = em->find("stretch"))
+                o.emitterStretch = (float)v->numberOr(1);
+            if (o.emitterStretch < 0.25f) o.emitterStretch = 0.25f;
+            if (o.emitterStretch > 8.0f) o.emitterStretch = 8.0f;
         }
         if (const auto* cl = jo.find("cloth")) {
             if (const auto* v = cl->find("cols")) o.clothCols = (int)v->numberOr(9);
@@ -9598,6 +9604,7 @@ uint64_t liveLinkRecipeHash(const SceneObject& o) {
     fnvMixF(h, o.emitterSpeed), fnvMixF(h, o.emitterSpread);
     fnvMixF(h, o.emitterGravity), fnvMixF(h, o.emitterWeight);
     fnvMixF(h, o.emitterLife), fnvMixF(h, o.emitterGrow);
+    fnvMixF(h, o.emitterStretch);
     fnvMixF(h, o.emitterOpacity);
     // Cloth: the whole set is baked into the scene table, and the GRID shape
     // decides how many vertices the runtime allocates - so every one of these

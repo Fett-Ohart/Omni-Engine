@@ -9532,7 +9532,8 @@ static void writeObjectDataRow(std::ostringstream& out, const Project& p,
         << emitterFlipbookFrames(p, o) << ", " << floatLit(o.emitterFps)
         // Combat (docs/weapons.md) - the last four columns of SceneObjectData.
         << ", " << (o.damageable ? 1 : 0) << ", " << floatLit(o.health) << ", "
-        << o.deathAction << ", " << o.hitFx << "},";
+        << o.deathAction << ", " << o.hitFx << ", "
+        << floatLit(o.type == PrimitiveType::Emitter ? o.emitterStretch : 1.0f) << "},";
     if (!o.name.empty()) out << "  // " << o.name;
     out << "\n";
 }
@@ -11001,6 +11002,8 @@ static std::string sceneDataContent(const Project& p, const std::string& ns,
            "  int deathAct;    // at 0 hp: 0 hide, 1 despawn, 2 stay, 3 knock over\n"
            "  int hitFx;       // impact burst override: 0 = the weapon decides,\n"
            "                   // 1 sparks, 2 blood, 3 dust, 4 none\n"
+           "  float emitStretch = 1.0F; // emitters: particle height / width\n"
+           "                   // (>1 = falling drops and streaks; docs/particles.md)\n"
            "};\n"
            "\n"
            // Areas (type 17) live here, in the always-regenerated data header,

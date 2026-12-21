@@ -16601,8 +16601,11 @@ void TerrainGame::updateParticles() {
     // plane. A portal pass re-renders these bags with the VIRTUAL camera's
     // basis swapped in - the centers below are view-independent.
     ps.billboardBag->right = Vec4(rx, 0.0F, rz, 0.0F);
-    ps.billboardBag->up = kind == 4 ? Vec4(0.0F, 1.0F, 0.0F, 0.0F)
-                                    : Vec4(ux, uy, uz, 0.0F);
+    // Stretch (docs/particles.md): taller-than-wide quads for drops and
+    // streaks - only the up axis scales, the VU1 expansion is unchanged.
+    const float st = d.emitStretch > 0.0F ? d.emitStretch : 1.0F;
+    ps.billboardBag->up = kind == 4 ? Vec4(0.0F, st, 0.0F, 0.0F)
+                                    : Vec4(ux * st, uy * st, uz * st, 0.0F);
 
     // Follow player: the emitter position becomes an offset from the camera
     // (place it at X=0/Z=0 and the height above the player's head) - rain
@@ -34662,11 +34665,13 @@ void TerrainGame::renderScene() {
     const float uz = rx * fwd.y;
     for (ParticleSystem& ps : particles) {
       if (!ps.bag || ps.bag->count == 0) continue;
-      const int kind = ps.layer >= 0 ? EMITTER_LAYER_OBJECTS[ps.layer].emitKind
-                                     : runtimeObjects[ps.objectIndex].data.emitKind;
+      const SceneObjectData& ed = ps.layer >= 0 ? EMITTER_LAYER_OBJECTS[ps.layer]
+                                                : runtimeObjects[ps.objectIndex].data;
+      const int kind = ed.emitKind;
+      const float st = ed.emitStretch > 0.0F ? ed.emitStretch : 1.0F;
       ps.billboardBag->right = Vec4(rx, 0.0F, rz, 0.0F);
-      ps.billboardBag->up = kind == 4 ? Vec4(0.0F, 1.0F, 0.0F, 0.0F)
-                                      : Vec4(ux, uy, uz, 0.0F);
+      ps.billboardBag->up = kind == 4 ? Vec4(0.0F, st, 0.0F, 0.0F)
+                                      : Vec4(ux * st, uy * st, uz * st, 0.0F);
     }
   }
   // BLSS particles only (docs/upscaler.md): every emitter of the MAIN view
@@ -35993,9 +35998,12 @@ bool TerrainGame::renderOnePortalView(int pi) {
         const Vec4 savedR = ps.billboardBag->right;
         const Vec4 savedU = ps.billboardBag->up;
         ps.billboardBag->right = pvRight;
-        const int pkind = ps.layer >= 0 ? EMITTER_LAYER_OBJECTS[ps.layer].emitKind
-                                         : ro.data.emitKind;
-        ps.billboardBag->up = pkind == 4 ? Vec4(0.0F, 1.0F, 0.0F, 0.0F) : pvUp;
+        const SceneObjectData& pd = ps.layer >= 0 ? EMITTER_LAYER_OBJECTS[ps.layer]
+                                                  : ro.data;
+        const float pst = pd.emitStretch > 0.0F ? pd.emitStretch : 1.0F;
+        ps.billboardBag->up = pd.emitKind == 4 ? Vec4(0.0F, pst, 0.0F, 0.0F)
+                                               : Vec4(pvUp.x * pst, pvUp.y * pst,
+                                                      pvUp.z * pst, 0.0F);
         renderWorldBag(ps.bag.get());
         ps.billboardBag->right = savedR;  // main pass draws these again later
         ps.billboardBag->up = savedU;

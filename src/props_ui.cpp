@@ -2441,6 +2441,8 @@ void App::drawPropertiesWindow() {
         committed |= ImGui::IsItemDeactivatedAfterEdit();
         ui::DragFloat("Particle size", &o.emitterSize, 0.02f, 0.05f, 8.0f, "%.2f");
         committed |= ImGui::IsItemDeactivatedAfterEdit();
+        ui::DragFloat("Stretch (tall drops)", &o.emitterStretch, 0.05f, 0.25f, 8.0f, "%.2f");
+        committed |= ImGui::IsItemDeactivatedAfterEdit();
         // optional texture: the material's map_Kd, tinted by the color
         if (drawMaterialCombo(o)) committed = true;
         if (o.emitterKind == 2) {  // fog density
