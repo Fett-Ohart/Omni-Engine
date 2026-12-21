@@ -104,6 +104,7 @@ void setClearRect(int w, int h) {
 }
 std::vector<unsigned char> colors;
 std::vector<float> uvs;
+std::vector<float> torchLook;  // per-vertex torch shadow-map lookups
 std::vector<Vec4> skinned;  // a GPU-skinned part drawn by another pass
 std::vector<float> fogWs;    // per-vertex fog distance (clip w)
 std::vector<unsigned char> bumpLight;  // per-vertex tangent light + falloff
@@ -1018,6 +1019,428 @@ void probeFinishFrame() {
   probe.faces |= 1u << probe.face;
 }
 
+// --- The torch's shadow map (docs/xbox-target.md, "Torch shadow map").
+// The camera torch (RendererCore::spot) gets a hardware shadow buffer: each
+// frame every opaque bag inside its cone is drawn again, depth only, into a
+// 256x256 Z24S8 surface from the torch's point of view (like the room
+// probe's redraws). The next frame's beam passes (the additive gobo pools
+// the game draws on every receiver the cone touches, told apart by their
+// Q = depth along the torch) read that surface on texture unit 1 as a
+// depth texture: the NV2A compares each pixel's distance from the torch
+// with the stored one, and bilinear filtering on real hardware softens the
+// edge (percentage-closer filtering). One frame behind the casters.
+#ifndef TYRA_XBOX_TORCH_SHADOW
+#define TYRA_XBOX_TORCH_SHADOW 1
+#endif
+// Unit 1's stage program: 2 (PROJECT3D) compares the texel with r/q;
+// 1 (PROJECT2D) on a depth texture compares with 0 in xemu.
+constexpr DWORD kTorchStage = 2;
+// SHADOW_COMPARE_FUNC takes the GL order (NEVER 0 ... GEQUAL 6, as xemu
+// reads it; nxdk's nv_regs.h names 3 GEQUAL, which is LEQUAL there).
+constexpr DWORD kTorchCompare = 6;
+constexpr int kTorchSize = 256;
+constexpr DWORD kTorchPitch = kTorchSize * 4;
+constexpr SIZE_T kTorchBytes = static_cast<SIZE_T>(kTorchPitch) * kTorchSize;
+
+struct TorchShadow {
+  void* color = nullptr;           // never read: the surface needs one
+  void* depth[2] = {nullptr, nullptr};
+  int write = 0;                   // depth[write] fills this frame
+  bool writing = false;            // casters go into depth[write]
+  bool readable = false;           // depth[write ^ 1] holds last frame's
+  bool failed = false;
+  float clipWrite[16], clipRead[16];   // GL clip (column-major)
+  float pos[3], dir[3];                // this frame's torch
+  float readPos[3];                    // the torch depth[read] was made from
+  float tanA = 1.0F, range = 0.0F;
+  unsigned long casters = 0, receivers = 0;
+  unsigned beams = 0, beamsLast = 0;   // beam passes this / last frame
+  unsigned idleFrames = 0;
+  bool casting = false;                // casters go in this frame
+} torch;
+
+// GL clip for a light at `o` looking down `d`: perspective x look-at.
+void torchClip(const float* o, const float* d, float tanHalf, float nearZ,
+               float farZ, float* out) {
+  float up[3] = {0.0F, 1.0F, 0.0F};
+  if (std::fabs(d[1]) > 0.99F) up[0] = 1.0F, up[1] = 0.0F;
+  float sx[3] = {d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2],
+                 d[0] * up[1] - d[1] * up[0]};
+  const float sl = std::sqrt(sx[0] * sx[0] + sx[1] * sx[1] + sx[2] * sx[2]);
+  for (float& v : sx) v /= sl;
+  const float u[3] = {sx[1] * d[2] - sx[2] * d[1], sx[2] * d[0] - sx[0] * d[2],
+                      sx[0] * d[1] - sx[1] * d[0]};
+  const float f = 1.0F / tanHalf;
+  const float a = (farZ + nearZ) / (nearZ - farZ);
+  const float b = 2.0F * farZ * nearZ / (nearZ - farZ);
+  // Rows of P x V: x = f s.(p-o), y = f u.(p-o), z = -a d.(p-o) + b,
+  // w = d.(p-o) (the eye looks down -z, so -z = d).
+  const float* rows[4] = {sx, u, d, d};
+  const float scale[4] = {f, f, -a, 1.0F};
+  for (int r = 0; r < 4; r++) {
+    float off = 0.0F;
+    for (int k = 0; k < 3; k++) {
+      out[k * 4 + r] = scale[r] * rows[r][k];
+      off -= scale[r] * rows[r][k] * o[k];
+    }
+    out[12 + r] = off + (r == 2 ? b : 0.0F);
+  }
+}
+
+void torchTarget() {
+  pb_target_surface(reinterpret_cast<DWORD>(torch.color),
+                    reinterpret_cast<DWORD>(torch.depth[torch.write]),
+                    kTorchSize, kTorchSize, kTorchPitch, kTorchPitch,
+                    kTorchSize, 0);
+  // pb_target_surface (like pbkit's set_draw_buffer) turns on w-buffering
+  // (CONTROL0 bit 16); the map wants plain z, the depth the lookup computes.
+  uint32_t* p = pb_begin();
+  p = pb_push1(p, NV097_SET_CONTROL0,
+               NV097_SET_CONTROL0_STENCIL_WRITE_ENABLE |
+                   NV097_SET_CONTROL0_TEXTURE_PERSPECTIVE_ENABLE);
+  pb_end(p);
+  glViewport(0, kHeight - kTorchSize, kTorchSize, kTorchSize);
+  glScissor(0, kHeight - kTorchSize, kTorchSize, kTorchSize);
+  glEnable(GL_SCISSOR_TEST);
+  if (stencilOn) glDisable(GL_STENCIL_TEST);
+}
+
+void torchBack() {
+  if (aa.color) {
+    targetFrame();
+  } else {
+    pb_target_back_surface();
+  }
+  glDisable(GL_SCISSOR_TEST);
+  glViewport(0, 0, kWidth, kHeight);
+  if (stencilOn) glEnable(GL_STENCIL_TEST);
+}
+
+void torchStartFrame(const RendererCoreSpotLight& spot) {
+  // Last frame's map becomes the one to read.
+  torch.readable = torch.writing;
+  torch.beamsLast = torch.beams;
+  torch.beams = 0;
+  if (torch.writing) {
+    std::memcpy(torch.clipRead, torch.clipWrite, sizeof(torch.clipRead));
+    std::memcpy(torch.readPos, torch.pos, sizeof(torch.readPos));
+    torch.write ^= 1;
+  }
+  torch.writing = false;
+  if (!TYRA_XBOX_TORCH_SHADOW || torch.failed || !spot.enabled || spot.point ||
+      spot.range <= 0.0F || spot.cosCutoff <= 0.05F)
+    return;
+  if (!torch.color) {
+    auto alloc = [](SIZE_T bytes) {
+      return MmAllocateContiguousMemoryEx(bytes, 0, 0x03FFAFFF, 0x1000,
+                                          PAGE_WRITECOMBINE | PAGE_READWRITE);
+    };
+    torch.color = alloc(kTorchBytes);
+    torch.depth[0] = alloc(kTorchBytes);
+    torch.depth[1] = alloc(kTorchBytes);
+    if (!torch.color || !torch.depth[0] || !torch.depth[1]) {
+      for (void* m : {torch.color, torch.depth[0], torch.depth[1]})
+        if (m) MmFreeContiguousMemory(m);
+      torch.color = torch.depth[0] = torch.depth[1] = nullptr;
+      torch.failed = true;
+      printf("TyraX Xbox: no memory for the torch shadow map\n");
+      return;
+    }
+  }
+  float dl = std::sqrt(spot.direction.x * spot.direction.x +
+                       spot.direction.y * spot.direction.y +
+                       spot.direction.z * spot.direction.z);
+  if (dl < 1e-6F) return;
+  torch.pos[0] = spot.position.x;
+  torch.pos[1] = spot.position.y;
+  torch.pos[2] = spot.position.z;
+#ifdef TYRA_XBOX_TORCH_DEBUG
+  // Debug: the map is made 3 m to the side, so the shadows show.
+  torch.pos[0] += 3.0F;
+#endif
+  torch.dir[0] = spot.direction.x / dl;
+  torch.dir[1] = spot.direction.y / dl;
+  torch.dir[2] = spot.direction.z / dl;
+  const float c = std::min(spot.cosCutoff, 0.9999F);
+  // A little wider than the cone, so the gobo's soft rim still has a map.
+  torch.tanA = std::min(std::sqrt(1.0F - c * c) / c * 1.15F, 8.0F);
+  torch.range = spot.range;
+  torchClip(torch.pos, torch.dir, torch.tanA, 0.1F, spot.range, torch.clipWrite);
+  torch.writing = true;
+  // No beam read last frame's map (the pool is off every receiver): keep
+  // clearing the map, but redraw the casters only every 8th frame, so a
+  // beam that comes back finds a map at most a few frames old.
+  torch.idleFrames = torch.beamsLast ? 0 : torch.idleFrames + 1;
+  torch.casting = torch.beamsLast || (torch.idleFrames & 7) == 1;
+}
+
+// Does a bag (model-space positions under m) reach the torch's cone?
+bool torchSees(const Vec4* pos, u32 n, const float* m) {
+  if (!torch.casting) return false;
+  float lo[3] = {1e30F, 1e30F, 1e30F}, hi[3] = {-1e30F, -1e30F, -1e30F};
+  for (u32 i = 0; i < n; i++)
+    for (int k = 0; k < 3; k++) {
+      lo[k] = std::min(lo[k], pos[i].xyzw[k]);
+      hi[k] = std::max(hi[k], pos[i].xyzw[k]);
+    }
+  float c[3], r2 = 0.0F, colMax = 0.0F;
+  for (int k = 0; k < 3; k++) {
+    c[k] = (lo[k] + hi[k]) * 0.5F;
+    r2 += (hi[k] - lo[k]) * (hi[k] - lo[k]) * 0.25F;
+    colMax = std::max(colMax, m[k * 4] * m[k * 4] + m[k * 4 + 1] * m[k * 4 + 1] +
+                                  m[k * 4 + 2] * m[k * 4 + 2]);
+  }
+  const float r = std::sqrt(r2 * colMax);
+  // Floors, ceilings and long walls take the beam; they don't cast into it.
+  if (r > 4.0F) return false;
+  float d[3];
+  for (int j = 0; j < 3; j++)
+    d[j] = m[j] * c[0] + m[4 + j] * c[1] + m[8 + j] * c[2] + m[12 + j] -
+           torch.pos[j];
+  const float t = d[0] * torch.dir[0] + d[1] * torch.dir[1] + d[2] * torch.dir[2];
+  if (t < -r || t > torch.range + r) return false;
+  // Whatever wraps the torch or sits right at it (the player who holds it,
+  // a body around the camera) would shadow the whole beam: out, as the
+  // game's own shadow volumes leave out casters too close to the light.
+  const float dd0 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+  if (dd0 < (r + 0.3F) * (r + 0.3F)) return false;
+  const float dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+  const float side = std::sqrt(std::max(dd - t * t, 0.0F));
+  return side <= std::max(t, 0.0F) * torch.tanA + r * 1.5F;
+}
+
+// Casters are kept for the end of the frame and drawn into the map in one
+// go: one surface switch a frame (each switch costs, in xemu above all).
+struct TorchCast {
+  GLenum prim;
+  u32 first, n;
+  float m[16];
+};
+std::vector<TorchCast> torchCasts;
+std::vector<Vec4> torchVerts;
+
+void torchCaster(GLenum prim, u32 n, const Vec4* pos, const float* m) {
+  TorchCast c{prim, static_cast<u32>(torchVerts.size()), n, {}};
+  std::memcpy(c.m, m, sizeof(c.m));
+  torchVerts.insert(torchVerts.end(), pos, pos + n);
+  torchCasts.push_back(c);
+  torch.casters++;
+}
+
+// End of frame: clear this frame's map and draw the casters, depth only.
+void torchFlush() {
+  if (!torch.writing) return;
+  static std::vector<unsigned char> white;
+  torchTarget();
+  setClearRect(kTorchSize, kTorchSize);
+  glDepthMask(GL_TRUE);
+  glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+  setClearRect(kWidth, kHeight);
+  if (!torchCasts.empty()) {
+    glMatrixMode(GL_PROJECTION);
+    glLoadMatrixf(torch.clipWrite);
+    glMatrixMode(GL_MODELVIEW);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_BLEND);
+    glDisable(GL_ALPHA_TEST);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    pendingDxt = nullptr;
+    pendingFog.on = false;
+    for (const TorchCast& c : torchCasts) {
+      if (white.size() < static_cast<size_t>(c.n) * 4)
+        white.assign(static_cast<size_t>(c.n) * 4, 255);
+      glLoadMatrixf(c.m);
+      drawInline(c.prim, c.n, torchVerts.data() + c.first, white.data(),
+                 nullptr);
+    }
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+  }
+  torchCasts.clear();
+  torchVerts.clear();
+  torchBack();
+}
+
+// Is this projective bag a beam pass of this frame's torch? Its Q is the
+// depth along the torch (the game's goboST), checked on three vertices.
+bool torchBeam(const Vec4* pos, const Vec4* tc, u32 n, const float* m) {
+  if (!torch.readable || !torch.writing || n < 3) return false;
+  const u32 at[3] = {0, n / 2, n - 1};
+  for (u32 i : at) {
+    const Vec4& v = pos[i];
+    float e[3];
+    for (int j = 0; j < 3; j++)
+      e[j] = m[j] * v.x + m[4 + j] * v.y + m[8 + j] * v.z + m[12 + j] -
+             torch.pos[j];
+    const float fwd = std::max(
+        e[0] * torch.dir[0] + e[1] * torch.dir[1] + e[2] * torch.dir[2], 0.05F);
+    if (std::fabs(tc[i].z - fwd) > 0.03F + 0.03F * fwd) return false;
+  }
+  return true;
+}
+
+// Per vertex, where it lands in last frame's map: (x, y) in texels, z in
+// depth-buffer units, all times w (the texture stage divides). The point
+// is pulled 2% toward the torch first: the bias that keeps a lit surface
+// from shadowing itself.
+void torchLookup(const Vec4* pos, u32 n, const float* m, float* out) {
+  const float h = kTorchSize / 2.0F, zMax = 16777215.0F;
+  const float vp[16] = {h, 0, 0, 0, 0, -h, 0, 0, 0, 0, zMax / 2.0F, 0,
+                        h, h, zMax / 2.0F, 1.0F};
+  float t[16];
+  for (int c = 0; c < 4; c++)
+    for (int r = 0; r < 4; r++) {
+      float v = 0.0F;
+      for (int k = 0; k < 4; k++) v += vp[k * 4 + r] * torch.clipRead[c * 4 + k];
+      t[c * 4 + r] = v;
+    }
+  for (u32 i = 0; i < n; i++) {
+    const Vec4& v = pos[i];
+    float w[3];
+    for (int j = 0; j < 3; j++) {
+      const float x = m[j] * v.x + m[4 + j] * v.y + m[8 + j] * v.z + m[12 + j];
+      w[j] = torch.readPos[j] + (x - torch.readPos[j]) * 0.98F;
+    }
+    for (int r = 0; r < 4; r++)
+      out[i * 4 + r] = t[r] * w[0] + t[4 + r] * w[1] + t[8 + r] * w[2] + t[12 + r];
+  }
+}
+
+// Unit 1 reads last frame's map as a depth texture; the combiner multiplies
+// the beam (T0 x V0 x 2) by the comparison.
+uint32_t* pushTorchShadow(uint32_t* p) {
+  constexpr DWORD u = 64;
+  const DWORD format =
+      NvMask(NV097_SET_TEXTURE_FORMAT_CONTEXT_DMA, 2) |
+      NvMask(NV097_SET_TEXTURE_FORMAT_BORDER_SOURCE,
+             NV097_SET_TEXTURE_FORMAT_BORDER_SOURCE_COLOR) |
+      NvMask(NV097_SET_TEXTURE_FORMAT_DIMENSIONALITY, 2) |
+      NvMask(NV097_SET_TEXTURE_FORMAT_COLOR,
+             NV097_SET_TEXTURE_FORMAT_COLOR_LU_IMAGE_DEPTH_X8_Y24_FIXED) |
+      NvMask(NV097_SET_TEXTURE_FORMAT_MIPMAP_LEVELS, 1);
+  constexpr DWORD kClamp = 3u | (3u << 8) | (3u << 16);
+  const DWORD filter = NvMask(NV097_SET_TEXTURE_FILTER_MIN, 2) |
+                       NvMask(NV097_SET_TEXTURE_FILTER_MAG, 2) |
+                       NvMask(0x0000E000, 1);
+  const DWORD control = NvMask(NV097_SET_TEXTURE_CONTROL0_ENABLE, 1) |
+                        NvMask(NV097_SET_TEXTURE_CONTROL0_MAX_LOD_CLAMP, 4095);
+  p = pb_push1(p, NV097_SET_TEXTURE_OFFSET + u,
+               reinterpret_cast<DWORD>(torch.depth[torch.write ^ 1]) &
+                   0x03FFFFFF);
+  p = pb_push1(p, NV097_SET_TEXTURE_FORMAT + u, format);
+  p = pb_push1(p, NV097_SET_TEXTURE_PALETTE + u, 0);
+  p = pb_push1(p, NV097_SET_TEXTURE_ADDRESS + u, kClamp);
+  p = pb_push1(p, NV097_SET_TEXTURE_CONTROL0 + u, control);
+  p = pb_push1(p, NV097_SET_TEXTURE_CONTROL1 + u, kTorchPitch << 16);
+  p = pb_push1(p, NV097_SET_TEXTURE_FILTER + u, filter);
+  p = pb_push1(p, NV097_SET_TEXTURE_IMAGE_RECT + u,
+               (static_cast<DWORD>(kTorchSize) << 16) | kTorchSize);
+  // Lit where the stored depth is at least the pixel's.
+  p = pb_push1(p, NV097_SET_SHADOW_COMPARE_FUNC,
+               kTorchCompare);
+  // Stage 0: spare0 = T0 x V0 x 2 (colour and alpha, the GS modulate).
+#ifdef TYRA_XBOX_TORCH_DEBUG
+  p = pb_push1(p, NV097_SET_COMBINER_COLOR_ICW + 0,
+               rcInputs(rcIn(kRcZero, false, kMapInvert),
+                        rcIn(kRcZero, false, kMapInvert), 0, 0));
+#else
+  p = pb_push1(p, NV097_SET_COMBINER_COLOR_ICW + 0,
+               rcInputs(rcIn(kRcT0, false, kMapUnsigned),
+                        rcIn(kRcV0, false, kMapUnsigned), 0, 0));
+#endif
+  p = pb_push1(p, NV097_SET_COMBINER_COLOR_OCW + 0,
+               NvMask(NV097_SET_COMBINER_COLOR_OCW_AB_DST, kRcSpare0) |
+                   NvMask(NV097_SET_COMBINER_COLOR_OCW_OP, 2));
+  p = pb_push1(p, NV097_SET_COMBINER_ALPHA_ICW + 0,
+               rcInputs(rcIn(kRcT0, true, kMapUnsigned),
+                        rcIn(kRcV0, true, kMapUnsigned), 0, 0));
+  p = pb_push1(p, NV097_SET_COMBINER_ALPHA_OCW + 0,
+               NvMask(NV097_SET_COMBINER_ALPHA_OCW_AB_DST, kRcSpare0) |
+                   NvMask(NV097_SET_COMBINER_ALPHA_OCW_OP, 2));
+  // Stage 1: spare0.rgb *= T1 (1 lit, 0 shadowed, between on a filtered
+  // edge).
+  p = pb_push1(p, NV097_SET_COMBINER_COLOR_ICW + 4,
+               rcInputs(rcIn(kRcSpare0, false, kMapUnsigned),
+                        rcIn(kRcT1, false, kMapUnsigned), 0, 0));
+  p = pb_push1(p, NV097_SET_COMBINER_COLOR_OCW + 4,
+               NvMask(NV097_SET_COMBINER_COLOR_OCW_AB_DST, kRcSpare0));
+  p = pb_push1(p, NV097_SET_COMBINER_ALPHA_ICW + 4, 0);
+  p = pb_push1(p, NV097_SET_COMBINER_ALPHA_OCW + 4, 0);
+  p = pb_push1(p, NV097_SET_COMBINER_CONTROL,
+               NvMask(NV097_SET_COMBINER_CONTROL_FACTOR0,
+                      NV097_SET_COMBINER_CONTROL_FACTOR0_SAME_FACTOR_ALL) |
+                   NvMask(NV097_SET_COMBINER_CONTROL_FACTOR1,
+                          NV097_SET_COMBINER_CONTROL_FACTOR1_SAME_FACTOR_ALL) |
+                   NvMask(NV097_SET_COMBINER_CONTROL_ITERATION_COUNT, 2));
+  p = pb_push1(p, NV097_SET_COMBINER_SPECULAR_FOG_CW0,
+               NvMask(NV097_SET_COMBINER_SPECULAR_FOG_CW0_D_SOURCE, kRcSpare0));
+  p = pb_push1(p, NV097_SET_COMBINER_SPECULAR_FOG_CW1,
+               NvMask(NV097_SET_COMBINER_SPECULAR_FOG_CW1_G_SOURCE, kRcSpare0) |
+                   NvMask(NV097_SET_COMBINER_SPECULAR_FOG_CW1_G_ALPHA, 1));
+  p = pb_push1(p, NV097_SET_SHADER_STAGE_PROGRAM,
+               NvMask(NV097_SET_SHADER_STAGE_PROGRAM_STAGE0, 1) |
+                   NvMask(NV097_SET_SHADER_STAGE_PROGRAM_STAGE1,
+                          kTorchStage));
+  return p;
+}
+
+// A beam pass: position, colour, fog, S T 0 Q (unit 0), the map lookup
+// (unit 1, 4 floats).
+void drawInlineTorch(GLenum prim, u32 n, const Vec4* pos,
+                     const unsigned char* rgba, const float* uv4,
+                     const float* look, const float* fog) {
+  if (!fog) pendingFog.on = false;
+  const DWORD words = 4 + 4 + 4 + (fog ? 1 : 0);
+  reservePush(static_cast<size_t>(n) * words + n * words / 2040 + 160);
+  pbgl_state_flush();
+  const DWORD stride = words * 4;
+  constexpr DWORD kAttrTex1 = 10;
+  uint32_t* p = pb_begin();
+  if (pendingDxt) p = XboxDxt::push(p, *pendingDxt, pendingAlphaKill);
+  p = pushTorchShadow(p);
+  p = pushFog(p);
+  p = pushFormat(p, kAttrPos, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
+                 stride);
+  p = pushFormat(p, kAttrColor, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_D3D,
+                 4, stride);
+  p = pushFormat(p, kAttrFog, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F,
+                 fog ? 1 : 0, fog ? stride : 0);
+  p = pushFormat(p, kAttrTex0, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 4,
+                 stride);
+  p = pushFormat(p, kAttrTex1, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 4,
+                 stride);
+  p = pb_push1(p, NV097_SET_BEGIN_END, prim + 1);
+  const u32 perSlice = 2040 / words;
+  for (u32 first = 0; first < n; first += perSlice) {
+    const u32 count = std::min(perSlice, n - first);
+    pb_push(p++, NV2A_SUPPRESS_COMMAND_INCREMENT(NV097_INLINE_ARRAY),
+            count * words);
+    for (u32 i = first; i < first + count; i++) {
+      std::memcpy(p, pos[i].xyzw, 12);
+      p += 3;
+      const unsigned char* c = &rgba[i * 4];
+      *p++ = static_cast<uint32_t>(c[2]) | (static_cast<uint32_t>(c[1]) << 8) |
+             (static_cast<uint32_t>(c[0]) << 16) |
+             (static_cast<uint32_t>(c[3]) << 24);
+      if (fog) std::memcpy(p++, &fog[i], 4);
+      std::memcpy(p, &uv4[i * 4], 16);
+      std::memcpy(p + 4, &look[i * 4], 16);
+      p += 8;
+    }
+  }
+  p = pb_push1(p, NV097_SET_BEGIN_END, NV097_SET_BEGIN_END_OP_END);
+  for (DWORD attr : {kAttrPos, kAttrColor, kAttrFog, kAttrTex0, kAttrTex1})
+    p = pushFormat(p, attr, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0, 0);
+  p = endFog(p);
+  pb_end(p);
+  endBump();  // unit 1 off, pbGL's combiner back
+  endPendingTexture();
+  frameVerts += n;
+  torch.receivers++;
+  torch.beams++;
+}
+
 void startAa(bool hd);
 void resolveAa();
 void maskIdle();
@@ -1079,6 +1502,7 @@ void beginFrame(RendererCore* core, const Color& clear) {
   // The probe stands where the camera stood at the end of the last frame
   // (now the view is the real camera's, not a portal's virtual one, and
   // portal passes come early in a frame).
+  if (!core->renderer3D.isForeignViewActive()) torchStartFrame(core->spot);
   if (probe.face >= 0 && !core->renderer3D.isForeignViewActive()) {
     const auto& settings = core->getSettings();
     probeBegin(core->renderer3D.getView().data, settings.getNear(),
@@ -1182,6 +1606,7 @@ void endFrame(RendererCore*) {
   // here, or a pipelined frame's scene lands after the next frame's clear.
   Vif1Queue::beforeForeignWork();
   maskIdle();
+  torchFlush();
   if (aa.color) resolveAa();
   pbgl_swap_buffers();  // waits for the GPU and rewinds the push buffer
   probeFinishFrame();
@@ -1207,12 +1632,15 @@ void endFrame(RendererCore*) {
     printf("TyraX Xbox: %u fps, %lu vertices a frame, %lu push rewinds, "
            "%u DXT textures %u KB (RGBA %u KB), %lu bump draws a frame, "
            "room probe %s (%lu vertices a frame), %lu shadow-mask draws a "
-           "frame\n",
+           "frame, torch shadow %s (%lu casters, %lu shadowed beams a frame)\n",
            frames * 1000 / (now - since), verts / frames, rewinds, dxtCount,
            dxtBytes / 1024, rgbaBytes / 1024, bumps / frames,
            !probeReady() ? (probe.color ? "filling" : "off")
            : probe.floor ? "on, floor mode" : "on",
-           probeVerts / frames, maskDraws / frames);
+           probeVerts / frames, maskDraws / frames,
+           torch.writing ? "on" : (torch.failed ? "no memory" : "off"),
+           torch.casters / frames, torch.receivers / frames);
+    torch.casters = torch.receivers = 0;
     frames = 0;
     verts = rewinds = bumps = probeVerts = maskDraws = 0;
     since = now;
@@ -1703,6 +2131,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   // Billboard bags (rain, particles) carry centres; VU1 expands them into
   // quads, so expand them here (platform/billboard_expand.hpp).
   static Platform::BillboardExpander billboards;
+  const bool billboard = bag && bag->billboard;
   bag = billboards.expand(bag);
   pendingDxt = nullptr;
   if (!bag || bag->count == 0 || !bag->vertices) return;
@@ -2116,6 +2545,16 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   // The room probe's face this frame (see RoomProbe): the same draw again
   // into the probe's surface, unfogged, with the face's camera.
   const XboxDxt::Texture* mainDxt = pendingDxt;
+  // The torch's shadow map (TorchShadow): opaque bags in its cone cast.
+  // Skinned bags stay out: the player holds the torch.
+  const bool toTorch = torch.writing && targetSize == 0 && !env && !maskOnly &&
+                       !billboard && !skin && !addFix && !subFix &&
+                       zType == PipelineZTest_Standard &&
+                       !(std::fabs(m[12] - torch.pos[0]) < 0.5F &&
+                         std::fabs(m[13] - torch.pos[1]) < 2.0F &&
+                         std::fabs(m[14] - torch.pos[2]) < 0.5F &&
+                         n > 200) &&
+                       torchSees(positions, n, m);
   const bool toProbe = probe.begun && targetSize == 0 && !env && !maskOnly &&
                        zType != PipelineZTest_AllPass &&
                        probeSees(positions, n, m,
@@ -2159,11 +2598,21 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
       drawInlineBump(prim, n, positions, colors.data(), bumpLight.data(),
                      uvs.data(), fogW);
       if (toProbe) probeFixed();
+      if (toTorch) torchCaster(prim, n, positions, m);
       return;
     }
-    drawInline(prim, n, positions, colors.data(),
-               textured ? uvs.data() : nullptr, fogW, cube ? 3 : uvSize);
+    if (uvSize == 4 && addFix &&
+        torchBeam(positions, bag->texture->coordinates, n, m)) {
+      torchLook.resize(static_cast<size_t>(n) * 4);
+      torchLookup(positions, n, m, torchLook.data());
+      drawInlineTorch(prim, n, positions, colors.data(), uvs.data(),
+                      torchLook.data(), fogW);
+    } else {
+      drawInline(prim, n, positions, colors.data(),
+                 textured ? uvs.data() : nullptr, fogW, cube ? 3 : uvSize);
+    }
     if (toProbe) probeFixed();
+    if (toTorch) torchCaster(prim, n, positions, m);
     return;
   }
 
@@ -2221,6 +2670,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
     drawInlineLit(prim, n, bag->vertices, bag->lighting->normals,
                   textured ? uvs.data() : nullptr, c);
   }
+  if (toTorch) torchCaster(prim, n, positions, m);
   if (!toProbe) return;
   probeComposite(m, c);
   probeTarget();

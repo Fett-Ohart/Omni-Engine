@@ -119,6 +119,15 @@ endif()
 # Anti-aliasing: samples a pixel (docs/xbox-target.md, "Anti-aliasing").
 set(TYRA_XBOX_AA "4" CACHE STRING "Anti-aliasing at 480: 0 (off), 2 or 4 samples")
 target_compile_definitions(tyra_xbox PRIVATE TYRA_XBOX_AA=${TYRA_XBOX_AA})
+# Spot light (torch) shadow map (docs/xbox-target.md, "Spot light shadow map").
+option(TYRA_XBOX_TORCH_SHADOW "Shadow map for the spot light (torch)" ON)
+if(NOT TYRA_XBOX_TORCH_SHADOW)
+  target_compile_definitions(tyra_xbox PRIVATE TYRA_XBOX_TORCH_SHADOW=0)
+endif()
+option(TYRA_XBOX_TORCH_DEBUG "Show the torch map's comparison, map made 3 m aside" OFF)
+if(TYRA_XBOX_TORCH_DEBUG)
+  target_compile_definitions(tyra_xbox PRIVATE TYRA_XBOX_TORCH_DEBUG=1)
+endif()
 # 3D textures as uncompressed RGBA, as before DXT (for comparing).
 option(TYRA_XBOX_RGBA_TEXTURES "Uncompressed 3D textures, no mipmaps" OFF)
 if(TYRA_XBOX_RGBA_TEXTURES)
