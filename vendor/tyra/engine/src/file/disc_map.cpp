@@ -58,6 +58,17 @@
 
 #include "file/file_utils.hpp"
 
+#if defined(TYRA_PS2_HDD_INSTALL) && !defined(TYRA_PC)
+// Modified by TyraX Omni: the optional hard-disk install (ps2_install.cpp,
+// docs/hdd-install.md). Without the define nothing below changes.
+#include "platform/install.hpp"
+void tyraPs2InstallBoot();
+bool tyraPs2InstallRedirect(const std::string& discPath, std::string& out);
+#define TYRA_HDD_INSTALL 1
+#else
+#define TYRA_HDD_INSTALL 0
+#endif
+
 // The fdman-era ps2sdkapi.h (PS2DEV v2.0.0 and later) is recognised by a
 // macro it introduced alongside the path ops; an older header that merely
 // shares the file name defines none of this.
@@ -376,7 +387,14 @@ int hookedOpen(_libcglue_fdman_fd_info_t* info, const char* path, int flags,
     }
   }
   std::string t;
-  if (translate(path, t)) return g_orig.open(info, t.c_str(), flags, mode);
+  if (translate(path, t)) {
+#if TYRA_HDD_INSTALL
+    std::string h;
+    if ((flags & 3) == O_RDONLY && tyraPs2InstallRedirect(t, h))
+      return g_orig.open(info, h.c_str(), flags, mode);
+#endif
+    return g_orig.open(info, t.c_str(), flags, mode);
+  }
   return g_orig.open(info, path, flags, mode);
 }
 
@@ -394,7 +412,13 @@ int hookedStat(const char* path, struct stat* buf) {
     }
   }
   std::string t;
-  if (translate(path, t)) return g_orig.stat(t.c_str(), buf);
+  if (translate(path, t)) {
+#if TYRA_HDD_INSTALL
+    std::string h;
+    if (tyraPs2InstallRedirect(t, h)) return g_orig.stat(h.c_str(), buf);
+#endif
+    return g_orig.stat(t.c_str(), buf);
+  }
   return g_orig.stat(path, buf);
 }
 
@@ -503,6 +527,15 @@ bool startPackThread() {
 
 }  // namespace
 
+#if TYRA_HDD_INSTALL
+void discMapForEach(void (*fn)(const char* key, const char* disc, void* u),
+                    void* u) {
+  loadMap();
+  const char* blob = g_blob.c_str();
+  for (const auto& e : g_entries) fn(blob + e.first, blob + e.second, u);
+}
+#endif
+
 bool FileUtils::installDiscMap() {
 #if TYRA_DISC_MAP_HOOK
   _libcglue_fdman_path_ops_t* cur = _libcglue_fdman_path_ops;
@@ -541,6 +574,10 @@ void FileUtils::prepareDiscMap() {
   // binding it later from that (high priority) thread spins for ~100 ms
   // over a gameplay frame.
   ::sceCdInit(SCECdINoD);
+#if TYRA_HDD_INSTALL
+  tyraPs2InstallBoot();  // may bring fileXio's path ops: hook them again
+  installDiscMap();
+#endif
 #endif
 }
 
@@ -553,6 +590,10 @@ std::string FileUtils::discPath(const std::string& path) {
 int FileUtils::discPackOpen(const std::string& binRelPath) {
 #if TYRA_DISC_MAP_HOOK
   if (!g_hookActive || getCwd().rfind("cdrom", 0) != 0) return -1;
+#if TYRA_HDD_INSTALL
+  // Installed: every file is one quick hard-disk open; no pack needed.
+  if (Install::state() == Install::State::Installed) return -1;
+#endif
   std::string disc;
   if (!translate(fromCwd(binRelPath).c_str(), disc)) return -1;
   // Only packs the map lists: a disc without them falls back to plain opens.
