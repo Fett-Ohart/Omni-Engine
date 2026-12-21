@@ -17,6 +17,9 @@
 
 #include "platform/cycles.hpp"
 #include "renderer/3d/mesh/dynamic/skel_instance.hpp"
+#if defined(TYRA_XBOX)
+#include "platform/xbox_skin.hpp"
+#endif
 
 #include <float.h>
 #include <math.h>
@@ -1148,6 +1151,13 @@ void SkelInstance::skinParts(u8 lod) {
     const PartBind& bind = *plod.bind;
     Vec4* outV = plod.outV;
     Vec4* outN = plod.outN;
+#if defined(TYRA_XBOX)
+    // TyraX Omni: the NV2A blends the joints at draw time (xbox_skin.hpp);
+    // here only the part's joint rows and its skinned bounds.
+    if (Platform::XboxSkin::skinPart(outV, outN, bind, plod.count, pal,
+                                     palette.size(), bmin, bmax))
+      continue;
+#endif
     const Vec4* srcP = bind.bindPositions.data();
     const Vec4* srcN = bind.bindNormals.data();
     const Vec4* wq = bind.skinWeights.data();

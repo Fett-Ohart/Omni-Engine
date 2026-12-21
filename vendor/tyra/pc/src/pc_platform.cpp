@@ -332,9 +332,21 @@ float initWindow(RendererCore* core) {
   glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
   glfwWindowHint(GLFW_DEPTH_BITS, 24);
   glfwWindowHint(GLFW_STENCIL_BITS, 8);  // the shadow mask (alphaMask)
-  const int w = envInt("TYRA_PC_WIDTH", 1280);
-  const int h = envInt("TYRA_PC_HEIGHT", 720);
-  gWindow = glfwCreateWindow(w, h, "TyraX (PC)", nullptr, nullptr);
+  int w = envInt("TYRA_PC_WIDTH", 1280);
+  int h = envInt("TYRA_PC_HEIGHT", 720);
+  // TYRA_PC_FULLSCREEN=1: the whole primary screen at its own resolution
+  // (the picture keeps the game's shape; see drawStaticBag's projection).
+  GLFWmonitor* monitor = nullptr;
+  if (envInt("TYRA_PC_FULLSCREEN", 0) != 0) {
+    monitor = glfwGetPrimaryMonitor();
+    if (const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr) {
+      w = mode->width;
+      h = mode->height;
+    }
+  }
+  const char* title = std::getenv("TYRA_PC_TITLE");
+  gWindow = glfwCreateWindow(w, h, title && *title ? title : "TyraX (PC)",
+                             monitor, nullptr);
   if (!gWindow) {
     std::fprintf(stderr, "TyraX PC: could not open a GL 3.3 window\n");
     std::exit(1);
@@ -442,7 +454,10 @@ void endFrame(RendererCore*) {
   }
   glfwSwapBuffers(gWindow);
   glfwPollEvents();
-  if (glfwWindowShouldClose(gWindow)) std::exit(0);
+  // Esc quits: a full-screen PC window has no close button.
+  if (glfwWindowShouldClose(gWindow) ||
+      glfwGetKey(gWindow, GLFW_KEY_ESCAPE) == GLFW_PRESS)
+    std::exit(0);
   // 60 Hz like an NTSC PS2, even where the driver ignores the swap interval
   // (headless Mesa, some laptops). A game's own timing assumes this rate.
   nextFrame += std::chrono::microseconds(16667);

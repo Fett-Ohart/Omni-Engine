@@ -367,10 +367,10 @@ Format 131 adds an animated object's optional `footIk` block (bone mapping,
 solver tuning and the neural assist flag; docs/animated-models.md, "Foot IK")
 and the Cloth and Wind object types with their fields (docs/cloth.md). Both
 were upstream branch work (PRs #215 and #272) ported onto this format line in
-the GoBox fork. Every field is additive and written only when used, so older
+the TyraX Omni fork. Every field is additive and written only when used, so older
 projects open unchanged. No migration step.
 
 Format 132 adds the project's `weapons` section and each object's combat
 fields (`combat`, `weapons`, `autoFire`; docs/weapons.md), ported from
-upstream PR #150 in the GoBox fork. Additive and written only when used, so
+upstream PR #150 in the TyraX Omni fork. Additive and written only when used, so
 older projects open unchanged. No migration step.

@@ -318,6 +318,11 @@ object that only ever follows another's pose (same clip, same time) never
 allocates even those. Before 1.171.0 all of it was per object (~2.4 MB a
 generated character), and twelve bystanders ran a game out of the EE's 32 MB.
 
+**Xbox (TyraX Omni).** The Xbox build skins on its GPU instead of the CPU:
+a part using up to 48 bones costs no per-vertex CPU work there, and needs
+~48 bytes a vertex once per model for the GPU copy of its bind pose. See
+[xbox-target.md](xbox-target.md#skinning-gpu).
+
 **Palette variants.** A model's object can draw its palettized textures
 through another palette (*Palette variant* in Properties, when the model has
 any): a recoloured copy for 1 KB of VRAM. The Character Generator's *Crowd*
