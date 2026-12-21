@@ -65,14 +65,13 @@ diff:
 - The raytraced mirror (VU0) is a sky-only stand-in on PC and Xbox; camera
   feeds and re-drawn mirrors work on both (2026-12-21).
 - Fog and dynamic lights (spot, point) work on Xbox (2026-12-21). The
-  lighting example still differs from the PS2 there: the floor shows
-  bright repeated highlights where the PC draws one projected light pool
-  (the PC divides S/T by Q per pixel; the Xbox has no projective texture
-  stage yet). The "lamp post drawn twice" was the shadow volumes drawn as
-  colour; they write the stencil mask now (2026-12-21).
-- Shadow volumes work on the stencil buffer (2026-12-21). Left: projected
-  pools and projected shadow slots (NV2A projective texturing), shadow
-  maps.
+  lighting example's old gaps are closed: the repeated floor highlights
+  were light pools drawn without the per-pixel S/T/Q divide (projective
+  now), and the "lamp post drawn twice" was the shadow volumes drawn as
+  colour (they write the stencil mask now).
+- Shadow volumes on the stencil buffer and projected pools work
+  (2026-12-21). Left: shadow maps; projected pools on vertex-program-lit
+  and bumped bags divide per vertex (coarse on big triangles).
 - Lit spheres in texture-feeds show light stripes on Xbox (a second pass
   fighting the first in depth?), not on PC.
 - Lit bags are lit by an NV2A vertex program (2026-12-21,
