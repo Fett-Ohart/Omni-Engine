@@ -107,6 +107,13 @@ colour* swaps the probe's terrain and road chunks for a cheap coloured grid -
 unmovable box proxies with one editor-baked panorama per road cell - "The baked
 background".
 
+## On Xbox
+
+Live reflections (`@sky`) read a cube map of the room there, captured from
+the camera one face a frame, and a reflective floor mirrors the objects on
+it exactly. See [xbox-target.md](xbox-target.md), "Shiny surfaces and the
+room probe". Painted sphere maps look the same as on the PS2.
+
 ## How the PS2 side works
 
 - `LeanObjLoader` parses `refl` (texture + strength) alongside `Kd`/`map_Kd`.

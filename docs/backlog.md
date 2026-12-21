@@ -89,6 +89,11 @@ diff:
   floor bumped by a generated twin is a few percent darker than the PS2.
 - Skinned characters with dark triangle patches in a large test scene
   (not in the character-generator example); not yet looked into.
+- Live reflections (`@sky`) read a room cube map on Xbox, mirror-true on
+  floors (2026-12-21). Left: one probe per view, 128 px faces, the sky dome
+  stays out of it, and the unused PS2 sphere-map pass still runs. A box
+  floor in the reflections example shows depth-like stripes on Xbox with or
+  without a reflection; not yet looked into.
 - The cube example's runtime procedural rooms do not appear on Xbox (only
   the floor draws); not yet looked into.
 - Shared with PS2/PC: per-platform button prompts. The hard-drive install
