@@ -377,9 +377,8 @@ arithmetic:
   offset taps into the other buffer (blend constant 64/128, 43/128,
   32/128, as the PS2), and the result is added back x strength / 128
   (two quads above 128, where the NV2A's blend constant stops at 1.0).
-  The taps sit round the texel instead of the PS2's (0,0), (o,o), (o,0),
-  (0,o), whose mean is half a step right and down: at spread 3 the PS2's
-  halo slides ~28 pixels up and left of its light.
+  The taps sit round the texel, so the halo stays on its light (the PS2
+  centres its taps too since fork PR 62).
 - **Colour grading**: gain as one multiply blend (`ZERO, CONSTANT_COLOR`,
   all three channels at once) plus `DST_COLOR, ONE` for channels above
   1x, lift as add / reverse-subtract quads, mix as an alpha blend. Alpha
@@ -390,6 +389,20 @@ Motion blur, depth of field, god rays and film grain are not drawn on Xbox
 yet. Cost in xemu: each surface switch and frame read makes the emulator
 copy the surface back (lighting example ~21 to ~16 fps with bloom 15);
 on the console it is a few small fills.
+
+### Heat haze
+
+`RendererCorePostFx::setHeatHaze(strength)` plus up to 8 sources
+(`setHeatHazeSource(i, x, y, z, radius, strength)`, world space, strength
+0 = off; set them every frame to flicker). The pass is `PassHeatHaze`:
+generated games apply it with depth of field and god rays, before the HUD.
+On Xbox each source's sphere becomes a screen box; the box is copied out
+of the frame into a screen-sized buffer, then drawn back as an 8 x 16 grid
+whose texture coordinates wobble sideways in rising bands (about 2.5
+pixels at strength 128 / 128, more above), still at the box's edge so no
+seam shows. It needs the camera, which is taken from the frame's own 3D
+draws: on a frame with no 3D (a boot splash) the pass draws nothing
+(`getViewProj` asserts there). Not drawn on PS2 or PC yet.
 
 ### Render targets (mirrors, camera feeds)
 
@@ -508,6 +521,8 @@ Each of these cost a debugging session; the fix is in the tree.
 | `SHADOW_COMPARE_FUNC` values | nxdk's `nv_regs.h` names 3 GEQUAL; xemu reads the GL order (NEVER 0, LESS 1, EQUAL 2, LEQUAL 3, GREATER 4, NOTEQUAL 5, GEQUAL 6, ALWAYS 7) | 6 = lit where the stored depth is at least the pixel's |
 | A depth texture on the 2D stage program | xemu compares the texel with 0, not with r/q | unit 1 uses stage program 2 (PROJECT3D), which compares with r/q |
 | Swizzled depth textures (`SZ_DEPTH_X8_Y24_FIXED`) | xemu logs "unimplemented texture color format" and the game hangs | the map is linear (`LU_IMAGE_DEPTH_X8_Y24_FIXED`) |
+| `RendererCore3D::getViewProj` on a frame with no camera | asserts (a reboot: the game sat on its boot logo) when a post pass asked for it during the splash | the view-projection is kept from the frame's own 3D draws |
+| PDCLib `floor`/`ceil` (x87 asm) | `andl`/`orl` 32 bits on the 16-bit stack slot that holds the FPU control word | the haze code rounds with integer casts |
 | A busy-wait on another thread's flag | single core: the waiter spins until the scheduler's quantum ends | `TYRA_PC` branch in `Vif1Queue::start`; the DMA stand-in sleeps |
 
 ## Status
@@ -538,6 +553,7 @@ Each of these cost a debugging session; the fix is in the tree.
 | Projected light pools (S/T/Q) | Work ("Projected light pools" above); the lighting example matches the PC picture |
 | Spot light shadow map (torch) | Works ("Spot light shadow map" above); checked in xemu on the lighting example with the debug view |
 | Post effects: bloom, colour grading | Work ("Glow and colour grading" above); checked in xemu on the lighting example |
+| Heat haze | Works ("Heat haze" above); checked in xemu with a source on the lighting example's block |
 | Packed meshes, motion blur / depth of field / god rays / grain, lamp shadow maps | Not yet |
 
 ## Plan from here

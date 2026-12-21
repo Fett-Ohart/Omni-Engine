@@ -750,6 +750,11 @@ RoomProbe probe;
 unsigned long frameProbeVerts = 0;
 unsigned long frameMaskDraws = 0;  // shadow-volume bags (alphaMask)
 unsigned long postFxFrames = 0;    // frames with bloom / grading drawn
+unsigned long hazeBoxes = 0;       // heat-haze boxes drawn
+// The main camera's view-projection, kept from this frame's 3D draws: the
+// engine asserts if asked for it on a frame with no camera (boot splash).
+float frameViewProj[16];
+bool frameViewProjSet = false;
 // Bloom's two 1/8-size buffers ("Post effects" below).
 struct PostBuffers {
   void* low[2] = {nullptr, nullptr};
@@ -1511,6 +1516,7 @@ float initWindow(RendererCore*) {
 }
 
 void beginFrame(RendererCore* core, const Color& clear) {
+  frameViewProjSet = false;
   probeStartFrame(clear);
   // The probe stands where the camera stood at the end of the last frame
   // (now the view is the real camera's, not a portal's virtual one, and
@@ -1646,7 +1652,7 @@ void endFrame(RendererCore*) {
            "%u DXT textures %u KB (RGBA %u KB), %lu bump draws a frame, "
            "room probe %s (%lu vertices a frame), %lu shadow-mask draws a "
            "frame, torch shadow %s (%lu casters, %lu shadowed beams a frame), "
-           "post effects %s\n",
+           "post effects %s (%lu haze boxes a frame)\n",
            frames * 1000 / (now - since), verts / frames, rewinds, dxtCount,
            dxtBytes / 1024, rgbaBytes / 1024, bumps / frames,
            !probeReady() ? (probe.color ? "filling" : "off")
@@ -1654,8 +1660,9 @@ void endFrame(RendererCore*) {
            probeVerts / frames, maskDraws / frames,
            torch.writing ? "on" : (torch.failed ? "no memory" : "off"),
            torch.casters / frames, torch.receivers / frames,
-           post.failed ? "no memory" : (postFxFrames ? "on" : "off"));
-    postFxFrames = 0;
+           post.failed ? "no memory" : (postFxFrames ? "on" : "off"),
+           hazeBoxes / frames);
+    postFxFrames = hazeBoxes = 0;
     torch.casters = torch.receivers = 0;
     frames = 0;
     verts = rewinds = bumps = probeVerts = maskDraws = 0;
@@ -2144,6 +2151,154 @@ void postGrading(const RendererCorePostFx& fx) {
   glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 }
 
+// Heat haze (docs/xbox-target.md, "Heat haze"): each source's screen box is
+// copied out of the frame, then drawn back as a grid whose texture
+// coordinates wobble (sines rising up the box), still at the box's border so
+// no seam shows. Sources come in world space; the box is the sphere's.
+struct HazeBuffer {
+  void* color = nullptr;
+  void* depth = nullptr;
+  DWORD pitch = 0;
+  bool failed = false;
+} hazeBuf;
+
+// nxdk's floor/ceil (PDCLib x87 asm) and/or 32 bits into a 16-bit stack
+// slot holding the FPU control word: avoided. Whole pixels, the plain way.
+float floorPx(float v) {
+  const float t = static_cast<float>(static_cast<int>(v));
+  return t > v ? t - 1.0F : t;
+}
+float ceilPx(float v) {
+  const float t = static_cast<float>(static_cast<int>(v));
+  return t < v ? t + 1.0F : t;
+}
+
+bool hazeAlloc() {
+  if (hazeBuf.color) return true;
+  if (hazeBuf.failed) return false;
+  hazeBuf.pitch = static_cast<DWORD>(kWidth * 4);
+  const SIZE_T bytes = static_cast<SIZE_T>(hazeBuf.pitch) * kHeight;
+  hazeBuf.color = MmAllocateContiguousMemoryEx(
+      bytes, 0, 0x03FFAFFF, 0x1000, PAGE_WRITECOMBINE | PAGE_READWRITE);
+  hazeBuf.depth = MmAllocateContiguousMemoryEx(
+      bytes, 0, 0x03FFAFFF, 0x1000, PAGE_WRITECOMBINE | PAGE_READWRITE);
+  if (!hazeBuf.color || !hazeBuf.depth) {
+    if (hazeBuf.color) MmFreeContiguousMemory(hazeBuf.color);
+    if (hazeBuf.depth) MmFreeContiguousMemory(hazeBuf.depth);
+    hazeBuf.color = hazeBuf.depth = nullptr;
+    hazeBuf.failed = true;
+    printf("TyraX Xbox: no memory for heat haze\n");
+    return false;
+  }
+  return true;
+}
+
+void postHeatHaze(RendererCore* core, const RendererCorePostFx& fx) {
+  // No 3D drawn yet this frame (a splash): no camera to place sources.
+  if (!frameViewProjSet || core->renderer3D.isForeignViewActive() ||
+      !hazeAlloc())
+    return;
+  const auto& settings = core->getSettings();
+  // World -> NDC as drawStaticBag projects (without the depth flip).
+  const float sx = settings.getProjectionScale() / settings.getRasterWidthF() *
+                   settings.getAspectRatio() / screenAspect;
+  const float sy = -settings.getProjectionScale() / settings.getRasterHeightF();
+  const float* vp = frameViewProj;
+  const float t = static_cast<float>(GetTickCount() % 600000) / 1000.0F;
+  const float W = static_cast<float>(kWidth), H = static_cast<float>(kHeight);
+  const LinearTex frame = postFrameTex();
+  const LinearTex copy = {reinterpret_cast<DWORD>(hazeBuf.color),
+                          static_cast<DWORD>(kWidth),
+                          static_cast<DWORD>(kHeight), hazeBuf.pitch};
+  const float fu = static_cast<float>(frame.w) / W;  // frame texels a pixel
+  const float fv = static_cast<float>(frame.h) / H;
+  const RendererCorePostFx::HeatHazeSource* src = fx.getHeatHazeSources();
+  for (int i = 0; i < RendererCorePostFx::maxHeatHazeSources; i++) {
+    const auto& h = src[i];
+    if (h.strength == 0 || h.radius <= 0.0F) continue;
+    float c[4];
+    for (int r = 0; r < 4; r++)
+      c[r] = vp[r] * h.x + vp[4 + r] * h.y + vp[8 + r] * h.z + vp[12 + r];
+    if (c[3] <= h.radius * 0.5F) continue;  // behind or around the camera
+    // The sphere's screen size from the row's scale (world units -> clip).
+    const float kx = std::sqrt(vp[0] * vp[0] + vp[4] * vp[4] + vp[8] * vp[8]);
+    const float ky = std::sqrt(vp[1] * vp[1] + vp[5] * vp[5] + vp[9] * vp[9]);
+    const float cx = (c[0] * sx / c[3] * 0.5F + 0.5F) * W;
+    const float cy = (c[1] * -sy / c[3] * 0.5F + 0.5F) * H;  // raster y is down
+    const float rx = h.radius * kx * std::fabs(sx) / c[3] * 0.5F * W;
+    const float ry = h.radius * ky * std::fabs(sy) / c[3] * 0.5F * H;
+    float x0 = std::max(0.0F, floorPx(cx - rx));
+    float y0 = std::max(0.0F, floorPx(cy - ry));
+    float x1 = std::min(W, ceilPx(cx + rx));
+    float y1 = std::min(H, ceilPx(cy + ry));
+    if (x1 - x0 < 4.0F || y1 - y0 < 4.0F) continue;
+    // Copy the box (the frame stays readable: it is the copy that wobbles).
+    pb_target_surface(reinterpret_cast<DWORD>(hazeBuf.color),
+                      reinterpret_cast<DWORD>(hazeBuf.depth), kWidth, kHeight,
+                      hazeBuf.pitch, hazeBuf.pitch, kHeight, 0);
+    glViewport(0, 0, kWidth, kHeight);
+    glDisable(GL_SCISSOR_TEST);
+    postOrtho(kWidth, kHeight);
+    {
+      const Vec4 pos[4] = {Vec4(x0, y0, 0.0F, 1.0F), Vec4(x1, y0, 0.0F, 1.0F),
+                           Vec4(x1, y1, 0.0F, 1.0F), Vec4(x0, y1, 0.0F, 1.0F)};
+      const unsigned char white[16] = {255, 255, 255, 255, 255, 255, 255, 255,
+                                       255, 255, 255, 255, 255, 255, 255, 255};
+      const float uv[8] = {x0 * fu, y0 * fv, x1 * fu, y0 * fv,
+                           x1 * fu, y1 * fv, x0 * fu, y1 * fv};
+      glDisable(GL_BLEND);
+      glEnable(GL_TEXTURE_2D);
+      glBindTexture(GL_TEXTURE_2D, dxtStandIn());
+      glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+      pendingLinear = frame;
+      drawInline(GL_QUADS, 4, pos, white, uv);
+      endPendingTexture();
+    }
+    // Back into the frame: an n x n grid, interior vertices displaced.
+    postTargetFrame();
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+    // 8 columns x 16 rows: the shimmer is mostly sideways, in thin bands.
+    constexpr int nx = 8, ny = 16;
+    const float amp = 2.5F * (W / 640.0F) * (fx.getHeatHaze() / 128.0F) *
+                      (h.strength / 128.0F);
+    static std::vector<Vec4> pos;
+    static std::vector<float> uv;
+    static std::vector<unsigned char> col;
+    pos.clear();
+    uv.clear();
+    col.assign(static_cast<size_t>(nx) * ny * 4 * 4, 255);
+    auto vert = [&](int gx, int gy) {
+      const float px = x0 + (x1 - x0) * gx / nx, py = y0 + (y1 - y0) * gy / ny;
+      pos.push_back(Vec4(px, py, 0.0F, 1.0F));
+      // Round edges stay put; the middle wobbles most. Bands rise.
+      const float k = amp * std::sin(3.14159F * gx / nx) *
+                      std::sin(3.14159F * gy / ny);
+      const float ph = static_cast<float>(gy) * 1.3F + t * 7.0F + i * 2.1F;
+      const float du = (std::sin(ph) + 0.5F * std::sin(ph * 2.3F + gx * 0.9F)) * k;
+      const float dv = std::sin(ph * 0.7F + gx * 1.3F) * k * 0.35F;
+      uv.push_back(px + du);
+      uv.push_back(py + dv);
+    };
+    for (int gy = 0; gy < ny; gy++)
+      for (int gx = 0; gx < nx; gx++) {
+        vert(gx, gy);
+        vert(gx + 1, gy);
+        vert(gx + 1, gy + 1);
+        vert(gx, gy + 1);
+      }
+    glDisable(GL_BLEND);
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, dxtStandIn());
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+    pendingLinear = copy;
+    drawInline(GL_QUADS, static_cast<u32>(pos.size()), pos.data(), col.data(),
+               uv.data());
+    endPendingTexture();
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    hazeBoxes++;
+  }
+}
+
 // Texturing as the GS does it: texel * colour / 128. GL 1.x vertex colours
 // stop at 1.0, so the colour goes in at half (c / 256) and the combiner
 // doubles the result (RGB_SCALE / ALPHA_SCALE 2).
@@ -2408,6 +2563,10 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
     sy = -settings.getProjectionScale() / static_cast<float>(targetSize);
   }
   const float* vp = core->renderer3D.getViewProj().data;
+  if (targetSize == 0 && !core->renderer3D.isForeignViewActive()) {
+    std::memcpy(frameViewProj, vp, sizeof(frameViewProj));
+    frameViewProjSet = true;
+  }
   float proj[16];
   for (int c = 0; c < 4; c++) {
     proj[c * 4 + 0] = vp[c * 4 + 0] * sx;
@@ -2954,25 +3113,30 @@ void forgetTexture(const Texture* texture) {
   }
 }
 
-// Post effects (RendererCore::applyPostFx): bloom and colour grading as the
-// PS2 draws them; motion blur, depth of field, god rays and film grain are
+// Post effects (RendererCore::applyPostFx): heat haze (Xbox only so far),
+// bloom and colour grading as the PS2 draws them; motion blur, depth of field, god rays and film grain are
 // not drawn on Xbox yet.
 void postFx(RendererCore* core, const RendererCorePostFx& fx, int passes) {
-  (void)core;
   const bool bloom = (passes & RendererCorePostFx::PassBloom) &&
                      fx.getBloomStrength() > 0;
   const bool grading =
       (passes & RendererCorePostFx::PassGrading) && fx.gradingOn();
-  if (!bloom && !grading) return;
+  const bool haze =
+      (passes & RendererCorePostFx::PassHeatHaze) && fx.heatHazeOn();
+  if (!bloom && !grading && !haze) return;
   Vif1Queue::beforeForeignWork();  // the 3D recorded before it goes first
   maskIdle();
   glDisable(GL_DEPTH_TEST);
   glDepthMask(GL_FALSE);
   glDisable(GL_ALPHA_TEST);
   glDisable(GL_FOG);
+  if (haze) postHeatHaze(core, fx);  // scene first: glow and grade go over
   if (bloom && postAlloc()) postBloom(fx);
   if (grading) postGrading(fx);
   postTargetFrame();
+  // Texturing off: endPendingTexture left pbGL's texture 0 bound, and the
+  // HUD's draws after a mid-frame pass would sample it.
+  glDisable(GL_TEXTURE_2D);
   glDisable(GL_BLEND);
   glBlendEquation(GL_FUNC_ADD);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

@@ -927,7 +927,7 @@ void forgetTexture(const Texture* texture) {
 }
 
 // Post effects: not drawn on PC yet (docs/pc-target.md); the Xbox target
-// has bloom and grading (vendor/tyra/xbox/src/xbox_platform.cpp).
+// has heat haze, bloom and grading (vendor/tyra/xbox/src/xbox_platform.cpp).
 void postFx(RendererCore*, const RendererCorePostFx&, int) {}
 
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {

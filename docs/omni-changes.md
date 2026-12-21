@@ -71,6 +71,7 @@ that only touch the PS2 side are offered back upstream.
 | 59 | Xbox: projected light pools: S/T/Q texture coordinates divided per pixel (NV2A projective 2D stage, S T 0 Q); GS blend FIX over 128 kept (constant clamped to 1.0, the rest in the colour) | Xbox target |
 | 60 | Xbox: the spot light (torch) casts shadows through a 256x256 hardware shadow map read by its beam passes (NV2A depth compare) | Xbox target |
 | 61 | Xbox: bloom and colour grading as NV2A blits through a new `Platform::Pc::postFx` hook (no-op on PC; PS2 untouched) | Xbox target, PC seam |
+| 63 | Heat haze: `RendererCorePostFx::setHeatHaze` + 8 world-space sources, `PassHeatHaze` (generated games apply it before the HUD); drawn on Xbox (wobbling copy of each source's box), stored only on PS2 and PC | Engine API, Xbox target, codegen |
 
 ## Platform rule
 
