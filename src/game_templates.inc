@@ -6780,8 +6780,10 @@ void TerrainGame::loop() {
       g_mbHavePrev = true;
     }
     updateSunFx();
+    // Heat haze too: it shimmers the scene, under the HUD.
     engine->renderer.core.applyPostFx(Tyra::RendererCorePostFx::PassDof |
-                                      Tyra::RendererCorePostFx::PassGodRays);
+                                      Tyra::RendererCorePostFx::PassGodRays |
+                                      Tyra::RendererCorePostFx::PassHeatHaze);
     renderFlare();
     // Full-screen effects can sit inside the HUD stack (Tools > UI Editor):
     // bloom (with color grading), film grain and motion blur composite at
@@ -9449,8 +9451,10 @@ void TerrainGame::loop() {
       g_mbHavePrev = true;
     }
     updateSunFx();
+    // Heat haze too: it shimmers the scene, under the HUD.
     engine->renderer.core.applyPostFx(Tyra::RendererCorePostFx::PassDof |
-                                      Tyra::RendererCorePostFx::PassGodRays);
+                                      Tyra::RendererCorePostFx::PassGodRays |
+                                      Tyra::RendererCorePostFx::PassHeatHaze);
     renderFlare();
     // Full-screen effects can sit inside the HUD stack (Tools > UI Editor):
     // bloom (with color grading), film grain and motion blur composite at

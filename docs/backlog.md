@@ -75,10 +75,11 @@ diff:
   a cube of maps), a softer edge in xemu (it gives no filtered compare),
   the map's cost on real hardware. Post effects: bloom and colour grading
   work on Xbox (2026-12-21); motion blur, depth of field, god rays and film
-  grain are left, and the PC's `Platform::Pc::postFx` is still a no-op. PS2
-  to check: bloom's soften taps at (0,0), (o,o), (o,0), (0,o) average half a
-  step right and down, so a spread-3 halo should sit ~28 px up-left of its
-  light (the Xbox centres them); projected pools on vertex-program-lit
+  grain are left, and the PC's `Platform::Pc::postFx` is still a no-op.
+  Heat haze (`setHeatHaze` + up to 8 world-space sources) is drawn on Xbox
+  only; the PS2 path (offset blits of each source's box, wobbled from a sine
+  table) is the engine thread's next step, the PC's is open. Projected pools
+  on vertex-program-lit
   and bumped bags divide per vertex (coarse on big triangles).
 - Lit spheres in texture-feeds show light stripes on Xbox (a second pass
   fighting the first in depth?), not on PC.

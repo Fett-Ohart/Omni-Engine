@@ -139,6 +139,37 @@ class RendererCorePostFx {
   }
 
   /**
+   * Heat haze: the picture shimmers round hot things (a boiler, a fire, a
+   * row of candles). Each source is a world position, a radius in world
+   * units and a strength (0 = off, 128 = full, up to 255); set it every
+   * frame to make it flicker. `strength` scales all sources: 0 = off.
+   * Drawn on Xbox (a wobbling copy of each source's screen box, under the
+   * HUD: the PassHeatHaze pass); not yet on PS2 or PC (the values are kept).
+   */
+  static constexpr int maxHeatHazeSources = 8;
+  struct HeatHazeSource {
+    float x, y, z, radius;
+    u8 strength;
+  };
+  void setHeatHaze(const u8 strength) { haze = strength; }
+  u8 getHeatHaze() const { return haze; }
+  void setHeatHazeSource(const int index, const float x, const float y,
+                         const float z, const float radius, const u8 strength) {
+    if (index < 0 || index >= maxHeatHazeSources) return;
+    hazeSources[index] = {x, y, z, radius, strength};
+  }
+  void clearHeatHazeSources() {
+    for (auto& h : hazeSources) h.strength = 0;
+  }
+  const HeatHazeSource* getHeatHazeSources() const { return hazeSources; }
+  bool heatHazeOn() const {
+    if (haze == 0) return false;
+    for (const auto& h : hazeSources)
+      if (h.strength != 0 && h.radius > 0.0F) return true;
+    return false;
+  }
+
+  /**
    * Color grading, applied between bloom and grain. Per channel:
    * out = mix(clamp(in * gain[c] / 128 + lift[c]), mixColor[c], mixAmt / 128)
    * gain: 128 = 1x (range 0..~2x). lift: -255..255 added. mixAmt: 0 = off,
@@ -178,7 +209,8 @@ class RendererCorePostFx {
     PassDof = 8,
     PassGodRays = 16,
     PassMotionBlur = 32,
-    PassAll = 63
+    PassHeatHaze = 64,
+    PassAll = 127
   };
 
   /** True when any of the selected effects is active (apply draws something). */
@@ -189,7 +221,11 @@ class RendererCorePostFx {
             ((passes & PassDof) && dof != 0 && dofFocus > 0.0F) ||
             ((passes & PassGodRays) && rays != 0 && raysVis > 0.0F) ||
             ((passes & PassMotionBlur) && motionBlur != 0 && gs != nullptr &&
-             gs->hasRealFrame()));
+             gs->hasRealFrame())
+#if defined(TYRA_PC)
+            || ((passes & PassHeatHaze) && heatHazeOn())
+#endif
+    );
   }
 
   /**
@@ -316,6 +352,8 @@ class RendererCorePostFx {
   s16 gLift[3];  // per-channel offset, -255..255
   u8 gMix[3];    // mix target color
   u8 gMixAmt;    // 0..128 mix amount
+  u8 haze;       // heat haze strength, 0 = off
+  HeatHazeSource hazeSources[maxHeatHazeSources];
   u32 rng;
 
   bool hasGrading() const {

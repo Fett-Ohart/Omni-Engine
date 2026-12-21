@@ -45,6 +45,8 @@ RendererCorePostFx::RendererCorePostFx() {
   rays = 0;
   raysSunX = raysSunY = 0.0F;
   raysVis = 0.0F;
+  haze = 0;
+  for (auto& h : hazeSources) h = {0.0F, 0.0F, 0.0F, 0.0F, 0};
   clearGrading();
   rng = 0xC0FFEE01u;
   curFbVram = 0;
