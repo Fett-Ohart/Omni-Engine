@@ -266,6 +266,12 @@
 #ifndef TYRA_STAPIP_BAKED_BUDGET_QW
 #define TYRA_STAPIP_BAKED_BUDGET_QW 262144
 #endif
+// Added by TyraX: the most the baked stream may hold ON TOP of the budget above
+// for VU1-skinned bags (docs/vu1-skinning.md); only what this frame's skinned
+// characters actually drew is granted. 262 144 qw = 4 MB.
+#ifndef TYRA_STAPIP_BAKED_SKIN_BUDGET_QW
+#define TYRA_STAPIP_BAKED_SKIN_BUDGET_QW 262144
+#endif
 
 #ifndef TYRA_STAPIP_BAKED_REPORT
 #define TYRA_STAPIP_BAKED_REPORT 0
@@ -584,6 +590,10 @@ class StaPipBakedStreams {
    * 3 696 bytes a package, so this is a real bound and it is meant to be read
    * against the measured usage, not assumed generous. */
   static const u32 kMaxQwords = TYRA_STAPIP_BAKED_BUDGET_QW;
+  static const u32 kSkinMaxQwords = TYRA_STAPIP_BAKED_SKIN_BUDGET_QW;
+  /** The budget in force: kMaxQwords plus the skinned characters' room. */
+  u32 limitQw() const { return kMaxQwords + extraQwords; }
+  void setExtraQwords(u32 qw) { extraQwords = qw; }
   /** Refuse a single block larger than this - a runaway package size would
    * otherwise evict the whole cache for one bag. */
   static const u32 kMaxBlockQw = 1024;
@@ -741,6 +751,12 @@ class StaPipBakedStreams {
   u32 getBucket(const void* vertices, u32 maxVertCount) const;
   void rebuildIndex();
   bool evictFor(u32 wanted);
+ public:
+  /** Added by TyraX: retire every entry recorded over `vertices` now, instead
+   * of after kLifetimeFrames - a VU1-skinned character going back to the EE
+   * skin hands its baked passes back (docs/vu1-skinning.md). */
+  void dropFor(const void* vertices);
+ private:
   /** Give an entry's arena back to the budget and its memory to the graveyard
    * - never straight to free(). See the definition. */
   void retire(StaPipBakedEntry& item);
@@ -763,6 +779,7 @@ class StaPipBakedStreams {
   u8 graveyardWrite = 0;
   int indexBuckets[kBucketCount];
   u32 usedQwords = 0;
+  u32 extraQwords = 0;  // Added by TyraX: setExtraQwords
   u32 hits = 0, builds = 0;
   u32 frameNow = 1;
   u32 churnSkips = 0;
@@ -910,6 +927,19 @@ class StaPipQBufferRenderer {
   void beginSkinRun(const StaPipSkinBag* skin);
   /** Before the skinned bag's last flushBuffers: that packet restores the
    * double buffer. */
+  /** Added by TyraX: a VU1-skinned bag of `count` corners was drawn this
+   * frame - its baked room on top of the static budget. */
+  void noteSkinBag(u32 count) { skinFrameQw += count * 5U + 64U; }
+  /** Added by TyraX: drop the baked passes recorded over `vertices`. */
+  void dropBaked(const void* vertices) {
+#if TYRA_STAPIP_BAKED_STREAM
+    if (bakedCurrent != nullptr && bakedCurrent->vertices == vertices)
+      bakedCurrent = nullptr;
+    baked.dropFor(vertices);
+#else
+    (void)vertices;
+#endif
+  }
   void finishSkinRun() { skinEnding = true; }
   /** After it: restores the double buffer if that packet could not. */
   void endSkinRun();
@@ -1310,7 +1340,8 @@ class StaPipQBufferRenderer {
   bool billboardSetActive = false;
   bool quantizedDecoderResident = false;
   bool skinDecoderResident = false;  // Added by TyraX: VU1 skinning
-  bool skinRun = false;              // a skinned bag's packages are being built
+  bool skinRun = false;
+  u32 skinFrameQw = 0;  // noteSkinBag, granted at frame end              // a skinned bag's packages are being built
   bool skinEnding = false;           // its last flush is next (finishSkinRun)
   void addSkinRestore(packet2_t* packet);
   void addSkinPackage(packet2_t* packet, StaPipQBuffer* buffer,

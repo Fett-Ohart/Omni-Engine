@@ -34,8 +34,9 @@ of these hold:
   `SkelInstance::vu1Supported()`); corners carry the importer's usual four
   weights;
 - every visible part is textured;
-- the object has **no skin overlays** (grime, damage, water: those passes read
-  the EE-skinned corners, see [skin-overlays](skin-overlays.md));
+- no grime wash front is moving across it (`setSkinOverlayWash` between 0 and
+  1, a shower): that band draws with per-vertex alpha, which the skin step
+  cannot carry, so the character uses the EE skin until the wash is over;
 - it is not a raytraced-mirror proxy (`RT_ANIM_PROXIES`, which reads the
   corners on the EE).
 
@@ -45,7 +46,11 @@ Anything else keeps the old EE path, unchanged. PC and Xbox never use it:
 `updateAndRenderAnimObjects` switches the skin step off for an A/B run.
 
 Mirrors, camera feeds and portal views draw the same bag again, so they get the
-skin step too. Pose sharing (`meshOwner`), animation LOD and mesh LOD tiers work
+skin step too. So do skin overlays ([skin-overlays](skin-overlays.md)): the
+grime and damage passes draw their compacted triangles from bind-pose copies
+with the matching slice of the skin stream, and the water pass reuses the
+part's own arrays. Its streak UVs are projected once from the bind pose, so
+they stay on the skin as he moves instead of sliding through it. Pose sharing (`meshOwner`), animation LOD and mesh LOD tiers work
 as before: the palette is shared, each tier has its own bind arrays.
 
 ## How it works
@@ -79,14 +84,39 @@ as before: the palette is shared, each tier has its own bind arrays.
   because the corners on the EE never change. This replay is where most of
   the gain comes from.
 
+- **Big parts split.** One baked entry replays as one DMA REF, whose length
+  is 16 bits (0xFFFF qw); a part baked at about five quadwords a corner passes
+  that near 13k corners. `StaPipCore::renderSkinned` draws a part over
+  `kSkinChunkCorners` (12 000) as consecutive sub-bags on package boundaries,
+  each its own baked entry, sending the object data again before each. (Cutting
+  one arena into several REF tags does not work: a tag's upper half reaches the
+  VIF, and inside an UNPACK's data it is taken as data.)
+- **Its own baked room.** Every skinned bag drawn in a frame adds its corners
+  (five quadwords each) to an allowance on top of the static budget, capped by
+  `TYRA_STAPIP_BAKED_SKIN_BUDGET_QW` (4 MB). Before, a hero with overlays
+  (body, hair, grime, damage, water) evicted its own passes every frame.
+- **Back from the EE.** A character leaving VU1 for the EE skin drops its baked
+  passes at once (`StaPipCore::dropBaked`), and one coming back hands the EE
+  skin outputs straight to the heap (`SkelInstance::releaseOutputs`), so a
+  shower does not leave both copies held.
+
+With overlays, in the shower test room (PCSX2, same 52-bone hero):
+
+| Phase | Old path (EE) | Skin step (VU1) |
+|---|---|---|
+| No overlays | 23.8 ms | 10.8 ms |
+| Grime, damage | 25-29 ms | 9.9 ms |
+| Wash (EE skin either way) | 35-49 ms | 39-54 ms |
+| Wet, blood, drying | 36-39 ms | 10-10.5 ms (after a short settle) |
+
 ## Limits and follow-ups
 
-- Overlays (grime, damage, water) still need the EE path. Moving those passes
-  onto the skin step is the next step.
+- A moving wash front still uses the EE skin; skinning it on VU1 needs a skin
+  step that leaves per-vertex colours alone.
 - The skin step blends every corner, so a vertex shared by six triangles is
   blended six times. Skinning unique vertices once per package would cut the
   real-PS2 VU1 cost.
 - The VU1 arrays cost about 1.2 MB for the hero, and the baked stream about
-  0.4 MB.
+  0.4 MB, more with overlays (about 2 MB more in the shower test).
 - VU1 micro memory: the skin step is 50 instructions; with it the resident
   programs use 2030 of 2042 words.

@@ -14144,10 +14144,16 @@ void TerrainGame::updateAndRenderAnimObjects() {
     syncSkinOverlays(i);
     // VU1 skinning (docs/vu1-skinning.md): the EE evaluates the pose (the
     // bone palette) and VU1 bends the bind-pose vertices while it draws them.
-    // The EE skin stays for whatever reads the skinned vertices on the EE -
-    // skin overlays and the raytraced mirror's triangle proxies - and on PC
-    // and Xbox, where canSkinOnVU1 is false.
-    bool vuSkin = kVu1Skinning && !g.skinOvAny &&
+    // Skin overlays ride the same skin step (bind-pose arrays + the part's
+    // skin stream); the EE skin stays for whatever still reads skinned
+    // vertices on the EE - a grime wash front (per-vertex alpha) and the
+    // raytraced mirror's triangle proxies - and on PC and Xbox, where
+    // canSkinOnVU1 is false.
+    bool ovWashing = false;
+    for (int s = 0; g.skinOvAny && s < 2; ++s)
+      ovWashing = ovWashing || (o.skinOv[s].level > 0.0F &&
+                                o.skinOv[s].wash >= 0.0F && o.skinOv[s].wash < 1.0F);
+    bool vuSkin = kVu1Skinning && !ovWashing &&
                   stapip.core.canSkinOnVU1() && ownerInst->vu1Supported();
     for (int pi2 = 0; vuSkin && pi2 < RT_ANIM_PROXY_COUNT; ++pi2)
       if (RT_ANIM_PROXIES[pi2].scene == currentScene &&
@@ -14158,6 +14164,20 @@ void TerrainGame::updateAndRenderAnimObjects() {
       if (ap.bag && !ap.hidden && (!ap.texBag || !ap.texBag->texture))
         vuSkin = false;  // the skin step needs a textured part
     }
+    // leaving VU1 for the EE skin (a shower wash): hand this character's
+    // baked VU1 passes back at once - the EE skin outputs need the room,
+    // and the passes would otherwise sit out their five-second lifetime
+    if (!vuSkin && g.vuSkinLast && meshOwner == i) {
+      for (size_t p = 0; p < g.animParts.size(); ++p) {
+        if (!g.animParts[p].bag) continue;
+        stapip.core.dropBaked(g.animParts[p].bag->vertices);  // still the bind arrays
+        for (int s = 0; s < 3; ++s)
+          for (ObjectGeometry::SkinOvPart& sp : g.skinOv[s].parts)
+            if (sp.part == (int)p && sp.cpos.size() > 0)
+              stapip.core.dropBaked(sp.cpos.data());
+      }
+    }
+    g.vuSkinLast = vuSkin;
     // a tier switch always re-skins (the other tier's buffers hold an older
     // skin, or the bind pose before their first ever use)
     bool reskinned = false;
@@ -14165,6 +14185,10 @@ void TerrainGame::updateAndRenderAnimObjects() {
       if (!splitSecondPass) applyFootIk(i, o, g, *inst);
       reskinned = vuSkin ? inst->ensurePalette() : inst->ensurePose(meshLod);
     }
+    // back on VU1 after an EE spell (a shower wash): give the EE skin
+    // outputs back to the heap - the baked overlay passes need the room
+    if (vuSkin && g.skinOvAny && meshOwner == i && inst->holdsOutputs())
+      inst->releaseOutputs();
     // an EE follower of a VU1 owner: the owner's EE arrays may be behind
     if (!vuSkin && meshOwner != i) ownerInst->ensurePose(meshLod);
     for (size_t p = 0; p < g.animParts.size(); ++p) {
@@ -14184,6 +14208,7 @@ void TerrainGame::updateAndRenderAnimObjects() {
             ownerInst->vu1Bounds(p, meshLod, &ap.vuSkin->bounds);
         ap.bag->skin = ap.vuSkin.get();
         renderObjectBag(i, ap.bag.get());
+        if (g.skinOvAny) renderSkinOverlays(i, (int)p, false);
         continue;
       }
       ap.bag->skin = nullptr;
@@ -14425,7 +14450,9 @@ void TerrainGame::compactSkinOverlay(ObjectGeometry::SkinOvPart& sp, const SkinO
   // the wash moves in 2% steps: between steps the arrays (and their baked
   // draw) stay, instead of a full EE rebuild every frame of the shower
   const u32 washQ = wash < 0.0F ? 0xFFFFu : (u32)(wash * 50.0F);
-  const u32 key = (u32)stage * 0x10000u + washQ;
+  // VU1 skin: v holds bind-pose corners and ap's skin stream rides along
+  const StaPipSkinBag* const vs = ap.bag->skin;
+  const u32 key = (u32)stage * 0x10000u + washQ + (vs ? 0x80000000u : 0u);
   if (sp.srcBBox == ap.bag->bboxVersion && sp.setKey == key) return;
   sp.srcBBox = ap.bag->bboxVersion;
   sp.setKey = key;
@@ -14482,6 +14509,8 @@ void TerrainGame::compactSkinOverlay(ObjectGeometry::SkinOvPart& sp, const SkinO
     sp.cuv.reserve(count);
     sp.ccol.reserve(count);
   }
+  if (vs && sp.cskin.capacity() < count) sp.cskin.reserve(count);
+  sp.cskin.resize(vs ? n * 3 : 0);
   sp.cpos.resize(n * 3);
   sp.cuv.resize(n * 3);
   sp.ccol.resize(ne * 3);
@@ -14500,6 +14529,7 @@ void TerrainGame::compactSkinOverlay(ObjectGeometry::SkinOvPart& sp, const SkinO
     for (int q = 0; q < 3; ++q) {
       P[o + q] = v[k + q];
       U[o + q] = uv[k + q];
+      if (vs) sp.cskin[o + q] = vs->stream[k + q];
     }
     o += 3;
   }
@@ -14538,6 +14568,9 @@ void TerrainGame::renderSkinOverlays(int i, int p, bool truth) {
   }
   const Vec4* verts = ap.bag->vertices;
   const u32 count = ap.bag->count;
+  // VU1-skinned part (docs/vu1-skinning.md): verts are its bind pose, and
+  // every pass draws through the same skin step so it lands on the body
+  const StaPipSkinBag* const vs = ap.bag->skin;
   StaPipBag* draw[4];
   bool compact[4] = {false, false, false, false};
   int draws = 0;
@@ -14564,6 +14597,7 @@ void TerrainGame::renderSkinOverlays(int i, int p, bool truth) {
       b.lighting = nullptr;
       b.texture = sp.texBag.get();
       b.color = &cb;
+      b.skin = vs;  // the whole array: the part's own stream and boxes
       bool perVertex = false;
       if (water) {
         // A palettized streak texture scrolls by palette (32 rotations of
@@ -14574,9 +14608,12 @@ void TerrainGame::renderSkinOverlays(int i, int p, bool truth) {
         sp.texBag->texture = palScroll
             ? ov.tex->stages[(u32)(g.skinOvTime * 24.0F) & 31u] : ov.water;
         if (!truth && (!palScroll || sp.sts.size() != count ||
-                       sp.srcBBox != ap.bag->bboxVersion)) {
-          // the main pass projects; reflections reuse it
+                       sp.srcBBox != ap.bag->bboxVersion || sp.stsFor != verts)) {
+          // the main pass projects; reflections reuse it. On a VU1-skinned
+          // part verts is the bind pose, so this runs once and the streaks
+          // stay on the skin as it moves.
           sp.srcBBox = ap.bag->bboxVersion;
+          sp.stsFor = verts;
           if (sp.sts.size() != count) sp.sts.resize(count);
           auto st = sp.sts.span(0, count);
           const float t = palScroll ? 0.0F : g.skinOvTime;
@@ -14616,6 +14653,19 @@ void TerrainGame::renderSkinOverlays(int i, int p, bool truth) {
             b.count = sp.cfull;
             b.bboxVersion = sp.cbbox;
             sp.cuv.bind(sp.texBag);
+            b.skin = nullptr;
+            if (vs && sp.cskin.size() == sp.cpos.size()) {
+              if (!sp.cskinBag) sp.cskinBag.reset(new StaPipSkinBag());
+              StaPipSkinBag& k = *sp.cskinBag;
+              k.stream = sp.cskin.data();
+              k.palette = vs->palette;
+              k.boneCount = vs->boneCount;
+              k.bounds = vs->bounds;  // the part's box holds every subset
+              k.packageBounds = nullptr;
+              b.skin = &k;
+            } else if (vs) {
+              continue;  // compacted from the EE pose: not this frame's body
+            }
             draw[draws] = &b;
             compact[draws++] = true;
           }
@@ -14624,6 +14674,7 @@ void TerrainGame::renderSkinOverlays(int i, int p, bool truth) {
             StaPipBag& eb = truth ? *sp.etruthBag : *sp.ebag;
             StaPipColorBag& ec = truth ? *sp.etruthColorBag : *sp.ecolorBag;
             eb.info = b.info;
+            eb.skin = nullptr;  // a wash front keeps the whole object on the EE
             eb.lighting = nullptr;
             eb.texture = sp.etexBag.get();
             eb.color = &ec;

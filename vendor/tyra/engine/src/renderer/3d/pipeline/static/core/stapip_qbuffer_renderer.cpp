@@ -755,7 +755,7 @@ void StaPipBakedStreams::clear() {
 }
 
 bool StaPipBakedStreams::evictFor(u32 wanted) {
-  while (usedQwords + wanted > kMaxQwords) {
+  while (usedQwords + wanted > limitQw()) {
     if (evictionsThisFrame >= kMaxEvictionsPerFrame) return false;
     int victim = -1;
     int oldest = kLifetimeFrames;  // never an entry this frame has touched
@@ -785,14 +785,38 @@ bool StaPipBakedStreams::evictFor(u32 wanted) {
   return true;
 }
 
+void StaPipBakedStreams::dropFor(const void* vertices) {
+  bool any = false;
+  for (auto& item : storage) {
+#if TYRA_STAPIP_PREPARED_STATIC
+    if (item->scenePinned) continue;
+#endif
+    if (item->vertices != vertices) continue;
+    noteDestroyed(item.get());  // Modified by TyraX: stamps
+    retire(*item);
+#if TYRA_STAPIP_BAKED_SAMPLE_VERIFY
+    if (verifyTarget == item.get()) verifyTarget = nullptr;
+#endif
+    item->framesLeftToDestroy = -1;  // marks it for the sweep below
+    any = true;
+  }
+  if (!any) return;
+  storage.erase(std::remove_if(storage.begin(), storage.end(),
+                               [](const std::unique_ptr<StaPipBakedEntry>& item) {
+                                 return item->framesLeftToDestroy < 0;
+                               }),
+                storage.end());
+  rebuildIndex();
+}
+
 std::unique_ptr<u8[]> StaPipBakedStreams::allocateArena(u32 qwords) {
-  if (lowHeadroom || qwords > kMaxQwords ||
+  if (lowHeadroom || qwords > limitQw() ||
       !Info::hasRuntimeMemory(qwords * 16u + 15u + kBakedPressureMargin))
     return nullptr;
-  if (usedQwords + qwords > kMaxQwords && !evictFor(qwords)) return nullptr;
+  if (usedQwords + qwords > limitQw() && !evictFor(qwords)) return nullptr;
   // Eviction drops the logical charge immediately. A DMA bank can still own
   // the bytes, so a replacement waits until onFrameEnd actually frees them.
-  if (usedQwords + retiredQwords + qwords > kMaxQwords) return nullptr;
+  if (usedQwords + retiredQwords + qwords > limitQw()) return nullptr;
   std::unique_ptr<u8[]> raw(new (std::nothrow) u8[qwords * 16u + 15u]);
   if (raw) usedQwords += qwords;
   return raw;
@@ -6670,6 +6694,15 @@ void StaPipQBufferRenderer::onFrameEnd() {
 #if TYRA_STAPIP_BAKED_STREAM
   bakedCurrent = nullptr;
   bakeScratch.clear();
+  // Added by TyraX: VU1-skinned characters get their own room on top of the
+  // static budget (docs/vu1-skinning.md) - this frame's skinned corners, at
+  // about five quadwords each once baked, capped by
+  // TYRA_STAPIP_BAKED_SKIN_BUDGET_QW. Without it a character with overlays
+  // (body, hair, grime, water: ~5 MB baked) evicted its own passes every
+  // frame and rebuilt them all.
+  baked.setExtraQwords(skinFrameQw < StaPipBakedStreams::kSkinMaxQwords
+                           ? skinFrameQw : StaPipBakedStreams::kSkinMaxQwords);
+  skinFrameQw = 0;
   baked.onFrameEnd();
 #endif
 }

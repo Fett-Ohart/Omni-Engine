@@ -121,6 +121,14 @@ class SkelInstance {
    * for good. The next ensurePose allocates and skins again. */
   void trimOutputs();
 
+  /** Added by TyraX: true while this instance holds EE skin outputs. */
+  bool holdsOutputs() const;
+  /** Added by TyraX: hands the EE skin outputs straight back to the heap (not
+   * the pool). For a VU1-skinned character that fell back to the EE for a
+   * while (docs/vu1-skinning.md): its VU1 path needs that memory for its
+   * baked passes. */
+  void releaseOutputs();
+
   /** Modified by TyraX: frees the buffers trimOutputs pooled (it keeps them
    * by size for the next instance, which stops a crowd fragmenting the
    * heap). Call on a scene change, when the old models' sizes are useless. */
