@@ -23,6 +23,9 @@ a Mac) finds any command, object or window by name.
   from a second rigged file (a Mixamo download, another export) onto a model you
   already have: name-based bone matching, the translation policy that keeps your
   character's proportions instead of the source's, root-motion retargeting.
+- [Skinning animated characters on VU1](vu1-skinning.md) — the PS2 blends a
+  character's corners by its bones on VU1 instead of the main CPU: when the
+  generated game uses it, how the skin step works, measured gain and limits.
 - [Importing models](model-import.md) — one importer for `.obj`, `.glb` and
   `.fbx`: preview, split a pack into separate models, pivot, real-world size,
   clean-up and reduction; always an `.obj`/`.mtl`/PNG set; the Model and

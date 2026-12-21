@@ -47,6 +47,7 @@ tyrax-editor --vu-check               # parse ALL, simulate, diff, budget
 - Spot cone term: magnitude scales with distance², only its SIGN is the exact angular cutoff. Size `invSoft` in `buildSpotForBag` off a FRACTION of the range (`softness / (objRange2 * (1 - cosCut2))` made the torch black up close, bright only at the far end).
 
 ## Micro memory (2042-instruction ceiling below draw-finish)
+- The VU1 skin step (`programs/skin/stapip_skin_decode_vu1.vclpp`, 50 words, 2.20.0) brings the resident set to 2030 of 2042; it uploads only if it fits (`skinDecoderResident`), and characters fall back to the EE skin when it does not.
 - Overflow is SILENT in release builds (assert compiled out). **Count with `nm`, not `.vsm` rows**: uploader sizes from `<name>_CodeEnd - <name>_CodeStart` (`VU1Program::calculateProgramSize`, rounded to even — MPG uploads 64-bit pairs); rows run 2-6 high per program (~7 words on the resident ten).
   ```bash
   docker run --rm -v "tyra-engine-<hash>:/tyra:ro" tyrax-toolchain:local sh -c 'mips64r5900el-ps2-elf-nm /tyra/engine/obj/renderer/3d/pipeline/static/core/programs/clip/stapip_clip_c_vu1.o | grep -i Code'

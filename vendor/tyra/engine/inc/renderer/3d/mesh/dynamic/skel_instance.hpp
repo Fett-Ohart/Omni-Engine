@@ -22,6 +22,7 @@
 
 #include "loaders/3d/tskl_loader/tskl_loader.hpp"
 #include "./dynamic_mesh.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_skin_bag.hpp"
 
 namespace Tyra {
 
@@ -172,6 +173,43 @@ class SkelInstance {
   };
   LodArrays lodArrays(size_t part, u8 lod);
 
+  // ---- Added by TyraX: VU1 skinning (docs/vu1-skinning.md) ----------------
+  // The pose is still evaluated here (the palette); the vertices are bent on
+  // VU1 while they draw (StaPipBag::skin). Nothing per vertex runs on the EE.
+
+  /** Can this model skin on VU1 (its palette fits VU1_SKIN_MAX_BONES)? */
+  bool vu1Supported() const;
+
+  /** One part at one LOD level for VU1: the BIND pose, one entry per corner
+   * (shared by every instance of the model, built on first use), and the
+   * weights/joints stream the skin step reads. */
+  struct Vu1Arrays {
+    Vec4* vertices;
+    Vec4* normals;
+    Vec4* textureCoords;  // nullptr on untextured parts
+    const StaPipSkinVertex* stream;
+    u32 count;
+  };
+  Vu1Arrays vu1Arrays(size_t part, u8 lod);
+
+  /** Evaluates the pose (the palette) if playback moved, WITHOUT skinning
+   * anything on the EE. A later ensurePose() still skins - the EE arrays
+   * know they are behind. @returns true when the palette changed. */
+  bool ensurePalette();
+
+  /** The palette ensurePalette()/ensurePose() last built: bind space ->
+   * model space, one matrix per slot, the slots the joints index. */
+  const M4x4* paletteData() const { return palette.data(); }
+  u32 paletteSize() const { return (u32)palette.size(); }
+
+  /** Model-space boxes that hold part `part` at `lod` in the current
+   * palette: one per VU1 package (StaPipSkinLayout::packageVerts corners -
+   * the StaPipSkinBag::packageBounds layout, six floats a package) and their
+   * union in `main`. Each package's bind-space box is carried through the
+   * matrix of every bone that moves one of its corners, so they are
+   * conservative. Recomputed only when the palette changed. */
+  const float* vu1Bounds(size_t part, u8 lod, CoreBBox* main);
+
   /** Replaces the post-animation adjustment for the next pose evaluation.
    * Setting or clearing it invalidates the current skin even when playback is
    * paused, which is required for moving supports and editor scrubbing. */
@@ -203,6 +241,18 @@ class SkelInstance {
     std::vector<u32> skinSource;  // first identical corner, always <= this corner
     std::vector<Vec4> uvs;        // packed texture coords (static)
     u32 count = 0;
+    // Added by TyraX: the VU1 form (vu1Arrays), built on first use - per
+    // corner, because VU1 reads a package as plain arrays.
+    struct Vu1 {
+      std::vector<Vec4> positions, normals;
+      std::vector<StaPipSkinVertex> stream;
+      // per package: the bones that move its corners, each with the
+      // package's bind-space box (min xyz, max xyz) - vu1Bounds
+      std::vector<u32> pkgFirst;  // packages + 1 offsets into pkgSlot/pkgBox
+      std::vector<u8> pkgSlot;
+      std::vector<float> pkgBox;
+    };
+    mutable std::shared_ptr<Vu1> vu1;
   };
   // Per instance, per part, per level: the skin output. Allocated the first
   // time this instance skins at this level (ensurePose) - an instance that
@@ -215,6 +265,10 @@ class SkelInstance {
     Vec4* outN = nullptr;
     const Vec4* uvPtr = nullptr;  // the shared uvs, nullptr on untextured parts
     u32 count = 0;
+    // Added by TyraX: VU1 skinning - this instance's posed package boxes
+    std::vector<float> vu1Boxes;
+    CoreBBox vu1Main;
+    u32 vu1Stamp = 0;  // paletteStamp they were built for (0 = never)
   };
 
   /** True when both instances strike the identical pose this frame (same
@@ -283,6 +337,8 @@ class SkelInstance {
   std::vector<u8> partSkipped;      // per part (empty = none skipped)
   u8 maxLodLevels = 1;            // longest per-part chain incl. the base
   bool poseReady = false;
+  bool skinStale = false;  // Added by TyraX: palette newer than the EE skin
+  u32 paletteStamp = 1;    // Added by TyraX: bumped by every evalPose
   SkelPoseAdjust poseAdjust;
 
   // scratch buffers, sized once in the constructor

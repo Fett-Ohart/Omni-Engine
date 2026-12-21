@@ -1,0 +1,118 @@
+; _____        ____   ___
+;   |     \/   ____| |___|
+;   |     |   |   \  |   |
+;---------------------------------------------------------------
+; Copyright 2022, tyra - https://github.com/h4570/tyra
+; Licensed under Apache License 2.0
+; Added by TyraX: the VU1 skin step (docs/vu1-skinning.md).
+;---------------------------------------------------------------
+; Runs on one package BEFORE its draw program, inside the same MSCAL, like
+; the quantized decoder: it bends the bind-pose positions and normals in place
+; with the bone palette, then jumps to the draw program's entry, which finds an
+; ordinary package. So the cull and the clip programs draw a skinned character
+; unchanged.
+;
+; Package layout (N = the count in the header, low 9 bits):
+;   +2       positions   N (bind pose, xyz; this step writes w = 1)
+;   +2+N     S, T, Q     N (left alone)
+;   +2+2N    normals     N (bind pose; an unlit single-colour bag has no
+;                           stream here, the step bends whatever is there and
+;                           nothing reads it)
+;   +2+3N    weights and joints, interleaved, 2N quadwords: V4-16 unsigned,
+;            weights 32768 = 1.0 (summing to 32768), joints = absolute
+;            palette addresses (StaPipSkinLayout::paletteAddr + 4 * bone)
+;   +2+5N    META: x = the draw program's entry
+; Everything from +2+3N sits where the draw program later writes its output;
+; this step reads it first. The palette (one 4x4 column-major matrix a bone,
+; bind space -> model space) is uploaded once per skinned bag.
+;---------------------------------------------------------------
+
+.syntax new
+.name StaPipVU1SkinDecode
+.vu
+.init_vf_all
+.init_vi_all
+
+#include "inc/renderer/3d/pipeline/static/core/programs/stapip_vu1_shared_defines.h"
+
+--enter
+--endenter
+
+#vuprog StaPipVU1SkinDecode
+
+    xtop    buffer
+    ilw.w   counter,    0(buffer)
+    iaddiu  countMask,  vi00,       VU1_STAPIP_CLIP_COUNT_MASK
+    iand    counter,    counter,    countMask
+    iaddiu  posData,    buffer,     VU1_STAPIP_VERT_DATA_ADDR
+    iadd    normalData, posData,    counter
+    iadd    normalData, normalData, counter
+    iadd    skinData,   normalData, counter
+    iadd    metaAddr,   skinData,   counter
+    iadd    metaAddr,   metaAddr,   counter
+    ilw.x   entry,      0(metaAddr)
+
+skinLoop:
+        lq.xyz  position, 0(posData)
+        lq.xyz  normal,   0(normalData)
+        lq      weights,  0(skinData)
+        lq      joints,   1(skinData)
+        itof15  weights,  weights
+        mtir    bone0,    joints[x]
+        mtir    bone1,    joints[y]
+        mtir    bone2,    joints[z]
+        mtir    bone3,    joints[w]
+        lq      boneCol0, 0(bone0)
+        lq      boneCol1, 0(bone1)
+        lq      boneCol2, 0(bone2)
+        lq      boneCol3, 0(bone3)
+        mul      acc,      boneCol0, weights[x]
+        madd     acc,      boneCol1, weights[y]
+        madd     acc,      boneCol2, weights[z]
+        madd     skinX,    boneCol3, weights[w]
+        lq      boneCol0, 1(bone0)
+        lq      boneCol1, 1(bone1)
+        lq      boneCol2, 1(bone2)
+        lq      boneCol3, 1(bone3)
+        mul      acc,      boneCol0, weights[x]
+        madd     acc,      boneCol1, weights[y]
+        madd     acc,      boneCol2, weights[z]
+        madd     skinY,    boneCol3, weights[w]
+        lq      boneCol0, 2(bone0)
+        lq      boneCol1, 2(bone1)
+        lq      boneCol2, 2(bone2)
+        lq      boneCol3, 2(bone3)
+        mul      acc,      boneCol0, weights[x]
+        madd     acc,      boneCol1, weights[y]
+        madd     acc,      boneCol2, weights[z]
+        madd     skinZ,    boneCol3, weights[w]
+        lq.xyz  boneCol0, 3(bone0)
+        lq.xyz  boneCol1, 3(bone1)
+        lq.xyz  boneCol2, 3(bone2)
+        lq.xyz  boneCol3, 3(bone3)
+        mul.xyz  acc,      boneCol0, weights[x]
+        madd.xyz acc,      boneCol1, weights[y]
+        madd.xyz acc,      boneCol2, weights[z]
+        madd.xyz skinT,    boneCol3, weights[w]
+        mul.xyz  acc,     skinX,    position[x]
+        madd.xyz acc,     skinY,    position[y]
+        madd.xyz acc,     skinZ,    position[z]
+        madd.xyz skinned, skinT,    vf00[w]
+        move.w   skinned, vf00
+        sq       skinned, 0(posData)
+        mul.xyz  acc,     skinX,    normal[x]
+        madd.xyz acc,     skinY,    normal[y]
+        madd.xyz normal,  skinZ,    normal[z]
+        sq.xyz   normal,  0(normalData)
+        iaddiu   normalData, normalData, 1
+        iaddiu   posData,    posData,    1
+        iaddiu   skinData,   skinData,   2
+        iaddi    counter,    counter,    -1
+        ibne     counter,    vi00,       skinLoop
+
+    jr      entry
+
+#endvuprog
+
+--exit
+--endexit

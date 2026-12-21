@@ -609,7 +609,9 @@ bool StaPipCore::canPackGeometry(const StaPipBag& bag) {
 
 void StaPipCore::render(StaPipBag* bag, StaPipLightReception reception,
                         u8 recordVis) {
-  if (bag->packedMesh) {
+  // Modified by TyraX: + VU1-skinned bags - their palette is copied when the
+  // packet is built, so they are drawn now, after what was queued before.
+  if (bag->packedMesh || bag->skin) {
     // Recording and stamps take float pointers. Finish their queued draws,
     // then build the packed packet in order, in the same submission scope.
     flushDeferred();
@@ -1566,15 +1568,27 @@ void StaPipCore::renderNowPass(StaPipBag* bag, StaPipLightReception reception) {
   TYRA_ATTRIB_MARK(attribRenderStart);
   TYRA_ATTRIB_INC(renderCalls);
   const bool packed = bag->packedMesh != nullptr;
+  // Added by TyraX: VU1 skinning - bind pose in, the skin step on VU1
+  // (docs/vu1-skinning.md). None of the caches below may see such a bag:
+  // its pose is in the palette, not in the arrays they key on.
+  const StaPipSkinBag* const skin = bag->skin;
   if (bag->count <= 0) {
     TYRA_ATTRIB_ADD(renderTicks, attribRenderStart);
     return;
   }
+  TYRA_ASSERT(!skin || (!packed && canSkinOnVU1() && bag->texture &&
+                        bag->texture->texture && !bag->stripped &&
+                        bag->color->many == nullptr && !bag->billboard &&
+                        skin->stream && skin->palette &&
+                        !qbufferRenderer.hasProgramOverrides()),
+              "A VU1-skinned bag needs VU1 clipping (whole packages), a "
+              "texture, one colour and a triangle list - see "
+              "docs/vu1-skinning.md");
 
 #if TYRA_STAPIP_STAMP
   // Modified by TyraX: a valid stamp IS this bag's submission - see
   // StaPipQBufferRenderer::tryStamp (docs/stapip-stamps.md).
-  if (!packed && qbufferRenderer.isStampEnabled() && !instancing &&
+  if (!packed && !skin && qbufferRenderer.isStampEnabled() && !instancing &&
       !inExtraPass &&
       bag->info->transformationType == TyraMVP && !telemetryEnabled) {
     const M4x4& vp = rendererCore->renderer3D.getViewProj();
@@ -1615,7 +1629,7 @@ void StaPipCore::renderNowPass(StaPipBag* bag, StaPipLightReception reception) {
   bool frustumCull =
       bag->info->frustumCulling == PipelineInfoBagFrustumCulling_Precise;
   // Modified by TyraX: StaPipBag::immutableStreams - first draw registers.
-  if (!packed && bag->immutableStreams && !bag->immutableRegistered)
+  if (!packed && !skin && bag->immutableStreams && !bag->immutableRegistered)
     bag->registerImmutableStreams();
 
   TYRA_ASSERT(packed || bag->vertices != nullptr,
@@ -1695,7 +1709,8 @@ void StaPipCore::renderNowPass(StaPipBag* bag, StaPipLightReception reception) {
                             StaPipPackedMesh::isVuDecodeEnabled();
   const bool optimizePacked = nativePacked && packedSubmissionOptimizations;
   u32 maxVertCount = stockPacked ? StaPipPackedMesh::kSliceVertices
-                                  : pre ? pre->maxVertCount : getMaxVertCountByBag(bag);
+                     : skin       ? skinMaxVertCount(bag)
+                     : pre ? pre->maxVertCount : getMaxVertCountByBag(bag);
   TYRA_ATTRIB_ADD(bdSizeTicks, attribSizeStart);
 
   // Imported models commonly submit one bag per material. Consecutive parts
@@ -1717,7 +1732,8 @@ void StaPipCore::renderNowPass(StaPipBag* bag, StaPipLightReception reception) {
   TYRA_ATTRIB_ADD(bdXformTicks, attribXformStart);
 
   StaPipBagPackagesBBox* bbox = nullptr;
-  if (!packed && bag->info->frustumCulling == PipelineInfoBagFrustumCulling_Precise) {
+  if (!packed && !skin &&
+      bag->info->frustumCulling == PipelineInfoBagFrustumCulling_Precise) {
     // TyraX: the bag's bboxVersion invalidates the cached boxes for
     // reused vertex buffers with new content (the cacher recomputes the
     // entry in place - per-frame bumps stay allocation-free)
@@ -1730,7 +1746,8 @@ void StaPipCore::renderNowPass(StaPipBag* bag, StaPipLightReception reception) {
   }
 
   const CoreBBox* mainBox = packed ? &bag->packedMesh->mainBounds()
-                                  : bbox ? bbox->getMainBBox() : nullptr;
+                            : skin  ? &skin->bounds
+                            : bbox  ? bbox->getMainBBox() : nullptr;
 
   // Three stores, charged to the same bucket as the derivation that produced
   // the value. Kept HERE rather than hoisted next to getMaxVertCountByBag so
@@ -1886,11 +1903,11 @@ void StaPipCore::renderNowPass(StaPipBag* bag, StaPipLightReception reception) {
   // package count is not capped: a crossing bag's packet is sent at every
   // half flush, so the reserve below still bounds what one bag appends.
   const bool partialCandidate =
-      partialBatch && frustumCull && frustumCheck == PARTIALLY_IN_FRUSTUM &&
+      !skin && partialBatch && frustumCull && frustumCheck == PARTIALLY_IN_FRUSTUM &&
       qbufferRenderer.isVU1ClippingEnabled();
   // A native package needs up to nine command qwords and one kick. Twelve
   // packages plus object data and END fit the existing per-bag reservation.
-  const bool cheapBatchCandidate = batchScope &&
+  const bool cheapBatchCandidate = batchScope && !skin &&
       (packed ? (optimizePacked && bag->count <= maxVertCount * 12)
               : (bag->billboard == nullptr &&
                  ((directBag && bag->count <= maxVertCount * 15) || partialCandidate) &&
@@ -2096,6 +2113,15 @@ void StaPipCore::renderNowPass(StaPipBag* bag, StaPipLightReception reception) {
   if (telemetryEnabled) telemetry.prepareTicks += readCoreTelemetryTicks()-prepareStart;
   HardwareTrace::Scope traceDispatch("Dispatch");
   const u32 dispatchStart = telemetryEnabled ? readCoreTelemetryTicks() : 0;
+
+  if (skin) {
+    renderSkinned(bag, frustumCull && frustumCheck == PARTIALLY_IN_FRUSTUM &&
+                           bag->info->fullClipChecks);
+    // (a crossing bag without full clip checks culls whole, as anywhere)
+    if (telemetryEnabled)
+      telemetry.dispatchTicks += readCoreTelemetryTicks() - dispatchStart;
+    return;
+  }
 
   if (packed) {
     auto& mesh = *bag->packedMesh;
@@ -2773,6 +2799,93 @@ void StaPipCore::renderStrippedPkgs(StaPipBagPackage* packages,
       recordPackage(packages[i], OUTSIDE_FRUSTUM);
     }
   }
+}
+
+// Added by TyraX: VU1 skinning (docs/vu1-skinning.md). The whole bag in
+// packages of maxVertCount, by pointer. The arrays are the bind pose, so the
+// bbox cache cannot classify the packages; the caller's posed per-package
+// boxes do (StaPipSkinBag::packageBounds), and without them a bag that crosses
+// the frustum sends every package to the clip program whole, which streams
+// its output and judges every triangle itself. One bag per packet chain: beginSkinRun shrinks the double buffer
+// and uploads the palette, endSkinRun puts the layout back.
+void StaPipCore::renderSkinned(StaPipBag* bag, bool partial) {
+  const StaPipSkinBag* skin = bag->skin;
+  const bool vuClip = qbufferRenderer.isVU1ClippingEnabled();
+  qbufferRenderer.beginSkinRun(skin);
+  // A wholly visible skinned bag is the baked stream's best case: its arrays
+  // are the bind pose and never change, so the whole bag - every package's
+  // streams, weights, META and skin-step kick - is built once and replayed
+  // as ONE REF every frame and in every view (the pose travels in the
+  // palette, which beginSkinRun just sent). See StaPipBakedStreams.
+  bool bake = false;
+#if TYRA_STAPIP_BAKED_STREAM
+  if (!partial && !telemetryEnabled) {
+    bake = qbufferRenderer.beginBakedBag(bag, maxVertCount, false);
+    if (bake && qbufferRenderer.replayWholeBakedBag()) {
+      qbufferRenderer.endBakedBag();
+      qbufferRenderer.endSkinRun();  // the replay's packet restored the layout
+      return;
+    }
+  }
+#endif
+  u32 k = 0;
+  for (u32 offset = 0; offset < bag->count; offset += maxVertCount, ++k) {
+    const u32 remaining = bag->count - offset;
+    const u32 n = remaining < maxVertCount ? remaining : maxVertCount;
+    // The route of this package: the bag's own when it is wholly inside;
+    // with per-package boxes the same three-way split as the packager's
+    // (outside: skip; inside the guard band: cull; crossing a VU1 clip plane:
+    // clip, with the planes it crosses); without them, clip.
+    bool clip = partial;
+    u8 mask = 0x3F;
+    if (partial && skin->packageBounds != nullptr) {
+      const float* b = skin->packageBounds + k * 6;
+      const Vec4 lo(b[0], b[1], b[2], 1.0F), hi(b[3], b[4], b[5], 1.0F);
+      const CoreBBoxFrustum route =
+          CoreBBox::frustumCheckAABB(objectSpacePlanes, lo, hi, nullptr);
+      if (route == OUTSIDE_FRUSTUM) {
+        if (telemetryEnabled) ++telemetry.packagesOutside;
+        continue;
+      }
+      clip = route == PARTIALLY_IN_FRUSTUM;
+      if (clip && vuClip) {
+        const u8 m8 = CoreBBox::activePlaneMaskAABB(clipObjectSpacePlanes, lo, hi, 8);
+        clip = m8 != 0;  // inside every VU1 plane: the guard band takes it
+        mask = static_cast<u8>(m8 & 0x3F);
+      }
+    }
+    if (telemetryEnabled) {
+      if (clip) {
+        ++telemetry.packagesClip;
+      } else {
+        ++telemetry.packagesCull;
+        telemetry.trianglesCull += n / 3;
+      }
+    }
+    auto* buffer = qbufferRenderer.getBuffer();
+    buffer->fillByPointer(bag, offset, n);
+    if (bake) buffer->bakeIndex = static_cast<int>(k);
+    if (clip) {
+      buffer->clipPlaneMask = mask;  // 0 means all six (the header's rule)
+      qbufferRenderer.clip(buffer);
+    } else {
+      qbufferRenderer.cull(buffer);
+    }
+  }
+  qbufferRenderer.finishSkinRun();
+  qbufferRenderer.flushBuffers();
+#if TYRA_STAPIP_STAMP
+  qbufferRenderer.disarmStampCapture();
+#endif
+  if (bake) qbufferRenderer.endBakedBag();
+  qbufferRenderer.endSkinRun();
+}
+
+// Added by TyraX: the package size of a skinned bag - StaPipSkinLayout, so
+// the per-package boxes the caller computed (StaPipSkinBag::packageBounds)
+// cover the same corners as the packages built here.
+u32 StaPipCore::skinMaxVertCount(const StaPipBag* bag) const {
+  return StaPipSkinLayout::packageVerts(bag->skin->boneCount);
 }
 
 void StaPipCore::renderClipSlices(StaPipBag* bag, u32 offset, u32 count,

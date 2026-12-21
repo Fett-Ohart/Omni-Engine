@@ -1959,6 +1959,9 @@ class TerrainGame : public Tyra::Game {
       // with the rest, never drawn.
       bool hidden = false;
       u32 skinOvPinned = 0;  // renderSkinOverlays: what the packages were pinned for
+      // VU1 skinning (docs/vu1-skinning.md): set on bag->skin while the part
+      // draws its bind pose and VU1 bends it.
+      std::unique_ptr<Tyra::StaPipSkinBag> vuSkin;
     };
     std::vector<AnimPart> animParts;
     // What applyLook last applied: the palette variant the texture bags point
@@ -4685,6 +4688,9 @@ class TerrainGame : public Tyra::Game {
       // with the rest, never drawn.
       bool hidden = false;
       u32 skinOvPinned = 0;  // renderSkinOverlays: what the packages were pinned for
+      // VU1 skinning (docs/vu1-skinning.md): set on bag->skin while the part
+      // draws its bind pose and VU1 bends it.
+      std::unique_ptr<Tyra::StaPipSkinBag> vuSkin;
     };
     std::vector<AnimPart> animParts;
     // What applyLook last applied: the palette variant the texture bags point

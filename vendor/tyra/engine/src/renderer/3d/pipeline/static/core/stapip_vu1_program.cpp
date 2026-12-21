@@ -14,6 +14,8 @@
 
 extern "C" {
 extern u32 StaPipQuantizedDecode_CodeStart[], StaPipQuantizedDecode_CodeEnd[];
+// Added by TyraX: the VU1 skin step (docs/vu1-skinning.md).
+extern u32 StaPipVU1SkinDecode_CodeStart[], StaPipVU1SkinDecode_CodeEnd[];
 }
 
 namespace Tyra {
@@ -27,6 +29,15 @@ class QuantizedDecoder final : public VU1Program {
   QuantizedDecoder()
       : VU1Program(StaPipQuantizedDecode_CodeStart, StaPipQuantizedDecode_CodeEnd) {}
   std::string getStringName() const override { return "StaPip quantized decode"; }
+};
+
+// Added by TyraX: the VU1 skin step - bends a package in place, then jumps to
+// the draw program's entry (docs/vu1-skinning.md).
+class SkinDecoder final : public VU1Program {
+ public:
+  SkinDecoder()
+      : VU1Program(StaPipVU1SkinDecode_CodeStart, StaPipVU1SkinDecode_CodeEnd) {}
+  std::string getStringName() const override { return "StaPip VU1 skin step"; }
 };
 
 void addQuantizedStream(packet2_t* packet, u32 address, const void* data,
@@ -102,6 +113,11 @@ u8 reverseSixBits(const u8 value) {
 
 VU1Program& StaPipVU1Program::quantizedDecoder() {
   static QuantizedDecoder decoder;
+  return decoder;
+}
+
+VU1Program& StaPipVU1Program::skinDecoder() {
+  static SkinDecoder decoder;
   return decoder;
 }
 

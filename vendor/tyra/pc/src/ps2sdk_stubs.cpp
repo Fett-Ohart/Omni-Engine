@@ -178,6 +178,7 @@ TYRA_PC_NO_IRX(ps2mouse)
 #define TYRA_PC_NO_VU(name) u32 name##_CodeStart, name##_CodeEnd;
 extern "C" {
 u32 StaPipQuantizedDecode_CodeStart[1], StaPipQuantizedDecode_CodeEnd[1];
+u32 StaPipVU1SkinDecode_CodeStart[1], StaPipVU1SkinDecode_CodeEnd[1];  // TyraX: VU1 skinning
 }
 #else
 #define TYRA_PC_NO_VU(name) u32 name##_CodeStart[1], name##_CodeEnd[1];
@@ -189,6 +190,7 @@ TYRA_PC_NO_VU(DynPipVU1_TC)
 TYRA_PC_NO_VU(DynPipVU1_TD)
 #if !defined(NXDK)
 TYRA_PC_NO_VU(StaPipQuantizedDecode)
+TYRA_PC_NO_VU(StaPipVU1SkinDecode)  // TyraX: VU1 skinning (never runs here)
 #endif
 TYRA_PC_NO_VU(StaPipVU1AsIs_TCE)
 TYRA_PC_NO_VU(StaPipVU1As_Is_C)
