@@ -8,7 +8,7 @@ their authors. All credit for TyraX and Tyra stays with them; see `NOTICE` and
 `LICENSE`.
 
 Base: upstream TyraX `main` at `56498049f`. Each entry below is one merged pull
-request in [Fett-Ohart/tyraX](https://github.com/Fett-Ohart/tyraX/pulls?q=is%3Amerged).
+request in [Fett-Ohart/TyraX-Omni](https://github.com/Fett-Ohart/TyraX-Omni/pulls?q=is%3Amerged).
 Changed engine files carry a "Modified by TyraX" note in their headers. Fixes
 that only touch the PS2 side are offered back upstream.
 
