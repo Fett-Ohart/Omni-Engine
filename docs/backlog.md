@@ -66,8 +66,13 @@ diff:
   feeds and re-drawn mirrors work on both (2026-12-21).
 - Fog and dynamic lights (spot, point) work on Xbox (2026-12-21). The
   lighting example still differs from the PS2 there: the floor shows
-  bright repeated highlights and the lamp post draws twice (both seen
-  before fog and lights went in).
+  bright repeated highlights where the PC draws one projected light pool
+  (the PC divides S/T by Q per pixel; the Xbox has no projective texture
+  stage yet). The "lamp post drawn twice" was the shadow volumes drawn as
+  colour; they write the stencil mask now (2026-12-21).
+- Shadow volumes work on the stencil buffer (2026-12-21). Left: projected
+  pools and projected shadow slots (NV2A projective texturing), shadow
+  maps.
 - Lit spheres in texture-feeds show light stripes on Xbox (a second pass
   fighting the first in depth?), not on PC.
 - Lit bags are lit by an NV2A vertex program (2026-12-21,

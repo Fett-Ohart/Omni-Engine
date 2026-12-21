@@ -67,6 +67,7 @@ that only touch the PS2 side are offered back upstream.
 | 55 | Xbox: bump mapping: a 3D texture's `xbox-res/<path>.nrm.png` twin is lit per pixel by the strongest spot/point light (register combiners, CPU tangent frames, flat texels match the PS2); `tools/xbox/normal_from_color.py` makes twins | Xbox target |
 | 56 | PS2: skin overlays (grime, damage, water) drawn through the VU1 skin step; skinned parts over 12k corners split into baked sub-bags; a separate baked-stream allowance for skinned bags (`TYRA_STAPIP_BAKED_SKIN_BUDGET_QW`); `StaPipCore::dropBaked`, `SkelInstance::releaseOutputs`. Hero with grime + damage 25-29 -> ~10 ms in PCSX2 | PS2 performance (intended PS2 machine-code change) |
 | 57 | Xbox: live reflections (`@sky` materials) read a cube map of the room, one 128 px face redrawn a frame; on a shiny floor the probe stands at the camera's mirror image (exact floor reflections); `TYRA_XBOX_PROBE` | Xbox target |
+| 58 | Xbox: shadow volumes on the stencil buffer (the engine's alpha mask: convex and counted volumes, `dateLit` light passes gated by bit 7), as the PC; pbGL's missing `STENCIL_FUNC_REF` pushed raw; `TYRA_XBOX_MASK_DEBUG` | Xbox target |
 
 ## Platform rule
 
