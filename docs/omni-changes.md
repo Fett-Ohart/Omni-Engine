@@ -55,7 +55,7 @@ that only touch the PS2 side are offered back upstream.
 | 40 | Front page refresh: per-system status table, "What Omni adds" list, Xbox picture now the roads example, example and guide counts updated | Docs |
 | 41 | Xbox: lit bags are transformed and lit by an NV2A vertex program (`xbox_lit.vp`, built by nxdk's `vp20compiler`); every draw is one push-buffer span. `TYRA_XBOX_CPU_LIGHTING` keeps the CPU path | Xbox target |
 | 42 | Engine text names no game: docs, code comments and generated example sources say "TyraX Omni" or a neutral example instead of the game the fork was first built for | Docs |
-| 43 | Xbox: skinned characters are skinned on the GPU (`xbox_skin.vp`; `SkelInstance::skinParts` hands each part to `Platform::XboxSkin` under `TYRA_XBOX`, up to 48 joints a part); normals go to world through the bag's light matrix | Xbox target |
+| 44 | Xbox: skinned characters are skinned on the GPU (`xbox_skin.vp`; `SkelInstance::skinParts` hands each part to `Platform::XboxSkin` under `TYRA_XBOX`, up to 48 joints a part); normals go to world through the bag's light matrix | Xbox target |
 
 ## Platform rule
 
