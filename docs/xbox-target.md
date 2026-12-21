@@ -242,6 +242,41 @@ from a colour texture's brightness (`--strength`, `--size`, `--invert`).
 A real normal map (for example a CC0 set's `_nor_gl` file) is better: copy
 it to `xbox-res/<path>.nrm.png`.
 
+### Shiny surfaces and the room probe
+
+A reflective material whose reflection is live (`refl ... @sky`, see
+[reflective-materials.md](reflective-materials.md)) reads a **cube map of
+the room** on Xbox instead of the PS2's sphere map. Painted sphere maps
+(`refl ... chrome.png`) keep their look.
+
+- **Capture.** Each frame one of the cube's six 128x128 faces is redrawn:
+  every bag the main view draws that reaches that face is drawn a second
+  time into a small surface of its own (colour and depth), and after the
+  swap the CPU swizzles it into the cube. A face is six frames old at most.
+  Draws inside render targets, other reflection passes, backdrops that ride
+  on the camera (a sky dome) and `AllPass` bags stay out; the probe's clear
+  colour is the frame's. It only runs while live reflections are on screen
+  (and 2 s after), and costs about one extra draw of a sixth of the scene.
+- **Lookup.** Per vertex the CPU sends the reflection vector (camera to
+  vertex, mirrored about the normal) as a 3D texture coordinate; the
+  texture shader's cube-map stage reads the cube per pixel. Across a flat
+  surface that vector changes linearly, so every pixel gets its true mirror
+  direction. "Rounded normals" (a PS2 trick for flat faces) are replaced by
+  the triangle's own normal where they lean over 25 degrees.
+- **Room mode** puts the probe at the camera. **Floor mode** is used when
+  every live reflective surface of the last frame is one level floor below
+  the camera (the top faces of a slab count): the probe then sits at the
+  camera mirrored under the floor, which makes the cube looked up with the
+  reflection vector the exact mirror image of what stands on the floor.
+  Bags entirely at or under the floor stay out, and the floor is the near
+  plane (an oblique projection), so a room below cannot block the view.
+- Off: `#define TYRA_XBOX_PROBE 0`.
+
+Left: one probe for the whole view (two shiny surfaces at different
+heights fall back to room mode), 128 px faces, the sky dome is not
+reflected (the clear colour stands in), and the game's own reflection pass
+(the PS2 sphere-map render) still runs on Xbox though nothing reads it.
+
 ### Render targets (mirrors, camera feeds)
 
 On the PS2, the env map and the camera feed (CCTV monitors, the hand mirror)
@@ -377,6 +412,7 @@ Each of these cost a debugging session; the fix is in the tree.
 | Skinned characters (SkelInstance) | Work, skinned on the GPU ("Skinning" above); the character-generator example matches the CPU-skinned picture |
 | Fog, dynamic lights (spot, point) | Work ("Fog and dynamic lights" above); checked in xemu on the lighting example |
 | Bump mapping | Works under spot/point lights from `.nrm.png` twins ("Bump mapping" above); checked in xemu on a mansion test scene (80,000 vertices, 20 bumped draws a frame) |
+| Live reflections (`@sky` materials) | A cube map of the room, one face redrawn a frame, mirror-true on floors ("Shiny surfaces and the room probe" above); checked in xemu on a test floor and the mansion test scene |
 | Packed meshes, post FX, shadows | Not yet (follows the PC target's order) |
 
 ## Plan from here

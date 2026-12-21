@@ -273,11 +273,15 @@ uint32_t* pushFormat(uint32_t* p, DWORD attr, DWORD type, DWORD size,
                   type | (size << 4) | (stride << 8));
 }
 
+uint32_t* pushProbeCube(uint32_t* p);
+void endProbeCube();
+bool pendingCube = false;  // the next inline draw samples the room probe
+
 void drawInline(GLenum prim, u32 n, const Vec4* pos,
                 const unsigned char* rgba, const float* uv,
-                const float* fog = nullptr) {
+                const float* fog = nullptr, DWORD uvSize = 2) {
   if (!fog) pendingFog.on = false;
-  const DWORD words = (uv ? 6 : 4) + (fog ? 1 : 0);
+  const DWORD words = 4 + (uv ? uvSize : 0) + (fog ? 1 : 0);
   // The data plus one method header per 2040-word slice.
   reservePush(static_cast<size_t>(n) * words + n * words / 2040 + 64);
   // pbGL's state (textures, blending, depth) as glBegin would send it, then
@@ -289,6 +293,7 @@ void drawInline(GLenum prim, u32 n, const Vec4* pos,
   uint32_t* p = pb_begin();
   if (pendingDxt) p = XboxDxt::push(p, *pendingDxt, pendingAlphaKill);
   if (pendingResolve) p = pushResolveTexture(p);
+  if (pendingCube) p = pushProbeCube(p);
   p = pushFog(p);
   p = pushFormat(p, kAttrPos, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
                  stride);
@@ -297,7 +302,7 @@ void drawInline(GLenum prim, u32 n, const Vec4* pos,
   p = pushFormat(p, kAttrFog, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F,
                  fog ? 1 : 0, fog ? stride : 0);
   p = pushFormat(p, kAttrTex0, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F,
-                 uv ? 2 : 0, uv ? stride : 0);
+                 uv ? uvSize : 0, uv ? stride : 0);
   p = pb_push1(p, NV097_SET_BEGIN_END, prim + 1);  // GL prim + 1, as pbGL
   const u32 perSlice = 2040 / words;
   for (u32 first = 0; first < n; first += perSlice) {
@@ -313,8 +318,8 @@ void drawInline(GLenum prim, u32 n, const Vec4* pos,
              (static_cast<uint32_t>(c[3]) << 24);
       if (fog) std::memcpy(p++, &fog[i], 4);
       if (uv) {
-        std::memcpy(p, &uv[i * 2], 8);
-        p += 2;
+        std::memcpy(p, &uv[i * uvSize], uvSize * 4);
+        p += uvSize;
       }
     }
   }
@@ -327,6 +332,7 @@ void drawInline(GLenum prim, u32 n, const Vec4* pos,
   p = endFog(p);
   pb_end(p);
   endPendingTexture();
+  if (pendingCube) endProbeCube();
   frameVerts += n;
 }
 
@@ -683,6 +689,325 @@ void drawInlineSkin(GLenum prim, u32 n, const XboxSkin::DrawPart& part,
   frameVerts += n;
 }
 
+// --- Room probe (docs/xbox-target.md, "Shiny surfaces and the room
+// probe"). Reflective materials' env bags (the PS2's sphere-mapped pass)
+// sample a cube map of the room instead. Each frame one of its six faces is
+// redrawn from the camera at 128x128: every main-view bag that falls in the
+// face is drawn a second time into a small surface of its own (colour and
+// depth), and after the swap the CPU swizzles that face into the cube. An
+// env vertex sends its reflection vector (camera to vertex, mirrored about
+// the normal) as a 3D texture coordinate: across a flat floor that vector
+// changes linearly, so the per-pixel lookup is a true mirror direction. The
+// probe only runs while env bags are drawn (and for 2 s after), and until
+// all six faces exist they keep the sphere map. TYRA_XBOX_PROBE=0 = off.
+#if !defined(TYRA_XBOX_PROBE)
+#define TYRA_XBOX_PROBE 1
+#endif
+constexpr int kProbeSize = 128;
+constexpr DWORD kProbePitch = kProbeSize * 4;
+constexpr DWORD kProbeFaceBytes = kProbePitch * kProbeSize;
+constexpr unsigned long kProbeLinger = 120;  // frames after the last env bag
+struct RoomProbe {
+  void* color = nullptr;  // linear A8R8G8B8 surface a face draws into
+  void* depth = nullptr;  // its Z24S8
+  void* cube = nullptr;   // six swizzled faces: +X -X +Y -Y +Z -Z
+  unsigned faces = 0;     // a bit per face captured (63 = ready)
+  int face = -1;          // the face drawn this frame, -1 = none
+  int next = 0;
+  bool begun = false;     // this frame's face cleared, its camera fixed
+  bool failed = false;    // no memory: sphere maps stay
+  float eye[3] = {0.0F, 0.0F, 0.0F};
+  float clip[16];         // world -> the face's GL clip space
+  unsigned long frame = 0, wantedAt = 0;
+  Color clear;
+  // Where the game put its own reflection camera (the PS2's probe, on the
+  // reflective object): the eye of the last draw into the env target.
+  float aim[3] = {0.0F, 0.0F, 0.0F};
+  unsigned long aimAt = 0;
+  float camera[3] = {0.0F, 0.0F, 0.0F};  // the real camera this frame
+  // Floor mode: when every live reflective surface drawn last frame was
+  // one flat, level floor below the camera, the probe sits at the camera
+  // mirrored under that floor. A cube there looked up with the reflection
+  // vector is the exact mirror image of the room; everything at or below
+  // the floor is left out of its faces (the floor would hide the room).
+  bool floor = false;            // this frame's faces are floor mode
+  float floorY = 0.0F;
+  int floorSeen = 0;             // last frame: 1 one floor, -1 anything else
+  float floorSeenY = 0.0F;
+  unsigned long floorFrame = 0;  // the frame floorSeen speaks of
+};
+struct TargetEye {
+  float eye[3];
+  unsigned long frame;
+};
+std::unordered_map<unsigned int, TargetEye> targetEyes;
+RoomProbe probe;
+unsigned long frameProbeVerts = 0;
+
+// Each face's major axis and its texture s and t directions (the GL/D3D
+// cube-map convention: s = sc / |ma|, t = tc / |ma|, t growing down rows).
+constexpr float kFaceAxes[6][3][3] = {
+    {{1, 0, 0}, {0, 0, -1}, {0, -1, 0}},   // +X
+    {{-1, 0, 0}, {0, 0, 1}, {0, -1, 0}},   // -X
+    {{0, 1, 0}, {1, 0, 0}, {0, 0, 1}},     // +Y
+    {{0, -1, 0}, {1, 0, 0}, {0, 0, -1}},   // -Y
+    {{0, 0, 1}, {1, 0, 0}, {0, -1, 0}},    // +Z
+    {{0, 0, -1}, {-1, 0, 0}, {0, -1, 0}},  // -Z
+};
+
+bool probeReady() { return TYRA_XBOX_PROBE && probe.faces == 63; }
+
+void probeStartFrame(const Color& clear) {
+  probe.frame++;
+  probe.begun = false;
+  probe.face = -1;
+  if (!TYRA_XBOX_PROBE || probe.failed || !probe.wantedAt ||
+      probe.frame - probe.wantedAt > kProbeLinger)
+    return;
+  if (!probe.color) {
+    auto alloc = [](SIZE_T bytes) {
+      return MmAllocateContiguousMemoryEx(bytes, 0, 0x03FFAFFF, 0x1000,
+                                          PAGE_WRITECOMBINE | PAGE_READWRITE);
+    };
+    probe.color = alloc(kProbeFaceBytes);
+    probe.depth = alloc(kProbeFaceBytes);
+    probe.cube = alloc(kProbeFaceBytes * 6);
+    if (!probe.color || !probe.depth || !probe.cube) {
+      for (void* m : {probe.color, probe.depth, probe.cube})
+        if (m) MmFreeContiguousMemory(m);
+      probe.color = probe.depth = probe.cube = nullptr;
+      probe.failed = true;
+      printf("TyraX Xbox: no memory for the room probe, sphere maps stay\n");
+      return;
+    }
+  }
+  // Floor mode or room mode, from what the last frame's reflective
+  // surfaces were (the faces refill over the next six frames).
+  probe.floor = probe.floorSeen > 0 && probe.floorFrame + 1 == probe.frame;
+  probe.floorY = probe.floorSeenY;
+  probe.floorSeen = 0;
+  probe.floorFrame = probe.frame;
+  probe.face = probe.next;
+  probe.next = (probe.next + 1) % 6;
+  // Floors never look down: their -Y face is skipped (0x3F still means
+  // "ready"; it holds the clear colour).
+  if (probe.floor && probe.face == 3) {
+    probe.faces |= 1u << 3;
+    probe.face = probe.next;
+    probe.next = (probe.next + 1) % 6;
+  }
+  probe.clear = clear;
+}
+
+void probeTarget() {
+  pb_target_surface(reinterpret_cast<DWORD>(probe.color),
+                    reinterpret_cast<DWORD>(probe.depth), kProbeSize,
+                    kProbeSize, kProbePitch, kProbePitch, kProbeSize, 0);
+  // As beginTarget: pbGL counts viewport rows from the bottom, so this is
+  // the surface's first rows; the scissor is the real clip.
+  glViewport(0, kHeight - kProbeSize, kProbeSize, kProbeSize);
+  glScissor(0, kHeight - kProbeSize, kProbeSize, kProbeSize);
+  glEnable(GL_SCISSOR_TEST);
+}
+
+void probeBack() {
+  if (aa.color) {
+    targetFrame();
+  } else {
+    pb_target_back_surface();  // the colour and pbkit's own depth again
+  }
+  glDisable(GL_SCISSOR_TEST);
+  glViewport(0, 0, kWidth, kHeight);
+}
+
+// At the start of a frame with a face to draw: the camera's position (or
+// its mirror image under the floor) becomes the probe's; the face is cleared.
+void probeBegin(const float* view, float nearZ, float farZ) {
+  probe.begun = true;
+  for (int j = 0; j < 3; j++)
+    probe.camera[j] = -(view[j * 4 + 0] * view[12] +
+                        view[j * 4 + 1] * view[13] +
+                        view[j * 4 + 2] * view[14]);
+  const bool aimed = probe.aimAt && probe.frame - probe.aimAt < 30;
+  for (int j = 0; j < 3; j++)
+    probe.eye[j] = aimed ? probe.aim[j]
+                         : -(view[j * 4 + 0] * view[12] +
+                             view[j * 4 + 1] * view[13] +
+                             view[j * 4 + 2] * view[14]);
+  if (probe.floor && !aimed) probe.eye[1] = 2.0F * probe.floorY - probe.eye[1];
+  // GL clip from d = world - eye: x = sc.d, y = -tc.d (row 0 = NDC top),
+  // z = A ma.d + B, w = ma.d: a 90-degree frustum down the face's axis.
+  const float a = (farZ + nearZ) / (farZ - nearZ);
+  const float b = -2.0F * farZ * nearZ / (farZ - nearZ);
+  const auto& ax = kFaceAxes[probe.face];
+  const float* rows[4] = {ax[1], ax[2], ax[0], ax[0]};
+  const float scale[4] = {1.0F, -1.0F, a, 1.0F};
+  for (int r = 0; r < 4; r++) {
+    float off = 0.0F;
+    for (int k = 0; k < 3; k++) {
+      probe.clip[k * 4 + r] = scale[r] * rows[r][k];
+      off -= scale[r] * rows[r][k] * probe.eye[k];
+    }
+    probe.clip[12 + r] = off + (r == 2 ? b : 0.0F);
+  }
+  if (probe.floor) {
+    // Floor mode: the near plane becomes the floor (an oblique near plane),
+    // so what lies under it (terrain, the floor's underside, a room below)
+    // is clipped per pixel: z' + w = y - floorY. Along any ray from the
+    // probe z'/w then grows with distance, and stays under 1 in a
+    // 90-degree face, so nothing is lost to the far plane.
+    for (int k = 0; k < 3; k++)
+      probe.clip[k * 4 + 2] = (k == 1 ? 1.0F : 0.0F) - probe.clip[k * 4 + 3];
+    probe.clip[12 + 2] = -probe.floorY - probe.clip[12 + 3];
+  }
+  probeTarget();
+  setClearRect(kProbeSize, kProbeSize);
+  glClearColor(probe.clear.r / 255.0F, probe.clear.g / 255.0F,
+               probe.clear.b / 255.0F, 1.0F);
+  glDepthMask(GL_TRUE);
+  glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+  setClearRect(kWidth, kHeight);
+  probeBack();
+}
+
+// Does a bag (model-space positions under column-major m) reach this
+// frame's face? Its bounding sphere against the face's 90-degree pyramid.
+bool probeSees(const Vec4* pos, u32 n, const float* m, const float* view) {
+  // A bag centred on the camera is a backdrop that travels with it (a sky
+  // dome): seen from the probe it would wrap the probe and hide the room.
+  float cam[3];
+  for (int j = 0; j < 3; j++)
+    cam[j] = -(view[j * 4 + 0] * view[12] + view[j * 4 + 1] * view[13] +
+               view[j * 4 + 2] * view[14]);
+  const float* eyes[2] = {cam, probe.camera};
+  for (const float* c : eyes)
+    if (std::fabs(m[12] - c[0]) < 0.01F && std::fabs(m[13] - c[1]) < 0.01F &&
+        std::fabs(m[14] - c[2]) < 0.01F)
+      return false;
+  float lo[3] = {1e30F, 1e30F, 1e30F}, hi[3] = {-1e30F, -1e30F, -1e30F};
+  for (u32 i = 0; i < n; i++)
+    for (int k = 0; k < 3; k++) {
+      lo[k] = std::min(lo[k], pos[i].xyzw[k]);
+      hi[k] = std::max(hi[k], pos[i].xyzw[k]);
+    }
+  float c[3], d[3], r2 = 0.0F, colMax = 0.0F;
+  for (int k = 0; k < 3; k++) {
+    c[k] = (lo[k] + hi[k]) * 0.5F;
+    r2 += (hi[k] - lo[k]) * (hi[k] - lo[k]) * 0.25F;
+    colMax = std::max(colMax, m[k * 4] * m[k * 4] + m[k * 4 + 1] * m[k * 4 + 1] +
+                                  m[k * 4 + 2] * m[k * 4 + 2]);
+  }
+  const float r = std::sqrt(r2 * colMax);
+  if (probe.floor) {
+    // Floor mode: nothing at or under the floor (its world top, exact
+    // from the model box) goes into the faces.
+    float top = m[13];
+    for (int k = 0; k < 3; k++)
+      top += std::max(m[k * 4 + 1] * lo[k], m[k * 4 + 1] * hi[k]);
+    if (top < probe.floorY + 0.05F) return false;
+  }
+  for (int j = 0; j < 3; j++)
+    d[j] = m[j] * c[0] + m[4 + j] * c[1] + m[8 + j] * c[2] + m[12 + j] -
+           probe.eye[j];
+  const auto& ax = kFaceAxes[probe.face];
+  auto dot = [&](const float* v) { return v[0] * d[0] + v[1] * d[1] + v[2] * d[2]; };
+  const float ma = dot(ax[0]), slack = r * 1.4143F;
+  return ma > -r && std::fabs(dot(ax[1])) < ma + slack &&
+         std::fabs(dot(ax[2])) < ma + slack;
+}
+
+// The face's composite for the vertex programs: pbGL's viewport for a
+// 128-pixel square x the face's clip x model, as rows (c[0..3]).
+void probeComposite(const float* m, float* c) {
+  const float h = kProbeSize / 2.0F, zMax = 16777215.0F;
+  const float view[16] = {h, 0, 0, 0, 0, -h, 0, 0, 0, 0, zMax / 2.0F, 0,
+                          h, h, zMax / 2.0F, 1.0F};
+  float vc[16], full[16];
+  auto mul = [](const float* a, const float* b, float* out) {
+    for (int col = 0; col < 4; col++)
+      for (int r = 0; r < 4; r++) {
+        float v = 0.0F;
+        for (int k = 0; k < 4; k++) v += a[k * 4 + r] * b[col * 4 + k];
+        out[col * 4 + r] = v;
+      }
+  };
+  mul(view, probe.clip, vc);
+  mul(vc, m, full);
+  for (int r = 0; r < 4; r++)
+    for (int k = 0; k < 4; k++) c[r * 4 + k] = full[k * 4 + r];
+}
+
+// Unit 0 as the cube (six 128x128 swizzled A8R8G8B8 faces), read by the
+// texture shader's cube-map program with the draw's 3D coordinates.
+uint32_t* pushProbeCube(uint32_t* p) {
+  const DWORD format =
+      NvMask(NV097_SET_TEXTURE_FORMAT_CONTEXT_DMA, 2) |
+      NV097_SET_TEXTURE_FORMAT_CUBEMAP_ENABLE |
+      NvMask(NV097_SET_TEXTURE_FORMAT_BORDER_SOURCE,
+             NV097_SET_TEXTURE_FORMAT_BORDER_SOURCE_COLOR) |
+      NvMask(NV097_SET_TEXTURE_FORMAT_DIMENSIONALITY, 2) |
+      NvMask(NV097_SET_TEXTURE_FORMAT_COLOR,
+             NV097_SET_TEXTURE_FORMAT_COLOR_SZ_A8R8G8B8) |
+      NvMask(NV097_SET_TEXTURE_FORMAT_MIPMAP_LEVELS, 1) |
+      NvMask(NV097_SET_TEXTURE_FORMAT_BASE_SIZE_U, 7) |
+      NvMask(NV097_SET_TEXTURE_FORMAT_BASE_SIZE_V, 7) |
+      NvMask(NV097_SET_TEXTURE_FORMAT_BASE_SIZE_P, 0);
+  constexpr DWORD kClamp = 3u | (3u << 8) | (3u << 16);
+  const DWORD filter = NvMask(NV097_SET_TEXTURE_FILTER_MIN, 2) |
+                       NvMask(NV097_SET_TEXTURE_FILTER_MAG, 2) |
+                       NvMask(0x0000E000, 1);
+  const DWORD control = NvMask(NV097_SET_TEXTURE_CONTROL0_ENABLE, 1) |
+                        NvMask(NV097_SET_TEXTURE_CONTROL0_MAX_LOD_CLAMP, 4095);
+  p = pb_push1(p, NV097_SET_TEXTURE_OFFSET,
+               reinterpret_cast<DWORD>(probe.cube) & 0x03FFFFFF);
+  p = pb_push1(p, NV097_SET_TEXTURE_FORMAT, format);
+  p = pb_push1(p, NV097_SET_TEXTURE_PALETTE, 0);
+  p = pb_push1(p, NV097_SET_TEXTURE_ADDRESS, kClamp);
+  p = pb_push1(p, NV097_SET_TEXTURE_CONTROL0, control);
+  p = pb_push1(p, NV097_SET_TEXTURE_FILTER, filter);
+  p = pb_push1(p, NV097_SET_SHADER_STAGE_PROGRAM,
+               NvMask(NV097_SET_SHADER_STAGE_PROGRAM_STAGE0,
+                      NV097_SET_SHADER_STAGE_PROGRAM_STAGE0_CUBE_MAP));
+  return p;
+}
+
+// pbGL's texture and texture-shader program back at its next draw (a
+// texenv change re-sends the combiner and the stage programs).
+void endProbeCube() {
+  pendingCube = false;
+  glBindTexture(GL_TEXTURE_2D, 0);
+  const GLfloat kick[4] = {1.0F / 255.0F, 0.0F, 0.0F, 0.0F};
+  const GLfloat none[4] = {0.0F, 0.0F, 0.0F, 0.0F};
+  glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, kick);
+  glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, none);
+}
+
+// After the swap (the GPU is idle): this frame's face into the cube.
+void probeFinishFrame() {
+  if (probe.face < 0 || !probe.begun) return;
+  static uint32_t sx[kProbeSize], sy[kProbeSize];
+  static bool tables = false;
+  if (!tables) {  // the NV2A's square swizzle: x and y bits interleaved
+    for (int i = 0; i < kProbeSize; i++) {
+      sx[i] = sy[i] = 0;
+      for (int b = 0; b < 7; b++) {
+        sx[i] |= ((i >> b) & 1u) << (2 * b);
+        sy[i] |= ((i >> b) & 1u) << (2 * b + 1);
+      }
+    }
+    tables = true;
+  }
+  static std::vector<uint32_t> face(kProbeSize * kProbeSize);
+  const auto* src = static_cast<const uint32_t*>(probe.color);
+  for (int y = 0; y < kProbeSize; y++)
+    for (int x = 0; x < kProbeSize; x++)
+      face[sx[x] | sy[y]] = src[y * kProbeSize + x] | 0xFF000000u;
+  std::memcpy(static_cast<unsigned char*>(probe.cube) +
+                  static_cast<size_t>(probe.face) * kProbeFaceBytes,
+              face.data(), kProbeFaceBytes);
+  probe.faces |= 1u << probe.face;
+}
+
 void startAa(bool hd);
 void resolveAa();
 
@@ -738,7 +1063,16 @@ float initWindow(RendererCore*) {
   return screenAspect;
 }
 
-void beginFrame(RendererCore*, const Color& clear) {
+void beginFrame(RendererCore* core, const Color& clear) {
+  probeStartFrame(clear);
+  // The probe stands where the camera stood at the end of the last frame
+  // (now the view is the real camera's, not a portal's virtual one, and
+  // portal passes come early in a frame).
+  if (probe.face >= 0 && !core->renderer3D.isForeignViewActive()) {
+    const auto& settings = core->getSettings();
+    probeBegin(core->renderer3D.getView().data, settings.getNear(),
+               std::min(settings.getFar(), 400.0F));
+  }
   if (aa.color) targetFrame();  // the swap left pbkit's back buffer bound
   glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F, 1.0F);
   glDepthMask(GL_TRUE);
@@ -836,28 +1170,34 @@ void endFrame(RendererCore*) {
   Vif1Queue::beforeForeignWork();
   if (aa.color) resolveAa();
   pbgl_swap_buffers();  // waits for the GPU and rewinds the push buffer
+  probeFinishFrame();
   for (XboxDxt::Texture& t : dxtGraveyard) XboxDxt::release(&t);
   dxtGraveyard.clear();
   pushHead = pushCursor();
   // Once every 5 s: frame rate and load, for xemu runs and soak logs.
   static unsigned frames = 0;
-  static unsigned long verts = 0, rewinds = 0, bumps = 0;
+  static unsigned long verts = 0, rewinds = 0, bumps = 0, probeVerts = 0;
   static DWORD since = GetTickCount();
   frames++;
   verts += frameVerts;
   rewinds += frameRewinds;
   bumps += frameBumps;
-  frameVerts = frameRewinds = frameBumps = 0;
+  probeVerts += frameProbeVerts;
+  frameVerts = frameRewinds = frameBumps = frameProbeVerts = 0;
   const DWORD now = GetTickCount();
   if (now - since >= 5000) {
     uint32_t dxtBytes = 0, rgbaBytes = 0, dxtCount = 0;
     XboxDxt::totals(&dxtBytes, &rgbaBytes, &dxtCount);
     printf("TyraX Xbox: %u fps, %lu vertices a frame, %lu push rewinds, "
-           "%u DXT textures %u KB (RGBA %u KB), %lu bump draws a frame\n",
+           "%u DXT textures %u KB (RGBA %u KB), %lu bump draws a frame, "
+           "room probe %s (%lu vertices a frame)\n",
            frames * 1000 / (now - since), verts / frames, rewinds, dxtCount,
-           dxtBytes / 1024, rgbaBytes / 1024, bumps / frames);
+           dxtBytes / 1024, rgbaBytes / 1024, bumps / frames,
+           !probeReady() ? (probe.color ? "filling" : "off")
+           : probe.floor ? "on, floor mode" : "on",
+           probeVerts / frames);
     frames = 0;
-    verts = rewinds = bumps = 0;
+    verts = rewinds = bumps = probeVerts = 0;
     since = now;
   }
 }
@@ -1240,6 +1580,15 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   if (!bag || bag->count == 0 || !bag->vertices) return;
   const u32 n = bag->count;
   const auto& settings = core->getSettings();
+  if (targetSize > 0 && probe.frame) {
+    // A render target's camera, kept for the room probe (RoomProbe::aim).
+    const float* view = core->renderer3D.getView().data;
+    TargetEye& te = targetEyes[activeTarget];
+    for (int j = 0; j < 3; j++)
+      te.eye[j] = -(view[j * 4 + 0] * view[12] + view[j * 4 + 1] * view[13] +
+                    view[j * 4 + 2] * view[14]);
+    te.frame = probe.frame;
+  }
 
   // Projection: Tyra's view-projection in raster units, re-aimed at GL clip
   // space exactly as the PC vertex shader does (x/y scale, depth flipped).
@@ -1430,9 +1779,99 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
     }
   }
 
-  if (textured) {
+  // A live reflection (an env pass whose map is the engine's rendered
+  // target, "@sky") reads the room probe once it has all six faces: per
+  // vertex the reflection vector, mirrored about the normal. Painted sphere
+  // maps keep their look.
+  const bool liveEnv = env && shownTargets.count(bag->texture->texture);
+  const bool cube = liveEnv && probeReady();
+  if (liveEnv && probe.frame) {
+    probe.wantedAt = probe.frame;
+    auto te = targetEyes.find(shownTargets[bag->texture->texture]);
+    if (te != targetEyes.end() && probe.frame - te->second.frame < 30) {
+      std::memcpy(probe.aim, te->second.eye, sizeof(probe.aim));
+      probe.aimAt = te->second.frame;
+    }
+  }
+  if (cube) {
+    const float* view = core->renderer3D.getView().data;
+    float eye[3];
+    for (int j = 0; j < 3; j++)
+      eye[j] = -(view[j * 4 + 0] * view[12] + view[j * 4 + 1] * view[13] +
+                 view[j * 4 + 2] * view[14]);
+    uvs.resize(static_cast<size_t>(n) * 3);
+    const bool strip = bag->stripped;
+    // Floor test: the top, up-facing faces are one level plane and
+    // nothing of the surface rises above it (a slab's sides may hang under).
+    float upLo = 1e30F, upHi = -1e30F, yHi = -1e30F;
+    for (u32 i = 0; i < n; i++) {
+      const Vec4& v = positions[i];
+      Vec4 t = bag->texture->coordinates[i];
+      // "Rounded normals" (the PS2's matcap trick for flat faces) would
+      // bend a flat mirror: where the given normal leans over 25 degrees
+      // off the vertex's triangle, the triangle's own normal is used.
+      const u32 t0 = strip ? (i < 2 ? 0 : i - 2) : i - i % 3;
+      if (t0 + 2 < n) {
+        const Vec4& a = positions[t0];
+        const Vec4& b = positions[t0 + 1];
+        const Vec4& c2 = positions[t0 + 2];
+        const float e1[3] = {b.x - a.x, b.y - a.y, b.z - a.z};
+        const float e2[3] = {c2.x - a.x, c2.y - a.y, c2.z - a.z};
+        float f[3] = {e1[1] * e2[2] - e1[2] * e2[1],
+                      e1[2] * e2[0] - e1[0] * e2[2],
+                      e1[0] * e2[1] - e1[1] * e2[0]};
+        float fw[3];  // to world (no scale assumed beyond uniform)
+        for (int j = 0; j < 3; j++)
+          fw[j] = m[j] * f[0] + m[4 + j] * f[1] + m[8 + j] * f[2];
+        const float fl = fw[0] * fw[0] + fw[1] * fw[1] + fw[2] * fw[2];
+        const float tl = t.x * t.x + t.y * t.y + t.z * t.z;
+        if (fl > 1e-20F && tl > 1e-20F) {
+          float cosA = (fw[0] * t.x + fw[1] * t.y + fw[2] * t.z) /
+                       std::sqrt(fl * tl);
+          const float sign = cosA < 0.0F ? -1.0F : 1.0F;
+          if (std::fabs(cosA) < 0.906F) {  // cos 25 degrees
+            const float k = sign / std::sqrt(fl);
+            t = Vec4(fw[0] * k, fw[1] * k, fw[2] * k, 0.0F);
+          }
+        }
+      }
+      float d[3];
+      for (int j = 0; j < 3; j++)
+        d[j] = m[j] * v.x + m[4 + j] * v.y + m[8 + j] * v.z + m[12 + j] -
+               eye[j];
+      yHi = std::max(yHi, d[1]);
+      const float nn = t.x * t.x + t.y * t.y + t.z * t.z;
+      if (t.y > 0.0F && t.y * t.y > 0.96F * nn) {
+        upLo = std::min(upLo, d[1]);
+        upHi = std::max(upHi, d[1]);
+      }
+      const float k = nn > 1e-12F ? 2.0F * (d[0] * t.x + d[1] * t.y +
+                                            d[2] * t.z) / nn
+                                  : 0.0F;
+      uvs[i * 3 + 0] = d[0] - k * t.x;
+      uvs[i * 3 + 1] = d[1] - k * t.y;
+      uvs[i * 3 + 2] = d[2] - k * t.z;
+    }
+    // Is this surface a floor for the next frame's probe (floor mode)?
+    if (targetSize == 0) {
+      const bool isFloor = upHi >= upLo && upHi - upLo < 0.02F &&
+                           yHi < upHi + 0.01F && upHi < -0.1F;
+      const float y = upHi + eye[1];
+      if (!isFloor || probe.floorSeen < 0) {
+        probe.floorSeen = -1;
+      } else if (probe.floorSeen == 0 || std::fabs(y - probe.floorSeenY) < 0.02F) {
+        probe.floorSeen = 1;
+        probe.floorSeenY = y;
+      } else {
+        probe.floorSeen = -1;  // two floor heights: room mode
+      }
+    }
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, dxtStandIn());  // the real one: the cube
+    pendingCube = true;
+    setModulate2x(true);
+  } else if (textured) {
     uvs.resize(static_cast<size_t>(n) * 2);
-    const bool env = bag->texture->coordinatesAreNormals;
     const Vec4& er = bag->texture->envRight;
     const Vec4& eu = bag->texture->envUp;
     for (u32 i = 0; i < n; i++) {
@@ -1501,6 +1940,28 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
     pendingFog.textured = textured;
   }
   const GLenum prim = bag->stripped ? GL_TRIANGLE_STRIP : GL_TRIANGLES;
+  // The room probe's face this frame (see RoomProbe): the same draw again
+  // into the probe's surface, unfogged, with the face's camera.
+  const XboxDxt::Texture* mainDxt = pendingDxt;
+  const bool toProbe = probe.begun && targetSize == 0 && !env &&
+                       zType != PipelineZTest_AllPass &&
+                       probeSees(positions, n, m,
+                                 core->renderer3D.getView().data);
+  auto probeFixed = [&]() {
+    probeTarget();
+    glMatrixMode(GL_PROJECTION);
+    glLoadMatrixf(probe.clip);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadMatrixf(m);
+    if (mainDxt) {
+      glBindTexture(GL_TEXTURE_2D, dxtStandIn());
+      pendingDxt = mainDxt;
+    }
+    drawInline(prim, n, positions, colors.data(),
+               textured ? uvs.data() : nullptr);
+    probeBack();
+    frameProbeVerts += n;
+  };
   if (!gpuLit) {
     const float* fogW = nullptr;
     if (pendingFog.on) {
@@ -1524,10 +1985,12 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
         pendingBumpColor[k] = std::min(spot[0][8 + k] / 256.0F, 1.0F);
       drawInlineBump(prim, n, positions, colors.data(), bumpLight.data(),
                      uvs.data(), fogW);
+      if (toProbe) probeFixed();
       return;
     }
     drawInline(prim, n, positions, colors.data(),
-               textured ? uvs.data() : nullptr, fogW);
+               textured ? uvs.data() : nullptr, fogW, cube ? 3 : 2);
+    if (toProbe) probeFixed();
     return;
   }
 
@@ -1581,10 +2044,25 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   c[13 * 4 + 3] = 1e-12F;  // xbox_skin.vp: added to |n|^2 before RSQ
   if (skin) {
     drawInlineSkin(prim, n, *skin, textured ? uvs.data() : nullptr, c);
-    return;
+  } else {
+    drawInlineLit(prim, n, bag->vertices, bag->lighting->normals,
+                  textured ? uvs.data() : nullptr, c);
   }
-  drawInlineLit(prim, n, bag->vertices, bag->lighting->normals,
-                textured ? uvs.data() : nullptr, c);
+  if (!toProbe) return;
+  probeComposite(m, c);
+  probeTarget();
+  if (mainDxt) {
+    glBindTexture(GL_TEXTURE_2D, dxtStandIn());
+    pendingDxt = mainDxt;
+  }
+  if (skin) {
+    drawInlineSkin(prim, n, *skin, textured ? uvs.data() : nullptr, c);
+  } else {
+    drawInlineLit(prim, n, bag->vertices, bag->lighting->normals,
+                  textured ? uvs.data() : nullptr, c);
+  }
+  probeBack();
+  frameProbeVerts += n;
 }
 
 void forgetTexture(const Texture* texture) {
