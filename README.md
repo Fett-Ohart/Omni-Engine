@@ -1,6 +1,8 @@
 <p align="center">
-  <img src="docs/img/readme-banner.png" alt="TyraX — the 3D editor that makes real PlayStation 2 games. Banner showing the Ravager driving through Motor District at night, captured in PCSX2." width="100%">
+  <img src="docs/img/omni-banner.gif" alt="TyraX Omni engine logo animation: a white ring draws itself while blue, green and orange dots orbit in and lock into the O of TYRAX OMNI, the letters fly out of the ring, and the line ONE GAME · EVERY MACHINE wipes in. Credit line: built on TyraX by doctorspider42, Tyra engine by h4570." width="100%">
 </p>
+
+<p align="center"><b>One project. PlayStation 2, PC and the original Xbox.</b></p>
 
 > **TyraX Omni** is an independent, multi-platform adaptation of
 > [TyraX](https://github.com/doctorspider42/tyraX) by doctorspider42, itself
@@ -12,6 +14,37 @@
 > are offered back upstream. What changed from TyraX is listed in
 > [docs/omni-changes.md](docs/omni-changes.md). The rest of this README is
 > TyraX's own text, kept as is where it still applies.
+
+## TyraX Omni at a glance
+
+<p align="center">
+  <img src="docs/img/omni-three-systems.png" alt="The same TyraX engine on three systems: the showcase example in PCSX2 (PlayStation 2), the same showcase project running natively on Linux (PC), and the hello scene with a crate and a pine tree booting in xemu (original Xbox)." width="100%">
+</p>
+
+- **PlayStation 2** (blue): everything TyraX does, unchanged. PC and Xbox work
+  is checked so it never changes the PS2 build's machine code.
+- **PC** (orange): native Linux first, plus Windows and macOS, on OpenGL 3.3.
+  Editor projects build and run on PC, and a parity check compares PC frames
+  against PCSX2 so the PC can stand in for quick tests. See
+  [docs/pc-target.md](docs/pc-target.md) and [docs/soak-runs.md](docs/soak-runs.md).
+- **Original Xbox** (green): early. Built with the open-source nxdk only; the
+  hello scene boots in xemu at 60 fps. See [docs/xbox-target.md](docs/xbox-target.md).
+- **What is still missing** on PC and Xbox is tracked in
+  [docs/backlog.md](docs/backlog.md).
+
+The banner is TyraX Omni's own engine logo, also meant as the boot animation
+games can show before their menu. Its three dots are plain colours for the
+three systems, not any company's logo. Screenshots on this page come from the
+engine's example projects only.
+
+---
+
+*Below is TyraX's own README.*
+
+<p align="center">
+  <img src="docs/img/readme-banner.png" alt="TyraX — the 3D editor that makes real PlayStation 2 games. Banner showing the Ravager driving through Motor District at night, captured in PCSX2." width="100%">
+</p>
+
 
 <p align="center">
   <a href="https://github.com/doctorspider42/tyraX/releases/latest"><img src="https://img.shields.io/github/v/release/doctorspider42/tyraX?style=for-the-badge&label=release&color=26d9ff&labelColor=0b1220" alt="Latest release"></a>
