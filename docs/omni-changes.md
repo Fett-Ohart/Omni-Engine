@@ -63,6 +63,7 @@ that only touch the PS2 side are offered back upstream.
 | 51 | Xbox: 4x anti-aliasing at 640x480 (multisampled surface averaged into the back buffer at the swap); `TYRA_XBOX_AA` = 4, 2 or 0; `setup.sh` adds a surface switch to nxdk's pbkit | Xbox target |
 | 52 | PS2: animated characters are skinned on VU1 (`stapip_skin_decode_vu1.vclpp` runs before the draw program; the EE only evaluates the palette; `StaPipSkinBag`, `SkelInstance::vu1Arrays/ensurePalette/vu1Bounds`); objects with skin overlays or RT mirror proxies keep the EE path. 52-bone hero 22.4 -> 12.4 ms in PCSX2 | PS2 performance (intended PS2 machine-code change) |
 | 53 | Xbox: sharper textures: a project's `xbox-res/` folder is copied over `bin/` on the Xbox disc only, and a 3D texture `x.png` with an `x.hd.png` twin there (up to 2048x2048) is drawn from the twin | Xbox target |
+| 54 | Xbox: GS fog (NV2A linear fog on clip w, set per draw with the final combiner) and dynamic spot / point lights on unlit bags, as the PC adds them | Xbox target |
 
 ## Platform rule
 

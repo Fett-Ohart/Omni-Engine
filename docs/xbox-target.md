@@ -198,6 +198,24 @@ Normals now go to world through the bag's light matrix where it has one
 (an animated part's `animLightMat`), as VU1 does, in both programs and the
 CPU path.
 
+### Fog and dynamic lights
+
+**Fog** is the GS's: `F = clamp(w * scale + offset, 0, 255)`, 255 = no fog,
+on the vertex's clip w (`RendererCore::setFog`, per-bag `fogDisabled`).
+The NV2A's linear fog computes `p0 + d * p1 - 1` on a distance `d`, so
+`p1 = scale / 255` and `p0 = offset / 255 + 1`. The vertex programs hand it
+clip w (`o[FOGC]`); the fixed-pipeline draws send a per-vertex fog
+coordinate (attribute 5, `FOG_GEN_MODE` = `FOG_X`) computed on the CPU.
+pbGL's fog has neither a distance mode nor a fog term in its final
+combiner, so each fogged draw sets the fog registers and the final
+combiner (`out = fog.a * colour + (1 - fog.a) * fog.rgb`) in its own span
+and turns fog off after it, keeping pbGL's sprites and text unfogged.
+
+**Dynamic lights** (spot and point: the flashlight, lamps; up to 5 per bag,
+`RendererCoreSpotLight`) are added as the PC's vertex shader adds them: on
+unlit, non-env bags, cone and distance falloff on top of the vertex
+colour, no N.L. They run in the CPU colour loop those bags already have.
+
 ### Render targets (mirrors, camera feeds)
 
 On the PS2, the env map and the camera feed (CCTV monitors, the hand mirror)
@@ -307,6 +325,7 @@ Each of these cost a debugging session; the fix is in the tree.
 | The engine records a frame's 3D (`Vif1Queue`) and plays it at the next "foreign" GS work | with the frame pipeline on (the roads example), the scene was drawn after the swap, under the next frame's clear: a sky-coloured screen with only the HUD | `endFrame`, `drawSprite` and `alphaMask` call `Vif1Queue::beforeForeignWork()` first, as the PC does |
 | CMake does not relink when nxdk's libraries change | a re-patched `pdclib.lib` is not picked up | delete the build's `.exe` (or the build folder) after re-running `setup.sh` |
 | pbkit draws only into its own screen-sized buffers | no way to point the GPU at a multisampled (bigger) surface | `setup.sh` appends `pb_target_surface` / `pb_target_back_surface` to pbkit (`tools/xbox/pbkit_surface.c`); they leave pbGL's depth/stencil test flags alone |
+| pbGL fog | no distance or start/end setting, no fog term in its final combiner, and `glFogfv` packs the colour red-high where the NV2A wants red in the low byte | fogged draws set `FOG_MODE`/`FOG_GEN_MODE`/`FOG_PARAMS`/`FOG_COLOR` and the final combiner themselves, then switch fog off ("Fog and dynamic lights") |
 | A busy-wait on another thread's flag | single core: the waiter spins until the scheduler's quantum ends | `TYRA_PC` branch in `Vif1Queue::start`; the DMA stand-in sleeps |
 
 ## Status
@@ -330,7 +349,8 @@ Each of these cost a debugging session; the fix is in the tree.
 | Billboard bags (rain, particle sprites) | Expanded into quads on the CPU like the PC (`platform/billboard_expand.hpp`); built, not yet seen in xemu |
 | Ground cover (grass cards) and the GS alpha test | Grass expanded on the CPU like the PC ([ground-cover.md](ground-cover.md) "PC and Xbox"); clear cutout texels dropped with `GL_ALPHA_TEST` (GEQUAL 1/128); the grass test project builds as an ISO, not yet seen in xemu |
 | Skinned characters (SkelInstance) | Work, skinned on the GPU ("Skinning" above); the character-generator example matches the CPU-skinned picture |
-| Fog, extra lights, packed meshes, post FX, shadows | Not yet (follows the PC target's order) |
+| Fog, dynamic lights (spot, point) | Work ("Fog and dynamic lights" above); checked in xemu on the lighting example |
+| Packed meshes, post FX, shadows | Not yet (follows the PC target's order) |
 
 ## Plan from here
 

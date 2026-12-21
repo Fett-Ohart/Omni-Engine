@@ -64,6 +64,10 @@ diff:
   (written 2026-12-21; xemu ignored synthetic key presses).
 - The raytraced mirror (VU0) is a sky-only stand-in on PC and Xbox; camera
   feeds and re-drawn mirrors work on both (2026-12-21).
+- Fog and dynamic lights (spot, point) work on Xbox (2026-12-21). The
+  lighting example still differs from the PS2 there: the floor shows
+  bright repeated highlights and the lamp post draws twice (both seen
+  before fog and lights went in).
 - Lit spheres in texture-feeds show light stripes on Xbox (a second pass
   fighting the first in depth?), not on PC.
 - Lit bags are lit by an NV2A vertex program (2026-12-21,

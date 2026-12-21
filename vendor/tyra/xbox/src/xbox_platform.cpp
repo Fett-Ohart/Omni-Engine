@@ -105,6 +105,7 @@ void setClearRect(int w, int h) {
 std::vector<unsigned char> colors;
 std::vector<float> uvs;
 std::vector<Vec4> skinned;  // a GPU-skinned part drawn by another pass
+std::vector<float> fogWs;    // per-vertex fog distance (clip w)
 
 // --- The push buffer. pbkit's default is 512 KB, rewound once a frame (at
 // the swap): pbGL's immediate mode spends ~17 words a vertex, so a scene
@@ -150,6 +151,55 @@ struct AaSurface {
 };
 AaSurface aa;
 bool pendingResolve = false;  // the next inline draw samples aa.color
+
+// --- GS fog (docs/xbox-target.md, "Fog"). The GS fogs by F = clamp(w *
+// scale + offset, 0, 255), w = the vertex's clip w. The NV2A's linear fog
+// is factor = p0 + d * p1 - 1 on a distance d: the vertex programs hand it
+// clip w (o[FOGC]), the fixed-pipeline draws a per-vertex fog coordinate.
+// pbGL's final combiner has no fog term and its fog registers have no
+// distance setting, so the draw's span sets them and turns fog off after.
+struct PendingFog {
+  bool on = false;
+  float p0 = 0.0F, p1 = 0.0F;
+  DWORD color = 0;   // A B G R bytes (red lowest)
+  bool textured = false;
+};
+PendingFog pendingFog;
+constexpr DWORD kAttrFog = 5;
+
+uint32_t* pushFog(uint32_t* p) {
+  if (!pendingFog.on) return p;
+  // The final combiner: out = fog.a * colour + (1 - fog.a) * fog.rgb, where
+  // colour is pbGL's own output register (spare0 when textured, else the
+  // vertex colour).
+  const DWORD out = pendingFog.textured ? 0xC : 0x4, kFog = 0x3;
+  p = pb_push1(p, NV097_SET_COMBINER_SPECULAR_FOG_CW0,
+               NvMask(NV097_SET_COMBINER_SPECULAR_FOG_CW0_A_SOURCE, kFog) |
+                   NvMask(NV097_SET_COMBINER_SPECULAR_FOG_CW0_A_ALPHA, 1) |
+                   NvMask(NV097_SET_COMBINER_SPECULAR_FOG_CW0_B_SOURCE, out) |
+                   NvMask(NV097_SET_COMBINER_SPECULAR_FOG_CW0_C_SOURCE, kFog));
+  p = pb_push1(p, NV097_SET_FOG_MODE, NV097_SET_FOG_MODE_V_LINEAR);
+  p = pb_push1(p, NV097_SET_FOG_GEN_MODE, NV097_SET_FOG_GEN_MODE_V_FOG_X);
+  p = pb_push1(p, NV097_SET_FOG_COLOR, pendingFog.color);
+  pb_push(p++, NV097_SET_FOG_PARAMS, 3);
+  std::memcpy(p++, &pendingFog.p0, 4);
+  std::memcpy(p++, &pendingFog.p1, 4);
+  *p++ = 0;
+  p = pb_push1(p, NV097_SET_FOG_ENABLE, 1);
+  return p;
+}
+
+// After the draw: fog off (pbGL believes it is) and pbGL's final combiner
+// back, so its own draws (sprites, text) stay unfogged.
+uint32_t* endFog(uint32_t* p) {
+  if (!pendingFog.on) return p;
+  const DWORD out = pendingFog.textured ? 0xC : 0x4;
+  p = pb_push1(p, NV097_SET_FOG_ENABLE, 0);
+  p = pb_push1(p, NV097_SET_COMBINER_SPECULAR_FOG_CW0,
+               NvMask(NV097_SET_COMBINER_SPECULAR_FOG_CW0_D_SOURCE, out));
+  pendingFog.on = false;
+  return p;
+}
 
 void endPendingTexture() {
   if (!pendingDxt && !pendingResolve) return;
@@ -223,8 +273,10 @@ uint32_t* pushFormat(uint32_t* p, DWORD attr, DWORD type, DWORD size,
 }
 
 void drawInline(GLenum prim, u32 n, const Vec4* pos,
-                const unsigned char* rgba, const float* uv) {
-  const DWORD words = uv ? 6 : 4;
+                const unsigned char* rgba, const float* uv,
+                const float* fog = nullptr) {
+  if (!fog) pendingFog.on = false;
+  const DWORD words = (uv ? 6 : 4) + (fog ? 1 : 0);
   // The data plus one method header per 2040-word slice.
   reservePush(static_cast<size_t>(n) * words + n * words / 2040 + 64);
   // pbGL's state (textures, blending, depth) as glBegin would send it, then
@@ -236,10 +288,13 @@ void drawInline(GLenum prim, u32 n, const Vec4* pos,
   uint32_t* p = pb_begin();
   if (pendingDxt) p = XboxDxt::push(p, *pendingDxt, pendingAlphaKill);
   if (pendingResolve) p = pushResolveTexture(p);
+  p = pushFog(p);
   p = pushFormat(p, kAttrPos, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
                  stride);
   p = pushFormat(p, kAttrColor, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_D3D,
                  4, stride);
+  p = pushFormat(p, kAttrFog, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F,
+                 fog ? 1 : 0, fog ? stride : 0);
   p = pushFormat(p, kAttrTex0, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F,
                  uv ? 2 : 0, uv ? stride : 0);
   p = pb_push1(p, NV097_SET_BEGIN_END, prim + 1);  // GL prim + 1, as pbGL
@@ -255,6 +310,7 @@ void drawInline(GLenum prim, u32 n, const Vec4* pos,
       *p++ = static_cast<uint32_t>(c[2]) | (static_cast<uint32_t>(c[1]) << 8) |
              (static_cast<uint32_t>(c[0]) << 16) |
              (static_cast<uint32_t>(c[3]) << 24);
+      if (fog) std::memcpy(p++, &fog[i], 4);
       if (uv) {
         std::memcpy(p, &uv[i * 2], 8);
         p += 2;
@@ -266,6 +322,8 @@ void drawInline(GLenum prim, u32 n, const Vec4* pos,
   p = pushFormat(p, kAttrColor, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0,
                  0);
   p = pushFormat(p, kAttrTex0, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0, 0);
+  p = pushFormat(p, kAttrFog, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0, 0);
+  p = endFog(p);
   pb_end(p);
   endPendingTexture();
   frameVerts += n;
@@ -339,6 +397,7 @@ void drawInlineLit(GLenum prim, u32 n, const Vec4* pos, const Vec4* nrm,
   const DWORD stride = words * 4;
   uint32_t* p = pb_begin();
   if (pendingDxt) p = XboxDxt::push(p, *pendingDxt, pendingAlphaKill);
+  p = pushFog(p);
   p = pushFormat(p, kAttrPos, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
                  stride);
   p = pushFormat(p, kAttrNormal, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
@@ -383,6 +442,7 @@ void drawInlineLit(GLenum prim, u32 n, const Vec4* pos, const Vec4* nrm,
   p = pushFormat(p, kAttrNormal, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0,
                  0);
   p = pushFormat(p, kAttrTex0, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0, 0);
+  p = endFog(p);
   pb_end(p);
   endPendingTexture();
   frameVerts += n;
@@ -414,6 +474,7 @@ void drawInlineSkin(GLenum prim, u32 n, const XboxSkin::DrawPart& part,
   const DWORD stride = words * 4;
   uint32_t* p = pb_begin();
   if (pendingDxt) p = XboxDxt::push(p, *pendingDxt, pendingAlphaKill);
+  p = pushFog(p);
   p = pushFormat(p, kAttrPos, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
                  stride);
   p = pushFormat(p, kAttrWeight, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 4,
@@ -455,6 +516,7 @@ void drawInlineSkin(GLenum prim, u32 n, const XboxSkin::DrawPart& part,
                         NV097_SET_TRANSFORM_EXECUTION_MODE_RANGE_MODE_PRIV));
   for (DWORD attr : {kAttrPos, kAttrWeight, kAttrNormal, kAttrJoints, kAttrTex0})
     p = pushFormat(p, attr, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0, 0);
+  p = endFog(p);
   pb_end(p);
   endPendingTexture();
   frameVerts += n;
@@ -885,13 +947,12 @@ void setModulate2x(bool on) {
 
 }  // namespace
 
-// The dynamic lights (StaPipCore::pcRender) are not drawn on Xbox yet: the
-// PC adds them in its vertex shader (pc_platform.cpp).
+// Dynamic lights (spot and point: the flashlight, lamps) as the PC's vertex
+// shader adds them: on unlit, non-env bags, cone and distance falloff added
+// to the vertex colour, no N.L (the colour paths have no normals).
 void drawStaticBag(RendererCore* core, const StaPipBag* bag,
                    const RendererCoreSpotLight* const* lights,
                    unsigned int lightCount) {
-  (void)lights;
-  (void)lightCount;
   // Billboard bags (rain, particles) carry centres; VU1 expands them into
   // quads, so expand them here (platform/billboard_expand.hpp).
   static Platform::BillboardExpander billboards;
@@ -971,6 +1032,33 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
     XboxSkin::skinPositions(*skin, n, skinned.data());
     positions = skinned.data();
   }
+  // The dynamic lights' constants, as pc_platform.cpp builds them (up to 5).
+  const bool env = textured && bag->texture->coordinatesAreNormals;
+  float spot[5][12];
+  unsigned int spots = 0;
+  for (unsigned int i = 0; !lit && !env && i < lightCount && spots < 5; i++) {
+    const RendererCoreSpotLight& l = *lights[i];
+    if (!l.enabled || l.range <= 0.0F) continue;
+    const float range2 = l.range * l.range;
+    float* o = spot[spots++];
+    o[0] = l.position.x; o[1] = l.position.y; o[2] = l.position.z;
+    if (l.point) {
+      o[3] = 1.0e4F / range2;
+      o[4] = o[5] = o[6] = 0.0F;
+      o[7] = -1.0F;
+    } else {
+      const float cos2 = l.cosCutoff * l.cosCutoff;
+      constexpr float kFullBrightAt = 0.18F;
+      const float coneBase =
+          range2 * kFullBrightAt * kFullBrightAt * (1.0F - cos2);
+      o[3] = coneBase > 1e-10F ? l.softness / coneBase : 0.0F;
+      o[4] = l.direction.x; o[5] = l.direction.y; o[6] = l.direction.z;
+      o[7] = cos2;
+    }
+    o[8] = l.color.r; o[9] = l.color.g; o[10] = l.color.b;
+    o[11] = 1.0F / range2;
+  }
+
   colors.resize(static_cast<size_t>(gpuLit ? 0 : n) * 4);
   for (u32 i = 0; i < (gpuLit ? 0U : n); i++) {
     float r, g, b, a;
@@ -997,6 +1085,24 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
       g = cols[3].y + cols[0].y * in[0] + cols[1].y * in[1] + cols[2].y * in[2];
       b = cols[3].z + cols[0].z * in[0] + cols[1].z * in[1] + cols[2].z * in[2];
       a = 128.0F;
+    }
+    if (spots) {
+      const Vec4& v = positions[i];
+      const float wx = m[0] * v.x + m[4] * v.y + m[8] * v.z + m[12];
+      const float wy = m[1] * v.x + m[5] * v.y + m[9] * v.z + m[13];
+      const float wz = m[2] * v.x + m[6] * v.y + m[10] * v.z + m[14];
+      for (unsigned int k = 0; k < spots; k++) {
+        const float* s = spot[k];
+        const float dx = wx - s[0], dy = wy - s[1], dz = wz - s[2];
+        const float dist2 = dx * dx + dy * dy + dz * dz;
+        const float t = std::max(dx * s[4] + dy * s[5] + dz * s[6], 0.0F);
+        const float cone =
+            std::clamp((t * t - s[7] * dist2) * s[3], 0.0F, 1.0F);
+        const float axial = std::clamp(1.0F - dist2 * s[11], 0.0F, 1.0F);
+        r += s[8] * cone * axial;
+        g += s[9] * cone * axial;
+        b += s[10] * cone * axial;
+      }
     }
     unsigned char* o = &colors[static_cast<size_t>(i) * 4];
     if (textured) {
@@ -1070,10 +1176,37 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   } else {
     glDisable(GL_BLEND);
   }
+  // GS fog: F/255 = w * scale/255 + offset/255, as the NV2A's linear fog
+  // p0 + w * p1 - 1 (pendingFog), in render targets too, as on the PC.
+  const auto& fogState = core->fog;
+  pendingFog.on = fogState.enabled && !(bag->info && bag->info->fogDisabled);
+  if (pendingFog.on) {
+    pendingFog.p1 = fogState.scale / 255.0F;
+    pendingFog.p0 = fogState.offset / 255.0F + 1.0F;
+    pendingFog.color = static_cast<DWORD>(toByte(fogState.color.r)) |
+                       (static_cast<DWORD>(toByte(fogState.color.g)) << 8) |
+                       (static_cast<DWORD>(toByte(fogState.color.b)) << 16) |
+                       0xFF000000u;
+    pendingFog.textured = textured;
+  }
   const GLenum prim = bag->stripped ? GL_TRIANGLE_STRIP : GL_TRIANGLES;
   if (!gpuLit) {
+    const float* fogW = nullptr;
+    if (pendingFog.on) {
+      // The vertex's clip w: the 4th row of projection x model.
+      float row[4];
+      for (int k = 0; k < 4; k++)
+        row[k] = proj[3] * m[k * 4 + 0] + proj[7] * m[k * 4 + 1] +
+                 proj[11] * m[k * 4 + 2] + proj[15] * m[k * 4 + 3];
+      fogWs.resize(n);
+      for (u32 i = 0; i < n; i++) {
+        const Vec4& v = positions[i];
+        fogWs[i] = row[0] * v.x + row[1] * v.y + row[2] * v.z + row[3];
+      }
+      fogW = fogWs.data();
+    }
     drawInline(prim, n, positions, colors.data(),
-               textured ? uvs.data() : nullptr);
+               textured ? uvs.data() : nullptr, fogW);
     return;
   }
 
