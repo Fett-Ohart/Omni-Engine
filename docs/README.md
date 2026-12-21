@@ -280,6 +280,10 @@ a Mac) finds any command, object or window by name.
   Windows/Linux/macOS with OpenGL and GLFW under it: what runs on PC today,
   how to build the hello sample, the keyboard map, and the rule that the PS2
   build's machine code does not change.
+- [Modern assets on the PC target](pc-modern-assets.md) — what stops a
+  high-poly model with large textures from loading on PC today, where each
+  limit lives in the code, measured costs, and the order to lift them in
+  without touching the PS2 build.
 - [Soak runs](soak-runs.md) — leaving a game playing itself for hours on PC:
   `TYRAX_SOAK=<seed>`, the `soak.log` lines (PROFILE, per minute, crash,
   hang) and how its memory figure compares with the PS2's.
