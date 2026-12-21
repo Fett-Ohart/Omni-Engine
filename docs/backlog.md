@@ -57,6 +57,11 @@ diff:
   `xbox_skin.vp` (2026-12-21). Left: parts over 48 joints split by joint
   set instead of the CPU fallback; the PC target's later pipeline features
   as they land.
+- Textures are DXT1/DXT5 with mipmaps (2026-12-21). Next: higher-res
+  Xbox-only texture sources on the disc (the editor's build writes them),
+  encoded by the same code.
+- The cube example's runtime procedural rooms do not appear on Xbox (only
+  the floor draws); not yet looked into.
 - Shared with PS2/PC: per-platform button prompts. The hard-drive install
   works on Xbox and (opt-in, `TYRA_PS2_HDD_INSTALL`) on PS2
   (docs/hdd-install.md); still to do: a game menu that offers it, a check on
