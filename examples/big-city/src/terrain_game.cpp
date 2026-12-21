@@ -1886,6 +1886,8 @@ void TerrainGame::loadModelAsset(int i,
       gm.texPaths.push_back(path);
     }
     part.reflRounded = mat.reflRounded;
+    // "# tyra-wet" (docs/weather.md "Wet surfaces"): by the part's material name.
+    wetMaterialOf(0, i, mat.name.c_str(), &part.wetDark, &part.wetShine);
     gm.parts.push_back(std::move(part));
   }
   if (MODEL_NEEDS_COLLIDER[i] && !gm.collider.loadBaked(modelPath + ".tcol")) {
@@ -1970,6 +1972,7 @@ void TerrainGame::loadMaterialAsset(int i) {
     gmat.reflStrength = mat.reflStrength;
   }
   gmat.reflRounded = mat.reflRounded;
+  wetMaterialOf(1, i, "", &gmat.wetDark, &gmat.wetShine);  // "# tyra-wet"
 }
 
 

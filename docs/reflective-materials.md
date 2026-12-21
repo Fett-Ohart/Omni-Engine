@@ -52,6 +52,13 @@ construction (their real normals are already radial); base lighting and
 geometry are untouched. Zero runtime cost — it is just different data in the
 env bag's ST slot.
 
+### Wet surfaces
+
+A reflective material marked wet (*Material Editor > Wet surface > Gets wet*,
+or `# tyra-wet` in the `.mtl`) keeps only part of its reflection while dry
+(*Dry shine*) and reaches its full **Strength** as the weather soaks it, while
+its colour darkens. See [weather.md](weather.md#wet-surfaces-any-material).
+
 ### Dynamic mode (GT3 style)
 
 Pick **`<dynamic - live sky>`** as the sphere map instead of a PNG (stored as

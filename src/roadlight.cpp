@@ -13,6 +13,7 @@
 #include <sstream>
 
 #include "livelogic.hpp"  // the --vehicle-check Live Logic block only
+#include "objparser.hpp"  // the --vehicle-check wet-surfaces block only
 #include "project.hpp"    // the --vehicle-check codegen block only
 #include "roaddetail.hpp"
 #include "templates.hpp"
@@ -810,11 +811,11 @@ namespace {
 // WeatherSim mirrors the core's fields, so the header need not include it.
 weather::WeatherState toCore(const WeatherSim& w) {
     weather::WeatherState s;
-    s.rain = w.rain, s.wet = w.wet, s.from = w.from, s.to = w.to, s.time = w.time, s.span = w.span;
+    s.rain = w.rain, s.wet = w.wet, s.damp = w.damp, s.from = w.from, s.to = w.to, s.time = w.time, s.span = w.span;
     return s;
 }
 void fromCore(const weather::WeatherState& s, WeatherSim& w) {
-    w.rain = s.rain, w.wet = s.wet, w.from = s.from, w.to = s.to, w.time = s.time, w.span = s.span;
+    w.rain = s.rain, w.wet = s.wet, w.damp = s.damp, w.from = s.from, w.to = s.to, w.time = s.time, w.span = s.span;
 }
 }  // namespace
 
@@ -859,6 +860,38 @@ int carStreaks(const float pos[3], float yawDeg, float scale, const float lampFr
 void check(void (*verdict)(bool, const char*)) {
     std::printf("-- wet roads and lamps --\n");
     char msg[256];
+    {
+        // Wet surfaces (docs/weather.md "Wet surfaces"): "# tyra-wet" read
+        // through the libraries an .obj resolves (sibling + mtllib) and an
+        // override, defaults filled, unmarked materials left out.
+        const std::filesystem::path d =
+            std::filesystem::temp_directory_path() / "tyrax-wet-check";
+        std::error_code ec;
+        std::filesystem::remove_all(d, ec);
+        std::filesystem::create_directories(d, ec);
+        auto put = [&](const char* name, const char* text) {
+            std::FILE* f = std::fopen((d / name).string().c_str(), "wb");
+            if (f) std::fputs(text, f), std::fclose(f);
+        };
+        put("room.obj", "mtllib extra.mtl\nv 0 0 0\nv 1 0 0\nv 0 0 1\nusemtl tiles\nf 1 2 3\n");
+        put("room.mtl", "newmtl tiles\nKd 1 1 1\n# tyra-wet 0.5 0.1\nnewmtl towel\nKd 1 1 1\n");
+        put("extra.mtl", "newmtl tub\n# tyra-wet\n");
+        put("over.mtl", "newmtl tiles\nKd 1 1 1\n");
+        std::vector<objparser::MtlMaterial> wet, over;
+        objparser::wetMaterials((d / "room.obj").string(), "", wet);
+        objparser::wetMaterials((d / "room.obj").string(), (d / "over.mtl").string(), over);
+        bool ok = wet.size() == 2 && over.empty();
+        for (const objparser::MtlMaterial& m : wet) {
+            if (m.name == "tiles") ok = ok && m.wetDark == 0.5f && m.wetShine == 0.1f;
+            else if (m.name == "tub") ok = ok && m.wetDark == 0.4f && m.wetShine == 0.3f;
+            else ok = false;
+        }
+        std::vector<objparser::MtlMaterial> lib;
+        ok = ok && objparser::loadMtl((d / "room.mtl").string(), lib) && lib.size() == 2 &&
+             lib[0].wetDark == 0.5f && lib[1].wetDark < 0.0f;
+        std::filesystem::remove_all(d, ec);
+        verdict(ok, "# tyra-wet marks a material wet through the model's own libraries, not an override that drops it");
+    }
     // A gentle hill and a kerbed street with a pavement: the surface the
     // pools must lie on.
     const roadgen::HeightFn ground = [](float x, float z) {
@@ -1051,6 +1084,21 @@ void check(void (*verdict)(bool, const char*)) {
         paused.request(1, 1.0f, 2.0f);
         for (int i = 0; i < 50; ++i) paused.tick(0.0f);
         verdict(paused.rain == 0.0f, "a paused game (dt 0) holds the weather");
+        // "Wet" (docs/weather.md "Wet surfaces"): soaked with no rain, held
+        // until another request, then drying the slow way.
+        WeatherSim damp;
+        damp.reset(0.0f);
+        damp.request(2, 0.8f, 3.0f);
+        for (int i = 0; i < 500; ++i) damp.tick(0.02f);  // 10 s
+        const bool soakedDry = damp.rain == 0.0f && damp.wet == 0.8f;
+        damp.request(0, 0.0f, 1.0f);
+        for (int i = 0; i < 100; ++i) damp.tick(0.02f);  // 2 s
+        const bool drying = damp.wet > 0.7f && damp.wet < 0.8f;
+        WeatherSim dampNow;
+        dampNow.reset(1.0f);
+        dampNow.request(2, 0.5f, 0.0f);
+        verdict(soakedDry && drying && dampNow.rain == 0.0f && dampNow.wet == 0.5f,
+                "Set Weather Wet soaks the surfaces with no rain, and they dry after it");
     }
     {
         // The lamps' level from the sun: off at noon, on at midnight, smooth

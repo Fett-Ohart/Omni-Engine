@@ -13,7 +13,11 @@
 // Set Weather flow node drive, and the street lamps' level from the sun.
 
 // What a scene's weather or a Set Weather node asks for.
-enum : int { kWeatherDry = 0, kWeatherRain = 1 };
+// kWeatherWet: surfaces wet with no rain falling - a shower room, a flooded
+// bathroom, a courtyard after the storm. Only a Set Weather node asks for it;
+// it drives the same wetness the rain does (wet roads and every material
+// marked "# tyra-wet") and stops the rain.
+enum : int { kWeatherDry = 0, kWeatherRain = 1, kWeatherWet = 2 };
 
 // How long the roads take to get wet and to dry again, in seconds for the
 // whole 0..1 range. Wetness FOLLOWS the rain: it never runs ahead of it and
@@ -25,6 +29,7 @@ constexpr float kWeatherDrySeconds = 40.0F;
 struct WeatherState {
   float rain = 0.0F;  // rain intensity now, 0..1: the drops and their density
   float wet = 0.0F;   // how wet the roads are now, 0..1: tint and streaks
+  float damp = 0.0F;  // wetness asked for with no rain (kWeatherWet), 0..1
   float from = 0.0F, to = 0.0F;   // the rain transition in flight
   float time = 0.0F, span = 0.0F; // its clock and length (0 = none)
 
@@ -34,7 +39,7 @@ struct WeatherState {
   // that starts in the rain starts with wet streets.
   void reset(float intensity) {
     rain = wet = from = to = clamp01(intensity);
-    time = span = 0.0F;
+    time = span = damp = 0.0F;
   }
 
   // Set Weather. `seconds` <= 0 switches at once, wetness included (the
@@ -44,8 +49,12 @@ struct WeatherState {
     const float target = kind == kWeatherRain ? clamp01(intensity) : 0.0F;
     if (!(seconds > 0.0F)) {
       reset(target);
+      if (kind == kWeatherWet) wet = damp = clamp01(intensity);
       return;
     }
+    // Wet with no rain: the surfaces soak to `intensity` and stay there; any
+    // other request lets them follow the rain again.
+    damp = kind == kWeatherWet ? clamp01(intensity) : 0.0F;
     from = rain;
     to = target;
     time = 0.0F;
@@ -64,12 +73,13 @@ struct WeatherState {
         rain = from + (to - from) * (time / span);
       }
     }
-    if (wet < rain) {
+    const float soak = rain > damp ? rain : damp;
+    if (wet < soak) {
       wet += dt * (1.0F / kWeatherSoakSeconds);
-      if (wet > rain) wet = rain;
-    } else if (wet > rain) {
+      if (wet > soak) wet = soak;
+    } else if (wet > soak) {
       wet -= dt * (1.0F / kWeatherDrySeconds);
-      if (wet < rain) wet = rain;
+      if (wet < soak) wet = soak;
     }
   }
 };

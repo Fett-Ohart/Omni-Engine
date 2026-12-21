@@ -194,6 +194,11 @@ bool App::loadMaterialFile(const std::string& relPath) {
                 }
             } else if (what == "tyra-glow-light") {
                 ss >> e.glowRange >> e.glowLight;
+            } else if (what == "tyra-wet") {
+                float dark = 0.4f, shine = 0.3f;
+                if (ss >> dark) ss >> shine;
+                e.wetDark = std::clamp(dark, 0.0f, 1.0f);
+                e.wetShine = std::clamp(shine, 0.0f, 1.0f);
             }
             // other comments are dropped - saveMaterialFile rewrites its own
         } else if (!tag.empty()) {
@@ -344,6 +349,10 @@ void App::saveMaterialFile() {
             out << buf;
             if (e.reflRounded) out << "-rounded ";
             out << e.refl << "\n";
+        }
+        if (e.wetDark >= 0.0f) {
+            std::snprintf(buf, sizeof(buf), "# tyra-wet %.4g %.4g", e.wetDark, e.wetShine);
+            out << buf << "\n";
         }
         for (const std::string& x : e.extra) out << x << "\n";
         out << "\n";
@@ -3710,6 +3719,35 @@ void App::drawMaterialEditorWindow() {
                                       "centre instead of the real face normals: a flat face shows a\n"
                                       "gradient of the map (curved-lacquer look) instead of one\n"
                                       "uniform sample.");
+            }
+        }
+
+        // --- Wet surface ("# tyra-wet", docs/weather.md "Wet surfaces"): the
+        // material follows the weather's wetness in the game.
+        ImGui::Spacing();
+        {
+            ui::Caption("Wet surface");
+            bool wet = e.wetDark >= 0.0f;
+            if (ui::Switch("Gets wet (rain, or Set Weather Wet)", &wet)) {
+                e.wetDark = wet ? 0.4f : -1.0f;
+                committed = true;
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                ImGui::SetTooltip("In the game the surface darkens with the weather's wetness,\n"
+                                  "and its reflection (if it has one) grows from its dry share\n"
+                                  "to full strength. The viewport shows the dry look.");
+            if (wet) {
+                ui::SliderFloat("Wet darkness", &e.wetDark, 0.0f, 1.0f, "%.2f");
+                committed |= ImGui::IsItemDeactivatedAfterEdit();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                    ImGui::SetTooltip("How much darker it is fully wet. 0.5 halves its colour.");
+                if (!e.refl.empty()) {
+                    ui::SliderFloat("Dry shine", &e.wetShine, 0.0f, 1.0f, "%.2f");
+                    committed |= ImGui::IsItemDeactivatedAfterEdit();
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                        ImGui::SetTooltip("The share of the reflection strength kept while dry.\n"
+                                          "Fully wet, the reflection is at its full strength.");
+                }
             }
         }
 

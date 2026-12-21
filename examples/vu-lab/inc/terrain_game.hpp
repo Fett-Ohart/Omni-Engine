@@ -395,6 +395,19 @@ class TerrainGame : public Tyra::Game {
     std::unique_ptr<Tyra::StaPipInfoBag> envInfoBag;
     std::unique_ptr<Tyra::StaPipColorBag> envColorBag;
     std::unique_ptr<Tyra::StaPipTextureBag> envTexBag;
+    // Wet surface (docs/weather.md "Wet surfaces"): a material marked
+    // "# tyra-wet" darkens with the weather's wetness by a SUBTRACTIVE second
+    // draw of the base bag (Cd - Cs*FIX/128 over its own pixels = the base
+    // colour times 1 - FIX/128), drawn only while wet - a dry frame costs one
+    // compare. wetBag mirrors the base bag's current binding on every submit
+    // (a LOD tier re-aims it), like silBag; wetInfoBag is the base info with
+    // the blend changed. envFix is the authored env pass FIX the wetness
+    // scales between wetShine and 1.
+    float wetDark = -1.0F;
+    float wetShine = 1.0F;
+    unsigned char envFix = 0;
+    std::unique_ptr<Tyra::StaPipBag> wetBag;
+    std::unique_ptr<Tyra::StaPipInfoBag> wetInfoBag;
     // The projected-silhouette caster bag (TYRA_CHEAP_PROJ_CASTER). Shares
     // this part's vertex array like the env pass does, but carries NEITHER a
     // texture bag NOR per-vertex colours: the shadow map is coverage-only, so
@@ -736,7 +749,11 @@ class TerrainGame : public Tyra::Game {
     // Texture filtering ("# tyra-filter" / .tmdl part flags,
     // docs/texture-filtering.md): 0 smooth, 1 pixel, 2 pixel close-up. Copied
     // into every StaPipTextureBag drawn from this part.
-    unsigned char textureFilter = 0;
+    unsigned char textureFilter = 0;    // Wet surface ("# tyra-wet", docs/weather.md "Wet surfaces"): how much
+    // darker fully wet (< 0 = not a wet material) and the share of the refl
+    // strength kept while dry. From WET_MATERIALS at load.
+    float wetDark = -1.0F;
+    float wetShine = 1.0F;
   };
   struct GameModel {
     std::vector<GameModelPart> parts;  // empty = missing/unparseable model
@@ -945,7 +962,9 @@ class TerrainGame : public Tyra::Game {
     // (shared page) texture. {0,0,1,1} = no atlas.
     float uvRect[4] = {0.0F, 0.0F, 1.0F, 1.0F};
     // Texture filtering ("# tyra-filter"), see GameModelPart.
-    unsigned char textureFilter = 0;
+    unsigned char textureFilter = 0;    // Wet surface ("# tyra-wet"), see GameModelPart.
+    float wetDark = -1.0F;
+    float wetShine = 1.0F;
   };
   std::vector<GameMaterial> gameMaterials;
   void loadMaterialAsset(int index);

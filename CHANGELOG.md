@@ -35,6 +35,7 @@ The road network: roads that meet, grow kerbs, pavements and furniture, carry tr
 - The `run.sh` / `run.ps1` launchers of new projects close only the PCSX2 running that project, not every one on the machine.
 - **PC and Xbox:** rain and other billboard sprites draw (they need VU1 on the PS2; the PC and Xbox build the quads themselves). The rainy vehicle playground on PC now matches PCSX2 instead of a white screen.
 - **PC:** a game no longer crashes now and then as it closes (the sound device kept running while the program shut down).
+- **Wet surfaces on any material** (TyraX Omni): mark a material `# tyra-wet [dark] [dryShine]` in its `.mtl`, or switch on *Material Editor > Wet surface > Gets wet*, and in the game it darkens with the weather's wetness and its reflection grows from its dry share to full strength - shower tiles, a bath, a courtyard. Not only roads any more. *Set Weather* gains **Wet**: surfaces soak with no rain falling, and dry slowly after the next Set Weather. Costs one extra draw of each wet part while wet, nothing while dry.
 
 ## 2.16.1
 

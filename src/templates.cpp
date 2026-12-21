@@ -1741,6 +1741,19 @@ class TerrainGame : public Tyra::Game {
     std::unique_ptr<Tyra::StaPipInfoBag> envInfoBag;
     std::unique_ptr<Tyra::StaPipColorBag> envColorBag;
     std::unique_ptr<Tyra::StaPipTextureBag> envTexBag;
+    // Wet surface (docs/weather.md "Wet surfaces"): a material marked
+    // "# tyra-wet" darkens with the weather's wetness by a SUBTRACTIVE second
+    // draw of the base bag (Cd - Cs*FIX/128 over its own pixels = the base
+    // colour times 1 - FIX/128), drawn only while wet - a dry frame costs one
+    // compare. wetBag mirrors the base bag's current binding on every submit
+    // (a LOD tier re-aims it), like silBag; wetInfoBag is the base info with
+    // the blend changed. envFix is the authored env pass FIX the wetness
+    // scales between wetShine and 1.
+    float wetDark = -1.0F;
+    float wetShine = 1.0F;
+    unsigned char envFix = 0;
+    std::unique_ptr<Tyra::StaPipBag> wetBag;
+    std::unique_ptr<Tyra::StaPipInfoBag> wetInfoBag;
     // The projected-silhouette caster bag (TYRA_CHEAP_PROJ_CASTER). Shares
     // this part's vertex array like the env pass does, but carries NEITHER a
     // texture bag NOR per-vertex colours: the shadow map is coverage-only, so
@@ -2082,7 +2095,11 @@ class TerrainGame : public Tyra::Game {
     // Texture filtering ("# tyra-filter" / .tmdl part flags,
     // docs/texture-filtering.md): 0 smooth, 1 pixel, 2 pixel close-up. Copied
     // into every StaPipTextureBag drawn from this part.
-    unsigned char textureFilter = 0;
+    unsigned char textureFilter = 0;    // Wet surface ("# tyra-wet", docs/weather.md "Wet surfaces"): how much
+    // darker fully wet (< 0 = not a wet material) and the share of the refl
+    // strength kept while dry. From WET_MATERIALS at load.
+    float wetDark = -1.0F;
+    float wetShine = 1.0F;
   };
   struct GameModel {
     std::vector<GameModelPart> parts;  // empty = missing/unparseable model
@@ -2291,7 +2308,9 @@ class TerrainGame : public Tyra::Game {
     // (shared page) texture. {0,0,1,1} = no atlas.
     float uvRect[4] = {0.0F, 0.0F, 1.0F, 1.0F};
     // Texture filtering ("# tyra-filter"), see GameModelPart.
-    unsigned char textureFilter = 0;
+    unsigned char textureFilter = 0;    // Wet surface ("# tyra-wet"), see GameModelPart.
+    float wetDark = -1.0F;
+    float wetShine = 1.0F;
   };
   std::vector<GameMaterial> gameMaterials;
   void loadMaterialAsset(int index);
@@ -4347,6 +4366,19 @@ class TerrainGame : public Tyra::Game {
     std::unique_ptr<Tyra::StaPipInfoBag> envInfoBag;
     std::unique_ptr<Tyra::StaPipColorBag> envColorBag;
     std::unique_ptr<Tyra::StaPipTextureBag> envTexBag;
+    // Wet surface (docs/weather.md "Wet surfaces"): a material marked
+    // "# tyra-wet" darkens with the weather's wetness by a SUBTRACTIVE second
+    // draw of the base bag (Cd - Cs*FIX/128 over its own pixels = the base
+    // colour times 1 - FIX/128), drawn only while wet - a dry frame costs one
+    // compare. wetBag mirrors the base bag's current binding on every submit
+    // (a LOD tier re-aims it), like silBag; wetInfoBag is the base info with
+    // the blend changed. envFix is the authored env pass FIX the wetness
+    // scales between wetShine and 1.
+    float wetDark = -1.0F;
+    float wetShine = 1.0F;
+    unsigned char envFix = 0;
+    std::unique_ptr<Tyra::StaPipBag> wetBag;
+    std::unique_ptr<Tyra::StaPipInfoBag> wetInfoBag;
     // The projected-silhouette caster bag (TYRA_CHEAP_PROJ_CASTER). Shares
     // this part's vertex array like the env pass does, but carries NEITHER a
     // texture bag NOR per-vertex colours: the shadow map is coverage-only, so
@@ -4688,7 +4720,11 @@ class TerrainGame : public Tyra::Game {
     // Texture filtering ("# tyra-filter" / .tmdl part flags,
     // docs/texture-filtering.md): 0 smooth, 1 pixel, 2 pixel close-up. Copied
     // into every StaPipTextureBag drawn from this part.
-    unsigned char textureFilter = 0;
+    unsigned char textureFilter = 0;    // Wet surface ("# tyra-wet", docs/weather.md "Wet surfaces"): how much
+    // darker fully wet (< 0 = not a wet material) and the share of the refl
+    // strength kept while dry. From WET_MATERIALS at load.
+    float wetDark = -1.0F;
+    float wetShine = 1.0F;
   };
   struct GameModel {
     std::vector<GameModelPart> parts;  // empty = missing/unparseable model
@@ -4897,7 +4933,9 @@ class TerrainGame : public Tyra::Game {
     // (shared page) texture. {0,0,1,1} = no atlas.
     float uvRect[4] = {0.0F, 0.0F, 1.0F, 1.0F};
     // Texture filtering ("# tyra-filter"), see GameModelPart.
-    unsigned char textureFilter = 0;
+    unsigned char textureFilter = 0;    // Wet surface ("# tyra-wet"), see GameModelPart.
+    float wetDark = -1.0F;
+    float wetShine = 1.0F;
   };
   std::vector<GameMaterial> gameMaterials;
   void loadMaterialAsset(int index);
@@ -24108,6 +24146,9 @@ static std::string fillTemplate(const Project& p, const char* tpl) {
     s = replaceAll(s, "{{VEHICLE_PAINT_FOR}}",
                    projectHasVehicles(p) ? "vehiclePaintFor(objectIndex)"
                                          : "0");
+    // Wet surfaces (docs/weather.md): the weather's wetness where the build
+    // carries the weather runtime, 0 (every wet pass folded away) elsewhere.
+    s = replaceAll(s, "{{WET_LEVEL}}", projectUsesWeather(p) ? "weather::g_state.wet" : "0.0F");
     s = replaceAll(s, "{{VEHICLE_SHINE_ON}}",
                    projectHasVehicles(p) ? "vehicleShineOn(objectIndex)"
                                          : "true");
@@ -28950,7 +28991,9 @@ static bool flowInArea(const ScriptContext& ctx, int idx, int who) {
                 float in = n.num[1];
                 in = in < 0.0f ? 0.0f : (in > 1.0f ? 1.0f : in);
                 const float sec = n.num[2] > 0.0f ? n.num[2] : 0.0f;
-                c << pad << "weather::request(" << ((int)n.num[0] == 1 ? 1 : 0) << ", "
+                // 0 Dry, 1 Rain, 2 Wet (soaked, no rain - docs/weather.md).
+                const int kind = (int)n.num[0] == 1 || (int)n.num[0] == 2 ? (int)n.num[0] : 0;
+                c << pad << "weather::request(" << kind << ", "
                   << floatLit(in) << ", " << floatLit(sec) << ");\n";
             } else if (n.type == "SetFog") {
                 c << pad << "ctx.fog = " << (n.num[0] != 0.0f ? "1" : "0") << ";\n";
@@ -31955,7 +31998,7 @@ static std::string liveLogicSource(const Project& p) {
                                        std::to_string(motionBlurMaxFix(p.settings))),
                             "{{WEATHER}}",
                             projectUsesWeather(p)
-                                ? "      weather::request((int)in.num[0] == 1 ? 1 : 0,\n"
+                                ? "      weather::request((int)in.num[0] == 1 || (int)in.num[0] == 2 ? (int)in.num[0] : 0,\n"
                                   "                       in.num[1] < 0.0F ? 0.0F : (in.num[1] > 1.0F ? 1.0F : in.num[1]),\n"
                                   "                       in.num[2] > 0.0F ? in.num[2] : 0.0F);\n"
                                 : "      (void)in;  // no weather runtime in this build\n")
@@ -36945,6 +36988,73 @@ static std::string physHullBlock(const Project& p,
     return out.str();
 }
 
+// Wet surfaces (docs/weather.md "Wet surfaces"): every material marked
+// "# tyra-wet" in a static model's libraries (per MODEL_PATHS slot, by the
+// material name the .tmdl part carries - 31 characters, its field) and every
+// primitive material library whose FIRST material is marked (per
+// MATERIAL_PATHS slot). The game looks its parts up once, at load.
+static std::string wetMaterialBlock(const Project& p,
+                                    const std::vector<std::pair<std::string, std::string>>& keys,
+                                    const std::vector<std::string>& materials) {
+    struct Row { int kind, slot; std::string name; float dark, shine; };
+    std::vector<Row> rows;
+    auto abs = [&](const std::string& rel) {
+        return rel.empty() ? std::string()
+                           : (std::filesystem::path(p.dir) / rel).make_preferred().string();
+    };
+    for (size_t k = 0; k < keys.size(); ++k) {
+        std::string ext = std::filesystem::path(keys[k].first).extension().string();
+        for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+        if (ext != ".obj") continue;
+        std::vector<objparser::MtlMaterial> wet;
+        if (!objparser::wetMaterials(abs(keys[k].first), abs(keys[k].second), wet)) continue;
+        for (const objparser::MtlMaterial& m : wet)
+            rows.push_back({0, (int)k, m.name.substr(0, 31), m.wetDark, m.wetShine});
+    }
+    for (size_t k = 0; k < materials.size(); ++k) {
+        std::vector<objparser::MtlMaterial> lib;
+        if (objparser::loadMtl(abs(materials[k]), lib) && !lib.empty() &&
+            lib.front().wetDark >= 0.0f)
+            rows.push_back({1, (int)k, "", lib.front().wetDark, lib.front().wetShine});
+    }
+    std::ostringstream out;
+    out << "// Materials marked \"# tyra-wet\" (docs/weather.md \"Wet surfaces\"): kind 0 =\n"
+           "// a MODEL_PATHS slot's part, by material name; kind 1 = a MATERIAL_PATHS\n"
+           "// library. dark: how much darker fully wet (0..1); shine: the share of a\n"
+           "// refl pass's strength kept while dry.\n"
+           "struct WetMaterial {\n"
+           "  short kind, slot;\n"
+           "  const char* name;\n"
+           "  float dark, shine;\n"
+           "};\n"
+           "constexpr int WET_MATERIAL_COUNT = "
+        << rows.size() << ";\n"
+        << "inline const WetMaterial WET_MATERIALS[WET_MATERIAL_COUNT > 0 ? WET_MATERIAL_COUNT : 1] = {\n";
+    if (rows.empty()) out << "    {-1, -1, \"\", 0.0F, 0.0F},\n";
+    for (const Row& r : rows)
+        out << "    {" << r.kind << ", " << r.slot << ", \"" << escapeCString(r.name) << "\", "
+            << floatLit(r.dark) << ", " << floatLit(r.shine) << "},\n";
+    out << "};\n"
+           "inline bool wetMaterialOf(int kind, int slot, const char* name, float* dark,\n"
+           "                          float* shine) {\n"
+           "  for (int i = 0; i < WET_MATERIAL_COUNT; ++i) {\n"
+           "    const WetMaterial& w = WET_MATERIALS[i];\n"
+           "    if (w.kind != kind || w.slot != slot) continue;\n"
+           "    if (kind == 0) {\n"
+           "      const char* a = w.name;\n"
+           "      const char* b = name;\n"
+           "      while (*a && *a == *b) ++a, ++b;\n"
+           "      if (*a || *b) continue;\n"
+           "    }\n"
+           "    *dark = w.dark;\n"
+           "    *shine = w.shine;\n"
+           "    return true;\n"
+           "  }\n"
+           "  return false;\n"
+           "}\n";
+    return out.str();
+}
+
 static std::string modelDataHeader(const Project& p) {
     const std::string ns = sanitizeNamespace(p.name);
     const auto keys = collectModelKeys(p);
@@ -37261,6 +37371,7 @@ static std::string modelDataHeader(const Project& p) {
             : p.settings.textureFilter == "closeup" ? 2
                                                     : 0)
         << ";\n";
+    out << "\n" << wetMaterialBlock(p, keys, materials);
     out << "\n" << physHullBlock(p, keys, vehPaths.size());
     out << "\n}  // namespace " << ns << "\n";
     return out.str();

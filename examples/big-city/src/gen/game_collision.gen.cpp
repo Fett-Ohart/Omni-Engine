@@ -2478,6 +2478,13 @@ void TerrainGame::rebuildObjectGeometry(int index, bool localSpace) {
     // env bag reuses this part's vertex array and bboxVersion; all-white
     // "many" colors keep its VU1 program shape identical to a textured base
     // bag, so the frustum-bbox cache entry is shared, not recomputed.
+    // Wet surface ("# tyra-wet", docs/weather.md "Wet surfaces"): the
+    // darkening pass and the env strength follow the wetness per frame
+    // (renderWetPass / renderEnvPass); here the part only learns its numbers.
+    part.wetDark = o.data.type == 5 ? gm->parts[billboard ? g.impostorView : pi].wetDark
+                                    : (gmat ? gmat->wetDark : -1.0F);
+    part.wetShine = o.data.type == 5 ? gm->parts[billboard ? g.impostorView : pi].wetShine
+                                     : (gmat ? gmat->wetShine : 1.0F);
     Texture* envTex = o.data.type == 5 ? gm->parts[billboard ? g.impostorView : pi].reflTexture
                                        : (gmat ? gmat->reflTexture : nullptr);
     const float envStr = o.data.type == 5
@@ -2531,6 +2538,7 @@ void TerrainGame::rebuildObjectGeometry(int index, bool localSpace) {
       const float fix = envStr * 128.0F + 0.5F;
       part.envInfoBag->additiveBlendFix =
           fix > 255.0F ? 255 : (fix < 1.0F ? 1 : (u8)fix);
+      part.envFix = part.envInfoBag->additiveBlendFix;  // a wet part scales it
       part.envColors.bind(part.envColorBag);
       part.envTexBag->texture = envTex;
       // "-rounded" materials: overwrite the captured face normals with
@@ -3395,9 +3403,11 @@ void TerrainGame::buildStaticBatchList() {
       const float spanX = (gm.mx[0] - gm.mn[0]) * fabsf(d.scale[0]);
       const float spanZ = (gm.mx[2] - gm.mn[2]) * fabsf(d.scale[2]);
       if (sqrtf(spanX * spanX + spanZ * spanZ) > 0.5F * cellW) continue;
+      // A wet material (docs/weather.md "Wet surfaces") redraws its part the
+      // same way, so it stays solo too.
       bool reflective = false;
       for (const GameModelPart& p : gm.parts)
-        if (p.reflTexture) { reflective = true; break; }
+        if (p.reflTexture || p.wetDark >= 0.0F) { reflective = true; break; }
       if (reflective || gm.parts.empty()) continue;
       for (int pi = 0; pi < (int)gm.parts.size(); ++pi)
         addMember(i, pi, gm.parts[pi].texture, gm.parts[pi].textureFilter, cx,
@@ -3406,7 +3416,8 @@ void TerrainGame::buildStaticBatchList() {
     } else {
       if (d.material >= 0 &&
           (d.material >= (int)gameMaterials.size() ||
-           gameMaterials[d.material].reflTexture))
+           gameMaterials[d.material].reflTexture ||
+           gameMaterials[d.material].wetDark >= 0.0F))
         continue;
       Texture* texture =
           d.material >= 0 ? gameMaterials[d.material].texture : nullptr;

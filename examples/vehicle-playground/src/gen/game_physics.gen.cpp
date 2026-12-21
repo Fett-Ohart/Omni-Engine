@@ -2907,8 +2907,59 @@ void TerrainGame::renderScene() {
     const float limit = (radius > 0.1F ? radius : 0.1F) * 40.0F;
     return dx * dx + dy * dy + dz * dz <= limit * limit;
   };
+  // Wet surfaces (docs/weather.md "Wet surfaces"): a part whose material is
+  // marked "# tyra-wet" gets a SUBTRACTIVE redraw of its own base bag while
+  // the weather has it wet - over the base pass's own pixels Cd - Cs*k is the
+  // base colour times (1 - k), so the surface darkens like soaked stone with
+  // no per-vertex rewrite and no new VU1 program. A blend bag takes no extra
+  // light passes (renderExtraLights' gate), so the cost is one draw of the
+  // part while wet, and one compare while dry. Drawn right after the base
+  // bag, before the occlusion multiply and the additive passes: subtracting
+  // the base colour from anything already darkened (or brightened) would
+  // take the wrong share.
+  const float wetNow = 0.0F;
+  auto renderWetPass = [&](int objectIndex, GeoPart& part) {
+    if (part.wetDark <= 0.0F || wetNow <= 0.0F || !part.bag || !part.bag->info) return;
+    const float k = part.wetDark * wetNow * 128.0F + 0.5F;
+    if (k < 1.0F) return;
+    if (!part.wetBag) {
+      part.wetBag = std::make_unique<StaPipBag>();
+      part.wetInfoBag = std::make_unique<StaPipInfoBag>();
+    }
+    StaPipBag* base = part.bag.get();
+    *part.wetInfoBag = *base->info;
+    part.wetInfoBag->additiveBlendFix = 0;
+    part.wetInfoBag->subtractiveBlendFix = k > 255.0F ? 255 : (u8)k;
+    // Coplanar with the base pass: the standard GEQUAL test, like the env pass.
+    part.wetInfoBag->zTestType = PipelineZTest_Standard;
+    // The fields BagArray::bindTo sets plus the package pin, mirrored from
+    // whatever the base bag points at now (silBag's rule): the same pixels,
+    // split into the same packages.
+    StaPipBag* w = part.wetBag.get();
+    w->info = part.wetInfoBag.get();
+    w->color = base->color;
+    w->texture = base->texture;
+    w->lighting = base->lighting;
+    w->billboard = nullptr;
+    w->packedMesh = base->packedMesh;
+    w->vertices = base->vertices;
+    w->count = base->count;
+    w->contentVersion = base->contentVersion;
+    w->bboxVersion = base->bboxVersion;
+    w->stripped = base->stripped;
+    w->refineStrips = base->refineStrips;
+    w->packageSize = base->packageSize;
+    renderObjectBag(objectIndex, w);
+  };
   auto renderEnvPass = [&](int objectIndex, ObjectGeometry& og, GeoPart& part) {
     if (!part.envBag) return;
+    // A wet part's reflection shines at wetShine of its strength dry and at
+    // full strength soaked.
+    if (part.wetDark >= 0.0F && part.envFix) {
+      const float f = part.envFix * (part.wetShine + (1.0F - part.wetShine) * wetNow) + 0.5F;
+      if (f < 1.0F) return;
+      part.envInfoBag->additiveBlendFix = f > 255.0F ? 255 : (u8)f;
+    }
     if (!optionalMaterialDetail(objectIndex)) return;
     // A far VEHICLE skips its whole shine pass: the env submit is a second
     // full body draw plus ~1100 EE flops of fresnel/specular per frame, and
@@ -3417,6 +3468,10 @@ void TerrainGame::renderScene() {
         renderObjectBag(i, part.bag.get());
         const u32 lpB = lp ? profTicks() : 0;
         lpMain += lpB - lpA;
+        // Wet first, straight over the base pass: the subtraction takes the
+        // base colour's own share, so it must come before the occlusion
+        // multiply darkens the frame buffer under it.
+        renderWetPass(i, part);
         // Scene lightmap: occlusion multiplies first, then the baked emissive
         // light adds on top of the darkened surface - the same order the
         // vertex path uses (AO scales the directional term, lights add over
@@ -3573,6 +3628,7 @@ void TerrainGame::renderScene() {
       for (GeoPart& part : objectGeometry[i].parts)
         if (part.bag && !part.lodHidden) {
           renderObjectBag(i, part.bag.get());
+          renderWetPass(i, part);
           renderEnvPass(i, objectGeometry[i], part);
         }
       if (DEBUG_SHOW_PROFILER) g_profScene += profTicks() - pb;

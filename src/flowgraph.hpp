@@ -1503,19 +1503,24 @@ inline const std::vector<FlowNodeType>& flowNodeTypes() {
                  "nothing to position."},
         {.key = "SetWeather", .title = "Set Weather", .category = "Scene",
          .numCount = 3, .numLabels = {"Weather", "Intensity", "Seconds"},
-         .numTips = {"Dry stops the rain; Rain starts it. The roads follow on "
-                     "their own: they get wet over about 6 s of rain and dry "
-                     "over about 40 s after it stops.",
+         .numTips = {"Dry stops the rain; Rain starts it. Wet soaks the "
+                     "surfaces with no rain falling (a shower room, a flooded "
+                     "floor). Wet roads and every material marked wet follow "
+                     "on their own: they get wet over about 6 s and dry over "
+                     "about 40 s after it stops.",
                      "How hard it rains, 0..100%: the number of drops and how "
-                     "wet the roads get. Ignored for Dry.",
+                     "wet the surfaces get. For Wet, just how wet. Ignored "
+                     "for Dry.",
                      "How long the rain takes to reach the new intensity, in "
                      "seconds. 0 switches at once, wet roads included - the way "
                      "to set a scene up from On Start."},
-         .numChoices = {"Dry|Rain"},
+         .numChoices = {"Dry|Rain|Wet"},
          .numPercent = {false, true, false},
          .desc = "Changes the weather (docs/weather.md): rain around the "
-                 "camera, darker wet asphalt, and - at night - the street "
-                 "lamps' reflections streaking across the wet road. The "
+                 "camera, darker wet asphalt and darker, shinier surfaces "
+                 "on every material marked wet (# tyra-wet), and - at night "
+                 "- the street lamps' reflections streaking across the wet "
+                 "road. The "
                  "scene's own weather (Scene Preferences) is what a scene "
                  "load starts with. Not hot-patchable by Live Logic: a graph "
                  "that gains this node needs a rebuild."},

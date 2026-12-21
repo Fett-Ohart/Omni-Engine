@@ -7482,6 +7482,8 @@ void TerrainGame::loadModelAsset(int i,
       gm.texPaths.push_back(path);
     }
     part.reflRounded = mat.reflRounded;
+    // "# tyra-wet" (docs/weather.md "Wet surfaces"): by the part's material name.
+    wetMaterialOf(0, i, mat.name.c_str(), &part.wetDark, &part.wetShine);
     gm.parts.push_back(std::move(part));
   }
   if (MODEL_NEEDS_COLLIDER[i] && !gm.collider.loadBaked(modelPath + ".tcol")) {
@@ -7566,6 +7568,7 @@ void TerrainGame::loadMaterialAsset(int i) {
     gmat.reflStrength = mat.reflStrength;
   }
   gmat.reflRounded = mat.reflRounded;
+  wetMaterialOf(1, i, "", &gmat.wetDark, &gmat.wetShine);  // "# tyra-wet"
 }
 
 
@@ -10125,6 +10128,8 @@ void TerrainGame::loadModelAsset(int i,
       gm.texPaths.push_back(path);
     }
     part.reflRounded = mat.reflRounded;
+    // "# tyra-wet" (docs/weather.md "Wet surfaces"): by the part's material name.
+    wetMaterialOf(0, i, mat.name.c_str(), &part.wetDark, &part.wetShine);
     gm.parts.push_back(std::move(part));
   }
   if (MODEL_NEEDS_COLLIDER[i] && !gm.collider.loadBaked(modelPath + ".tcol")) {
@@ -10209,6 +10214,7 @@ void TerrainGame::loadMaterialAsset(int i) {
     gmat.reflStrength = mat.reflStrength;
   }
   gmat.reflRounded = mat.reflRounded;
+  wetMaterialOf(1, i, "", &gmat.wetDark, &gmat.wetShine);  // "# tyra-wet"
 }
 
 
@@ -25827,6 +25833,13 @@ void TerrainGame::rebuildObjectGeometry(int index, bool localSpace) {
     // env bag reuses this part's vertex array and bboxVersion; all-white
     // "many" colors keep its VU1 program shape identical to a textured base
     // bag, so the frustum-bbox cache entry is shared, not recomputed.
+    // Wet surface ("# tyra-wet", docs/weather.md "Wet surfaces"): the
+    // darkening pass and the env strength follow the wetness per frame
+    // (renderWetPass / renderEnvPass); here the part only learns its numbers.
+    part.wetDark = o.data.type == 5 ? gm->parts[billboard ? g.impostorView : pi].wetDark
+                                    : (gmat ? gmat->wetDark : -1.0F);
+    part.wetShine = o.data.type == 5 ? gm->parts[billboard ? g.impostorView : pi].wetShine
+                                     : (gmat ? gmat->wetShine : 1.0F);
     Texture* envTex = o.data.type == 5 ? gm->parts[billboard ? g.impostorView : pi].reflTexture
                                        : (gmat ? gmat->reflTexture : nullptr);
     const float envStr = o.data.type == 5
@@ -25880,6 +25893,7 @@ void TerrainGame::rebuildObjectGeometry(int index, bool localSpace) {
       const float fix = envStr * 128.0F + 0.5F;
       part.envInfoBag->additiveBlendFix =
           fix > 255.0F ? 255 : (fix < 1.0F ? 1 : (u8)fix);
+      part.envFix = part.envInfoBag->additiveBlendFix;  // a wet part scales it
       part.envColors.bind(part.envColorBag);
       part.envTexBag->texture = envTex;
       // "-rounded" materials: overwrite the captured face normals with
@@ -26744,9 +26758,11 @@ void TerrainGame::buildStaticBatchList() {
       const float spanX = (gm.mx[0] - gm.mn[0]) * fabsf(d.scale[0]);
       const float spanZ = (gm.mx[2] - gm.mn[2]) * fabsf(d.scale[2]);
       if (sqrtf(spanX * spanX + spanZ * spanZ) > 0.5F * cellW) continue;
+      // A wet material (docs/weather.md "Wet surfaces") redraws its part the
+      // same way, so it stays solo too.
       bool reflective = false;
       for (const GameModelPart& p : gm.parts)
-        if (p.reflTexture) { reflective = true; break; }
+        if (p.reflTexture || p.wetDark >= 0.0F) { reflective = true; break; }
       if (reflective || gm.parts.empty()) continue;
       for (int pi = 0; pi < (int)gm.parts.size(); ++pi)
         addMember(i, pi, gm.parts[pi].texture, gm.parts[pi].textureFilter, cx,
@@ -26755,7 +26771,8 @@ void TerrainGame::buildStaticBatchList() {
     } else {
       if (d.material >= 0 &&
           (d.material >= (int)gameMaterials.size() ||
-           gameMaterials[d.material].reflTexture))
+           gameMaterials[d.material].reflTexture ||
+           gameMaterials[d.material].wetDark >= 0.0F))
         continue;
       Texture* texture =
           d.material >= 0 ? gameMaterials[d.material].texture : nullptr;
@@ -32396,8 +32413,59 @@ void TerrainGame::renderScene() {
     const float limit = (radius > 0.1F ? radius : 0.1F) * 40.0F;
     return dx * dx + dy * dy + dz * dz <= limit * limit;
   };
+  // Wet surfaces (docs/weather.md "Wet surfaces"): a part whose material is
+  // marked "# tyra-wet" gets a SUBTRACTIVE redraw of its own base bag while
+  // the weather has it wet - over the base pass's own pixels Cd - Cs*k is the
+  // base colour times (1 - k), so the surface darkens like soaked stone with
+  // no per-vertex rewrite and no new VU1 program. A blend bag takes no extra
+  // light passes (renderExtraLights' gate), so the cost is one draw of the
+  // part while wet, and one compare while dry. Drawn right after the base
+  // bag, before the occlusion multiply and the additive passes: subtracting
+  // the base colour from anything already darkened (or brightened) would
+  // take the wrong share.
+  const float wetNow = {{WET_LEVEL}};
+  auto renderWetPass = [&](int objectIndex, GeoPart& part) {
+    if (part.wetDark <= 0.0F || wetNow <= 0.0F || !part.bag || !part.bag->info) return;
+    const float k = part.wetDark * wetNow * 128.0F + 0.5F;
+    if (k < 1.0F) return;
+    if (!part.wetBag) {
+      part.wetBag = std::make_unique<StaPipBag>();
+      part.wetInfoBag = std::make_unique<StaPipInfoBag>();
+    }
+    StaPipBag* base = part.bag.get();
+    *part.wetInfoBag = *base->info;
+    part.wetInfoBag->additiveBlendFix = 0;
+    part.wetInfoBag->subtractiveBlendFix = k > 255.0F ? 255 : (u8)k;
+    // Coplanar with the base pass: the standard GEQUAL test, like the env pass.
+    part.wetInfoBag->zTestType = PipelineZTest_Standard;
+    // The fields BagArray::bindTo sets plus the package pin, mirrored from
+    // whatever the base bag points at now (silBag's rule): the same pixels,
+    // split into the same packages.
+    StaPipBag* w = part.wetBag.get();
+    w->info = part.wetInfoBag.get();
+    w->color = base->color;
+    w->texture = base->texture;
+    w->lighting = base->lighting;
+    w->billboard = nullptr;
+    w->packedMesh = base->packedMesh;
+    w->vertices = base->vertices;
+    w->count = base->count;
+    w->contentVersion = base->contentVersion;
+    w->bboxVersion = base->bboxVersion;
+    w->stripped = base->stripped;
+    w->refineStrips = base->refineStrips;
+    w->packageSize = base->packageSize;
+    renderObjectBag(objectIndex, w);
+  };
   auto renderEnvPass = [&](int objectIndex, ObjectGeometry& og, GeoPart& part) {
     if (!part.envBag) return;
+    // A wet part's reflection shines at wetShine of its strength dry and at
+    // full strength soaked.
+    if (part.wetDark >= 0.0F && part.envFix) {
+      const float f = part.envFix * (part.wetShine + (1.0F - part.wetShine) * wetNow) + 0.5F;
+      if (f < 1.0F) return;
+      part.envInfoBag->additiveBlendFix = f > 255.0F ? 255 : (u8)f;
+    }
     if (!optionalMaterialDetail(objectIndex)) return;
     // A far VEHICLE skips its whole shine pass: the env submit is a second
     // full body draw plus ~1100 EE flops of fresnel/specular per frame, and
@@ -32906,6 +32974,10 @@ void TerrainGame::renderScene() {
         renderObjectBag(i, part.bag.get());
         const u32 lpB = lp ? profTicks() : 0;
         lpMain += lpB - lpA;
+        // Wet first, straight over the base pass: the subtraction takes the
+        // base colour's own share, so it must come before the occlusion
+        // multiply darkens the frame buffer under it.
+        renderWetPass(i, part);
         // Scene lightmap: occlusion multiplies first, then the baked emissive
         // light adds on top of the darkened surface - the same order the
         // vertex path uses (AO scales the directional term, lights add over
@@ -33058,6 +33130,7 @@ void TerrainGame::renderScene() {
       for (GeoPart& part : objectGeometry[i].parts)
         if (part.bag && !part.lodHidden) {
           renderObjectBag(i, part.bag.get());
+          renderWetPass(i, part);
           renderEnvPass(i, objectGeometry[i], part);
         }
       if (DEBUG_SHOW_PROFILER) g_profScene += profTicks() - pb;
