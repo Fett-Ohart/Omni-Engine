@@ -59,6 +59,7 @@ that only touch the PS2 side are offered back upstream.
 | 46 | PC: `TYRA_PC_FULLSCREEN=1` (full screen at the monitor's resolution), `TYRA_PC_TITLE` (window title) and Esc quits, for shipping a game folder with a launch script | PC target |
 | 47 | Animated boot splashes: a splash can play a `.tflip` flipbook (PNG frames baked to one palette + delta runs) with a sound on its first frame, fade from / to black, and be skipped with START / X; the loading screen and first scene fade back in after the last one. Format v149. PC / Xbox drop a freed texture's GPU copy (`Platform::Pc::forgetTexture`); no PS2 engine machine-code change | Editor + runtime feature |
 | 49 | Xbox: 3D textures are DXT1/DXT5 with full mip chains and trilinear filtering (encoded at load, `xbox_dxt.cpp`), about a third of the memory; `forgetTexture` frees them after the swap. `TYRA_XBOX_RGBA_TEXTURES` keeps the old path | Xbox target |
+| 50 | Xbox: video mode from the dashboard settings: 720p (1280x720) where allowed, else 640x480 (480p where allowed), and 16:9 anamorphic widescreen; `TYRA_XBOX_NO_720P` keeps 640x480 | Xbox target |
 
 ## Platform rule
 

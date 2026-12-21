@@ -105,6 +105,17 @@ option(TYRA_XBOX_CPU_LIGHTING "Lighting and skinning on the CPU, not the NV2A" O
 if(TYRA_XBOX_CPU_LIGHTING)
   target_compile_definitions(tyra_xbox PRIVATE TYRA_XBOX_CPU_LIGHTING=1)
 endif()
+# Video modes follow the dashboard (docs/xbox-target.md, "Video modes").
+option(TYRA_XBOX_NO_720P "Stay at 640x480 even where the dashboard allows 720p" OFF)
+if(TYRA_XBOX_NO_720P)
+  target_compile_definitions(tyra_xbox PRIVATE TYRA_XBOX_NO_720P=1)
+endif()
+set(TYRA_XBOX_TEST_VIDEO_FLAGS "" CACHE STRING
+  "Testing only: dashboard video flags to pretend (e.g. 0x10000 widescreen)")
+if(TYRA_XBOX_TEST_VIDEO_FLAGS)
+  target_compile_definitions(tyra_xbox PRIVATE
+    TYRA_XBOX_TEST_VIDEO_FLAGS=${TYRA_XBOX_TEST_VIDEO_FLAGS})
+endif()
 # 3D textures as uncompressed RGBA, as before DXT (for comparing).
 option(TYRA_XBOX_RGBA_TEXTURES "Uncompressed 3D textures, no mipmaps" OFF)
 if(TYRA_XBOX_RGBA_TEXTURES)

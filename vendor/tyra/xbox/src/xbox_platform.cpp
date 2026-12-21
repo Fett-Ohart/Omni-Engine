@@ -59,8 +59,11 @@ namespace Platform {
 namespace Pc {
 namespace {
 
-constexpr int kWidth = 640;
-constexpr int kHeight = 480;
+// The screen: 640x480 (480i, or 480p when the dashboard allows it - nxdk
+// picks), or 1280x720 when the dashboard allows 720p. See initWindow.
+int kWidth = 640;
+int kHeight = 480;
+float screenAspect = 4.0F / 3.0F;  // what the TV shows (16:9 if widescreen)
 bool started = false;
 std::unordered_map<const Texture*, GLuint> textures;
 std::unordered_map<const Texture*, XboxDxt::Texture> dxtTextures;
@@ -396,9 +399,27 @@ void drawInlineSkin(GLenum prim, u32 n, const XboxSkin::DrawPart& part,
 
 float initWindow(RendererCore*) {
   if (!tyraPcHardwareShadow) return 1.0F;
-  if (started) return static_cast<float>(kWidth) / kHeight;
+  if (started) return screenAspect;
   tyraXboxStartPads();
-  XVideoSetMode(kWidth, kHeight, 32, REFRESH_DEFAULT);
+  // The player's own dashboard settings (docs/xbox-target.md, "Video
+  // modes"): widescreen, and the HDTV modes the TV takes. 480p needs
+  // nothing here: nxdk picks it for 640x480 when it is allowed.
+#if defined(TYRA_XBOX_TEST_VIDEO_FLAGS)
+  const DWORD video = TYRA_XBOX_TEST_VIDEO_FLAGS;  // stand-in for xemu
+#else
+  const DWORD video = XVideoGetEncoderSettings();
+#endif
+  bool hd = false;
+#if !defined(TYRA_XBOX_NO_720P)
+  if ((video & VIDEO_MODE_720P) && XVideoSetMode(1280, 720, 32, REFRESH_DEFAULT)) {
+    kWidth = 1280;
+    kHeight = 720;
+    hd = true;
+  }
+#endif
+  if (!hd) XVideoSetMode(kWidth, kHeight, 32, REFRESH_DEFAULT);
+  const bool wide = hd || (video & VIDEO_WIDESCREEN);
+  screenAspect = wide ? 16.0F / 9.0F : 4.0F / 3.0F;
   pb_extra_buffers(1);  // the render-target surface (beginTarget)
   pb_size(kPushBytes);  // before pb_init (in pbgl_init); see reservePush
   // pbgl_init answers 0 on success and a negative code on failure.
@@ -409,10 +430,18 @@ float initWindow(RendererCore*) {
   pbgl_set_swap_interval(1);  // 60 Hz like an NTSC PS2
   loadLitProgram();
   glViewport(0, 0, kWidth, kHeight);
-  printf("TyraX Xbox: video up, %dx%d\n", kWidth, kHeight);
+  const VIDEO_MODE mode = XVideoGetMode();
+  printf("TyraX Xbox: video up, %dx%d %s, %s (dashboard flags %08lx)\n",
+         mode.width, mode.height,
+         hd ? "720p" : (video & VIDEO_MODE_480P) ? "480p if the cable allows"
+                                                 : "480i",
+         wide ? "16:9" : "4:3", static_cast<unsigned long>(video));
 
   started = true;
-  return static_cast<float>(kWidth) / kHeight;
+  // Above 1.5 the engine turns on its widescreen projection; the draws
+  // squeeze it into the buffer for the TV's shape (drawStaticBag's sx), so a
+  // 640x480 buffer goes out anamorphic for a 16:9 TV to stretch.
+  return screenAspect;
 }
 
 void beginFrame(RendererCore*, const Color& clear) {
@@ -687,9 +716,10 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
 
   // Projection: Tyra's view-projection in raster units, re-aimed at GL clip
   // space exactly as the PC vertex shader does (x/y scale, depth flipped).
+  // The shape is the TV's (screenAspect), not the buffer's: a widescreen
+  // 640x480 picture is squeezed here and stretched back by the TV.
   float sx = settings.getProjectionScale() / settings.getRasterWidthF() *
-             settings.getAspectRatio() /
-             (static_cast<float>(kWidth) / kHeight);
+             settings.getAspectRatio() / screenAspect;
   float sy = -settings.getProjectionScale() / settings.getRasterHeightF();
   if (targetSize > 0) {
     // Inside a render target the raster is targetSize square; the buffer's
