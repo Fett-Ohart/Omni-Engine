@@ -1999,6 +1999,12 @@ class TerrainGame : public Tyra::Game {
       std::unique_ptr<Tyra::StaPipTextureBag> etexBag;
       std::unique_ptr<Tyra::StaPipColorBag> ecolorBag, etruthColorBag;
       u32 srcBBox = 0xFFFFFFFFu, setKey = 0xFFFFFFFFu, cbbox = 0;
+      // VU1-skinned owner (docs/vu1-skinning.md): the compacted triangles'
+      // skin stream (one entry per corner of cpos, bind-pose positions in
+      // cpos) and the skin bag both compact passes draw through.
+      std::vector<Tyra::StaPipSkinVertex> cskin;
+      std::unique_ptr<Tyra::StaPipSkinBag> cskinBag;
+      const Tyra::Vec4* stsFor = nullptr;  // the array the water UVs came from
     };
     struct SkinOverlay {
       char texKey[64] = {0}, match[32] = {0};
@@ -2011,6 +2017,7 @@ class TerrainGame : public Tyra::Game {
     SkinOverlay skinOv[3];
     std::unique_ptr<Tyra::StaPipInfoBag> skinOvInfo;
     bool skinOvAny = false;
+    bool vuSkinLast = false;  // drawn through the VU1 skin step last frame
     float skinOvTime = 0.0F;
     Tyra::M4x4 animMat;
     Tyra::M4x4 animLightMat;  // rotation/reflection only; scale is not light gain
@@ -4728,6 +4735,12 @@ class TerrainGame : public Tyra::Game {
       std::unique_ptr<Tyra::StaPipTextureBag> etexBag;
       std::unique_ptr<Tyra::StaPipColorBag> ecolorBag, etruthColorBag;
       u32 srcBBox = 0xFFFFFFFFu, setKey = 0xFFFFFFFFu, cbbox = 0;
+      // VU1-skinned owner (docs/vu1-skinning.md): the compacted triangles'
+      // skin stream (one entry per corner of cpos, bind-pose positions in
+      // cpos) and the skin bag both compact passes draw through.
+      std::vector<Tyra::StaPipSkinVertex> cskin;
+      std::unique_ptr<Tyra::StaPipSkinBag> cskinBag;
+      const Tyra::Vec4* stsFor = nullptr;  // the array the water UVs came from
     };
     struct SkinOverlay {
       char texKey[64] = {0}, match[32] = {0};
@@ -4740,6 +4753,7 @@ class TerrainGame : public Tyra::Game {
     SkinOverlay skinOv[3];
     std::unique_ptr<Tyra::StaPipInfoBag> skinOvInfo;
     bool skinOvAny = false;
+    bool vuSkinLast = false;  // drawn through the VU1 skin step last frame
     float skinOvTime = 0.0F;
     Tyra::M4x4 animMat;
     Tyra::M4x4 animLightMat;  // rotation/reflection only; scale is not light gain

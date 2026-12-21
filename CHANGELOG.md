@@ -8,6 +8,11 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.21.0
+
+- **Grime, damage and running water no longer slow a character down on the PS2.** The overlays now ride the same vector-unit skinning as the body, so a hero with grime and damage went from 25-29 to about 10 ms a frame in PCSX2, and from 36-39 to about 10 ms while wet. Only the few seconds of a shower wash still use the old way. Water streaks now stay on the skin as he moves. See `docs/vu1-skinning.md`.
+- Large character parts (over 12 000 corners) are now drawn from their recorded form every frame instead of being rebuilt.
+
 ## 2.20.0
 
 - **Animated characters cost far less on the PS2.** The PS2's main CPU used to re-blend every corner of a moving character by its bones each frame. Now it only works out the bone positions and the vector unit that draws the character (VU1) does the blending on the way to the screen. A detailed 52-bone hero went from 22.4 to 12.4 ms a frame in PCSX2, and from 19.3 to 11.1 ms in a furnished corridor, with the same picture, for about 1.6 MB of RAM. Mirrors, camera feeds and portals showing the character get it too. Characters wearing skin overlays (grime, damage, water) keep the old path for now. Nothing changes on PC or Xbox. See `docs/vu1-skinning.md`.

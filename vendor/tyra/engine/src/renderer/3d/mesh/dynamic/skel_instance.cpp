@@ -586,6 +586,23 @@ void SkelInstance::trimOutputs() {
   poseDirty = true;  // nothing held any more
 }
 
+bool SkelInstance::holdsOutputs() const {
+  for (const auto& chain : partLods)
+    for (const PartLod& pl : chain)
+      if (!pl.ownVertices.empty() || !pl.ownNormals.empty()) return true;
+  return false;
+}
+
+void SkelInstance::releaseOutputs() {
+  for (auto& chain : partLods)
+    for (PartLod& pl : chain) {
+      std::vector<Vec4>().swap(pl.ownVertices);
+      std::vector<Vec4>().swap(pl.ownNormals);
+      pl.outV = pl.outN = nullptr;
+    }
+  poseDirty = true;  // nothing held any more
+}
+
 bool SkelInstance::advance(float dt) {
   bool finished = false;
   if (cur.clip >= 0 && dt > 0.0F) {

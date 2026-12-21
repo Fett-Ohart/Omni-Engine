@@ -2116,7 +2116,8 @@ void StaPipCore::renderNowPass(StaPipBag* bag, StaPipLightReception reception) {
 
   if (skin) {
     renderSkinned(bag, frustumCull && frustumCheck == PARTIALLY_IN_FRUSTUM &&
-                           bag->info->fullClipChecks);
+                           bag->info->fullClipChecks,
+                  &mvp, texBuffers);
     // (a crossing bag without full clip checks culls whole, as anywhere)
     if (telemetryEnabled)
       telemetry.dispatchTicks += readCoreTelemetryTicks() - dispatchStart;
@@ -2808,9 +2809,47 @@ void StaPipCore::renderStrippedPkgs(StaPipBagPackage* packages,
 // the frustum sends every package to the clip program whole, which streams
 // its output and judges every triangle itself. One bag per packet chain: beginSkinRun shrinks the double buffer
 // and uploads the palette, endSkinRun puts the layout back.
-void StaPipCore::renderSkinned(StaPipBag* bag, bool partial) {
+void StaPipCore::renderSkinned(StaPipBag* bag, bool partial, M4x4* mvp,
+                               RendererCoreTextureBuffers* texBuffers) {
+  // A baked entry replays as ONE DMA REF, whose length field is 16 bits; a
+  // detailed part (about five quadwords a corner baked) passes that at ~13k
+  // corners and would rebuild every frame. Split it into sub-bags on package
+  // boundaries - each keyed by its own vertex pointer - and send the object
+  // data again before every one after the first (each run is its own packet).
+  const u32 chunk = (kSkinChunkCorners / maxVertCount) * maxVertCount;
+  if (bag->count <= chunk || chunk == 0) {
+    renderSkinnedRun(bag, partial);
+    return;
+  }
+  const StaPipSkinBag* skin = bag->skin;
+  for (u32 off = 0; off < bag->count; off += chunk) {
+    const u32 n = bag->count - off < chunk ? bag->count - off : chunk;
+    StaPipBag sub = *bag;
+    StaPipTextureBag tex = *bag->texture;
+    StaPipSkinBag sk = *skin;
+    StaPipLightingBag light;
+    sub.vertices = bag->vertices + off;
+    sub.count = n;
+    tex.coordinates = bag->texture->coordinates + off;
+    sub.texture = &tex;
+    if (bag->lighting != nullptr) {
+      light = *bag->lighting;
+      light.normals = bag->lighting->normals + off;
+      sub.lighting = &light;
+    }
+    sk.stream = skin->stream + off;
+    if (skin->packageBounds != nullptr)
+      sk.packageBounds = skin->packageBounds + (off / maxVertCount) * 6;
+    sub.skin = &sk;
+    if (off != 0) qbufferRenderer.sendObjectData(&sub, mvp, texBuffers);
+    renderSkinnedRun(&sub, partial);
+  }
+}
+
+void StaPipCore::renderSkinnedRun(StaPipBag* bag, bool partial) {
   const StaPipSkinBag* skin = bag->skin;
   const bool vuClip = qbufferRenderer.isVU1ClippingEnabled();
+  qbufferRenderer.noteSkinBag(bag->count);
   qbufferRenderer.beginSkinRun(skin);
   // A wholly visible skinned bag is the baked stream's best case: its arrays
   // are the bind pose and never change, so the whole bag - every package's
