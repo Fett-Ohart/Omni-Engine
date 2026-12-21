@@ -28,7 +28,9 @@
   against PCSX2 so the PC can stand in for quick tests. See
   [docs/pc-target.md](docs/pc-target.md) and [docs/soak-runs.md](docs/soak-runs.md).
 - **Original Xbox** (green): early. Built with the open-source nxdk only; the
-  hello scene boots in xemu at 60 fps. See [docs/xbox-target.md](docs/xbox-target.md).
+  hello scene and editor-made examples (camera feeds, mirrors) boot in xemu,
+  with an optional install to the hard drive. See
+  [docs/xbox-target.md](docs/xbox-target.md) and [docs/hdd-install.md](docs/hdd-install.md).
 - **What is still missing** on PC and Xbox is tracked in
   [docs/backlog.md](docs/backlog.md).
 

@@ -113,7 +113,14 @@ target_link_options(tyra_xbox INTERFACE "-include:_automount_d_drive" "-include:
 
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/xbox_system.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/src/xbox_open.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/xbox_install.cpp
   PROPERTIES COMPILE_DEFINITIONS TYRA_XBOX_WINAPI=1)
+# A start-up check of the hard-drive install (docs/hdd-install.md).
+option(TYRA_XBOX_INSTALL_SELFTEST "Install to E: at start-up and log it" OFF)
+if(TYRA_XBOX_INSTALL_SELFTEST)
+  set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/xbox_install.cpp
+    APPEND PROPERTY COMPILE_DEFINITIONS TYRA_XBOX_INSTALL_SELFTEST=1)
+endif()
 
 # --- an XBE and an ISO from a game: tyra_xbox_game(<target> <title> <res dir>)
 # lays the game's files next to default.xbe and packs the folder into an ISO

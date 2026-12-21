@@ -51,8 +51,9 @@ diff:
   fighting the first in depth?), not on PC.
 - A vertex-program path on the NV2A instead of CPU lighting, and the PC
   target's later pipeline features as they land.
-- Shared with PS2/PC: per-platform button prompts, and an optional hard-drive
-  install/cache file layer (the disc must always work on its own).
+- Shared with PS2/PC: per-platform button prompts. The hard-drive install is
+  done on Xbox (docs/hdd-install.md); the PS2 HDD half of
+  `platform/install.hpp` is still to write, and no game menu offers it yet.
 
 ## devlink: what is left (2026-11-08)
 
