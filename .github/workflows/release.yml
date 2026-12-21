@@ -345,6 +345,9 @@ jobs:
           - runner: macos-15-intel
             arch: x86_64
     runs-on: ${{ matrix.runner }}
+    # A wedged macOS job must not hold the serialised release queue for the
+    # 6-hour default (a cold build + notarization is well under an hour).
+    timeout-minutes: 90
     env:
       # Signing and notarization (docs/updates.md, "Releasing for macOS"):
       #   MACOS_CERT_P12_BASE64  the "Developer ID Application" certificate +
@@ -378,8 +381,25 @@ jobs:
           sed -i '' "s/^#define TYRAX_VERSION_PATCH .*/#define TYRAX_VERSION_PATCH $patch/" src/version.hpp
           echo "building as $version"
 
+      # INTEL MACS GET NO HOMEBREW. Homebrew stopped building bottles for
+      # macOS on Intel in September 2026, so `brew install ccache` there
+      # compiles ccache and ~15 dependencies (Python, CMake, ...) from source;
+      # the first release runs sat in this step until the 6-hour job limit and
+      # held every later release behind them in the serialised queue. Ninja
+      # comes from PyPI instead (a universal2 wheel, the same binary on both
+      # arches), and the Intel build simply goes without ccache - CMake's
+      # TYRAX_COMPILER_CACHE=AUTO uses it only when it is on PATH.
       - name: Build tools
-        run: brew install ninja ccache
+        run: |
+          set -euo pipefail
+          if [ '${{ matrix.arch }}' = arm64 ]; then
+            brew install ninja ccache
+          else
+            python3 -m pip install --user --break-system-packages ninja \
+              || pipx install ninja
+            echo "$(python3 -m site --user-base)/bin" >> "$GITHUB_PATH"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
 
       - name: ccache store
         uses: actions/cache@v6

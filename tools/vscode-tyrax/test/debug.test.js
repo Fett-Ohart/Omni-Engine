@@ -116,6 +116,11 @@ fs.writeFileSync(elf, "elf");
 const past = new Date(Date.now() - 60000);
 fs.utimesSync(script, past, past);
 assert.strictEqual(codeChanged(c), false, "built after the edit");
+// Back-date the build too, so the edit below is newer than it on every file
+// system: written in the same millisecond (or second, on coarse mtimes) as
+// the ELF, the edit would tie and read as "not changed".
+const built = new Date(past.getTime() + 1000);
+fs.utimesSync(elf, built, built);
 fs.writeFileSync(script, "int b;");
 assert.strictEqual(codeChanged(c), true, "edited after the build");
 fs.writeFileSync(path.join(tmp, "src", "scripts", "notes.txt"), "x");

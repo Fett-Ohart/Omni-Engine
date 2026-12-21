@@ -16,6 +16,10 @@ fs.writeFileSync(script, "int a;");
 const past = new Date(Date.now() - 60000);
 fs.utimesSync(script, past, past);
 fs.writeFileSync(elf, "elf");
+// Built a second after the script but still in the past, so the edit below
+// is always newer (same-millisecond writes would tie).
+const built = new Date(past.getTime() + 1000);
+fs.utimesSync(elf, built, built);
 
 const handlers = {};
 const events = [];

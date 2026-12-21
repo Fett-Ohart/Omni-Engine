@@ -75,6 +75,7 @@ that only touch the PS2 side are offered back upstream.
 | 62 | PS2 bloom: the soften rounds' taps are centred (sprites shifted +o/2 through `blit`'s new `shift16`), so halos no longer drift up-left of their lights | Engine (PS2 post fx; intended PS2 machine-code change) |
 | 63 | Heat haze: `RendererCorePostFx::setHeatHaze` + 8 world-space sources, `PassHeatHaze` (generated games apply it before the HUD); drawn on Xbox (wobbling copy of each source's box), stored only on PS2 and PC | Engine API, Xbox target, codegen |
 | 64 | Heat haze on PS2: each source's screen circle copied tile by tile into the 1/8-res work buffer and drawn back in 4-row strips with a rising sideways sine wobble (bilinear, 7/8 blend), clipped to the circle; 96-blit budget a frame; `RendererCore::applyPostFx` hands the frame's view-projection over (`setHeatHazeView`, none on splash or portal views); post-fx packet 768 -> 2048 qwords | Engine (PS2 post fx; intended PS2 machine-code change) |
+| 65 | Release workflow green again: the Intel macOS job no longer uses Homebrew (no Intel bottles since Sept 2026, so `brew install ccache` compiled for 6 hours and blocked the serialised release queue); Ninja from PyPI there, no ccache; macOS jobs time out at 90 min. VS Code extension tests back-date the build so a same-millisecond edit cannot tie (the "edited after the build" flake) | CI, tests (no engine change) |
 
 ## Platform rule
 
