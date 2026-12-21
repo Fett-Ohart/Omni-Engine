@@ -1847,6 +1847,14 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
     for (int c = 0; c < 12; c++) std::swap(spot[0][c], spot[bestK][c]);
   }
 
+  // The GS's blend FIX goes up to 255 (x2); the NV2A's blend constant stops
+  // at 1.0 (pbGL turns 257/255 into a byte that wraps to 1: a FIX 129 light
+  // pool vanished). Above 128 the rest of the FIX rides in the colour.
+  const u8 blendFix = bag->info ? (bag->info->additiveBlendFix
+                                       ? bag->info->additiveBlendFix
+                                       : bag->info->subtractiveBlendFix)
+                                : 0;
+  const float fixBoost = blendFix > 128 ? blendFix / 128.0F : 1.0F;
   colors.resize(static_cast<size_t>(gpuLit ? 0 : n) * 4);
   for (u32 i = 0; i < (gpuLit ? 0U : n); i++) {
     float r, g, b, a;
@@ -1892,6 +1900,9 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
         b += s[10] * cone * axial;
       }
     }
+    r *= fixBoost;
+    g *= fixBoost;
+    b *= fixBoost;
     unsigned char* o = &colors[static_cast<size_t>(i) * 4];
     if (textured) {
       // Half scale; the combiner doubles it (setModulate2x).
@@ -1913,6 +1924,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   // maps keep their look.
   const bool liveEnv = env && shownTargets.count(bag->texture->texture);
   const bool cube = liveEnv && probeReady();
+  DWORD uvSize = 2;  // texcoords a vertex: 3 = cube, 4 = projective (S T 0 Q)
   if (liveEnv && probe.frame) {
     probe.wantedAt = probe.frame;
     auto te = targetEyes.find(shownTargets[bag->texture->texture]);
@@ -1999,17 +2011,42 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
     pendingCube = true;
     setModulate2x(true);
   } else if (textured) {
-    uvs.resize(static_cast<size_t>(n) * 2);
+    // S, T, Q: Q is 1 for a plain texture and the light's depth for a
+    // projected one (the flashlight pool, projected shadows), which the GS
+    // divides per pixel. The fixed path hands Q to the texture stage (its
+    // 2D program is projective: s/q, t/q per pixel); the vertex-program and
+    // bump paths divide per vertex.
+    const Vec4* tc = bag->texture->coordinates;
+    bool projective = false;
+    for (u32 i = 0; !env && i < n; i++) {
+      const float q = tc[i].z;
+      if (std::fabs(q) > 1e-6F && std::fabs(q - 1.0F) > 1e-6F) {
+        projective = true;
+        break;
+      }
+    }
+    if (projective && !gpuLit && !normalMap) uvSize = 4;
+    uvs.resize(static_cast<size_t>(n) * uvSize);
     const Vec4& er = bag->texture->envRight;
     const Vec4& eu = bag->texture->envUp;
     for (u32 i = 0; i < n; i++) {
-      const Vec4& t = bag->texture->coordinates[i];
+      const Vec4& t = tc[i];
+      float* o = &uvs[i * uvSize];
       if (env) {
-        uvs[i * 2] = 0.5F + 0.5F * (t.x * er.x + t.y * er.y + t.z * er.z);
-        uvs[i * 2 + 1] = 0.5F - 0.5F * (t.x * eu.x + t.y * eu.y + t.z * eu.z);
+        o[0] = 0.5F + 0.5F * (t.x * er.x + t.y * er.y + t.z * er.z);
+        o[1] = 0.5F - 0.5F * (t.x * eu.x + t.y * eu.y + t.z * eu.z);
+      } else if (uvSize == 4) {
+        o[0] = t.x;
+        o[1] = t.y;
+        o[2] = 0.0F;
+        o[3] = std::fabs(t.z) < 1e-6F ? 1.0F : t.z;
+      } else if (projective) {
+        const float q = std::fabs(t.z) < 1e-6F ? 1.0F : t.z;
+        o[0] = t.x / q;
+        o[1] = t.y / q;
       } else {
-        uvs[i * 2] = t.x;
-        uvs[i * 2 + 1] = t.y;
+        o[0] = t.x;
+        o[1] = t.y;
       }
     }
     glEnable(GL_TEXTURE_2D);
@@ -2044,7 +2081,8 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   const u8 subFix = bag->info ? bag->info->subtractiveBlendFix : 0;
   if (addFix || subFix) {
     glEnable(GL_BLEND);
-    glBlendColor(0.0F, 0.0F, 0.0F, (addFix ? addFix : subFix) / 128.0F);
+    glBlendColor(0.0F, 0.0F, 0.0F,
+                 std::min((addFix ? addFix : subFix) / 128.0F, 1.0F));
     glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE);
     glBlendEquation(addFix ? GL_FUNC_ADD : GL_FUNC_REVERSE_SUBTRACT);
   } else if (!bag->info || bag->info->blendingEnabled) {
@@ -2093,7 +2131,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
       pendingDxt = mainDxt;
     }
     drawInline(prim, n, positions, colors.data(),
-               textured ? uvs.data() : nullptr);
+               textured ? uvs.data() : nullptr, nullptr, uvSize);
     probeBack();
     frameProbeVerts += n;
   };
@@ -2124,7 +2162,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
       return;
     }
     drawInline(prim, n, positions, colors.data(),
-               textured ? uvs.data() : nullptr, fogW, cube ? 3 : 2);
+               textured ? uvs.data() : nullptr, fogW, cube ? 3 : uvSize);
     if (toProbe) probeFixed();
     return;
   }
@@ -2174,7 +2212,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   // alpha 128 -> 127; untextured r as is, alpha 255.
   c[14 * 4 + 0] = ambientFloor;
   c[14 * 4 + 1] = 1.0F;
-  c[14 * 4 + 2] = textured ? 1.0F / 256.0F : 1.0F / 255.0F;
+  c[14 * 4 + 2] = (textured ? 1.0F / 256.0F : 1.0F / 255.0F) * fixBoost;
   c[14 * 4 + 3] = textured ? 127.0F / 255.0F : 1.0F;
   c[13 * 4 + 3] = 1e-12F;  // xbox_skin.vp: added to |n|^2 before RSQ
   if (skin) {

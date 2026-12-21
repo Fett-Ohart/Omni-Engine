@@ -307,6 +307,25 @@ Checked in xemu on the lighting example: the volumes are no longer drawn
 as visible geometry (they were the "lamp post drawn twice"), and the lit
 pedestal and post match the PC picture.
 
+### Projected light pools
+
+Light pools (a lamp's or the flashlight's pool, projected shadows) carry
+S, T, Q texture coordinates, which the GS divides per pixel (Q is 1 for a
+plain texture). The fixed-function path hands Q to the NV2A as the fourth
+texture coordinate (S, T, 0, Q): texture stage 0's 2D program is
+projective and divides per pixel too. The vertex-program and bump paths
+divide per vertex. Before this the pools tiled across the floor as a
+repeated highlight.
+
+Pools are added with the GS's blend FIX, which goes up to 255 (x2). The
+NV2A's blend constant stops at 1.0, and pbGL turns a constant over 1.0 into
+a byte that wraps (a FIX 129 pool vanished), so the blend constant is
+clamped to 1.0 and the rest of the FIX rides in the vertex colour.
+
+Checked in xemu on the lighting example: the lamp pool, the cyan point
+pool and the lit block match the PC picture
+(`xemu-shadows-and-light-pools.jpg` in the project's shots).
+
 ### Render targets (mirrors, camera feeds)
 
 On the PS2, the env map and the camera feed (CCTV monitors, the hand mirror)
@@ -419,6 +438,7 @@ Each of these cost a debugging session; the fix is in the tree.
 | pbGL fog | no distance or start/end setting, no fog term in its final combiner, and `glFogfv` packs the colour red-high where the NV2A wants red in the low byte | fogged draws set `FOG_MODE`/`FOG_GEN_MODE`/`FOG_PARAMS`/`FOG_COLOR` and the final combiner themselves, then switch fog off ("Fog and dynamic lights") |
 | pbGL `glStencilFunc` | stores the reference but never sends `STENCIL_FUNC_REF`: every stencil test compared against 0 | the mask code pushes `NV097_SET_STENCIL_FUNC_REF` itself |
 | A CLEAR_SURFACE of the stencil | clears all eight bits, whatever the stencil write mask | partial clears (the mask bit, the count bits) are a full-viewport quad with only the stencil written |
+| pbGL `glBlendColor` | converts each float to a byte without clamping: 1.0078 (GS FIX 129) wrapped to 1/255 | the constant is clamped to 1.0; FIX above 128 scales the vertex colour |
 | A busy-wait on another thread's flag | single core: the waiter spins until the scheduler's quantum ends | `TYRA_PC` branch in `Vif1Queue::start`; the DMA stand-in sleeps |
 
 ## Status
@@ -446,7 +466,8 @@ Each of these cost a debugging session; the fix is in the tree.
 | Bump mapping | Works under spot/point lights from `.nrm.png` twins ("Bump mapping" above); checked in xemu on a mansion test scene (80,000 vertices, 20 bumped draws a frame) |
 | Live reflections (`@sky` materials) | A cube map of the room, one face redrawn a frame, mirror-true on floors ("Shiny surfaces and the room probe" above); checked in xemu on a test floor and the mansion test scene |
 | Shadow volumes (stencil mask, `dateLit` light passes) | Work ("Shadow volumes" above); checked in xemu on the lighting example against the PC picture |
-| Packed meshes, post FX, projected pools and shadow maps | Not yet (follows the PC target's order) |
+| Projected light pools (S/T/Q) | Work ("Projected light pools" above); the lighting example matches the PC picture |
+| Packed meshes, post FX, shadow maps | Not yet (follows the PC target's order) |
 
 ## Plan from here
 
