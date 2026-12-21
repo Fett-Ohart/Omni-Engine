@@ -79,6 +79,7 @@ that only touch the PS2 side are offered back upstream.
 | 66 | `tools/xbox/xemu/`: the headless xemu run, log, profiling and EEPROM scripts the Xbox work was checked with | Xbox tools |
 | 67 | Guide: modern, high-poly assets on the PC target ([pc-modern-assets.md](pc-modern-assets.md)) - the current limits, where they live, measured costs and the order to lift them in | Docs (no engine change) |
 | 68 | The TyraX logo at power-on is the animated TyraX Omni logo with its sound (replaces Tyra's still banner): `resources/boot-logo/` linked in by `src/boot_logo.cpp`, written to `res/` and played as the first boot splash; an animated studio splash example in `resources/boot-logo/studio-example/`. 2.22.0 | Editor, codegen (no engine change) |
+| 69 | Release workflow: the macOS jobs are `continue-on-error`, so a GitHub runner shortage on macOS arm64 ("job was not acquired") no longer turns the run red; `docs/updates.md` gains "When a release run is red" with every cause seen so far and its fix | CI, docs (no engine change) |
 
 ## Platform rule
 

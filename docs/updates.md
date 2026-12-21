@@ -278,6 +278,41 @@ a machine without it loses the update check and nothing else.
    its notes from the changelog, instead of creating it - so the missing
    `.dmg` lands where it belongs.
 
+### When a release run is red
+
+Check which job failed and what its annotations say before changing anything.
+These are the causes seen so far (December 2026), each with its fix:
+
+- **`build-macos (macos-15, arm64)` cancelled.** The annotations say *"The job
+  was not acquired by Runner of type hosted even after multiple attempts"* and
+  *"Due to capacity constraints, jobs targeting macOS arm64 runners may
+  experience longer queue times"*. GitHub had no Apple-silicon machine free.
+  Nothing in the code is wrong, and the release still ships, because `release`
+  does not wait for macOS to succeed.
+  - The macOS jobs carry `continue-on-error: true` (PR 69), so this no longer
+    turns the run red.
+  - To get that build anyway, re-run the failed jobs once (`gh run rerun
+    <run-id> --failed`, or *Re-run failed jobs* on the run page). Don't keep
+    re-running: if the pool is still short, the next push builds it.
+- **`build-macos (macos-15-intel, x86_64)` stuck for 6 hours in *Build
+  tools*, then failed or cancelled.** Homebrew stopped making Intel bottles in
+  September 2026, so `brew install` compiled ccache and its dependencies from
+  source until the job limit. While it ran it also held the serialised release
+  queue, and the pushes waiting behind it showed as *cancelled*.
+  - Fixed in PR 65: the Intel job takes Ninja from PyPI and builds without
+    ccache.
+  - Both macOS jobs also have `timeout-minutes: 90`.
+  - Never add a `brew install` to the Intel leg.
+- **`vscode-extension / publish` fails in *Offline checks* with
+  `edited after the build`.** The tests wrote the ELF and the edited script in
+  the same millisecond, the two times tied, and the check read the script as
+  unchanged. Fixed in PR 65: the tests back-date the built ELF. A new test that
+  compares file times must do the same.
+- **Many runs marked *cancelled*.** This is normal. `concurrency: release`
+  keeps one run going and only the newest waiting one, so the pushes in between
+  are cancelled on purpose. The newest push releases everything. It is only a
+  problem when the run in front is stuck (see the Intel item above).
+
 **`src/version.hpp` is where the version is authored** — in CI and on a
 developer's machine alike (`installer/build-installer.ps1` and
 `installer/build-package.sh` read the same three macros with the same regex) —
