@@ -454,6 +454,45 @@ class ObjectRef {
     o->dirty = true;
   }
   bool feedOnly() const { return valid() && get()->feedOnly; }
+
+  // -- skin overlays (animated objects; docs/skin-overlays.md)
+  /** Puts an overlay on the parts whose texture path contains `partMatch`
+   * ("" = every textured part). slot 0 = grime, 1 = damage: `texture` is an
+   * 8-bit palette PNG on the part's own UVs whose palette ALPHA is the order
+   * spots appear in (high first); shown alpha =
+   * clamp((order - (1 - level)) / soft) * strength. slot 2 = running water:
+   * any streak texture, scrolled down a vertical projection; `strength` is
+   * its opacity when fully wet. nullptr / "" removes the overlay. */
+  void setSkinOverlay(int slot, const char* texture, const char* partMatch = "",
+                      float soft = 0.25F, float strength = 0.6F) const {
+    RuntimeObject* o = get();
+    if (!o || slot < 0 || slot > 2) return;
+    RuntimeObject::SkinOverlayReq& r = o->skinOv[slot];
+    snprintf(r.tex, sizeof(r.tex), "%s", texture ? texture : "");
+    snprintf(r.match, sizeof(r.match), "%s", partMatch ? partMatch : "");
+    r.soft = soft;
+    r.strength = strength;
+  }
+  /** Grime/damage amount 0..1 (palette stage; free to call every frame). */
+  void setSkinOverlayLevel(int slot, float level) const {
+    if (RuntimeObject* o = get())
+      if (slot >= 0 && slot <= 2) o->skinOv[slot].level = level;
+  }
+  /** Wash front on an overlay (shower progress): 0 = all showing, 1 = gone,
+   * cleared from the top of the part down with streaks running ahead.
+   * < 0 turns the front off (the overlay shows by level alone). */
+  void setSkinOverlayWash(int slot, float progress) const {
+    if (RuntimeObject* o = get())
+      if (slot >= 0 && slot <= 2) o->skinOv[slot].wash = progress;
+  }
+  /** Running water: wetness 0..1 (its opacity) and panic 0..1 (clear water
+   * turns to blood near full panic; mirrors and feeds always show water). */
+  void setSkinWater(float wet, float panic) const {
+    if (RuntimeObject* o = get()) {
+      o->skinWet = wet;
+      o->skinPanic = panic;
+    }
+  }
   void show() const { setVisible(true); }
   void hide() const { setVisible(false); }
   void toggleVisible() const { setVisible(!visible()); }

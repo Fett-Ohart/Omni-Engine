@@ -3938,8 +3938,12 @@ void TerrainGame::renderMirroredObject(int index) {
     mirrorAnimMat = mirrorMat * g.animMat;
     g.animInfoBag->model = &mirrorAnimMat;
     if (g.animClearInfoBag) g.animClearInfoBag->model = &mirrorAnimMat;
-    for (ObjectGeometry::AnimPart& ap : g.animParts)
-      if (ap.bag && !ap.hidden && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
+    for (size_t p = 0; p < g.animParts.size(); ++p) {
+      ObjectGeometry::AnimPart& ap = g.animParts[p];
+      if (!ap.bag || ap.hidden || ap.bag->count == 0) continue;
+      renderObjectBag(index, ap.bag.get());
+      if (g.skinOvAny) renderSkinOverlays(index, (int)p, true);  // mirrors show the truth
+    }
     stapip.core.flushDeferred();  // see above
     g.animInfoBag->model = &g.animMat;
     if (g.animClearInfoBag) g.animClearInfoBag->model = &g.animMat;
@@ -4330,8 +4334,12 @@ void TerrainGame::renderFeedObject(int index) {
   for (GeoPart& part : og.parts)
     if (part.bag && !part.lodHidden) renderObjectBag(index, part.bag.get());
   if (og.animInfoBag && !og.animParts.empty())
-    for (ObjectGeometry::AnimPart& ap : og.animParts)
-      if (ap.bag && !ap.hidden && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
+    for (size_t p = 0; p < og.animParts.size(); ++p) {
+      ObjectGeometry::AnimPart& ap = og.animParts[p];
+      if (!ap.bag || ap.hidden || ap.bag->count == 0) continue;
+      renderObjectBag(index, ap.bag.get());
+      if (og.skinOvAny) renderSkinOverlays(index, (int)p, true);  // feeds show the truth
+    }
 }
 
 
