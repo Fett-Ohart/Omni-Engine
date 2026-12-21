@@ -58,6 +58,9 @@ diff:
   works on Xbox and (opt-in, `TYRA_PS2_HDD_INSTALL`) on PS2
   (docs/hdd-install.md); still to do: a game menu that offers it, a check on
   a real PS2 hard disk, and an editor switch instead of the engine define.
+  The redirect builds one `std::string` per open: cache the installed
+  prefix once if room streaming starts opening many small files from the
+  hard disk (PS2 thread's review of fork PR 31).
 
 ## Ground cover: what is left (2026-11-14)
 

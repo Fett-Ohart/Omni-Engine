@@ -104,9 +104,24 @@ target_link_libraries(tyra_xbox PUBLIC pbgl
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/xbox_pad.cpp
   PROPERTIES COMPILE_DEFINITIONS "USBH_USE_EXTERNAL_CONFIG=\"usbh_config_xbox.h\"")
 
+# tools/xbox/setup.sh patches nxdk twice (docs/xbox-target.md, "nxdk and
+# pbGL traps"): weak strtod stubs and printf floats. An nxdk set up before
+# that fails to link (duplicate strtod) or prints no floats: say so here.
+foreach(_patch "lib/xboxrt/libc_extensions/stdlib_ext_.c|TYRAX_WEAK_STRTOD"
+               "lib/pdclib/functions/_PDCLIB/_PDCLIB_print.c|TYRAX_PDCLIB_FLOAT")
+  string(REPLACE "|" ";" _patch "${_patch}")
+  list(GET _patch 0 _file)
+  list(GET _patch 1 _mark)
+  file(STRINGS "${NXDK_DIR}/${_file}" _hit REGEX "${_mark}")
+  if(NOT _hit)
+    message(FATAL_ERROR "nxdk at ${NXDK_DIR} predates TyraX's nxdk patches: "
+      "re-run tools/xbox/setup.sh, then delete this build folder")
+  endif()
+endforeach()
+
 # nxdk's automount_d mounts the XBE's own folder as D: before main(); the
 # linker drops it unless asked for by name (as nxdk's Makefile does).
-target_link_options(tyra_xbox INTERFACE "-include:_automount_d_drive" "-include:_tyraXboxMemOpsLinked" "-include:__PDCLIB_open"
+target_link_options(tyra_xbox INTERFACE "-include:_automount_d_drive" "-include:_tyraXboxMemOpsLinked" "-include:_tyraXboxStrtodLinked" "-include:__PDCLIB_open"
   # nxdk-link's default main-thread stack is 64 KB; the engine was written
   # for the PS2's much larger one.
   "-stack:1048576")

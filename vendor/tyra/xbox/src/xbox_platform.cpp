@@ -285,6 +285,10 @@ void showTarget(Texture* target, unsigned int shownAddress) {
 }
 
 void endFrame(RendererCore*) {
+  // The engine records the frame's 3D (Vif1Queue) and plays it at the next
+  // "foreign" GS work: on the PS2 a sprite, a mask or the flip. The same
+  // here, or a pipelined frame's scene lands after the next frame's clear.
+  Vif1Queue::beforeForeignWork();
   pbgl_swap_buffers();  // waits for the GPU and rewinds the push buffer
   pushHead = pushCursor();
   // Once every 5 s: frame rate and load, for xemu runs and soak logs.
@@ -577,6 +581,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
 }
 
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
+  Vif1Queue::beforeForeignWork();  // the 3D recorded before it goes first
   const auto& settings = core->getSettings();
   const float texW = static_cast<float>(texture->getWidth());
   const float texH = static_cast<float>(texture->getHeight());
@@ -625,7 +630,11 @@ void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
 
 // The shadow mask: not on Xbox yet (the PC runs it on the stencil buffer).
 // Light passes gated by it draw ungated.
-void alphaMask(AlphaMaskStep) {}
+void alphaMask(AlphaMaskStep) {
+  // No stencil mask on the Xbox yet (docs/xbox-target.md), but the recorded
+  // scene still goes first, as on the PC.
+  Vif1Queue::beforeForeignWork();
+}
 
 }  // namespace Pc
 }  // namespace Platform
