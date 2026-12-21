@@ -136,6 +136,9 @@ class RendererCore3D {
    * view land in tiles they have nothing to do with.
    */
   bool isForeignViewActive() const { return foreignView; }
+  /** Modified by TyraX Omni: true once a frame set up a camera (getViewProj
+   * would assert otherwise - a splash frame has none). */
+  bool has3D() const { return is3DSupportEnabled; }
 
  private:
   M4x4 savedView, savedProjection, savedViewProj;  // pushEnvView state

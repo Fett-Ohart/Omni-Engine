@@ -58,6 +58,7 @@ that only touch the PS2 side are offered back upstream.
 | 44 | Xbox: skinned characters are skinned on the GPU (`xbox_skin.vp`; `SkelInstance::skinParts` hands each part to `Platform::XboxSkin` under `TYRA_XBOX`, up to 48 joints a part); normals go to world through the bag's light matrix | Xbox target |
 | 46 | PC: `TYRA_PC_FULLSCREEN=1` (full screen at the monitor's resolution), `TYRA_PC_TITLE` (window title) and Esc quits, for shipping a game folder with a launch script | PC target |
 | 47 | Animated boot splashes: a splash can play a `.tflip` flipbook (PNG frames baked to one palette + delta runs) with a sound on its first frame, fade from / to black, and be skipped with START / X; the loading screen and first scene fade back in after the last one. Format v149. PC / Xbox drop a freed texture's GPU copy (`Platform::Pc::forgetTexture`); no PS2 engine machine-code change | Editor + runtime feature |
+| 48 | Emitter `stretch`: particle billboards taller than wide (height = size x stretch) for drops and streaks; scales the per-emitter `billboardBag->up` | Engine, codegen, editor |
 | 49 | Xbox: 3D textures are DXT1/DXT5 with full mip chains and trilinear filtering (encoded at load, `xbox_dxt.cpp`), about a third of the memory; `forgetTexture` frees them after the swap. `TYRA_XBOX_RGBA_TEXTURES` keeps the old path | Xbox target |
 | 50 | Xbox: video mode from the dashboard settings: 720p (1280x720) where allowed, else 640x480 (480p where allowed), and 16:9 anamorphic widescreen; `TYRA_XBOX_NO_720P` keeps 640x480 | Xbox target |
 | 51 | Xbox: 4x anti-aliasing at 640x480 (multisampled surface averaged into the back buffer at the swap); `TYRA_XBOX_AA` = 4, 2 or 0; `setup.sh` adds a surface switch to nxdk's pbkit | Xbox target |
@@ -71,7 +72,9 @@ that only touch the PS2 side are offered back upstream.
 | 59 | Xbox: projected light pools: S/T/Q texture coordinates divided per pixel (NV2A projective 2D stage, S T 0 Q); GS blend FIX over 128 kept (constant clamped to 1.0, the rest in the colour) | Xbox target |
 | 60 | Xbox: the spot light (torch) casts shadows through a 256x256 hardware shadow map read by its beam passes (NV2A depth compare) | Xbox target |
 | 61 | Xbox: bloom and colour grading as NV2A blits through a new `Platform::Pc::postFx` hook (no-op on PC; PS2 untouched) | Xbox target, PC seam |
+| 62 | PS2 bloom: the soften rounds' taps are centred (sprites shifted +o/2 through `blit`'s new `shift16`), so halos no longer drift up-left of their lights | Engine (PS2 post fx; intended PS2 machine-code change) |
 | 63 | Heat haze: `RendererCorePostFx::setHeatHaze` + 8 world-space sources, `PassHeatHaze` (generated games apply it before the HUD); drawn on Xbox (wobbling copy of each source's box), stored only on PS2 and PC | Engine API, Xbox target, codegen |
+| 64 | Heat haze on PS2: each source's screen circle copied tile by tile into the 1/8-res work buffer and drawn back in 4-row strips with a rising sideways sine wobble (bilinear, 7/8 blend), clipped to the circle; 96-blit budget a frame; `RendererCore::applyPostFx` hands the frame's view-projection over (`setHeatHazeView`, none on splash or portal views); post-fx packet 768 -> 2048 qwords | Engine (PS2 post fx; intended PS2 machine-code change) |
 
 ## Platform rule
 

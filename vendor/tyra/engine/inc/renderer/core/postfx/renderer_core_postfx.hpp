@@ -144,7 +144,9 @@ class RendererCorePostFx {
    * units and a strength (0 = off, 128 = full, up to 255); set it every
    * frame to make it flicker. `strength` scales all sources: 0 = off.
    * Drawn on Xbox (a wobbling copy of each source's screen box, under the
-   * HUD: the PassHeatHaze pass); not yet on PS2 or PC (the values are kept).
+   * HUD: the PassHeatHaze pass) and on PS2 (the box copied tile by tile into
+   * a work buffer and drawn back in thin sideways-wobbling strips, clipped
+   * to the source's circle); not yet on PC (the values are kept).
    */
   static constexpr int maxHeatHazeSources = 8;
   struct HeatHazeSource {
@@ -162,6 +164,20 @@ class RendererCorePostFx {
     for (auto& h : hazeSources) h.strength = 0;
   }
   const HeatHazeSource* getHeatHazeSources() const { return hazeSources; }
+  /**
+   * PS2: the frame's world -> clip matrix (column-major, Tyra's VU1-scaled
+   * projection) and the raster it was built for, so apply() can place the
+   * sources. RendererCore::applyPostFx() sets it from the frame's camera;
+   * without it (a splash, no 3D this frame) the haze pass draws nothing.
+   */
+  void setHeatHazeView(const float* viewProj, const float rasterW,
+                       const float rasterH) {
+    for (int k = 0; k < 16; k++) hazeVP[k] = viewProj[k];
+    hazeRasterW = rasterW;
+    hazeRasterH = rasterH;
+    hazeVPSet = true;
+  }
+  void clearHeatHazeView() { hazeVPSet = false; }
   bool heatHazeOn() const {
     if (haze == 0) return false;
     for (const auto& h : hazeSources)
@@ -222,10 +238,7 @@ class RendererCorePostFx {
             ((passes & PassGodRays) && rays != 0 && raysVis > 0.0F) ||
             ((passes & PassMotionBlur) && motionBlur != 0 && gs != nullptr &&
              gs->hasRealFrame())
-#if defined(TYRA_PC)
-            || ((passes & PassHeatHaze) && heatHazeOn())
-#endif
-    );
+            || ((passes & PassHeatHaze) && heatHazeOn()));
   }
 
   /**
@@ -354,6 +367,11 @@ class RendererCorePostFx {
   u8 gMixAmt;    // 0..128 mix amount
   u8 haze;       // heat haze strength, 0 = off
   HeatHazeSource hazeSources[maxHeatHazeSources];
+  float hazeVP[16];                 // PS2: see setHeatHazeView
+  float hazeRasterW, hazeRasterH;
+  bool hazeVPSet;
+  u32 hazeClock;                    // frames the haze has drawn (its phase)
+  qword_t* heatHazeQuads(qword_t* q, int fbVram, int fbBufW);
   u32 rng;
 
   bool hasGrading() const {
