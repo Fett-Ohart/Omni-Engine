@@ -549,6 +549,14 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
     glDepthFunc(GL_LEQUAL);
   }
   glDepthMask(zType == PipelineZTest_TestOnly ? GL_FALSE : GL_TRUE);
+  // The GS alpha test (pc_platform.cpp's uAlphaTest): clear cutout texels
+  // write neither colour nor depth. Alpha 1.0 here is the GS's 128.
+  if (zType == PipelineZTest_Standard) {
+    glEnable(GL_ALPHA_TEST);
+    glAlphaFunc(GL_GEQUAL, 1.0F / 128.0F);
+  } else {
+    glDisable(GL_ALPHA_TEST);
+  }
 
   const u8 addFix = bag->info ? bag->info->additiveBlendFix : 0;
   const u8 subFix = bag->info ? bag->info->subtractiveBlendFix : 0;

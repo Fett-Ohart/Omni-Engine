@@ -2707,6 +2707,9 @@ void TerrainGame::renderScene() {
   // need no per-object bookkeeping at all, only a distance test and a submit.
   { const u32 ct=costStart(); renderProcChunks(); costEnd("Procedural",-1,ct); }
   { const u32 ct=costStart(); renderProcInstances(); costEnd("Instances",-1,ct); }
+  // Ground cover (docs/ground-cover.md): opaque alpha-cutout cards, one bag
+  // per cover over the camera's ring of tiles.
+  { const u32 ct=costStart(); renderGroundCover(); costEnd("Ground_cover",-1,ct); }
   // Debug overlay: the collision boxes the walker and the camera boom test
   // (folds away entirely in a release build - DEBUG_SHOW_COLLISION).
   renderCollisionBoxes();

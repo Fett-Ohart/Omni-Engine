@@ -147,6 +147,7 @@ Each of these cost a debugging session; the fix is in the tree.
 | Memory card saves on the hard disk | Written; not yet run |
 | Audio | SDL2 audio device under the shared mixer; not yet listened to |
 | Billboard bags (rain, particle sprites) | Expanded into quads on the CPU like the PC (`platform/billboard_expand.hpp`); built, not yet seen in xemu |
+| Ground cover (grass cards) and the GS alpha test | Grass expanded on the CPU like the PC ([ground-cover.md](ground-cover.md) "PC and Xbox"); clear cutout texels dropped with `GL_ALPHA_TEST` (GEQUAL 1/128); the grass test project builds as an ISO, not yet seen in xemu |
 | Skinned meshes, fog, extra lights, packed meshes, post FX, shadows | Not yet (follows the PC target's order) |
 
 ## Plan from here

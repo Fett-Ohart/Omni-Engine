@@ -2234,6 +2234,15 @@ void TerrainGame::applyLayerResidency() {
       if (d.material >= 0 && d.material + f < (int)materialNeed.size())
         materialNeed[d.material + f] = 1;
   }
+#ifdef GROUND_COVER_ON
+  // Ground cover cards (docs/ground-cover.md) draw with their own material.
+  for (int k = 0; k < GROUND_COVER_COUNTS[currentScene]; ++k) {
+    const int mi = GROUND_COVER_DEFS[currentScene][k].material;
+    if (mi >= 0 && mi < (int)materialNeed.size()) materialNeed[mi] = 1;
+    const int ni = GROUND_COVER_DEFS[currentScene][k].nearMaterial;  // near clumps
+    if (ni >= 0 && ni < (int)materialNeed.size()) materialNeed[ni] = 1;
+  }
+#endif
   if (TERRAIN_TEXTURE >= 0 && TERRAIN_TEXTURE < (int)texNeed.size())
     texNeed[TERRAIN_TEXTURE] = 1;
   // Painted terrain layers keep their tiled textures resident with the scene.

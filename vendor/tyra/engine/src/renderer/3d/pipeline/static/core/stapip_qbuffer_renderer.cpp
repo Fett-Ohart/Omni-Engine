@@ -86,7 +86,9 @@ const u16 StaPipQBufferRenderer::buffersCount = 32;
 namespace {
 // Modified by TyraX: 57 packet qwords before the transient REF payloads were
 // made inline, plus 4 MVP, 3 light-matrix, 3 direction and 1 colour qwords.
-constexpr u16 kObjectDataPacketSize = 68;
+// Modified by TyraX: 68 -> 78 - the grass program's per-mesh block (3 + 7
+// qwords in two unpacks instead of the particle basis' 2 in one).
+constexpr u16 kObjectDataPacketSize = 78;
 constexpr u16 kSubmissionBatchSize = 4;
 constexpr u16 kQBufferCommandCapacity = 32;  // keep with buffersCount
 constexpr u16 kWorstBagPacketSize =
@@ -106,7 +108,7 @@ bool isTexturedProgram(const StaPipProgramName name) {
          name == StaPipClipTextureDirLights ||
          name == StaPipClipTextureColor || name == StaPipCullTextureEnv ||
          name == StaPipAsIsTextureEnv || name == StaPipClipTextureEnv ||
-         name == StaPipBillboardTexture;
+         name == StaPipBillboardTexture || name == StaPipBillboardGrass;
 }
 
 void recordGsPacket(StaPipTelemetry* telemetry, StaPipVU1Program* program,
@@ -1926,7 +1928,44 @@ void StaPipQBufferRenderer::sendObjectData(
   // bags never carry lighting (asserted in StaPipCore::render). Swapping
   // this basis and re-rendering the same bag draws the same centers for
   // another view (e.g. a portal's virtual camera).
-  if (bag->billboard != nullptr) {
+  if (bag->billboard != nullptr && bag->billboard->grass) {
+#if TYRA_STAPIP_STAMP
+    stampOk = false;
+#endif
+    // Added by TyraX: ground cover cards (stapip_billboard_g_vu1.vclpp). The
+    // phase gets 1024 added so the program's truncating fraction never sees
+    // a negative number (dot(xz, wave) stays far above -1024 on any map).
+    const StaPipBillboardBag* g = bag->billboard;
+    float ph = g->windTime - floorf(g->windTime);
+    {
+      alignas(16) const float gb[12] = {
+          g->right.x,        0.0F,           g->right.z,
+          0.0F,              g->grassHalfWidth, g->grassHeight,
+          4.0F * g->windAmp, 1024.0F + ph,   g->windDir.x,
+          0.0F,              g->windDir.z,   0.0F};
+      emitUnpack(objectDataPacket, VU1_BILLBOARD_BASIS_ADDR, gb, 3);
+    }
+    {
+      alignas(16) u64 rgbaq[2] = {
+          GS_SET_RGBAQ((u8)g->tint.r, (u8)g->tint.g, (u8)g->tint.b,
+                       (u8)g->tint.a, 0x3F800000),
+          GS_REG_RGBAQ};
+      // 12 wave, 13 RGBAQ, 14..17 the per-card fade + LOD (see the bag),
+      // 18 the pusher; 15..18 is the lights-colour area, unused by billboard
+      // bags. The push amplitude goes NEGATED (the program computes minus the
+      // falloff).
+      alignas(16) float wq[28] = {
+          g->windWave.x,    0.0F,         g->windWave.z,  0.0F,
+          0.0F,             0.0F,         0.0F,           0.0F,
+          g->fadeCenter.x,  g->edge0,     g->fadeCenter.z, g->lod0,
+          4.0F / 256.0F,    g->edge1,     -g->compK,      g->lod1,
+          2.0F / 256.0F,    g->innerA,    g->comp0,       g->size0,
+          4.0F / 256.0F,    g->innerB,    0.0F,           g->sizeK,
+          g->pushX,         g->pushK,     g->pushZ,       -g->pushAmp};
+      memcpy(&wq[4], rgbaq, sizeof(rgbaq));
+      emitUnpack(objectDataPacket, 12, wq, 7);
+    }
+  } else if (bag->billboard != nullptr) {
 #if TYRA_STAPIP_STAMP
     stampOk = false;
 #endif
@@ -2058,7 +2097,7 @@ void StaPipQBufferRenderer::setProgramsCache() {
   // as_is twin - and a class the project never draws can be dropped to buy
   // micro memory for a program the user wrote. Every class is kept unless a
   // game says otherwise, so this is the old hardcoded ten by default.
-  VU1Program* programs[13];  // ten class programs, two billboards, one decoder
+  VU1Program* programs[14];  // ten class programs, the billboards (+ grass), one decoder
   u32 count = 0;
   const struct {
     u32 bit;
@@ -2090,16 +2129,30 @@ void StaPipQBufferRenderer::setProgramsCache() {
   // ceiling falls back to the old separate packet, swapped in on demand.
   // Decided on every rebuild, because overrides and setResidentClasses change
   // the set's size at run time.
-  VU1Program* billboardPrograms[2] = {
+  // Modified by TyraX: the ground cover program (setGrassProgram) rides with
+  // the billboard family - resident or swapped together.
+  VU1Program* billboardPrograms[3] = {
       repository.getProgram(StaPipBillboardColor),
-      repository.getProgram(StaPipBillboardTexture)};
-  billboardsResident = programSetWords(programs, count) +
-                           programSetWords(billboardPrograms, 2) <=
-                       path1->getDrawFinishAddr();
-  if (billboardsResident) {
-    programs[count++] = billboardPrograms[0];
-    programs[count++] = billboardPrograms[1];
+      repository.getProgram(StaPipBillboardTexture),
+      repository.getProgram(StaPipBillboardGrass)};
+  const u32 billboardCount = grassProgram ? 3 : 2;
+  const u32 limit = path1->getDrawFinishAddr();
+  const u32 classWords = programSetWords(programs, count);
+  billboardsResident =
+      classWords + programSetWords(billboardPrograms, billboardCount) <= limit;
+  // Modified by TyraX: with ground cover, a set that cannot hold the whole
+  // family keeps the texture and grass programs resident and swaps only the
+  // COLOUR billboard program in on demand (untextured particles are the rare
+  // case; ground cover's baked streams need the grass program resident).
+  colorOnDemand = false;
+  if (!billboardsResident && grassProgram &&
+      classWords + programSetWords(billboardPrograms + 1, 2) <= limit) {
+    billboardsResident = true;
+    colorOnDemand = true;
   }
+  if (billboardsResident)
+    for (u32 b = colorOnDemand ? 1 : 0; b < billboardCount; ++b)
+      programs[count++] = billboardPrograms[b];
   auto& decoder = StaPipVU1Program::quantizedDecoder();
   quantizedDecoderResident = vu1Clipping &&
       programSetWords(programs, count) + decoder.getProgramSize() <= path1->getDrawFinishAddr();
@@ -2116,9 +2169,16 @@ void StaPipQBufferRenderer::setProgramsCache() {
   }
   if (!billboardsResident)
     billboardProgramsPacket =
-        path1->createProgramsCache(billboardPrograms, 2, 0);
+        path1->createProgramsCache(billboardPrograms, billboardCount, 0);
+  else if (colorOnDemand)
+    billboardProgramsPacket = path1->createProgramsCache(billboardPrograms, 1, 0);
   TYRA_LOG("StaPip VU1 program set: ", count, " programs, billboards ",
-           billboardsResident ? "resident" : "swapped on demand");
+           billboardsResident ? (colorOnDemand ? "resident (colour on demand)"
+                                               : "resident")
+                              : "swapped on demand",
+           grassProgram ? " (with ground cover)" : "", ", ",
+           programSetWords(programs, count), " of ",
+           path1->getDrawFinishAddr(), " words");
 }
 
 // TyraX addition: see the header. Safe to call at run time - a level that stops
@@ -2133,6 +2193,19 @@ void StaPipQBufferRenderer::setResidentClasses(const u32& mask) {
   DrawEpochs::globalsChanged();  // Modified by TyraX: stamp records
   if (programsPacket == nullptr) return;  // init() will build the right set
 
+  packet2_free(programsPacket);
+  setProgramsCache();
+  uploadPrograms();
+  clearLastProgramName();
+}
+
+// TyraX addition: see the header.
+void StaPipQBufferRenderer::setGrassProgram(const bool& enabled) {
+  if (enabled == grassProgram) return;
+  flushPendingPacket();
+  grassProgram = enabled;
+  DrawEpochs::globalsChanged();
+  if (programsPacket == nullptr) return;  // init() will build the right set
   packet2_free(programsPacket);
   setProgramsCache();
   uploadPrograms();
@@ -2308,8 +2381,10 @@ void StaPipQBufferRenderer::uploadPrograms() {
 // billboard set (both packets are prebuilt - this is one VIF1 MPG upload,
 // the VIF stalls it until VU1 halts, so it is safe mid-frame).
 void StaPipQBufferRenderer::ensureProgramSet(const bool& billboard) {
-  // Modified by TyraX: resident billboards (see setProgramsCache) never swap.
-  if (billboardsResident || billboardSetActive == billboard) return;
+  // Modified by TyraX: resident billboards (see setProgramsCache) never swap,
+  // except the colour program when it is on demand (needsSwappedSet).
+  if ((billboardsResident && !colorOnDemand) || billboardSetActive == billboard)
+    return;
   flushPendingPacket();
   billboardSetActive = billboard;
 
@@ -2822,7 +2897,16 @@ bool StaPipQBufferRenderer::beginBakedBag(StaPipBag* bag,
   if (bag == nullptr || packageSize == 0) return false;
   // Same two exclusions the retained cache and the submission-batch scope
   // make, for the same two reasons.
-  if (bag->billboard != nullptr || repository.hasAnyOverride()) return false;
+  // Modified by TyraX: except ground cover (StaPipBillboardBag::grass) while
+  // the billboard family is resident. Its per-frame inputs (camera basis,
+  // wind, fade) all travel in the object data sent before the stream, and its
+  // card array changes only when a block is regrown - so its stream is as
+  // static as a mesh's, and the whole block replays as one REF
+  // (docs/ground-cover.md). A swapped-on-demand set keeps the old route.
+  const bool grassBag =
+      bag->billboard != nullptr && bag->billboard->grass && billboardsResident;
+  if ((bag->billboard != nullptr && !grassBag) || repository.hasAnyOverride())
+    return false;
 
   StaPipVU1Program* program = getCullProgramByBag(bag);
   if (program == nullptr) return false;
@@ -5141,7 +5225,7 @@ __attribute__((noinline)) int StaPipQBufferRenderer::crossEmit(
     const u32 have = objectDataPending ? packet2_get_qw_count(packets[context]) : 0;
     if (have + hq + 1 + need + 4 + entryQw > packetSize) return 0;
   }
-  if (!billboardsResident && billboardSetActive) ensureProgramSet(false);
+  if (billboardSetActive) ensureProgramSet(false);
   if (tex != nullptr) {
     if (needT) {
       tb = stampPassTexUse(tex, func, &clutAddr, &clutPsm, &clutLoad, false);
@@ -5724,7 +5808,7 @@ u32 StaPipQBufferRenderer::stampPass(const PassDraw* list, u32 n, PassContext& c
         goto general;
 #endif
       }
-      if (!billboardsResident && billboardSetActive) ensureProgramSet(false);
+      if (billboardSetActive) ensureProgramSet(false);
       if (tex != nullptr) {
         if (needT) {
           tb = stampPassTexUse(tex, func, &clutAddr, &clutPsm, &clutLoad, false);
@@ -6767,6 +6851,8 @@ StaPipVU1Program* StaPipQBufferRenderer::getAsIsProgramByBag(
 
   // Modified by TyraX: billboard bags always use the billboard programs
   // (per-quad culling happens on VU1; there is no as_is/clip variant).
+  if (programType == StaPipVU1BillboardGrass)  // TyraX: ground cover
+    return getProgramByName(StaPipBillboardGrass);
   if (programType == StaPipVU1BillboardTexture)
     return getProgramByName(StaPipBillboardTexture);
   else if (programType == StaPipVU1BillboardColor)
@@ -6790,6 +6876,8 @@ StaPipVU1Program* StaPipQBufferRenderer::getClipProgramByBag(
   auto programType = getDrawProgramTypeByBag(bag);
 
   // Modified by TyraX: billboard bags always use the billboard programs.
+  if (programType == StaPipVU1BillboardGrass)  // TyraX: ground cover
+    return getProgramByName(StaPipBillboardGrass);
   if (programType == StaPipVU1BillboardTexture)
     return getProgramByName(StaPipBillboardTexture);
   else if (programType == StaPipVU1BillboardColor)
@@ -6836,6 +6924,8 @@ StaPipVU1Program* StaPipQBufferRenderer::getCullProgramByParams(
 StaPipVU1Program* StaPipQBufferRenderer::getCullProgramByType(
     const StaPipProgramType& programType) {
   // Modified by TyraX: billboard bags always use the billboard programs.
+  if (programType == StaPipVU1BillboardGrass)  // TyraX: ground cover
+    return getProgramByName(StaPipBillboardGrass);
   if (programType == StaPipVU1BillboardTexture)
     return getProgramByName(StaPipBillboardTexture);
   else if (programType == StaPipVU1BillboardColor)
@@ -6858,6 +6948,8 @@ StaPipProgramType StaPipQBufferRenderer::getDrawProgramTypeByBag(
   // Modified by TyraX: particle billboards - the vertex slot carries
   // centers, the ST slot the per-particle basis weights. The texture bag is
   // always present (params channel); a real image selects the T variant.
+  if (bag->billboard != nullptr && bag->billboard->grass)
+    return StaPipVU1BillboardGrass;  // TyraX: ground cover cards
   if (bag->billboard != nullptr)
     return bag->texture->texture != nullptr ? StaPipVU1BillboardTexture
                                             : StaPipVU1BillboardColor;
