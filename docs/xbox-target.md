@@ -29,6 +29,7 @@ a GPU, and puts only the console-specific parts in `vendor/tyra/xbox`:
 | Shared with PC, unchanged in behaviour | `pc_kernel.cpp` (threads, semaphores), `pc_memcard.cpp` (saves, here in `E:\UDATA\54595258`), `pc_hw_shadow.cpp`, `ps2sdk_stubs.cpp`, `pc_audio.cpp` (miniaudio, silent device for now), `disc_map_pc.cpp`, `vu0_raytracer_pc.cpp`, `pc/shim/`. |
 
 | `vendor/tyra/xbox/src/xbox_install.cpp` | The optional hard-drive install ([hdd-install.md](hdd-install.md)): copies the disc to `E:` on a background thread, and redirects reads of `D:\` paths to the copy once it is complete. |
+| `vendor/tyra/xbox/src/xbox_dxt.cpp`, `xbox_dxt.hpp` | Compressed, mipmapped textures for the 3D draws: see "Textures" below. |
 | `vendor/tyra/xbox/shaders/xbox_skin.vp`, `src/xbox_skin.cpp`, `engine/inc/platform/xbox_skin.hpp` | Skinning on the GPU: see "Skinning" below. |
 | `vendor/tyra/xbox/shaders/xbox_lit.vp` | The lit-bag vertex program (NV_vertex_program 1.0 assembly), compiled at build time by nxdk's `vp20compiler` into `xbox_shaders/xbox_lit.inl`. See "Vertex program" below. |
 | `vendor/tyra/xbox/src/xbox_strtod.cpp` | Real `strtod`/`strtof`/`strtold` (nxdk's are `assert(0)` stubs): every float read from text goes through them. |
@@ -59,6 +60,41 @@ shader. On Xbox, `xbox_lit.vp` does the same on the NV2A's vertex unit:
 CPU into vertex colours) to compare. The hello sample (lit crate and pine)
 gives the same picture both ways; the roads example, whose bags are pre-lit,
 went from ~32 to ~36 fps in xemu from the one-span draws.
+
+### Textures (DXT and mipmaps)
+
+The PS2 keeps 4- and 8-bit palettized textures in its 4 MB of VRAM. The
+Xbox has no VRAM of its own: textures come out of the 64 MB the game uses.
+pbGL stores them as 32-bit RGBA without compressed formats, so the 3D
+draws' textures go around it (`xbox_dxt.cpp`):
+
+- At first use each texture is encoded once on the CPU into **DXT1** (every
+  texel opaque or clear: cutouts keep a 1-bit alpha) or **DXT5** (smooth
+  alpha), with **every mip level** down to 1x1. Cutout mips keep clear or
+  opaque texels and average only the opaque colours, so leaves neither
+  fade nor grow dark fringes far away.
+- The blocks sit in contiguous memory the NV2A reads directly. The draw
+  binds a 2x2 stand-in through pbGL (so pbGL sets the combiner up for a
+  textured draw), then writes texture unit 0's registers itself inside its
+  own push-buffer span, and unbinds afterwards so pbGL resends its own
+  texture next time.
+- Filtering is trilinear with a mip bias of -0.5: plain trilinear read as
+  soft next to the PS2, which draws without mipmaps.
+- `forgetTexture` (a texture's destructor) queues the compressed copy; it
+  is freed after the next swap, when the GPU is done with it.
+- Sprites, fonts and render targets (camera feeds, mirrors) stay on pbGL's
+  uncompressed path. So does a texture that is not a power of two or is
+  under 4 texels on a side.
+- The log line every 5 s adds `N DXT textures X KB (RGBA Y KB)`. The roads
+  example: 42 textures in 1.0 MB instead of 3.1 MB, mips included; the
+  character-generator example: 1.5 MB instead of 4.7 MB. Encoding quality
+  on the roads and character textures: 32-45 dB PSNR.
+- `-DTYRA_XBOX_RGBA_TEXTURES=ON` keeps the old uncompressed path to
+  compare.
+
+Higher-resolution textures for the Xbox than the PS2 build ships (the
+"sharper textures" pick) are the next step: the same encoder, fed by a
+larger source the build puts on the Xbox disc.
 
 ### Skinning (GPU)
 
@@ -216,7 +252,8 @@ Each of these cost a debugging session; the fix is in the tree.
 | Static pipeline: colours, textures, directional lighting, depth modes | Works, drawn as inline arrays, lighting in an NV2A vertex program; env pass, add/sub blending written, not yet seen. The log prints `N fps, V vertices a frame, R push rewinds` every 5 s |
 | Editor-made games (texture-feeds, mirror-room, vehicle-playground examples) | Boot and draw; vehicle-playground (roads, traffic, 65,000 vertices a frame) matches the PC picture at ~32 fps in xemu |
 | Mirrors (re-drawn geometry) and camera feeds (render to texture) | Work, matching the PS2 pictures; raytraced mirror is sky only |
-| Sprites (the logo) | Works |
+| Sprites (the logo) | Works; animated boot splashes (flipbooks) play |
+| Textures | 3D textures DXT1/DXT5 with mipmaps ("Textures" above) |
 | Controllers | XID driver: a controller plugs in under xemu and its reports arrive; button and pressure mapping not yet checked with a pad (xemu ignored synthetic key presses) |
 | 128 MB consoles | The XBE asks for all memory; needs an upgraded console + modded BIOS to get it |
 | Install to hard drive | Works in xemu: copies the disc to `E:`, the next boot reads from it ([hdd-install.md](hdd-install.md)) |

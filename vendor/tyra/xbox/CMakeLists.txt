@@ -105,6 +105,11 @@ option(TYRA_XBOX_CPU_LIGHTING "Lighting and skinning on the CPU, not the NV2A" O
 if(TYRA_XBOX_CPU_LIGHTING)
   target_compile_definitions(tyra_xbox PRIVATE TYRA_XBOX_CPU_LIGHTING=1)
 endif()
+# 3D textures as uncompressed RGBA, as before DXT (for comparing).
+option(TYRA_XBOX_RGBA_TEXTURES "Uncompressed 3D textures, no mipmaps" OFF)
+if(TYRA_XBOX_RGBA_TEXTURES)
+  target_compile_definitions(tyra_xbox PRIVATE TYRA_XBOX_RGBA_TEXTURES=1)
+endif()
 target_compile_definitions(tyra_xbox PUBLIC TYRA_PC=1 TYRA_XBOX=1)
 target_include_directories(tyra_xbox PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/shim

@@ -14,6 +14,7 @@
 #include "platform/billboard_expand.hpp"
 #include "platform/pc.hpp"
 #include "platform/xbox_skin.hpp"
+#include "xbox_dxt.hpp"
 
 #include <hal/video.h>
 #include <hal/debug.h>
@@ -62,6 +63,10 @@ constexpr int kWidth = 640;
 constexpr int kHeight = 480;
 bool started = false;
 std::unordered_map<const Texture*, GLuint> textures;
+std::unordered_map<const Texture*, XboxDxt::Texture> dxtTextures;
+// Forgotten DXT textures wait here for the swap (the GPU may still read
+// them for draws already in the push buffer).
+std::vector<XboxDxt::Texture> dxtGraveyard;
 
 // Per-draw scratch arrays. The draw sends them to the GPU in immediate mode
 // (glBegin/glVertex), which pbGL writes straight into the push buffer. Its
@@ -111,6 +116,20 @@ uint32_t* pushCursor() {
   return p;
 }
 
+// --- Compressed textures (xbox_dxt.hpp). A 3D draw whose texture is DXT
+// binds a 2x2 stand-in through pbGL (so pbGL sets up the combiner for a
+// textured draw), and the draw's own push-buffer span then writes the real
+// texture into unit 0. Unbinding afterwards makes pbGL resend its own
+// texture on its next draw.
+const XboxDxt::Texture* pendingDxt = nullptr;
+bool pendingAlphaKill = false;
+
+void endPendingTexture() {
+  if (!pendingDxt) return;
+  pendingDxt = nullptr;
+  glBindTexture(GL_TEXTURE_2D, 0);
+}
+
 void reservePush(size_t words) {
   uint32_t* p = pushCursor();
   if (!pushHead) pushHead = p;
@@ -145,6 +164,7 @@ void drawInline(GLenum prim, u32 n, const Vec4* pos,
 
   const DWORD stride = words * 4;
   uint32_t* p = pb_begin();
+  if (pendingDxt) p = XboxDxt::push(p, *pendingDxt, pendingAlphaKill);
   p = pushFormat(p, kAttrPos, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
                  stride);
   p = pushFormat(p, kAttrColor, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_D3D,
@@ -176,6 +196,7 @@ void drawInline(GLenum prim, u32 n, const Vec4* pos,
                  0);
   p = pushFormat(p, kAttrTex0, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0, 0);
   pb_end(p);
+  endPendingTexture();
   frameVerts += n;
 }
 
@@ -249,6 +270,7 @@ void drawInlineLit(GLenum prim, u32 n, const Vec4* pos, const Vec4* nrm,
   pbgl_state_flush();  // textures, blending, depth: what glBegin would send
   const DWORD stride = words * 4;
   uint32_t* p = pb_begin();
+  if (pendingDxt) p = XboxDxt::push(p, *pendingDxt, pendingAlphaKill);
   p = pushFormat(p, kAttrPos, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
                  stride);
   p = pushFormat(p, kAttrNormal, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
@@ -294,6 +316,7 @@ void drawInlineLit(GLenum prim, u32 n, const Vec4* pos, const Vec4* nrm,
                  0);
   p = pushFormat(p, kAttrTex0, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0, 0);
   pb_end(p);
+  endPendingTexture();
   frameVerts += n;
 }
 
@@ -322,6 +345,7 @@ void drawInlineSkin(GLenum prim, u32 n, const XboxSkin::DrawPart& part,
   pbgl_state_flush();
   const DWORD stride = words * 4;
   uint32_t* p = pb_begin();
+  if (pendingDxt) p = XboxDxt::push(p, *pendingDxt, pendingAlphaKill);
   p = pushFormat(p, kAttrPos, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 3,
                  stride);
   p = pushFormat(p, kAttrWeight, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 4,
@@ -364,6 +388,7 @@ void drawInlineSkin(GLenum prim, u32 n, const XboxSkin::DrawPart& part,
   for (DWORD attr : {kAttrPos, kAttrWeight, kAttrNormal, kAttrJoints, kAttrTex0})
     p = pushFormat(p, attr, NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F, 0, 0);
   pb_end(p);
+  endPendingTexture();
   frameVerts += n;
 }
 
@@ -481,6 +506,8 @@ void endFrame(RendererCore*) {
   // here, or a pipelined frame's scene lands after the next frame's clear.
   Vif1Queue::beforeForeignWork();
   pbgl_swap_buffers();  // waits for the GPU and rewinds the push buffer
+  for (XboxDxt::Texture& t : dxtGraveyard) XboxDxt::release(&t);
+  dxtGraveyard.clear();
   pushHead = pushCursor();
   // Once every 5 s: frame rate and load, for xemu runs and soak logs.
   static unsigned frames = 0;
@@ -492,8 +519,12 @@ void endFrame(RendererCore*) {
   frameVerts = frameRewinds = 0;
   const DWORD now = GetTickCount();
   if (now - since >= 5000) {
-    printf("TyraX Xbox: %u fps, %lu vertices a frame, %lu push rewinds\n",
-           frames * 1000 / (now - since), verts / frames, rewinds);
+    uint32_t dxtBytes = 0, rgbaBytes = 0, dxtCount = 0;
+    XboxDxt::totals(&dxtBytes, &rgbaBytes, &dxtCount);
+    printf("TyraX Xbox: %u fps, %lu vertices a frame, %lu push rewinds, "
+           "%u DXT textures %u KB (RGBA %u KB)\n",
+           frames * 1000 / (now - since), verts / frames, rewinds, dxtCount,
+           dxtBytes / 1024, rgbaBytes / 1024);
     frames = 0;
     verts = rewinds = 0;
     since = now;
@@ -579,6 +610,40 @@ GLuint textureFor(Texture* tex) {
   return id;
 }
 
+// The 3D draws' textures, compressed (xbox_dxt.hpp) unless the build asks
+// for the uncompressed path (TYRA_XBOX_RGBA_TEXTURES) or the texture cannot
+// be (a render target, a size that is not a power of two).
+const XboxDxt::Texture* dxtFor(Texture* tex) {
+#if defined(TYRA_XBOX_RGBA_TEXTURES)
+  (void)tex;
+  return nullptr;
+#else
+  if (shownTargets.count(tex)) return nullptr;
+  auto it = dxtTextures.find(tex);
+  if (it != dxtTextures.end())
+    return it->second.offset ? &it->second : nullptr;
+  XboxDxt::Texture& t = dxtTextures[tex];
+  if (tex->core && tex->core->data) {
+    const auto rgba = toRgba(tex);
+    if (!XboxDxt::make(rgba.data(), tex->core->width, tex->core->height, &t))
+      t = XboxDxt::Texture{};
+  }
+  return t.offset ? &t : nullptr;
+#endif
+}
+
+GLuint dxtStandIn() {
+  static GLuint id = 0;
+  if (id) return id;
+  const unsigned char white[16] = {255, 255, 255, 255, 255, 255, 255, 255,
+                                   255, 255, 255, 255, 255, 255, 255, 255};
+  glGenTextures(1, &id);
+  glBindTexture(GL_TEXTURE_2D, id);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+               white);
+  return id;
+}
+
 unsigned char toByte(float v) {
   return static_cast<unsigned char>(std::clamp(v, 0.0F, 255.0F));
 }
@@ -615,6 +680,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   // quads, so expand them here (platform/billboard_expand.hpp).
   static Platform::BillboardExpander billboards;
   bag = billboards.expand(bag);
+  pendingDxt = nullptr;
   if (!bag || bag->count == 0 || !bag->vertices) return;
   const u32 n = bag->count;
   const auto& settings = core->getSettings();
@@ -746,7 +812,10 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
       }
     }
     glEnable(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, textureFor(bag->texture->texture));
+    const XboxDxt::Texture* dxt = dxtFor(bag->texture->texture);
+    glBindTexture(GL_TEXTURE_2D,
+                  dxt ? dxtStandIn() : textureFor(bag->texture->texture));
+    pendingDxt = dxt;
     setModulate2x(true);
   } else {
     glDisable(GL_TEXTURE_2D);
@@ -762,6 +831,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   glDepthMask(zType == PipelineZTest_TestOnly ? GL_FALSE : GL_TRUE);
   // The GS alpha test (pc_platform.cpp's uAlphaTest): clear cutout texels
   // write neither colour nor depth. Alpha 1.0 here is the GS's 128.
+  pendingAlphaKill = zType == PipelineZTest_Standard;
   if (zType == PipelineZTest_Standard) {
     glEnable(GL_ALPHA_TEST);
     glAlphaFunc(GL_GEQUAL, 1.0F / 128.0F);
@@ -853,6 +923,11 @@ void forgetTexture(const Texture* texture) {
     textures.erase(it);
   }
   shownTargets.erase(texture);
+  auto dxt = dxtTextures.find(texture);
+  if (dxt != dxtTextures.end()) {
+    if (dxt->second.memory) dxtGraveyard.push_back(dxt->second);
+    dxtTextures.erase(dxt);
+  }
 }
 
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
