@@ -52,8 +52,9 @@ diff:
   feeds and re-drawn mirrors work on both (2026-12-21).
 - Lit spheres in texture-feeds show light stripes on Xbox (a second pass
   fighting the first in depth?), not on PC.
-- A vertex-program path on the NV2A instead of CPU lighting, and the PC
-  target's later pipeline features as they land.
+- Lit bags are lit by an NV2A vertex program (2026-12-21,
+  `vendor/tyra/xbox/shaders/xbox_lit.vp`). Next: skinning (DynPip) in a
+  vertex program, then the PC target's later pipeline features as they land.
 - Shared with PS2/PC: per-platform button prompts. The hard-drive install
   works on Xbox and (opt-in, `TYRA_PS2_HDD_INSTALL`) on PS2
   (docs/hdd-install.md); still to do: a game menu that offers it, a check on
