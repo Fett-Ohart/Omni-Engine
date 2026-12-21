@@ -67,6 +67,12 @@ struct MtlMaterial {
     std::string refl;           // refl sphere map ("" = not reflective)
     float reflStrength = 0.0f;  // reflection strength 0..1 (refl -mm gain)
     bool reflRounded = false;   // -rounded: centroid-radial env normals
+    // "# tyra-wet [dark] [dryShine]" (docs/weather.md "Wet surfaces"): the
+    // material follows the weather's wetness - `dark` 0..1 is how much darker
+    // it is fully wet, `dryShine` 0..1 the share of its refl strength it keeps
+    // dry. wetDark < 0 = not a wet material.
+    float wetDark = -1.0f;
+    float wetShine = 0.3f;
 };
 
 // Loads a Wavefront .obj (+ its .mtl material libraries, resolved relative to
@@ -96,6 +102,13 @@ bool load(const std::string& path, Model& out,
 // file order. Returns false when the file cannot be read or defines no
 // materials.
 bool loadMtl(const std::string& path, std::vector<MtlMaterial>& out);
+
+// The materials of a static .obj marked "# tyra-wet" (name, wetDark,
+// wetShine only), resolved through the same libraries load() uses - the
+// override alone, or the sibling .mtl plus every mtllib - but without parsing
+// the geometry. Returns false when there are none.
+bool wetMaterials(const std::string& objPath, const std::string& overrideMtl,
+                  std::vector<MtlMaterial>& out);
 
 // Applies a material library as an OVERRIDE to an already-parsed model (a
 // glbparser Baked or Skel - both expose .parts[i].{material,baseColor,image}

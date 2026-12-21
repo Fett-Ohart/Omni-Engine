@@ -371,6 +371,12 @@ verified in PCSX2 only.
 - Reflection views (the env probe) show the wet tint and the puddles, but no
   pools, halos, streaks or rain: those are per-frame bags built for the main
   eye, and a rebuild per view was not worth it yet.
+- ~~**Wet surfaces beyond roads**~~: done (docs/weather.md "Wet surfaces":
+  `# tyra-wet` on any material, Set Weather *Wet* for wetness with no rain;
+  checked in PCSX2 and on PC). Still open: a wet look in the editor viewport,
+  wetness per room or per object (one weather state drives every wet material
+  in the scene), procedural scatter instances and animated models reading the
+  mark, and a physical-PS2 look.
 
 ## Road drawing: what the first version left out (2026-10-03)
 

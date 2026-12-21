@@ -395,6 +395,19 @@ class TerrainGame : public Tyra::Game {
     std::unique_ptr<Tyra::StaPipInfoBag> envInfoBag;
     std::unique_ptr<Tyra::StaPipColorBag> envColorBag;
     std::unique_ptr<Tyra::StaPipTextureBag> envTexBag;
+    // Wet surface (docs/weather.md "Wet surfaces"): a material marked
+    // "# tyra-wet" darkens with the weather's wetness by a SUBTRACTIVE second
+    // draw of the base bag (Cd - Cs*FIX/128 over its own pixels = the base
+    // colour times 1 - FIX/128), drawn only while wet - a dry frame costs one
+    // compare. wetBag mirrors the base bag's current binding on every submit
+    // (a LOD tier re-aims it), like silBag; wetInfoBag is the base info with
+    // the blend changed. envFix is the authored env pass FIX the wetness
+    // scales between wetShine and 1.
+    float wetDark = -1.0F;
+    float wetShine = 1.0F;
+    unsigned char envFix = 0;
+    std::unique_ptr<Tyra::StaPipBag> wetBag;
+    std::unique_ptr<Tyra::StaPipInfoBag> wetInfoBag;
     // The projected-silhouette caster bag (TYRA_CHEAP_PROJ_CASTER). Shares
     // this part's vertex array like the env pass does, but carries NEITHER a
     // texture bag NOR per-vertex colours: the shadow map is coverage-only, so
@@ -503,6 +516,11 @@ class TerrainGame : public Tyra::Game {
     std::unique_ptr<Tyra::StaPipColorBag> emisColorBag;
     std::unique_ptr<Tyra::StaPipTextureBag> emisTexBag;
   };
+  // Skin overlays (docs/skin-overlays.md): grime, damage, running water.
+  struct SkinOvTex {
+    Tyra::Texture* base = nullptr;
+    std::vector<Tyra::Texture*> stages;  // palette variants, one per level step
+  };
   struct ObjectGeometry {
     std::vector<GeoPart> parts;
     // objectMayBlend's cache: -1 = not judged for `blendKey` yet.
@@ -576,6 +594,7 @@ class TerrainGame : public Tyra::Game {
       // A creator option this object is not wearing (applyLook): skinned
       // with the rest, never drawn.
       bool hidden = false;
+      u32 skinOvPinned = 0;  // renderSkinOverlays: what the packages were pinned for
     };
     std::vector<AnimPart> animParts;
     // What applyLook last applied: the palette variant the texture bags point
@@ -586,6 +605,32 @@ class TerrainGame : public Tyra::Game {
     std::unique_ptr<Tyra::StaPipInfoBag> animInfoBag;
     // The parts named "clear:" (translucent plastic): blended, no z write.
     std::unique_ptr<Tyra::StaPipInfoBag> animClearInfoBag;
+    // Skin overlays (renderSkinOverlays, docs/skin-overlays.md): slot 0 grime,
+    // 1 damage, 2 running water, each an extra blended pass over the parts
+    // whose texture path matches.
+    struct SkinOvPart {
+      int part = -1;
+      std::unique_ptr<Tyra::StaPipBag> bag, truthBag;
+      std::unique_ptr<Tyra::StaPipTextureBag> texBag;
+      std::unique_ptr<Tyra::StaPipColorBag> colorBag, truthColorBag;
+      Tyra::Color tint, truthTint;
+      BagArray<Tyra::Color> vcol;  // wash front: grime alpha per vertex
+      BagArray<Tyra::Vec4> sts;    // water: projected, scrolling streak UVs
+      std::vector<float> order;    // wash order per vertex
+      const Tyra::Vec4* orderFor = nullptr;
+    };
+    struct SkinOverlay {
+      char texKey[64] = {0}, match[32] = {0};
+      float soft = -1.0F, strength = -1.0F;
+      size_t partCount = 0;
+      SkinOvTex* tex = nullptr;     // grime/damage palette stages
+      Tyra::Texture* water = nullptr;      // slot 2
+      std::vector<SkinOvPart> parts;
+    };
+    SkinOverlay skinOv[3];
+    std::unique_ptr<Tyra::StaPipInfoBag> skinOvInfo;
+    bool skinOvAny = false;
+    float skinOvTime = 0.0F;
     Tyra::M4x4 animMat;
     Tyra::M4x4 animLightMat;  // rotation/reflection only; scale is not light gain
     u32 animLastTick = 0;  // animLodTick of the last in-view frame; 0 = never
@@ -736,7 +781,11 @@ class TerrainGame : public Tyra::Game {
     // Texture filtering ("# tyra-filter" / .tmdl part flags,
     // docs/texture-filtering.md): 0 smooth, 1 pixel, 2 pixel close-up. Copied
     // into every StaPipTextureBag drawn from this part.
-    unsigned char textureFilter = 0;
+    unsigned char textureFilter = 0;    // Wet surface ("# tyra-wet", docs/weather.md "Wet surfaces"): how much
+    // darker fully wet (< 0 = not a wet material) and the share of the refl
+    // strength kept while dry. From WET_MATERIALS at load.
+    float wetDark = -1.0F;
+    float wetShine = 1.0F;
   };
   struct GameModel {
     std::vector<GameModelPart> parts;  // empty = missing/unparseable model
@@ -876,6 +925,11 @@ class TerrainGame : public Tyra::Game {
   void renderObjectBag(int owner, Tyra::StaPipBag* bag);
   void renderWorldBag(Tyra::StaPipBag* bag, unsigned char recordVis = 0);
   void fillAnimLightColors(int i);
+  // Skin overlays (docs/skin-overlays.md): grime, damage, running water.
+  std::map<std::string, SkinOvTex> skinOvTextures;  // kept for the session
+  SkinOvTex* skinOvTexture(const char* path, float soft, float strength);
+  void syncSkinOverlays(int i);
+  void renderSkinOverlays(int i, int p, bool truth);
   unsigned int dynamicReceiverGeneration_ = ~0U;
   void updateDynLitObjects();
   void fillDynLitColors(int index);
@@ -945,7 +999,9 @@ class TerrainGame : public Tyra::Game {
     // (shared page) texture. {0,0,1,1} = no atlas.
     float uvRect[4] = {0.0F, 0.0F, 1.0F, 1.0F};
     // Texture filtering ("# tyra-filter"), see GameModelPart.
-    unsigned char textureFilter = 0;
+    unsigned char textureFilter = 0;    // Wet surface ("# tyra-wet"), see GameModelPart.
+    float wetDark = -1.0F;
+    float wetShine = 1.0F;
   };
   std::vector<GameMaterial> gameMaterials;
   void loadMaterialAsset(int index);

@@ -125,6 +125,7 @@ std::string weatherHeaderSource(const std::vector<SceneWeather>& scenes);
 // The weather core compiled for the host (the viewport preview and the check).
 struct WeatherSim {
     float rain = 0, wet = 0;
+    float damp = 0;  // Set Weather "Wet": wetness with no rain
     float from = 0, to = 0, time = 0, span = 0;  // the transition in flight
     void reset(float intensity);
     void request(int kind, float intensity, float seconds);
