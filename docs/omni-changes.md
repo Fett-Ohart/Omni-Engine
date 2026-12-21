@@ -34,6 +34,10 @@ that only touch the PS2 side are offered back upstream.
 | 18 | PC lights, fog and shadows; PC/PS2 side-by-side check; fix for `StaticPipeline::render(mesh)` drawing nothing on PS2 | PC target + PS2 fix |
 | 19 | The fork is named TyraX Omni: README note, NOTICE addendum, this list | Docs |
 | 20 | Soak runs on PC: `TYRAX_SOAK`, `soak.log`, crash and hang reports, PS2-equivalent memory figure | PC target |
+| 21 | Room packs: a streaming layer loads from disc in one background sweep (`packs/s<scene>_l<layer>.pak`, `FileUtils::discPackOpen/Poll/Release`) instead of one seek per file | PS2 performance |
+| 22 | Stamped draws get their extra light passes (a stamped bag only ever got its one light slot; the lamp post stayed dark on PS2) | PS2 fix |
+| 23 | Room packs store their PNGs uncompressed (zlib level 0), so the console copies instead of inflating | PS2 performance |
+| 24 | Room packs carry baked textures (TTEX, the loader's own layout): no libpng work on the console | PS2 performance |
 | 25 | Xbox boots in xemu and draws the hello scene; nxdk/pbGL traps fixed and documented | Xbox target |
 | 26 | Front page: TyraX Omni engine logo banner, three-systems picture, status per system | Docs |
 | 27 | Camera feeds / hand mirrors on PC and Xbox (render-target hooks), Xbox controllers through the XID driver (pressure, rumble), 128 MB XBE flag | PC + Xbox targets |
@@ -41,10 +45,13 @@ that only touch the PS2 side are offered back upstream.
 | 29 | Xbox draws as NV2A inline arrays in a 4 MB push buffer that rewinds when full (the 512 KB default overflowed past ~7,700 vertices); fps log line | Xbox target |
 | 30 | Roads, traffic, weather (rain, wet roads, puddles), lit street lamps, breakable street furniture, road streaming and shared model geometry: upstream PR #285 merged in (project format 147; its road formats renumbered 133-147). Also: rain and other billboard sprites draw on PC and Xbox, and a rare PC crash on exit is fixed | Upstream port + PC target |
 | 31 | PS2 half of the optional hard-drive install, opt-in (`TYRA_PS2_HDD_INSTALL`): copies a disc boot to the hard disk's `__common` and reads from it; room packs skipped once installed; default build unchanged | PS2 (opt-in) |
+| 32 | Skin overlays on animated objects: grime, damage and running-water passes (`ObjectRef::setSkinOverlay` and friends), zero cost when unused | PS2 feature |
 | 33 | PC: projective S/T/Q texture coordinates and projected-shadow slots as render targets; parity picture is now examples/lighting | PC target |
 | 34 | Wet surfaces on any material (`# tyra-wet`, Material Editor switch): darker and shinier with the weather's wetness; Set Weather *Wet* (soaked, no rain) | Editor + generated game |
 | 35 | Ground cover: grass that grows by itself on painted terrain, with wind, push-away and cheap far cells - upstream's unmerged `dynamic-vegetation` branch merged in (project format 148, upstream's v130; version 2.18.0). PC and Xbox draw it too, and now run the GS alpha test, so clear cutout texels no longer hide what is behind them | Upstream port + PC/Xbox targets |
+| 36 | Skin overlays draw only the covered triangles; water streaks scroll by rotating their palette (shower pass 31 to 1.6 ms) | PS2 performance |
 | 37 | Xbox: real `strtod`/`strtof`, `printf` floats (PDCLib patch in `setup.sh`), and the recorded 3D drawn before sprites and the swap; the roads example now boots and draws on Xbox | Xbox target |
+| 38 | glb import reads the UV set named by the material's `baseColorTexture.texCoord` (it always read `TEXCOORD_0`) | Editor fix |
 
 ## Platform rule
 
