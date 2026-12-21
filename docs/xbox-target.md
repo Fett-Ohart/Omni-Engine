@@ -61,6 +61,32 @@ CPU into vertex colours) to compare. The hello sample (lit crate and pine)
 gives the same picture both ways; the roads example, whose bags are pre-lit,
 went from ~32 to ~36 fps in xemu from the one-span draws.
 
+### Video modes (480p, 720p, widescreen)
+
+The Xbox dashboard stores what the player's TV takes: widescreen, and
+which HDTV modes (480p, 720p, 1080i) are allowed. `initWindow` follows it:
+
+- **720p** when the dashboard allows it (and the HD AV pack is in): a
+  1280x720 buffer, 16:9. It costs fill rate (3x the pixels of 640x480) and
+  ~10 MB more memory for the bigger colour, depth and render-target
+  buffers (the roads example's MEM line went from 10.8 to 24.9 MB).
+  `-DTYRA_XBOX_NO_720P=ON` keeps a game at 640x480.
+- Otherwise **640x480**, which nxdk turns into **480p** by itself when the
+  dashboard allows it and the cable is component, else 480i.
+- **Widescreen** (dashboard setting) at 640x480: anamorphic, like the PS2's
+  widescreen. `initWindow` returns 16:9, so the engine widens its
+  projection (`RendererSettings::setWidescreen`), and `drawStaticBag`
+  squeezes the picture by the TV's shape (`screenAspect`) instead of the
+  buffer's; the TV stretches it back.
+- The log prints the mode and the dashboard flags, e.g.
+  `video up, 1280x720 720p, 16:9 (dashboard flags 004b0104)`.
+
+Testing in xemu: the flags live in the EEPROM's user section (offset
+0x94, then the section's checksum at 0x60), and `[sys] avpack = 'hdtv'` in
+`xemu.toml` plugs in the HD AV pack. `-DTYRA_XBOX_TEST_VIDEO_FLAGS=0x...`
+makes a build pretend other flags (720p still needs the real ones, since
+nxdk checks them when it sets the mode).
+
 ### Textures (DXT and mipmaps)
 
 The PS2 keeps 4- and 8-bit palettized textures in its 4 MB of VRAM. The
@@ -253,6 +279,7 @@ Each of these cost a debugging session; the fix is in the tree.
 | Editor-made games (texture-feeds, mirror-room, vehicle-playground examples) | Boot and draw; vehicle-playground (roads, traffic, 65,000 vertices a frame) matches the PC picture at ~32 fps in xemu |
 | Mirrors (re-drawn geometry) and camera feeds (render to texture) | Work, matching the PS2 pictures; raytraced mirror is sky only |
 | Sprites (the logo) | Works; animated boot splashes (flipbooks) play |
+| Video modes | 480i/480p, 720p and widescreen from the dashboard settings ("Video modes" above); checked in xemu |
 | Textures | 3D textures DXT1/DXT5 with mipmaps ("Textures" above) |
 | Controllers | XID driver: a controller plugs in under xemu and its reports arrive; button and pressure mapping not yet checked with a pad (xemu ignored synthetic key presses) |
 | 128 MB consoles | The XBE asks for all memory; needs an upgraded console + modded BIOS to get it |

@@ -57,6 +57,8 @@ diff:
   `xbox_skin.vp` (2026-12-21). Left: parts over 48 joints split by joint
   set instead of the CPU fallback; the PC target's later pipeline features
   as they land.
+- Video modes follow the dashboard: 720p, 480p, widescreen (2026-12-21).
+  Left: anti-aliasing; 2D (HUD, menus) at 720p is the PS2 raster stretched.
 - Textures are DXT1/DXT5 with mipmaps (2026-12-21). Next: higher-res
   Xbox-only texture sources on the disc (the editor's build writes them),
   encoded by the same code.
