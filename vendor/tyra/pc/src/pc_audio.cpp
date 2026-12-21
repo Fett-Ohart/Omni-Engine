@@ -20,8 +20,17 @@
 #define MA_NO_RESOURCE_MANAGER
 #define MA_NO_NODE_GRAPH
 #define MA_NO_ENGINE
+#if defined(NXDK)
+// The original Xbox has none of miniaudio's PC sound back ends: compile only
+// the null one (its decoders are still used); the device is SDL's, below.
+#define MA_ENABLE_ONLY_SPECIFIC_BACKENDS
+#define MA_ENABLE_NULL
+#endif
 #define MA_IMPLEMENTATION
 #include "miniaudio.h"
+#if defined(NXDK)
+#include <SDL.h>
+#endif
 
 #include <audsrv.h>
 
@@ -202,6 +211,34 @@ void decodeAdpcm(const uint8_t* data, size_t bytes, Sample& out) {
   }
 }
 
+#if defined(NXDK)
+// The original Xbox: the same mixer, played through nxdk's SDL2 audio (the
+// console's AC97 codec). miniaudio has no Xbox back end, and its own threads
+// do not start under nxdk; SDL converts the float stereo to what the codec
+// takes.
+void sdlCallback(void*, Uint8* stream, int len) {
+  callback(nullptr, stream, nullptr, static_cast<ma_uint32>(len / 8));
+}
+
+bool startDevice() {
+  if (deviceUp) return true;
+  if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) return false;
+  SDL_AudioSpec want = {}, have = {};
+  want.freq = kRate;
+  want.format = AUDIO_F32SYS;
+  want.channels = 2;
+  want.samples = 512;
+  want.callback = sdlCallback;
+  const SDL_AudioDeviceID dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
+  if (!dev) {
+    printf("TyraX Xbox: no audio device (%s)\n", SDL_GetError());
+    return false;
+  }
+  SDL_PauseAudioDevice(dev, 0);
+  deviceUp = true;
+  return true;
+}
+#else
 bool startDevice() {
   if (deviceUp) return true;
   ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
@@ -226,6 +263,7 @@ bool startDevice() {
   deviceUp = true;
   return true;
 }
+#endif
 
 }  // namespace
 

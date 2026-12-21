@@ -41,12 +41,14 @@ fetch https://github.com/fgsfdsfgs/pbgl.git "$PBGL_COMMIT" "$ROOT/pbgl"
 fetch https://github.com/ps2dev/ps2sdk.git "$PS2SDK_COMMIT" "$ROOT/ps2sdk"
 
 # nxdk builds its libraries (and cxbe / extract-xiso) the first time a sample
-# is built: hello++ brings libc++, sdl brings SDL2, libpng and zlib.
+# is built: hello++ brings libc++, sdl brings SDL2, libpng and zlib. They take
+# the sample's CFLAGS, and nxdk sets no optimisation level of its own: built
+# plainly, libc, libc++, SDL and pbkit are all -O0. Pass -O2.
 export NXDK_DIR="$ROOT/nxdk"
 export PATH="$NXDK_DIR/bin:$PATH"
 for s in hello++ sdl; do
   echo "[xbox] building nxdk libraries ($s sample)..."
-  make -C "$NXDK_DIR/samples/$s" -j"$(nproc)" >/dev/null
+  make -C "$NXDK_DIR/samples/$s" -j"$(nproc)" CFLAGS=-O2 CXXFLAGS=-O2 >/dev/null
 done
 
 cat <<MSG

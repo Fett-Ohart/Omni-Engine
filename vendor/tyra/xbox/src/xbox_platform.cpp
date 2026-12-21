@@ -40,6 +40,7 @@
 #include "renderer/core/texture/texture_data.hpp"
 
 extern int tyraPcHardwareShadow;  // pc_hw_shadow.cpp
+void tyraXboxStartPads();          // xbox_pad.cpp
 
 namespace Tyra {
 namespace Platform {
@@ -50,11 +51,15 @@ namespace {
 constexpr int kWidth = 640;
 constexpr int kHeight = 480;
 bool started = false;
-int frameNo = 0;
 std::unordered_map<const Texture*, GLuint> textures;
 
-// Per-draw scratch arrays: pbGL's gl*Pointer calls keep the pointer (they do
-// not copy), so the data must live until the draw is pushed.
+// Per-draw scratch arrays. The draw sends them to the GPU in immediate mode
+// (glBegin/glVertex), which pbGL writes straight into the push buffer. Its
+// vertex-array path is a trap: gl*Pointer keeps the pointer and hands the
+// NV2A its low 26 bits as a PHYSICAL address (so heap memory reads garbage),
+// a stride of 0 is passed through as 0 (every vertex reads the first one),
+// and even with contiguous memory and real strides it drew nothing in xemu.
+// See docs/xbox-target.md, "nxdk and pbGL traps".
 std::vector<float> positions;
 std::vector<unsigned char> colors;
 std::vector<float> uvs;
@@ -64,13 +69,17 @@ std::vector<float> uvs;
 float initWindow(RendererCore*) {
   if (!tyraPcHardwareShadow) return 1.0F;
   if (started) return static_cast<float>(kWidth) / kHeight;
+  tyraXboxStartPads();
   XVideoSetMode(kWidth, kHeight, 32, REFRESH_DEFAULT);
-  if (!pbgl_init(GL_TRUE)) {
-    debugPrint("TyraX Xbox: pbgl_init failed\n");
+  // pbgl_init answers 0 on success and a negative code on failure.
+  if (const int err = pbgl_init(GL_TRUE)) {
+    printf("TyraX Xbox: pbgl_init failed (%d)\n", err);
     std::exit(1);
   }
   pbgl_set_swap_interval(1);  // 60 Hz like an NTSC PS2
   glViewport(0, 0, kWidth, kHeight);
+  printf("TyraX Xbox: video up, %dx%d\n", kWidth, kHeight);
+
   started = true;
   return static_cast<float>(kWidth) / kHeight;
 }
@@ -82,7 +91,6 @@ void beginFrame(RendererCore*, const Color& clear) {
 }
 
 void endFrame(RendererCore*) {
-  frameNo++;
   pbgl_swap_buffers();
 }
 
@@ -285,11 +293,6 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
     }
   }
 
-  glEnableClientState(GL_VERTEX_ARRAY);
-  glVertexPointer(3, GL_FLOAT, 0, positions.data());
-  glEnableClientState(GL_COLOR_ARRAY);
-  glColorPointer(4, GL_UNSIGNED_BYTE, 0, colors.data());
-
   if (textured) {
     uvs.resize(static_cast<size_t>(n) * 2);
     const bool env = bag->texture->coordinatesAreNormals;
@@ -308,10 +311,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, textureFor(bag->texture->texture));
     setModulate2x(true);
-    glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-    glTexCoordPointer(2, GL_FLOAT, 0, uvs.data());
   } else {
-    glDisableClientState(GL_TEXTURE_COORD_ARRAY);
     glDisable(GL_TEXTURE_2D);
   }
 
@@ -338,8 +338,13 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   } else {
     glDisable(GL_BLEND);
   }
-  glDrawArrays(bag->stripped ? GL_TRIANGLE_STRIP : GL_TRIANGLES, 0,
-               static_cast<GLsizei>(n));
+  glBegin(bag->stripped ? GL_TRIANGLE_STRIP : GL_TRIANGLES);
+  for (u32 i = 0; i < n; i++) {
+    glColor4ub(colors[i * 4], colors[i * 4 + 1], colors[i * 4 + 2], colors[i * 4 + 3]);
+    if (textured) glTexCoord2f(uvs[i * 2], uvs[i * 2 + 1]);
+    glVertex3f(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
+  }
+  glEnd();
 }
 
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {

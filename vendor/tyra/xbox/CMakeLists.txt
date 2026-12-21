@@ -99,12 +99,13 @@ target_link_libraries(tyra_xbox PUBLIC pbgl
 
 # nxdk's automount_d mounts the XBE's own folder as D: before main(); the
 # linker drops it unless asked for by name (as nxdk's Makefile does).
-target_link_options(tyra_xbox INTERFACE "-include:_automount_d_drive"
+target_link_options(tyra_xbox INTERFACE "-include:_automount_d_drive" "-include:_tyraXboxMemOpsLinked" "-include:__PDCLIB_open"
   # nxdk-link's default main-thread stack is 64 KB; the engine was written
   # for the PS2's much larger one.
   "-stack:1048576")
 
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/xbox_system.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/xbox_open.cpp
   PROPERTIES COMPILE_DEFINITIONS TYRA_XBOX_WINAPI=1)
 
 # --- an XBE and an ISO from a game: tyra_xbox_game(<target> <title> <res dir>)

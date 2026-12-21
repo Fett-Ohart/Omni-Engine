@@ -59,7 +59,14 @@ void startDmaController() {
         if (*chcr & 0x100u) *chcr &= ~0x100u;
       }
       *reinterpret_cast<volatile uint32_t*>(kDStat) |= 0x3FFu;
+#if defined(NXDK)
+      // The Xbox has one core: a thread that only yields would take half of
+      // it. VIF1 chains finish as they start (Vif1Queue::start), so this is
+      // only a safety net there.
+      Sleep(10);
+#else
       std::this_thread::yield();
+#endif
     }
   }).detach();
 }

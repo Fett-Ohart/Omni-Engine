@@ -54,10 +54,51 @@ namespace {
 
 // E: (the hard disk's data partition) holds saves; D: (the disc, or the
 // XBE's own folder) is mounted by nxdk's automount_d before main().
+// The hard disk volume the log lives on, opened once for flushing.
+HANDLE logVolume = nullptr;
+
+void flushLog() {
+  std::fflush(stdout);
+  std::fflush(stderr);
+  IO_STATUS_BLOCK io;
+  if (logVolume) NtFlushBuffersFile(logVolume, &io);
+}
+
+DWORD WINAPI flushLoop(LPVOID) {
+  for (;;) {
+    Sleep(500);
+    flushLog();
+  }
+}
+
 struct MountDrives {
   MountDrives() {
     if (!nxIsDriveMounted('E'))
       nxMountDrive('E', "\\Device\\Harddisk0\\Partition1\\");
+    // The engine's console output (TYRA_LOG, warnings, asserts) has nowhere
+    // to go on an Xbox: send it to E:\tyrax-log.txt, line-buffered (PDCLib
+    // writes unbuffered output byte by byte, far too slow).
+    if (!std::freopen("E:\\tyrax-log.txt", "w", stdout)) return;
+    std::setvbuf(stdout, nullptr, _IOLBF, 4096);
+    if (std::freopen("E:\\tyrax-err.txt", "w", stderr))
+      std::setvbuf(stderr, nullptr, _IOLBF, 4096);
+    // The kernel keeps disk writes in RAM until the volume is flushed, and a
+    // failed assert calls exit(), which reboots the console straight away:
+    // without these flushes the last words never reach the disk. Flush
+    // twice a second and once more on the way out.
+    ANSI_STRING name;
+    RtlInitAnsiString(&name, "\\Device\\Harddisk0\\Partition1");
+    OBJECT_ATTRIBUTES attrs;
+    InitializeObjectAttributes(&attrs, &name, OBJ_CASE_INSENSITIVE, nullptr,
+                               nullptr);
+    IO_STATUS_BLOCK io;
+    if (!NT_SUCCESS(NtOpenFile(&logVolume,
+                               GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE,
+                               &attrs, &io, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               FILE_SYNCHRONOUS_IO_ALERT)))
+      logVolume = nullptr;
+    std::atexit(flushLog);
+    CreateThread(nullptr, 0, flushLoop, nullptr, 0, nullptr);
   }
 } mountDrives;
 
