@@ -54,30 +54,48 @@ Converter for the overlay PNGs: Lucid's `tools/overlay2pal.py` (RGBA with
 alpha = order -> 8-bit palette, 64 order bins x 4 colours, or 32 x 8 for
 damage's per-item colours).
 
-## Cost (PCSX2, Lucid test head: skin part 5.7k corners, hair 4.1k)
+## Cost (PCSX2, Lucid's game head: 3.5k-tri head, 2.1k-tri hair)
 
 | | head still | head animated |
 |---|---|---|
-| no overlays | 9.1 ms | 25.7 ms |
-| + grime | +1.7 | +5.4 |
-| + damage | +1.8 | +5.3 |
-| wash front running | +11.7 | +5 more |
-| running water (all parts) | +19.5 | +12 |
+| no overlays | 6.0 ms | 11.6 ms |
+| grime (most of the skin) | +0.3 | +3 to +7 (rises with coverage) |
+| damage | +0.3 | under +0.1 (a few marks) |
+| shower: wash front + water | +1.6 | about +6 |
+| water at full panic (all parts) | about +2 | about +11 |
 
-A still head's passes come from the baked command cache. Anything whose data
-changes every frame (a moving skin, the wash alphas, the scrolling water) is
-rebuilt on the EE every frame, roughly 1 ms per 1k vertices. The animated
-baseline itself (25.7 ms for one head) shows the same cost; it is the
-VU1-skinning item on the roadmap, not an overlay problem.
+What keeps it cheap:
+
+1. **Only the triangles that show.** At load each triangle gets the highest
+   order under its UV box. A grime/damage pass draws a compacted copy of the
+   triangles above the current level, rebuilt only when the skin moves, the
+   level stage changes or the wash front steps. Damage marks are a few
+   percent of the skin, so the damage pass almost vanishes.
+2. **The wash moves in 2% steps** and splits the grime into the fully dirty
+   run (one colour) and a thin band at the wash line, which is the only part
+   drawn with per-vertex alpha. The arrays are reserved at full size once,
+   so the draw cache refreshes one entry instead of collecting a new one per
+   step.
+3. **Water scrolls by palette.** A palettized streak texture (entries 1..32
+   are one cycle, entry 1 = the drop's head) gets 32 rotated palettes; the
+   UVs stay put and only a 1 KB CLUT changes per frame. Any other texture
+   scrolls its UVs instead, which rebuilds the pass on the EE every frame
+   (about 1 ms per 1k vertices).
+
+Anything whose positions change every frame (an animated skin) is rebuilt on
+the EE every frame, so overlays on a moving hero cost about what drawing the
+covered part again costs. That is the VU1-skinning roadmap item.
+
+The baked draw cache (`TYRA_STAPIP_BAKED_BUDGET_QW`, 4 MB of EE RAM) holds
+a copy of every baked bag's vertices. The first test head (9.5k tris) plus
+the shower room filled it, and bags that no longer fit fell back to the slow
+retained route (+10 ms). Keep heroes inside their budget.
 
 ## Next
 
-1. **Draw only the triangles that show.** Damage marks cover a few percent of
-   the skin, and a clean triangle needs no grime pass. Precompute each
-   triangle's highest order and draw a compacted list per level (and skip
-   fully clean triangles during a wash). Expected: damage pass ~10x cheaper.
-2. Water only on the skin and hair-free parts, or every other frame.
-3. Body and clothes overlays once the v3 body exists (same API, more parts).
+- The wash line steps by triangle; a finer band (subdivide edge triangles
+  or a wider alpha ramp) would soften it.
+- Body and clothes overlays once the v3 body exists (same API, more parts).
 
 ## Found while testing
 

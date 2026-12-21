@@ -13932,6 +13932,15 @@ TerrainGame::SkinOvTex* TerrainGame::skinOvTexture(const char* path, float soft,
     const int a = c[s * 4 + 3] >= 0x80 ? 255 : c[s * 4 + 3] * 2;
     order[i] = a / 255.0F;
   }
+  // per-texel order for triangle culling (8-bit indices, row-major)
+  if (e.base->core && e.base->core->data) {
+    e.w = e.base->core->width;
+    e.h = e.base->core->height;
+    e.order.resize((size_t)e.w * e.h);
+    const unsigned char* ix = e.base->core->data;
+    for (size_t t = 0; t < e.order.size(); ++t)
+      e.order[t] = (unsigned char)(order[ix[t]] * 255.0F + 0.5F);
+  }
   const float sf = soft > 0.001F ? soft : 0.001F;
   unsigned char pal[256 * 4];
   for (int st = 0; st < kSkinOvStages; ++st) {
@@ -13947,6 +13956,36 @@ TerrainGame::SkinOvTex* TerrainGame::skinOvTexture(const char* path, float soft,
       pal[i * 4 + 3] = (unsigned char)(a * 254.0F);
     }
     e.stages.push_back(new Texture(e.base, pal, 256));
+  }
+  return &e;
+}
+
+// Water streaks as palette animation: entries 1..32 of an 8-bit streak
+// texture are one cycle (entry 1 = the drop's head); stage f rotates them by
+// f, so the drops run down the texels without touching UVs or texels.
+TerrainGame::SkinOvTex* TerrainGame::skinOvWater(const char* path) {
+  char key[96];
+  snprintf(key, sizeof(key), "%s|water", path);
+  auto it = skinOvTextures.find(key);
+  if (it != skinOvTextures.end()) return it->second.stages.empty() ? nullptr : &it->second;
+  SkinOvTex& e = skinOvTextures[key];
+  e.base = acquireTexture(path);
+  if (!e.base || !e.base->clut || e.base->clut->width * e.base->clut->height != 256)
+    return nullptr;
+  const unsigned char* c = e.base->clut->data;
+  unsigned char pal[256 * 4], rot[256 * 4];
+  for (int i = 0; i < 256; ++i) {
+    int s = i;
+    if ((i & 0x18) == 8) s = i + 8;
+    else if ((i & 0x18) == 16) s = i - 8;
+    for (int k = 0; k < 3; ++k) pal[i * 4 + k] = c[s * 4 + k];
+    pal[i * 4 + 3] = c[s * 4 + 3] >= 0x80 ? 254 : c[s * 4 + 3] * 2;
+  }
+  for (int f = 0; f < 32; ++f) {
+    memcpy(rot, pal, sizeof(rot));
+    for (int i = 0; i < 32; ++i)
+      memcpy(&rot[(1 + i) * 4], &pal[(1 + ((i - f + 32) & 31)) * 4], 4);
+    e.stages.push_back(new Texture(e.base, rot, 256));
   }
   return &e;
 }
@@ -13977,7 +14016,10 @@ void TerrainGame::syncSkinOverlays(int i) {
       ov.partCount = g.animParts.size();
       ov.tex = nullptr;
       ov.water = nullptr;
-      if (water) ov.water = acquireTexture(r.tex);
+      if (water) {
+        ov.water = acquireTexture(r.tex);
+        ov.tex = skinOvWater(r.tex);  // palette-scroll stages, when palettized
+      }
       else ov.tex = skinOvTexture(r.tex, soft, strength);
       ov.parts.clear();
       for (size_t m = 0; m < g.animParts.size() && m < gam.src->parts.size(); ++m) {
@@ -13994,6 +14036,12 @@ void TerrainGame::syncSkinOverlays(int i) {
         sp.texBag->filter = TEXTURE_FILTER_DEFAULT;
         sp.colorBag = std::make_unique<StaPipColorBag>();
         sp.truthColorBag = std::make_unique<StaPipColorBag>();
+        sp.ebag = std::make_unique<StaPipBag>();
+        sp.etruthBag = std::make_unique<StaPipBag>();
+        sp.etexBag = std::make_unique<StaPipTextureBag>();
+        sp.etexBag->filter = TEXTURE_FILTER_DEFAULT;
+        sp.ecolorBag = std::make_unique<StaPipColorBag>();
+        sp.etruthColorBag = std::make_unique<StaPipColorBag>();
       }
     }
     if ((ov.tex && ov.tex->base) || ov.water) g.skinOvAny = !ov.parts.empty() || g.skinOvAny;
@@ -14015,6 +14063,140 @@ void TerrainGame::syncSkinOverlays(int i) {
   }
 }
 
+// Rebuilds a grime/damage overlay's compacted triangle list when the skin,
+// the level stage or the wash moved (otherwise the arrays - and their stamps,
+// so the baked command cache - stay as they are).
+void TerrainGame::compactSkinOverlay(ObjectGeometry::SkinOvPart& sp, const SkinOvTex& tex,
+                                     ObjectGeometry::AnimPart& ap, int stage, float wash,
+                                     const float lum[3]) {
+  const Vec4* v = ap.bag->vertices;
+  const Vec4* uv = ap.texBag->coordinates;
+  const u32 count = ap.bag->count - ap.bag->count % 3;
+  const u32 tris = count / 3;
+  // highest order under each triangle: every texel of its UV bounding box
+  if (sp.triFor != v || sp.triMax.size() != tris) {
+    sp.triFor = v;
+    sp.triMax.assign(tris, 0);
+    for (u32 t = 0; t < tris; ++t) {
+      float s0 = 1e9F, s1 = -1e9F, t0 = 1e9F, t1 = -1e9F;
+      for (int k = 0; k < 3; ++k) {
+        const Vec4& c = uv[t * 3 + k];
+        s0 = c.x < s0 ? c.x : s0; s1 = c.x > s1 ? c.x : s1;
+        t0 = c.y < t0 ? c.y : t0; t1 = c.y > t1 ? c.y : t1;
+      }
+      int x0 = (int)(s0 * tex.w) - 1, x1 = (int)(s1 * tex.w) + 1;
+      int y0 = (int)(t0 * tex.h) - 1, y1 = (int)(t1 * tex.h) + 1;
+      if (x1 - x0 > 64) { x0 = 0; x1 = tex.w - 1; }  // wrapped / huge: be safe
+      if (y1 - y0 > 64) { y0 = 0; y1 = tex.h - 1; }
+      unsigned char m = 0;
+      for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) {
+          const int xx = ((x % tex.w) + tex.w) % tex.w, yy = ((y % tex.h) + tex.h) % tex.h;
+          const unsigned char o = tex.order[(size_t)yy * tex.w + xx];
+          m = o > m ? o : m;
+        }
+      sp.triMax[t] = m;
+    }
+  }
+  // what decides the set: the stage (a triangle shows when its highest
+  // order beats 1 - level) and, while washing, the wash position
+  // the wash moves in 2% steps: between steps the arrays (and their baked
+  // draw) stay, instead of a full EE rebuild every frame of the shower
+  const u32 washQ = wash < 0.0F ? 0xFFFFu : (u32)(wash * 50.0F);
+  const u32 key = (u32)stage * 0x10000u + washQ;
+  if (sp.srcBBox == ap.bag->bboxVersion && sp.setKey == key) return;
+  sp.srcBBox = ap.bag->bboxVersion;
+  sp.setKey = key;
+  const float level = stage / (float)(kSkinOvStages - 1);
+  const unsigned char need = (unsigned char)((1.0F - level) * 255.0F);
+  const bool washing = wash >= 0.0F;
+  const float thr = (washQ / 50.0F) * 1.6F - 0.5F;
+  if (washing && (sp.order.size() != ap.bag->count || sp.orderFor != v)) {
+    // wash order per source vertex (see renderSkinOverlays)
+    sp.order.resize(ap.bag->count);
+    sp.orderFor = v;
+    float lo = 1e30F, hi = -1e30F, cx = 0.0F, cz = 0.0F;
+    for (u32 k = 0; k < ap.bag->count; ++k) {
+      lo = v[k].y < lo ? v[k].y : lo;
+      hi = v[k].y > hi ? v[k].y : hi;
+      cx += v[k].x;
+      cz += v[k].z;
+    }
+    cx /= ap.bag->count;
+    cz /= ap.bag->count;
+    const float span = hi - lo > 1e-4F ? hi - lo : 1e-4F;
+    for (u32 k = 0; k < ap.bag->count; ++k) {
+      const float h = (v[k].y - lo) / span;
+      const float ang = atan2f(v[k].x - cx, v[k].z - cz);
+      u32 q = (u32)((ang + 3.14159265F) * (48.0F / 6.2831853F)) * 2654435761u;
+      sp.order[k] = 1.0F - h - 0.45F * (((q >> 8) & 1023) / 1023.0F);
+    }
+  }
+  // 0 = clean (skip), 1 = fully under grime, 2 = on the wash line
+  auto cls = [&](u32 t) -> int {
+    if (sp.triMax[t] <= need) return 0;
+    if (!washing) return 1;
+    const u32 k = t * 3;
+    const float m = sp.order[k] < sp.order[k + 1] ? sp.order[k] : sp.order[k + 1];
+    const float mn = m < sp.order[k + 2] ? m : sp.order[k + 2];
+    const float mx0 = sp.order[k] > sp.order[k + 1] ? sp.order[k] : sp.order[k + 1];
+    const float mx = mx0 > sp.order[k + 2] ? mx0 : sp.order[k + 2];
+    if (mx <= thr) return 0;
+    return mn >= thr + 0.06F ? 1 : 2;
+  };
+  u32 nf = 0, ne = 0;
+  for (u32 t = 0; t < tris; ++t) {
+    const int c = cls(t);
+    nf += c == 1;
+    ne += c == 2;
+  }
+  const u32 n = nf + ne;
+  sp.cfull = nf * 3;
+  // Full capacity once: the arrays never move, so the baked draw cache keeps
+  // one entry per bag and refreshes it, instead of collecting a dead entry
+  // (and its arena) for every new pointer while the wash line moves.
+  if (sp.cpos.capacity() < count) {
+    sp.cpos.reserve(count);
+    sp.cuv.reserve(count);
+    sp.ccol.reserve(count);
+  }
+  sp.cpos.resize(n * 3);
+  sp.cuv.resize(n * 3);
+  sp.ccol.resize(ne * 3);
+  if (n == 0) {
+    sp.cbbox = ++g_bboxStamp;
+    return;
+  }
+  auto P = sp.cpos.span(0, n * 3);
+  auto U = sp.cuv.span(0, n * 3);
+  u32 of = 0, oe = nf * 3;
+  for (u32 t = 0; t < tris; ++t) {
+    const int c = cls(t);
+    if (c == 0) continue;
+    u32& o = c == 1 ? of : oe;
+    const u32 k = t * 3;
+    for (int q = 0; q < 3; ++q) {
+      P[o + q] = v[k + q];
+      U[o + q] = uv[k + q];
+    }
+    o += 3;
+  }
+  if (ne) {
+    auto C = sp.ccol.span(0, ne * 3);
+    u32 o = 0;
+    for (u32 t = 0; t < tris; ++t) {
+      if (cls(t) != 2) continue;
+      for (int q = 0; q < 3; ++q) {
+        float a = (sp.order[t * 3 + q] - thr) * (1.0F / 0.06F);
+        a = a < 0.0F ? 0.0F : a > 1.0F ? 1.0F : a;
+        C[o + q].set(lum[0], lum[1], lum[2], a * 128.0F);
+      }
+      o += 3;
+    }
+  }
+  sp.cbbox = ++g_bboxStamp;
+}
+
 // After part `p` of object `i` has drawn. truth = a mirror or camera feed.
 void TerrainGame::renderSkinOverlays(int i, int p, bool truth) {
   ObjectGeometry& g = objectGeometry[i];
@@ -14034,7 +14216,8 @@ void TerrainGame::renderSkinOverlays(int i, int p, bool truth) {
   }
   const Vec4* verts = ap.bag->vertices;
   const u32 count = ap.bag->count;
-  StaPipBag* draw[3];
+  StaPipBag* draw[4];
+  bool compact[4] = {false, false, false, false};
   int draws = 0;
   u32 pinKey = count * 64u;
   for (int s = 0; s < 3; ++s) {
@@ -14061,11 +14244,20 @@ void TerrainGame::renderSkinOverlays(int i, int p, bool truth) {
       b.color = &cb;
       bool perVertex = false;
       if (water) {
-        sp.texBag->texture = ov.water;
-        if (!truth) {  // the main pass projects; reflections reuse it
+        // A palettized streak texture scrolls by palette (32 rotations of
+        // entries 1..32): the UVs - and so the baked draw - stay put, only a
+        // 1 KB CLUT changes. Any other texture scrolls its UVs every frame,
+        // which rebuilds the whole pass on the EE (docs/skin-overlays.md).
+        const bool palScroll = ov.tex != nullptr && ov.tex->stages.size() == 32;
+        sp.texBag->texture = palScroll
+            ? ov.tex->stages[(u32)(g.skinOvTime * 24.0F) & 31u] : ov.water;
+        if (!truth && (!palScroll || sp.sts.size() != count ||
+                       sp.srcBBox != ap.bag->bboxVersion)) {
+          // the main pass projects; reflections reuse it
+          sp.srcBBox = ap.bag->bboxVersion;
           if (sp.sts.size() != count) sp.sts.resize(count);
           auto st = sp.sts.span(0, count);
-          const float t = g.skinOvTime;
+          const float t = palScroll ? 0.0F : g.skinOvTime;
           for (u32 v = 0; v < count; ++v)
             st[v].set((verts[v].x * 0.8F + verts[v].z * 0.6F) * 3.0F,
                       verts[v].y * 1.5F + t * 1.8F, 1.0F, 0.0F);
@@ -14087,11 +14279,47 @@ void TerrainGame::renderSkinOverlays(int i, int p, bool truth) {
         int st = (int)(r.level * (kSkinOvStages - 1) + 0.5F);
         st = st < 0 ? 0 : st >= kSkinOvStages ? kSkinOvStages - 1 : st;
         sp.texBag->texture = ov.tex->stages[st];
-        sp.texBag->coordinates = ap.texBag->coordinates;
-        sp.texBag->contentVersion = ap.texBag->contentVersion;
         tint.set(lum[0], lum[1], lum[2], 128.0F);
         cb.single = &tint;
-        if (r.wash >= 0.0F && r.wash < 1.0F) {
+        const bool washing = r.wash >= 0.0F && r.wash < 1.0F;
+        if (!ov.tex->order.empty() && ap.texBag->coordinates) {
+          // Draw only the triangles that can show: a damage mark covers a few
+          // percent of the skin, and a washed triangle needs no grime pass.
+          if (!truth) compactSkinOverlay(sp, *ov.tex, ap, st, washing ? r.wash : -1.0F, lum);
+          if (sp.cpos.size() == 0) continue;
+          cb.many = nullptr;
+          cb.contentVersion = nullptr;
+          if (sp.cfull > 0) {
+            sp.cpos.bind(&b);
+            b.count = sp.cfull;
+            b.bboxVersion = sp.cbbox;
+            sp.cuv.bind(sp.texBag);
+            draw[draws] = &b;
+            compact[draws++] = true;
+          }
+          const u32 ne = (u32)sp.cpos.size() - sp.cfull;
+          if (ne > 0) {  // the wash line: per-vertex alpha on a thin band
+            StaPipBag& eb = truth ? *sp.etruthBag : *sp.ebag;
+            StaPipColorBag& ec = truth ? *sp.etruthColorBag : *sp.ecolorBag;
+            eb.info = b.info;
+            eb.lighting = nullptr;
+            eb.texture = sp.etexBag.get();
+            eb.color = &ec;
+            sp.etexBag->texture = sp.texBag->texture;
+            sp.cpos.bindFrom(&eb, sp.cfull);
+            eb.count = ne;
+            eb.bboxVersion = sp.cbbox;
+            sp.cuv.bindFrom(sp.etexBag, sp.cfull);
+            ec.single = &tint;
+            sp.ccol.bind(&ec);
+            draw[draws] = &eb;
+            compact[draws++] = true;
+          }
+          break;
+        }
+        sp.texBag->coordinates = ap.texBag->coordinates;
+        sp.texBag->contentVersion = ap.texBag->contentVersion;
+        if (washing) {
           perVertex = true;
           if (!truth) {
             // wash order: 1 at the lowest point of the part, 0 at the top,
@@ -14143,7 +14371,8 @@ void TerrainGame::renderSkinOverlays(int i, int p, bool truth) {
   // coplanar passes over one array must split it into the same packages
   if (ap.skinOvPinned != pinKey + (truth ? 0x80000000u : 0u)) {
     std::vector<StaPipBag*> pin = {ap.bag.get()};
-    for (int d = 0; d < draws; ++d) pin.push_back(draw[d]);
+    for (int d = 0; d < draws; ++d)
+      if (!compact[d]) pin.push_back(draw[d]);  // own arrays: not coplanar packages
     pinPackageSize(pin, 0);
     ap.skinOvPinned = pinKey + (truth ? 0x80000000u : 0u);
   }
