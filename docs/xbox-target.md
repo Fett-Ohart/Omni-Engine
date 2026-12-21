@@ -3,10 +3,10 @@
 The Xbox target builds the in-tree Tyra engine for the original Microsoft
 Xbox (2001), so a game made for the PS2 can also ship as an Xbox disc. It uses
 [nxdk](https://github.com/XboxDev/nxdk), the open-source Xbox toolchain, and
-never Microsoft's XDK. It is a **proof of concept**: the engine and the PC
-target's hello sample compile, link and pack into a bootable Xbox ISO.
-Booting it in xemu is the next step (xemu needs a BIOS dumped from a real
-Xbox). What runs and what is still missing is in [Status](#status).
+never Microsoft's XDK. It is a **proof of concept**: the engine, the PC target's hello sample
+and editor-made games compile, link and pack into an Xbox ISO that boots in
+xemu with a real console's BIOS. What runs and what is still missing is in
+[Status](#status).
 
 The PS2 stays the reference. As with the [PC target](pc-target.md), the Xbox
 work must not change a byte of what the PS2 build produces.
@@ -22,11 +22,26 @@ a GPU, and puts only the console-specific parts in `vendor/tyra/xbox`:
 | File | What it does |
 |---|---|
 | `vendor/tyra/xbox/CMakeLists.txt` | Builds the engine, the shared PC layer and this folder into `tyra_xbox`, links the sample, then runs nxdk's `cxbe` (EXE to XBE) and `extract-xiso` (folder to ISO). `tyra_xbox_game()` does this for any game. |
-| `vendor/tyra/xbox/src/xbox_platform.cpp` | The seam's hooks on **pbGL** (OpenGL 1.x over nxdk's pbkit, the NV2A GPU's command layer): 640x480 video mode, clear and flip, the static pipeline's draw and 2D sprites. pbGL has no shaders, so the matrices go to the GPU's fixed transform unit and the VU1 lighting macro runs on the CPU into per-vertex colours. The GS's "texel x colour / 128" is the texture combiner at 2x. |
-| `vendor/tyra/xbox/src/xbox_pad.cpp` | `libpad` from the Xbox controllers through nxdk's SDL2: controller 1 is port 0, controller 2 is port 1, and trigger travel is passed on as L2/R2 pressure. |
-| `vendor/tyra/xbox/src/xbox_system.cpp` | The console: the cycle counter (performance counter scaled to the EE's 294.912 MHz), `nanosleep`, `memalign`, `getcwd` (`D:\`, the disc), a small `open`/`read`/`write` layer for memory-card saves, mounting `E:` (the hard disk), free RAM, thread exit. It is the one file that includes `<windows.h>`. |
+| `vendor/tyra/xbox/src/xbox_platform.cpp` | The seam's hooks on **pbGL** (OpenGL 1.x over nxdk's pbkit, the NV2A GPU's command layer): 640x480 video mode, clear and flip, the static pipeline's draw and 2D sprites, and the render targets (below). pbGL has no shaders, so the matrices go to the GPU's fixed transform unit and the VU1 lighting macro runs on the CPU into per-vertex colours. The GS's "texel x colour / 128" is the texture combiner at 2x. |
+| `vendor/tyra/xbox/src/xbox_pad.cpp` | `libpad` from the Xbox controllers through nxdk's USB host and XID driver (no SDL): controller 1 is port 0, controller 2 is port 1. The controller's own report gives the analog face buttons, so A/B/X/Y, White/Black and the triggers arrive as DualShock 2 pressure (0-255) on Cross/Circle/Square/Triangle, L1/R1 and L2/R2; rumble goes to the two motors. Plugging in and out is logged. |
+| `vendor/tyra/xbox/src/xbox_system.cpp` | The console: the cycle counter (performance counter scaled to the EE's 294.912 MHz), `nanosleep`, `memalign`, `getcwd` (`D:\`, the disc), a small `open`/`read`/`write` layer for memory-card saves, mounting `E:` (the hard disk), free RAM (logged at start: `64 MB RAM` or `128 MB RAM`), thread exit. It is the one file that includes `<windows.h>`. |
 | `vendor/tyra/xbox/shim/` | `xbox_compat.h` (included before every source: the POSIX calls above, and the PS2-vs-Win32 `CreateThread`/`ExitThread`/`GetThreadId` names kept apart), plus `syslimits.h`, `memory.h`, `fcntl.h` and `sys/stat.h`. |
 | Shared with PC, unchanged in behaviour | `pc_kernel.cpp` (threads, semaphores), `pc_memcard.cpp` (saves, here in `E:\UDATA\54595258`), `pc_hw_shadow.cpp`, `ps2sdk_stubs.cpp`, `pc_audio.cpp` (miniaudio, silent device for now), `disc_map_pc.cpp`, `vu0_raytracer_pc.cpp`, `pc/shim/`. |
+
+| `vendor/tyra/xbox/src/xbox_install.cpp` | The optional hard-drive install ([hdd-install.md](hdd-install.md)): copies the disc to `E:` on a background thread, and redirects reads of `D:\` paths to the copy once it is complete. |
+| `tools/xbox/xbe_flags.py` | Run after `cxbe`: clears the XBE's "limit to 64 MB" flag, so a console with a 128 MB upgrade gives the game all of it. A 64 MB console runs it as before. |
+
+### Render targets (mirrors, camera feeds)
+
+On the PS2, the env map and the camera feed (CCTV monitors, the hand mirror)
+redirect the GS into a 128x128 VRAM target. `RendererCoreEnvMap` calls the
+seam's `beginTarget`/`endTarget`/`showTarget` under `TYRA_PC` instead (the
+PS2 machine code is unchanged). On Xbox the target is pbkit's extra buffer:
+the NV2A draws into its top-left square, `endTarget` waits for the GPU,
+copies the square into a texture, then clears that corner's depth and
+stencil, since the extra buffer shares the frame's depth buffer. Mirror
+objects re-draw geometry and need no target; both work. The raytraced mirror
+(VU0) is still a sky-only stand-in on PC and Xbox.
 
 The Xbox is a 32-bit x86 machine (733 MHz Pentium III, 64 MB shared RAM, an
 NV2A GPU of the GeForce 3 family). Being 32-bit, the engine's pointer-in-`u32`
@@ -85,6 +100,10 @@ reboots into the disc again, so a crash looks like a game stuck on the logo.
   a fresh one each run: the kernel updates a file's size only on close, so a
   copy read back from an old image shows a stale log. Reading the raw image
   for the log text works at any time.
+- A controller: put `[input.bindings]` with `port1_driver = 'usb-xbox-gamepad'`
+  and `port1 = 'keyboard'` near the top of `xemu.toml` (xemu rewrites the file
+  and drops sections it does not expect lower down). `[sys] mem_limit = '128'`
+  gives the machine 128 MB.
 - `-s` opens a GDB stub on port 1234. With a link map
   (`-DCMAKE_EXE_LINKER_FLAGS=-map:<file>`) it answers "where is it stuck":
   sample `eip` a few times, or `hbreak *<main>` to see whether the game keeps
@@ -103,8 +122,11 @@ Each of these cost a debugging session; the fix is in the tree.
 | PDCLib `printf` has no `%f` | floats print as nothing and shift the later arguments | print scaled integers |
 | pbGL vertex arrays | the pointer's low 26 bits go to the GPU as a physical address (heap memory reads garbage); stride 0 is passed through as 0; even fixed it drew nothing in xemu | draw in immediate mode (`glBegin`), which goes into the push buffer |
 | `pbgl_init` returns 0 on success | treating it as a bool exits on success | checked as an error code |
-| SDL's Xbox joystick driver | turns the analog face buttons into on/off; `SDL_Init` can stall in USB set-up | pads start on a background thread; pressure needs the XID report (plan, step 4) |
-| `cxbe` sets "limit to 64 MB" | a 128 MB console still gives the game 64 MB | not changed yet |
+| SDL's Xbox joystick driver | turns the analog face buttons into on/off; `SDL_Init` can stall in USB set-up | `xbox_pad.cpp` reads the XID report itself; USB starts on a background thread |
+| `printf` inside a USB transfer callback | the callback runs in interrupt context: the game hangs | callbacks only copy the report; logging happens in the game thread |
+| `cxbe` sets "limit to 64 MB" | a 128 MB console still gives the game 64 MB | `tools/xbox/xbe_flags.py` clears it after every build |
+| A stock (retail) BIOS | uses 64 MB even on an upgraded board (xemu with `mem_limit = '128'` too) | 128 MB needs an upgraded console with a 128 MB-capable modded BIOS |
+| pbGL `glViewport` | rows count from the bottom (GL style), and it only scales: the NV2A does not clip to it | targets use `glViewport(0, 480 - size, ...)` plus `glScissor` as the real clip |
 | `-stack` default 64 KB | the engine overflows the main thread's stack | `-stack:1048576` |
 | A busy-wait on another thread's flag | single core: the waiter spins until the scheduler's quantum ends | `TYRA_PC` branch in `Vif1Queue::start`; the DMA stand-in sleeps |
 
@@ -115,8 +137,12 @@ Each of these cost a debugging session; the fix is in the tree.
 | Engine, PC layer, hello sample: compile and link with nxdk | Works (2.7 MB XBE) |
 | Boot in xemu with a real console's BIOS | Works: logo, then the hello scene at a steady 60 fps |
 | Static pipeline: colours, textures, directional lighting, depth modes | Works (crate and pine on screen); env pass, add/sub blending written, not yet seen |
+| Editor-made games (texture-feeds, mirror-room examples) | Boot and draw |
+| Mirrors (re-drawn geometry) and camera feeds (render to texture) | Work, matching the PS2 pictures; raytraced mirror is sky only |
 | Sprites (the logo) | Works |
-| Controllers | Written (SDL2 on a background thread); face-button pressure not yet read |
+| Controllers | XID driver: a controller plugs in under xemu and its reports arrive; button and pressure mapping not yet checked with a pad (xemu ignored synthetic key presses) |
+| 128 MB consoles | The XBE asks for all memory; needs an upgraded console + modded BIOS to get it |
+| Install to hard drive | Works in xemu: copies the disc to `E:`, the next boot reads from it ([hdd-install.md](hdd-install.md)) |
 | Memory card saves on the hard disk | Written; not yet run |
 | Audio | SDL2 audio device under the shared mixer; not yet listened to |
 | Billboard bags (rain, particle sprites) | Expanded into quads on the CPU like the PC (`platform/billboard_expand.hpp`); built, not yet seen in xemu |
@@ -127,9 +153,7 @@ Each of these cost a debugging session; the fix is in the tree.
 1. ~~First boot in xemu~~ (done, 2026-12-21).
 2. **A generated game** (the showcase example), as the PC target did.
 3. **Sound**: an SDL2 audio device under the shared miniaudio mixer.
-4. **Real pressure buttons.** The Xbox's A, B, X, Y, Black and White are
-   analog like the DualShock 2's, but SDL reports them as on/off. Read the
-   controller's own report (nxdk's XID driver) so pressure features carry over.
+4. ~~Real pressure buttons~~ (written, 2026-12-21; check with a real pad).
 5. **Shader path.** pbGL is fixed function. The NV2A has vertex programs
    (nxdk compiles Cg for them) and register combiners, which can take over the
    lighting from the CPU and add the PC's per-pixel effects. pbkit can do this
@@ -138,11 +162,10 @@ Each of these cost a debugging session; the fix is in the tree.
    - *Button prompts per platform*: the game asks the engine which button set
      it runs on (PS2, Xbox, PC keyboard, PC pad) and shows prompts and
      controller pictures drawn for the project, never copied.
-   - *Optional hard-drive install / cache*: a file layer under the engine's
-     loaders (including the sliced `.tmdl` streaming) that reads a complete
-     hard-disk copy when one is there, and the disc otherwise; a game menu
-     option to install, with a free-space check. The Xbox installs to `E:`;
-     the PS2 caches to its HDD. The game always runs fully from the disc.
+   - *Optional hard-drive install / cache*: done on Xbox
+     ([hdd-install.md](hdd-install.md), `platform/install.hpp`); the PS2 HDD
+     cache implements the same calls next. The game always runs fully from
+     the disc.
 
 Risks: pbGL is young (no non-power-of-two textures, partial GL), so a gap may
 mean drawing through pbkit directly. xemu is more lenient than the console, so

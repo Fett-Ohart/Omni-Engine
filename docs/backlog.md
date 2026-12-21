@@ -45,13 +45,18 @@ diff:
   2026-12-21).
 - pbGL's vertex-array path draws nothing; drawing is immediate mode for now.
   A pbkit push-buffer path (or vertex programs, below) replaces both.
-- Clear cxbe's "limit to 64 MB" flag so 128 MB consoles give the game more.
 - Listen to the SDL2 audio path (written, not yet heard).
-- Analog face-button pressure from the controller's own report (XID).
+- Check the XID pad mapping, pressure and rumble with a real controller
+  (written 2026-12-21; xemu ignored synthetic key presses).
+- The raytraced mirror (VU0) is a sky-only stand-in on PC and Xbox; camera
+  feeds and re-drawn mirrors work on both (2026-12-21).
+- Lit spheres in texture-feeds show light stripes on Xbox (a second pass
+  fighting the first in depth?), not on PC.
 - A vertex-program path on the NV2A instead of CPU lighting, and the PC
   target's later pipeline features as they land.
-- Shared with PS2/PC: per-platform button prompts, and an optional hard-drive
-  install/cache file layer (the disc must always work on its own).
+- Shared with PS2/PC: per-platform button prompts. The hard-drive install is
+  done on Xbox (docs/hdd-install.md); the PS2 HDD half of
+  `platform/install.hpp` is still to write, and no game menu offers it yet.
 
 ## devlink: what is left (2026-11-08)
 

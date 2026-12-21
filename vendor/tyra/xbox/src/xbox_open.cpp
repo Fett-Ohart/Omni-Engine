@@ -21,6 +21,9 @@
 
 #include <string>
 
+// xbox_install.cpp: a read of a D:\ file goes to the hard-drive install.
+bool tyraXboxInstallRedirect(const std::string& winPath, std::string& out);
+
 extern "C" {
 
 int* _PDCLIB_errno_func(void);
@@ -70,6 +73,9 @@ void* _PDCLIB_open(const char* const filename, unsigned int mode) {
     if (ch == '\\' && !path.empty() && path.back() == '\\') continue;
     path += ch;
   }
+  std::string installed;
+  if (access == GENERIC_READ && tyraXboxInstallRedirect(path, installed))
+    path = installed;
 
   HANDLE handle =
       CreateFileA(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_DELETE,

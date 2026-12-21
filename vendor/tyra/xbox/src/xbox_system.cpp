@@ -50,6 +50,9 @@ u32 cycles() {
 }  // namespace Platform
 }  // namespace Tyra
 
+// xbox_install.cpp: a read of a D:\ file goes to the hard-drive install.
+bool tyraXboxInstallRedirect(const std::string& winPath, std::string& out);
+
 namespace {
 
 // E: (the hard disk's data partition) holds saves; D: (the disc, or the
@@ -99,6 +102,13 @@ struct MountDrives {
       logVolume = nullptr;
     std::atexit(flushLog);
     CreateThread(nullptr, 0, flushLoop, nullptr, 0, nullptr);
+    // 64 MB retail console or 128 MB upgrade: the XBE asks for all of it
+    // (tools/xbox/xbe_flags.py), so say what the kernel gave.
+    MM_STATISTICS mm = {};
+    mm.Length = sizeof(mm);
+    if (NT_SUCCESS(MmQueryStatistics(&mm)))
+      printf("TyraX Xbox: %lu MB RAM, %lu MB free\n",
+                  mm.TotalPhysicalPages / 256, mm.AvailablePages / 256);
   }
 } mountDrives;
 
@@ -107,6 +117,12 @@ std::string winPath(const char* path) {
   for (char& c : p)
     if (c == '/') c = '\\';
   return p;
+}
+
+// A path to read: the hard-drive install's copy when there is one.
+std::string readPath(const char* path) {
+  std::string p = winPath(path), installed;
+  return tyraXboxInstallRedirect(p, installed) ? installed : p;
 }
 
 constexpr int kMaxFiles = 32;
@@ -156,7 +172,7 @@ size_t tyraXboxFreeRamBytes(void) {
 }
 
 int stat(const char* path, struct stat* out) {
-  const DWORD a = GetFileAttributesA(winPath(path).c_str());
+  const DWORD a = GetFileAttributesA(readPath(path).c_str());
   if (a == INVALID_FILE_ATTRIBUTES) return -1;
   if (out) {
     out->st_mode = (a & FILE_ATTRIBUTE_DIRECTORY) ? S_IFDIR : S_IFREG;
@@ -180,7 +196,8 @@ int open(const char* path, int flags, ...) {
   const bool create = flags & 0x0100, trunc = flags & 0x0200;
   const DWORD how = create ? (trunc ? CREATE_ALWAYS : OPEN_ALWAYS)
                            : (trunc ? TRUNCATE_EXISTING : OPEN_EXISTING);
-  HANDLE h = CreateFileA(winPath(path).c_str(), rw, FILE_SHARE_READ, nullptr,
+  const std::string p = rw == GENERIC_READ ? readPath(path) : winPath(path);
+  HANDLE h = CreateFileA(p.c_str(), rw, FILE_SHARE_READ, nullptr,
                          how, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (h == INVALID_HANDLE_VALUE) return -1;
   files[fd] = h;

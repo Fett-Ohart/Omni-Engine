@@ -8,6 +8,7 @@
 # Added by TyraX: dynamic environment map (GT3-style reflective materials).
 # Modified by TyraX: GIF-channel sends pass path3Fence() first.
 # Modified by TyraX: stamp record epochs (docs/dod-submission.md, phase 3).
+# Modified by TyraX Omni: PC/Xbox render-target hooks (docs/pc-target.md).
 */
 
 #include "renderer/core/draw_epochs.hpp"  // Modified by TyraX
@@ -21,6 +22,7 @@
 #include <gs_psm.h>
 #include "renderer/core/envmap/renderer_core_envmap.hpp"
 #include "debug/debug.hpp"
+#include "platform/pc.hpp"  // Modified by TyraX: PC target
 
 #ifndef TYRA_ENVMAP_COALESCE_BARRIER
 #define TYRA_ENVMAP_COALESCE_BARRIER 0
@@ -112,6 +114,9 @@ void RendererCoreEnvMap::swap() {
   const u32 front = static_cast<u32>(texBuffer.address);
   texBuffer.address = backAddress;
   backAddress = front;
+#if defined(TYRA_PC)
+  Platform::Pc::showTarget(texture, static_cast<u32>(texBuffer.address));
+#endif
 }
 
 void RendererCoreEnvMap::begin(const Color& clearColor, bool clear,
@@ -120,6 +125,14 @@ void RendererCoreEnvMap::begin(const Color& clearColor, bool clear,
   const u32 target = intoBack && backAddress != 0
                          ? backAddress
                          : static_cast<u32>(texBuffer.address);
+#if defined(TYRA_PC)
+  // PC and Xbox (docs/pc-target.md, "Render targets"): the platform renders
+  // into an offscreen image; none of the GS register work below applies.
+  Platform::Pc::beginTarget(texture, target,
+                            static_cast<u32>(texBuffer.address), size,
+                            clearColor, clear);
+  return;
+#endif
 
   // Drain in-flight PATH1 3D work - the raster redirect below is global GS
   // state. Before any 3D pipeline is up there is nothing to drain (and the
@@ -194,6 +207,10 @@ void RendererCoreEnvMap::begin(const Color& clearColor, bool clear,
 
 void RendererCoreEnvMap::end() {
   if (!allocated) return;  // TyraX: begin() drew nothing - restore nothing
+#if defined(TYRA_PC)
+  Platform::Pc::endTarget();
+  return;
+#endif
 
   // Drain the env pass itself, then restore the frame drawing environment.
   if (path1->isVU1Configured() &&
