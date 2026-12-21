@@ -10,6 +10,9 @@ emulator, Wine or Proton anywhere.
 
 ![The showcase example built for PC: the tiled garden, the turquoise pool, glowing lamp posts and the domed observatory, with the HUD's FPS line and the on-screen hint](img/pc-target-showcase.png)
 
+To push the PC side past PS2-sized models and textures, see
+[Modern assets on the PC target](pc-modern-assets.md).
+
 The goal is one project that ships on both a PS2 disc and Steam. The PS2 stays
 the reference: the PC build must never change a byte of what the PS2 build
 does, and the PS2 look is what the PC draws by default.
