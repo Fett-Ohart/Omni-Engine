@@ -58,6 +58,11 @@ fi
 # from the wrong place). Splice in a float formatter (tools/xbox/pdclib_float.c).
 python3 "$(dirname "$0")/pdclib_float.py" "$ROOT/nxdk"
 
+# pbkit only draws into its own screen-sized buffers. Anti-aliasing draws the
+# frame into a bigger multisampled surface first: add pb_target_surface
+# (tools/xbox/pbkit_surface.c) to point the GPU at any surface.
+python3 "$(dirname "$0")/pbkit_surface.py" "$ROOT/nxdk"
+
 # nxdk builds its libraries (and cxbe / extract-xiso) the first time a sample
 # is built: hello++ brings libc++, sdl brings SDL2, libpng and zlib. They take
 # the sample's CFLAGS, and nxdk sets no optimisation level of its own: built
