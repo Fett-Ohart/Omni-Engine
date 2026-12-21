@@ -34,6 +34,7 @@ a GPU, and puts only the console-specific parts in `vendor/tyra/xbox`:
 | `vendor/tyra/xbox/shaders/xbox_lit.vp` | The lit-bag vertex program (NV_vertex_program 1.0 assembly), compiled at build time by nxdk's `vp20compiler` into `xbox_shaders/xbox_lit.inl`. See "Vertex program" below. |
 | `vendor/tyra/xbox/src/xbox_strtod.cpp` | Real `strtod`/`strtof`/`strtold` (nxdk's are `assert(0)` stubs): every float read from text goes through them. |
 | `tools/xbox/pdclib_float.py`, `pdclib_float.c` | Run by `setup.sh`: give PDCLib's `printf` family `%f`, `%e` and `%g`. |
+| `tools/xbox/pbkit_surface.py`, `pbkit_surface.c` | Run by `setup.sh`: give pbkit `pb_target_surface` / `pb_target_back_surface` (anti-aliasing). |
 | `tools/xbox/xbe_flags.py` | Run after `cxbe`: clears the XBE's "limit to 64 MB" flag, so a console with a 128 MB upgrade gives the game all of it. A 64 MB console runs it as before. |
 
 ### Vertex program (GPU lighting)
@@ -86,6 +87,31 @@ Testing in xemu: the flags live in the EEPROM's user section (offset
 `xemu.toml` plugs in the HD AV pack. `-DTYRA_XBOX_TEST_VIDEO_FLAGS=0x...`
 makes a build pretend other flags (720p still needs the real ones, since
 nxdk checks them when it sets the mode).
+
+### Anti-aliasing
+
+At 640x480 the frame is drawn into a **multisampled surface**: 4 samples a
+pixel by default (the NV2A's `SQUARE_OFFSET_4`, memory 1280x960), or 2
+(`CENTER_CORNER_2`, 1280x480). The draws do not change: viewport, clip and
+clear rectangles stay in screen pixels and the GPU spreads them over the
+samples. `endFrame` then averages the surface into pbkit's back buffer with
+one full-screen quad that reads it as a linear texture (`LU_IMAGE_A8R8G8B8`,
+texel coordinates) with the bilinear filter, each pixel sampling the exact
+middle of its samples, so all of them weigh the same. The HUD and sprites
+are drawn into the same surface, so they are smoothed with the scene.
+
+- `-DTYRA_XBOX_AA=4` (default), `2`, or `0` (off). Off at 720p, where
+  there is no memory or fill rate to spare.
+- Memory: colour + depth in samples, ~9.4 MB at 4x (~4.7 MB at 2x).
+- pbkit only targets its own screen-sized buffers, so `setup.sh` adds
+  `pb_target_surface` / `pb_target_back_surface` to it
+  (`tools/xbox/pbkit_surface.c`). The frame's depth is the surface's own;
+  render targets (`beginTarget`) use pbkit's depth buffer, so a feed no
+  longer clears a corner of the main view's depth.
+- In xemu (software GL in the cloud) the roads example runs ~25 fps with
+  4x and ~27 with 2x against ~37 without: xemu copies the surface through
+  its surface cache. On a real console the cost is GPU fill rate; measure
+  there before changing the default.
 
 ### Textures (DXT and mipmaps)
 
@@ -267,6 +293,7 @@ Each of these cost a debugging session; the fix is in the tree.
 | `-stack` default 64 KB | the engine overflows the main thread's stack | `-stack:1048576` |
 | The engine records a frame's 3D (`Vif1Queue`) and plays it at the next "foreign" GS work | with the frame pipeline on (the roads example), the scene was drawn after the swap, under the next frame's clear: a sky-coloured screen with only the HUD | `endFrame`, `drawSprite` and `alphaMask` call `Vif1Queue::beforeForeignWork()` first, as the PC does |
 | CMake does not relink when nxdk's libraries change | a re-patched `pdclib.lib` is not picked up | delete the build's `.exe` (or the build folder) after re-running `setup.sh` |
+| pbkit draws only into its own screen-sized buffers | no way to point the GPU at a multisampled (bigger) surface | `setup.sh` appends `pb_target_surface` / `pb_target_back_surface` to pbkit (`tools/xbox/pbkit_surface.c`); they leave pbGL's depth/stencil test flags alone |
 | A busy-wait on another thread's flag | single core: the waiter spins until the scheduler's quantum ends | `TYRA_PC` branch in `Vif1Queue::start`; the DMA stand-in sleeps |
 
 ## Status
@@ -280,6 +307,7 @@ Each of these cost a debugging session; the fix is in the tree.
 | Mirrors (re-drawn geometry) and camera feeds (render to texture) | Work, matching the PS2 pictures; raytraced mirror is sky only |
 | Sprites (the logo) | Works; animated boot splashes (flipbooks) play |
 | Video modes | 480i/480p, 720p and widescreen from the dashboard settings ("Video modes" above); checked in xemu |
+| Anti-aliasing | 4x (or 2x) multisampling at 640x480 ("Anti-aliasing" above); checked in xemu |
 | Textures | 3D textures DXT1/DXT5 with mipmaps ("Textures" above) |
 | Controllers | XID driver: a controller plugs in under xemu and its reports arrive; button and pressure mapping not yet checked with a pad (xemu ignored synthetic key presses) |
 | 128 MB consoles | The XBE asks for all memory; needs an upgraded console + modded BIOS to get it |
