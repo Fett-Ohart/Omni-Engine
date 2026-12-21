@@ -34,6 +34,7 @@ that only touch the PS2 side are offered back upstream.
 | 18 | PC lights, fog and shadows; PC/PS2 side-by-side check; fix for `StaticPipeline::render(mesh)` drawing nothing on PS2 | PC target + PS2 fix |
 | 19 | The fork is named TyraX Omni: README note, NOTICE addendum, this list | Docs |
 | 20 | Soak runs on PC: `TYRAX_SOAK`, `soak.log`, crash and hang reports, PS2-equivalent memory figure | PC target |
+| 25 | Xbox boots in xemu and draws the hello scene; nxdk/pbGL traps fixed and documented | Xbox target |
 
 ## Platform rule
 
