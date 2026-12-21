@@ -199,6 +199,11 @@ straight into RAM. Meanwhile the layer's asset queue waits. Once the pack is in,
 libpng, tinyobj and `TmdlStream` read it unchanged. When the layer is complete,
 the pack is freed, once its last open file closes.
 
+With the optional hard-drive install ([hdd-install.md](hdd-install.md),
+`TYRA_PS2_HDD_INSTALL`), a game whose disc has been copied to the hard disk
+skips the packs: every file is one quick hard-disk open, and the hook sends
+the translated `cdrom0:` path to the copy instead.
+
 Measured on the estate room test (PCSX2, real disc timing):
 
 | Layer | Files | Before | Pack read | Layer ready |
