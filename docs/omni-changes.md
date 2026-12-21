@@ -52,6 +52,7 @@ that only touch the PS2 side are offered back upstream.
 | 36 | Skin overlays draw only the covered triangles; water streaks scroll by rotating their palette (shower pass 31 to 1.6 ms) | PS2 performance |
 | 37 | Xbox: real `strtod`/`strtof`, `printf` floats (PDCLib patch in `setup.sh`), and the recorded 3D drawn before sprites and the swap; the roads example now boots and draws on Xbox | Xbox target |
 | 38 | glb import reads the UV set named by the material's `baseColorTexture.texCoord` (it always read `TEXCOORD_0`) | Editor fix |
+| 40 | Front page refresh: per-system status table, "What Omni adds" list, Xbox picture now the roads example, example and guide counts updated | Docs |
 
 ## Platform rule
 

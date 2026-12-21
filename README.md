@@ -18,21 +18,47 @@
 ## TyraX Omni at a glance
 
 <p align="center">
-  <img src="docs/img/omni-three-systems.png" alt="The same TyraX engine on three systems: the showcase example in PCSX2 (PlayStation 2), the same showcase project running natively on Linux (PC), and the hello scene with a crate and a pine tree booting in xemu (original Xbox)." width="100%">
+  <img src="docs/img/omni-three-systems.png" alt="TyraX Omni on three systems: the showcase example in PCSX2 (PlayStation 2), the same showcase project running natively on Linux (PC), and the Motor District roads example with its cars and traffic driving in xemu (original Xbox)." width="100%">
 </p>
 
-- **PlayStation 2** (blue): everything TyraX does, unchanged. PC and Xbox work
-  is checked so it never changes the PS2 build's machine code.
-- **PC** (orange): native Linux first, plus Windows and macOS, on OpenGL 3.3.
-  Editor projects build and run on PC, and a parity check compares PC frames
-  against PCSX2 so the PC can stand in for quick tests. See
-  [docs/pc-target.md](docs/pc-target.md) and [docs/soak-runs.md](docs/soak-runs.md).
-- **Original Xbox** (green): early. Built with the open-source nxdk only; the
-  hello scene and editor-made examples (camera feeds, mirrors) boot in xemu,
-  with an optional install to the hard drive. See
-  [docs/xbox-target.md](docs/xbox-target.md) and [docs/hdd-install.md](docs/hdd-install.md).
-- **What is still missing** on PC and Xbox is tracked in
-  [docs/backlog.md](docs/backlog.md).
+One editor, one project file, three builds:
+
+| System | State | Guide |
+|---|---|---|
+| **PlayStation 2** (blue) | Everything TyraX does. PC and Xbox work is checked so it never changes the PS2 build's machine code. | [native toolchain](docs/native-toolchain.md) |
+| **PC** (orange) | Native Linux first, plus Windows and macOS, on OpenGL 3.3. Editor projects build and run, with lights, fog, shadows, camera feeds, mirrors, rain and ground cover. A parity check compares PC frames against PCSX2, so the PC can stand in for quick tests, and soak runs leave it playing for hours. | [pc-target](docs/pc-target.md), [soak-runs](docs/soak-runs.md) |
+| **Original Xbox** (green) | Early but real. Built with the open-source nxdk only. Editor-made examples boot in xemu, up to the Motor District roads example with traffic. Xbox controllers (pressure buttons, rumble) and an optional install to the hard drive work. | [xbox-target](docs/xbox-target.md), [hdd-install](docs/hdd-install.md) |
+
+What is still missing on PC and Xbox is tracked in [docs/backlog.md](docs/backlog.md).
+
+### What Omni adds
+
+On top of TyraX's own features (everything below the line), the fork has:
+
+- **Every open upstream pull request merged in**, including roads, traffic,
+  weather and street lamps ([roads](docs/roads.md), [weather](docs/weather.md)),
+  cloth and wind ([cloth](docs/cloth.md)), foot IK, weapons and melee
+  ([weapons](docs/weapons.md)), and the unmerged ground-cover branch: grass
+  that grows on painted terrain and bends in the wind ([ground-cover](docs/ground-cover.md)).
+- **Wet surfaces on any material**: mark a material wet and it darkens and
+  shines with the weather ([weather](docs/weather.md)).
+- **Skin overlays** on animated characters: grime, damage and running water,
+  drawn only on the triangles they cover ([skin-overlays](docs/skin-overlays.md)).
+- **A world detail dial** that turns the whole world's texture resolution up or
+  down while the game runs ([world-detail](docs/world-detail.md)).
+- **Several live lights adding up on one surface** ([multi-light](docs/multi-light.md)).
+- **Faster streaming**: rooms load from disc in one background sweep as room
+  packs with ready-to-use textures, and layers stream in without long frame
+  freezes ([streaming-layers](docs/streaming-layers.md)).
+- **Lighter models**: smooth normals, triangle strips, model trim and
+  seam-aware LOD tiers, and model geometry shared between instances.
+- **Doorways you can rewire** at runtime (Set Portal Target) and objects seen
+  only in mirrors and camera feeds ([portals](docs/portals.md), [texture-feeds](docs/texture-feeds.md)).
+- **An optional hard-drive install**: the disc always works; Xbox (and, opt-in,
+  PS2) can copy it to the hard drive for faster loads ([hdd-install](docs/hdd-install.md)).
+
+Every change, one row per merged pull request, is listed in
+[docs/omni-changes.md](docs/omni-changes.md).
 
 The banner is TyraX Omni's own engine logo, also meant as the boot animation
 games can show before their menu. Its three dots are plain colours for the
@@ -184,8 +210,8 @@ other three are the game's own `--capture-frame`. All are stretched to 4:3.
 
 <table>
   <tr>
-    <td align="center" width="25%"><h3>44</h3><sub>example projects, each with its own README</sub></td>
-    <td align="center" width="25%"><h3>120</h3><sub>guides in <a href="docs/README.md"><code>docs/</code></a>, baked into the editor</sub></td>
+    <td align="center" width="25%"><h3>48</h3><sub>example projects, each with its own README</sub></td>
+    <td align="center" width="25%"><h3>200+</h3><sub>guides in <a href="docs/README.md"><code>docs/</code></a>, baked into the editor</sub></td>
     <td align="center" width="25%"><h3>1 key</h3><sub>from the viewport to a running PS2 (<code>F5</code> / <code>F6</code>)</sub></td>
     <td align="center" width="25%"><h3>0</h3><sub>devkit code in a release ELF — <a href="docs/devkit.md">audited on every release build</a></sub></td>
   </tr>
