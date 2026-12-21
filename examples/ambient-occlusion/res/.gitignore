@@ -17,3 +17,14 @@
 /models/*.tskl
 /models/*.tanm
 /models/*.tmdl
+
+# Host-baked triangle collision BVH.
+/models/*.tmdl.tcol
+
+# Baked model output at ANY depth, and the Character Generator's
+# folder - only the .glb is a source there, and it EMBEDS its
+# textures (docs/character-generator.md).
+*.tskl
+*.tanm
+*.tmdl
+/models/characters/*.png

@@ -7,6 +7,7 @@
 #include "scripts/flow_nodes.hpp"  // custom-node C++ bodies
 #include "input_map.gen.hpp"  // On Action / Set Input Preset
 #include "facts.gen.hpp"  // World Facts store + save walks
+#include "txiop.gen.hpp"  // IOP Available / Run IOP Job
 
 #include <math.h>
 #include <stdio.h>

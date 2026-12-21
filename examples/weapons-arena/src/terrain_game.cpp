@@ -92,8 +92,10 @@ void TerrainGame::init() {
   // Experimental (Project > Preferences > Display): skip the vsync wait -
   // continuous frame rate instead of the 50/25 vsync snap, with tearing.
   if (!FRAME_LIMIT) engine->renderer.core.setFrameLimit(false);
+  Tyra::WorldDetail::enabled = WORLD_DETAIL_MIPS;
 
   stapip.setRenderer(&engine->renderer.core);
+  stapip.core.maxExtraLights = static_cast<u8>(EXTRA_LIGHT_PASSES);
   // Hidden "clipping": "vu1" mode: frustum-crossing packages are clipped by
   // the VU1 clip programs instead of the EE clipper (must follow setRenderer).
   stapip.core.setVU1Clipping(CLIP_VU1);
@@ -594,6 +596,10 @@ void TerrainGame::loop() {
   if (scriptCtx.bloom >= 0) {
     engine->renderer.core.postFx.setBloom(scriptCtx.bloom);
     scriptCtx.bloom = -1;
+  }
+  if (scriptCtx.worldDetail >= 0.0F) {
+    Tyra::WorldDetail::setLod(scriptCtx.worldDetail);
+    scriptCtx.worldDetail = -1.0F;
   }
   if (scriptCtx.grain >= 0) {
     engine->renderer.core.postFx.setGrain(scriptCtx.grain);
@@ -1800,15 +1806,18 @@ void TerrainGame::releaseTexture(const std::string& path) {
 // textures go through the texture cache, plus the real mesh AABB for box
 // collision and a CollisionMesh where some scene object collides in mesh
 // mode. Called on demand by the layer streaming.
-void TerrainGame::loadModelAsset(int i) {
+void TerrainGame::loadModelAsset(int i,
+                                 std::unique_ptr<Tyra::LeanObjMesh> preloaded) {
   if (i < 0 || i >= MODEL_COUNT || modelLoaded[i]) return;
   modelLoaded[i] = 1;  // missing/unparseable stays empty but counts as tried
   const std::string modelPath = MODEL_PATHS[i];
   const bool binary = modelPath.size() > 5 &&
                       modelPath.compare(modelPath.size() - 5, 5, ".tmdl") == 0;
   const std::string overrideMtl = binary ? std::string() : MODEL_MTLS[i];
-  auto mesh = binary ? TmdlLoader::load(modelPath)
-                     : LeanObjLoader::load(modelPath, overrideMtl);
+  // Modified by TyraX: a streamed .tmdl arrives already read (TmdlStream).
+  auto mesh = preloaded ? std::move(preloaded)
+              : binary  ? TmdlLoader::load(modelPath)
+                        : LeanObjLoader::load(modelPath, overrideMtl);
   if (!mesh) return;  // stays empty - objects using it render nothing
   GameModel& gm = gameModels[i];
   for (int k = 0; k < 3; ++k) {
@@ -1879,13 +1888,33 @@ void TerrainGame::loadModelAsset(int i) {
       all.insert(all.end(), part.verts.begin(), part.verts.end());
     gm.collider.build(all.data(), (u32)(all.size() / 8), 8);
   }
+  // Modified by TyraX (GoBox): a part that renders from its STRIP never
+  // reads its triangle LIST again once the collider exists - the shading
+  // bake, the torch receivers and the shadow fallback all walk the strip -
+  // so the list's 32 bytes per corner are dropped (an 8k-triangle prop
+  // keeps ~500 KB instead of ~1.3 MB). Procedural volumes and scatter
+  // instances copy models as lists at runtime, so a project with either
+  // keeps every list. LOD tiers do the same per tier when they have a strip.
+  if (procrt::VOLUME_COUNT == 0 && !TYRAX_PROC_INSTANCES) {
+    for (auto& part : gm.parts) {
+      if (part.stripRun == 0 || part.stripVerts.empty()) continue;
+      std::vector<float>().swap(part.verts);
+      std::vector<unsigned char>().swap(part.vertexAo);
+      for (size_t t = 0; t < part.lodVerts.size(); ++t)
+        if (t < part.lodStripVerts.size() && !part.lodStripVerts[t].empty())
+          std::vector<float>().swap(part.lodVerts[t]);
+    }
+  }
 }
 
 
 
 // Frees a model's geometry, collider and texture references. Only called
 // when no object of a resident layer uses the model - every GeoPart drawing
-// it was dropped by deactivateObject() beforehand.
+// it was dropped by deactivateObject() beforehand. The shared instance bakes
+// (gm.sharedParts) do not rely on that ordering: each instance part holds its
+// own reference, so an array outlives every bag aimed at it whichever side
+// lets go first (docs/instance-sharing.md).
 void TerrainGame::freeModelAsset(int i) {
   if (i < 0 || i >= MODEL_COUNT || !modelLoaded[i]) return;
   GameModel& gm = gameModels[i];
@@ -2230,11 +2259,33 @@ void TerrainGame::applyLayerResidency() {
 void TerrainGame::processOneStreamJob() {
   if (streamQueue.empty()) return;
   const int job = streamQueue.front();
-  streamQueue.erase(streamQueue.begin());
   const int kind = job >> 16;
   const int index = job & 0xFFFF;
+  // Modified by TyraX: a baked .tmdl streams in slices (TmdlStream), one
+  // slice a frame, and the job only completes once the file is in - a 1 MB
+  // prop used to freeze one frame for ~130 ms. The parse and GPU-side setup
+  // that follow are a few milliseconds.
+  std::unique_ptr<Tyra::LeanObjMesh> streamed;
+  if (kind == 0 && index >= 0 && index < MODEL_COUNT && !modelLoaded[index]) {
+    const std::string path = MODEL_PATHS[index];
+    if (path.size() > 5 && path.compare(path.size() - 5, 5, ".tmdl") == 0) {
+      if (modelStreamIndex != index) {
+        modelStreamIndex = index;
+        modelStream.open(path);  // a missing file finishes at once (nullptr)
+      }
+      if (!modelStream.step(MODEL_STREAM_SLICE_BYTES)) return;  // next frame
+      streamed = modelStream.finish();
+      modelStreamIndex = -1;
+      if (!streamed) {
+        modelLoaded[index] = 1;  // missing/unparseable: tried, stays empty
+        streamQueue.erase(streamQueue.begin());
+        return;
+      }
+    }
+  }
+  streamQueue.erase(streamQueue.begin());
   if (kind == 0)
-    loadModelAsset(index);
+    loadModelAsset(index, std::move(streamed));
   else if (kind == 1)
     loadMaterialAsset(index);
   else if (kind == 2)
@@ -2332,7 +2383,7 @@ size_t TerrainGame::estimateObjectMemory(const SceneObjectData& d) const {
   } else if (d.type == 5 && d.model >= 0 && d.model < (int)gameModels.size()) {
     if (!modelLoaded[d.model]) return bytes + 256u * 1024u;
     for (const auto& part : gameModels[d.model].parts) {
-      bytes += part.verts.size() / 8u * 192u;
+      bytes += std::max(part.verts.size(), part.stripVerts.size()) / 8u * 192u;
       for (const auto& lod : part.lodVerts) bytes += lod.size() / 8u * 192u;
     }
   } else if (d.type == 7 && d.emitCount > 0) {
@@ -2482,6 +2533,13 @@ void TerrainGame::updateLayerStreaming() {
     if (req != 0 && layerTarget[l] == 0) {
       layerTarget[l] = 1;
       layerState[l] = 1;  // loading - assets stream in below
+      // Disc boot: read the layer's room pack (all its files, one sweep) in
+      // the background; the queue below waits for it, then every open of
+      // those files is served from RAM. -1 = no pack, plain opens.
+      if (l < (int)layerPack.size() && layerPack[l] < 0)
+        layerPack[l] = FileUtils::discPackOpen(
+            "packs/s" + std::to_string(g_activeScene) + "_l" +
+            std::to_string(l) + ".pak");
       changed = true;
     } else if (req == 0 && layerTarget[l] != 0) {
       layerTarget[l] = 0;
@@ -2504,10 +2562,26 @@ void TerrainGame::updateLayerStreaming() {
       }
     }
     for (int l = 0; l < lc; ++l)
-      if (layerTarget[l] == 0) layerState[l] = 0;
+      if (layerTarget[l] == 0) {
+        layerState[l] = 0;
+        if (l < (int)layerPack.size() && layerPack[l] >= 0) {
+          FileUtils::discPackRelease(layerPack[l]);
+          layerPack[l] = -1;
+        }
+      }
     applyLayerResidency();
+    // The streamed-out instances let go of their pooled colours; free the
+    // arrays only the pool still holds now rather than at its next sweep.
+    if (anyOut) pruneColorPool();
     if (anyOut) buildParticles();  // drop the streamed-out emitters' pools
   }
+
+  // A room pack still on its way from the disc: hold the queue (its files
+  // would otherwise be opened one seek at a time, racing the sweep).
+  for (int l = 0; l < (int)layerPack.size(); ++l)
+    if (layerPack[l] >= 0 && layerState[l] == 1 &&
+        FileUtils::discPackPoll(layerPack[l]) == 0)
+      return;
 
   if (!streamQueue.empty()) {
     // Keep the job queued under pressure. Unloads above still run, so the
@@ -2534,6 +2608,10 @@ void TerrainGame::updateLayerStreaming() {
     activateObject(i);
     pendingBytes += bytes;
     --budget;
+    // Modified by TyraX: an imported model's first geometry build (the
+    // per-vertex light bake, next render) is 15-55 ms for a dense prop, so
+    // one model per frame - four at once froze a frame for ~140 ms.
+    if (SCENE_OBJECTS[i].type == 5) budget = 0;
   }
   bool completed = false;
   for (int l = 0; l < lc; ++l) {
@@ -2544,6 +2622,10 @@ void TerrainGame::updateLayerStreaming() {
         pending = true;
     if (!pending) {
       layerState[l] = 2;
+      if (l < (int)layerPack.size() && layerPack[l] >= 0) {
+        FileUtils::discPackRelease(layerPack[l]);  // everything is loaded
+        layerPack[l] = -1;
+      }
       completed = true;
     }
   }
@@ -2617,7 +2699,7 @@ void TerrainGame::updatePlayer() {
   // Collision with scene objects (collidePlayer: box/mesh/none per object)
   // + standing on top of them. Player can step ~0.5 units up.
   // The floor is the sculpted terrain.
-  float ground = terrainHeightAt(nextX, nextZ);
+  float ground = walkGroundAt(nextX, nextZ, playerY);
   // a linked floor portal underfoot swallows the walker (see
   // portalSwallowsPlayer) - the terrain stops being the floor there
   if (PORTAL_COUNT > 0 && portalSwallowsPlayer(nextX, playerY, nextZ))

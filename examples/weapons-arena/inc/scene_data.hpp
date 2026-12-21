@@ -504,7 +504,12 @@ struct PortalData {
   int candCount;
 };
 inline constexpr int PORTAL_COUNT = 0;
-inline constexpr PortalData PORTALS[1] = {
+// PORTALS is writable: Set Portal Target rewires an entry at
+// runtime. PORTALS_AUTHORED keeps the editor's answer.
+inline constexpr PortalData PORTALS_AUTHORED[1] = {
+    {0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0}
+};
+inline PortalData PORTALS[1] = {
     {0, -1, -1, 0, 0, 0, 0, 0, -1, 0, 0}
 };
 inline constexpr int PORTAL_VIEW_OBJECTS[1] = {-1};

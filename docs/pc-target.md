@@ -131,7 +131,9 @@ where PCSX2 shows stone, and is on the list.
 | Skinned characters (skinned on the EE, drawn through the static pipeline, as generated games do) | Works |
 | Spot and point lights, the extra light passes, GS fog | Works |
 | Shadow volumes (the counted shadow mask and the lights it gates) | Works, on the stencil buffer |
-| The dynamic pipeline (DynPip), billboards, packed (quantized) meshes | Not yet (generated games do not use DynPip) |
+| Billboard bags (rain, particle sprites): expanded into quads on the CPU, the way VU1 does (`platform/billboard_expand.hpp`) | Works (tested: the vehicle playground in the rain) |
+| Roads, traffic, weather and street lamps ([roads.md](roads.md), [traffic.md](traffic.md), [weather.md](weather.md)) | Works (tested: the vehicle playground, dry and in the rain, next to PCSX2) |
+| The dynamic pipeline (DynPip), packed (quantized) meshes | Not yet (generated games do not use DynPip) |
 | Post effects, BLSS, mirrors and camera feeds, particles | Not yet |
 | Soak runs (`TYRAX_SOAK`, `soak.log`, crash and hang reports) | Works on Linux ([soak-runs.md](soak-runs.md)); the Windows half is written but not built |
 | Windows and macOS | Written for (the hardware shadow uses `VirtualAlloc` on Windows) but only Linux is tested |

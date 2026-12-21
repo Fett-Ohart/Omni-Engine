@@ -8,6 +8,7 @@
 #include "input_map.gen.hpp"  // On Action / Set Input Preset
 #include "facts.gen.hpp"  // World Facts store + save walks
 #include "sound_bank.gen.hpp"  // Play Sound, sound banks
+#include "txiop.gen.hpp"  // IOP Available / Run IOP Job
 #include "scripts/live_debug.gen.hpp"  // Live Debugger hits / halt / force-fire
 #include "scripts/live_logic.gen.hpp"  // Live Logic: a patched graph runs on the interpreter
 
@@ -17,6 +18,12 @@
 #include <string>
 
 namespace Layer_streaming {
+
+#if defined(TYRAX_SCRIPT_API)
+static inline int flowPickSfxChannel(ScriptContext& ctx, int prio) {
+  return tyrax::detail::pickSfxChannel(ctx, prio);
+}
+#else  // an owned pre-API script.hpp
 
 // Which channel a Play Sound gets, and who loses one when they are all busy
 // (docs/sound.md). The flow graphs share the sixteen channels of the CURRENT
@@ -66,6 +73,7 @@ inline int flowPickSfxChannel(ScriptContext& ctx, int prio) {
   return base + victim;
 }
 }  // namespace
+#endif
 
 // World Facts (docs/world-facts.md): the declared state of
 // the game world. One float array for every scalar fact, one
@@ -88,6 +96,10 @@ static inline void factWritePos(int slot, float x, float y,
   factPos[slot][0] = x;
   factPos[slot][1] = y;
   factPos[slot][2] = z;
+}
+void factStore(int slot, float v) { factWrite(slot, v, -1000); }
+void factStorePos(int slot, float x, float y, float z) {
+  factWritePos(slot, x, y, z, -1000);
 }
 
 void factResetAll() {

@@ -2678,6 +2678,16 @@ void TerrainGame::renderScene() {
   // flushes, 84 -> 40, and the frame's work did not move
   // (docs/devkit.md, "What a flush costs").
   { const u32 ct=costStart(); renderStaticBatches(); costEnd("Static_batches",-1,ct); }
+  // MEMSTAT 60, 300, 900 and 1500 frames after the load: the early ones once
+  // everything resident has baked, the later two once load-time scratch has
+  // gone - the number to compare with the HUD's MEM.
+  if (DEBUG_SHOW_MEM && !splitSecondPass && memStatCountdown >= 0) {
+    ++memStatCountdown;
+    if (memStatCountdown == 60 || memStatCountdown == 300 ||
+        memStatCountdown == 900 || memStatCountdown == 1500)
+      logGeometryMemory();
+    if (memStatCountdown > 1500) memStatCountdown = -1;
+  }
   // Roads are generated once at scene load, but their ready bags still incur
   // per-frame culling and submission. Price that work separately: otherwise a
   // road-only scene misleadingly reports the whole cost as "Procedural".
@@ -3650,20 +3660,23 @@ void TerrainGame::renderMirroredObject(int index) {
   RuntimeObject& o = runtimeObjects[index];
   // no mirror-in-mirror: a mirror listing another mirror would recurse the
   // illusion with a matrix that is only valid for the outer plane
-  if (!o.active || !o.visible || o.data.type == 15) return;
+  // feed-only objects show in reflections though hidden in the main view
+  if (!o.active || (!o.visible && !o.feedOnly) || o.data.type == 15) return;
   if (beyondDrawDistance(o.data, cameraPosition)) return;
   ObjectGeometry& g = objectGeometry[index];
   // Fast-path bodies hold local vertices under objMat - the copy composes
   // reflection * objMat, exactly like the animated path right below.
-  if (g.matrixMode) mirrorObjMat = mirrorMat * g.objMat;
+  // Shared instances (model-space bake under objMat) compose the same way.
+  const bool local = g.matrixMode || g.shared;
+  if (local) mirrorObjMat = mirrorMat * g.objMat;
   for (GeoPart& part : g.parts) {
     if (!part.bag) continue;
-    part.infoBag->model = g.matrixMode ? &mirrorObjMat : &mirrorMat;
+    part.infoBag->model = local ? &mirrorObjMat : &mirrorMat;
     renderObjectBag(index, part.bag.get());
     // A recorded draw reads its matrix at submit: submit it before the
     // shared mirror matrix and the info move on (docs/dod-submission.md).
     stapip.core.flushDeferred();
-    part.infoBag->model = g.matrixMode ? &g.objMat : &model;
+    part.infoBag->model = local ? &g.objMat : &model;
   }
   if (g.animInfoBag && !g.animParts.empty()) {
     // The anim bags point at whatever updateAndRenderAnimObjects last
@@ -4054,7 +4067,9 @@ void TerrainGame::renderFeedObject(int index) {
   if (index < 0 || index >= (int)runtimeObjects.size()) return;
   RuntimeObject& ro = runtimeObjects[index];
   // no mirrors/portals in a feed: their surfaces are main-pass tricks
-  if (!ro.active || !ro.visible || ro.data.type == 15 || ro.data.type == 16)
+  // feed-only objects are hidden in the main view and drawn only here
+  if (!ro.active || (!ro.visible && !ro.feedOnly) || ro.data.type == 15 ||
+      ro.data.type == 16)
     return;
   if (ro.dirty) rebuildObjectGeometry(index);
   ObjectGeometry& og = objectGeometry[index];
@@ -5790,12 +5805,22 @@ void TerrainGame::buildHighlightProxy(int index) {
 
   if (o.data.type == 5) {
     size_t total = 0;
-    for (const GeoPart& part : g.parts) total += part.vertices.size();
-    g.hullProxyVerts.reserve(total);
     for (const GeoPart& part : g.parts)
-      if (part.bag)
+      total += part.shared ? part.shared->vertices.size() : part.vertices.size();
+    g.hullProxyVerts.reserve(total);
+    for (const GeoPart& part : g.parts) {
+      if (!part.bag) continue;
+      if (part.shared) {
+        // The shells are drawn in WORLD space (renderOutlineShells scales
+        // them about the eye), so a shared instance's model-space bake goes
+        // through its objMat on the way in. Built once per rebuild.
+        for (const Vec4& v : part.shared->vertices)
+          g.hullProxyVerts.push_back(g.objMat * v);
+      } else {
         g.hullProxyVerts.insert(g.hullProxyVerts.end(), part.vertices.begin(),
                                 part.vertices.end());
+      }
+    }
   } else {
     SceneObjectData low = o.data;
     low.primDetail = 1;

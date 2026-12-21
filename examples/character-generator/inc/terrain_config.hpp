@@ -48,6 +48,13 @@ constexpr int SHADOW_VOLUMES_DEBUG = 0;
 // band is a single buffer, shared with the torch's.
 constexpr int SPOT_SHADOW_VOLUMES = 0;
 
+// Baked lamp light (docs/dynamic-light-receivers.md, "Baked lamp light";
+// ProjectSettings::bakeStaticLamps): a dynamic light that never moves and
+// never flickers has its light folded into the static geometry's vertex
+// colours whenever it switches, instead of being picked and evaluated per bag
+// every frame. Moving receivers still take it live.
+constexpr bool BAKE_STATIC_LAMPS = false;
+
 constexpr float EYE_HEIGHT = 1.8F;
 constexpr float WALK_SPEED = 0.4F;
 // The full-stick tier and the sprint tier, already resolved (0 = inherit is
@@ -72,6 +79,8 @@ constexpr float STICK_EXP_L = 2.0F;
 constexpr float STICK_EXP_R = 2.0F;
 constexpr float ORBIT_SPEED = 1.0F;  // multiplier
 constexpr float GRAVITY = 9.8F;          // units/s^2
+// The contact broad phase (docs/collision-boxes.md): 0 grid, 1 octree.
+constexpr int SCENE_BROADPHASE = 0;
 constexpr float JUMP_SPEED = 4.5F;    // units/s
 
 // Two players (Preferences > Multiplayer, docs/multiplayer.md). The mode
@@ -89,6 +98,15 @@ constexpr bool LOADING_SCREEN = true;
 // Experimental (Preferences > Display > Disable VSync): false skips the vsync
 // wait before the flip - continuous frame rate, screen tearing possible.
 constexpr bool FRAME_LIMIT = true;
+
+// Project Settings > World detail mipmaps (docs/world-detail.md): build a
+// mip chain for every static texture so Set World Detail can blur the world.
+constexpr bool WORLD_DETAIL_MIPS = false;
+// Bytes of a streamed .tmdl read per frame (TmdlStream): ~4 ms of PCSX2
+// host reads, about the idle tail of a 60 FPS frame.
+constexpr size_t MODEL_STREAM_SLICE_BYTES = 32u * 1024u;
+// Project Settings > Extra lights per surface (docs/multi-light.md).
+constexpr int EXTRA_LIGHT_PASSES = 0;
 
 // Experimental (Preferences > Display > Frame delivery,
 // docs/frame-extrapolation.md): present one SYNTHESISED frame after each
@@ -150,6 +168,16 @@ constexpr float REFLECTION_PROBE_FOV_DEG = 110.0F;
 // (SceneObjectData::batchStatic); runtime edits demote that member and rebuild
 // its former batches. false = every object submits its own bag.
 constexpr bool STATIC_BATCHING = true;
+// The grouping cell in world units; 0 = automatic (Preferences > Static
+// object batching, docs/static-batching.md).
+constexpr float STATIC_BATCH_CELL = 0.0F;
+
+// Instance sharing (Preferences > Rendering, docs/instance-sharing.md): a
+// static imported-model instance draws ONE model-space bake of its parts,
+// shared by every instance of the model, under its own matrix - only its lit
+// colours are its own (and pooled by content). false = every instance bakes
+// its own world-space copy, as before 1.173.
+constexpr bool INSTANCE_SHARING = true;
 
 // Interleaved passes (Preferences > Rendering, docs/interleaved-passes.md):
 // the static batch and road bags are EE-cheap and GPU-heavy, the object loop
@@ -163,6 +191,11 @@ constexpr int INTERLEAVE_PASSES = 1;
 // shine budget"): how many vehicles draw the body-shine pass in one view, the
 // driven one first and then the nearest. 0 = every vehicle within 35 units.
 constexpr int VEHICLE_SHINE_BUDGET = 2;
+// Lite shine for the cars nobody drives (docs/vehicles.md, "The shine
+// budget and the lite shine"): their reflection covers only the sky-facing prefix the bake put
+// first (VEHICLE_ENV_LIMITS.lite), with paint colours that do not follow the
+// view, so a turning camera rebuilds nothing.
+constexpr bool VEHICLE_SHINE_LITE = false;
 
 // Dynamic reflection probe aim (Preferences > Rendering): false = the
 // classic GT3 level-forward aim; true = a camera ray is intersected with
@@ -172,6 +205,9 @@ constexpr bool ENV_PROBE_REFLECTED = false;
 
 // Debug-profile HUD (Project > Preferences > Build). All forced false in a
 // release-profile build, which folds the overlay + instrumentation away.
+// DEBUG_BUILD: the profile itself - developer-facing messages drawn over the
+// game (a road data error) appear only in a debug build.
+constexpr bool DEBUG_BUILD = false;
 constexpr bool DEBUG_SHOW_FPS = false;
 constexpr bool DEBUG_SHOW_MEM = false;
 // Per-phase EE-time breakdown (scene / usable-highlight / particles / whole

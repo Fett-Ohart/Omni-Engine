@@ -21,6 +21,12 @@ constexpr short PHYS_ASLEEP = 0x7FFF;
 struct RuntimeObject {
   SceneObjectData data;
   bool visible = true;
+  // Feed-only ("truth only"): left out of the main view but still drawn in
+  // camera feeds and mirror reflections, so only a mirror or a monitor shows
+  // it (docs/texture-feeds.md). Set with ObjectRef::setFeedOnly, which also
+  // clears `visible` so every main-pass system (shadows, picking, lights)
+  // treats it as hidden.
+  bool feedOnly = false;
   // Runtime gate for an object's AUTHORED Foot IK capability. Scripts may
   // write it directly; the Set Foot IK flow node exposes the same switch.
   // Turning it back on starts from a fresh contact history because the game
@@ -176,6 +182,22 @@ struct ScriptContext {
   // The Repair Vehicle node: the vehicle object to put right, or
   // VEHICLE_REQUEST_EXIT for "the one the player is driving".
   int vehicleRepair = VEHICLE_REQUEST_NONE;
+  // Road traffic (docs/traffic.md): the player's red-light runs. The game
+  // bumps the count each time the player's car crosses a stop line on red
+  // and leaves the node and the car's speed (units/s) beside it; the On Red
+  // Light Run flow node fires when its own copy of the count falls behind.
+  // A project without traffic never writes them.
+  int redLightRuns = 0;
+  int redLightNode = -1;
+  float redLightSpeed = 0.0F;
+  // Breakable street furniture (docs/roads.md "Breakable furniture"): the
+  // props the PLAYER's car knocked over - the count, the last one's kind (0
+  // lamp, 1 tree, 2 bollard, 3 sign, 4 signal) and the car's speed then
+  // (units/s). The On Prop Broken flow node watches the count. A project
+  // without breakable furniture never writes them.
+  int propBreaks = 0;
+  int propBreakKind = -1;
+  float propBreakSpeed = 0.0F;
 
   // Index of the usable object the player pressed BTN_USE on this frame
   // (-1 = none). Drives the flow graph "On Used" trigger.
@@ -281,6 +303,9 @@ struct ScriptContext {
   // applies and resets.
   int fog = -1;
   int bloom = -1;
+  // World detail dial (Set World Detail flow node, docs/world-detail.md):
+  // < 0 = leave, else 0 (full) .. 3 (1/8 resolution) for static meshes.
+  float worldDetail = -1.0F;
   int grain = -1;
   // Motion blur (Set Motion Blur flow node): -1 = leave, else a 0..128 weight
   // for the previous frame (0 = off). The game applies and resets it.
@@ -407,6 +432,12 @@ struct ScriptContext {
   const unsigned char* layerState = nullptr;
   signed char* layerRequest = nullptr;
   int layerCount = 0;
+
+  // Portals (Set Portal Target node, docs/portals.md): point the portal at
+  // scene index portalObject at the portal targetObject from the next frame;
+  // targetObject -2 restores the authored target. Returns 1 when portalObject
+  // is a portal of the active scene. Set by the game.
+  int (*setPortalTarget)(int portalObject, int targetObject) = nullptr;
 
   // Animated models: clip-name -> clip-index lookup for an object (-1 =
   // unknown clip / not an animated model). Set by the game at startup.

@@ -1022,6 +1022,21 @@ void TerrainGame::updateAndRenderLightPools() {
         if (pb.h[2] < hthin) hthin = pb.h[2];
         if (hthin < 0.25F) continue;
         if (t < -br || t > FLASHLIGHT_RANGE) continue;
+        // Modified by TyraX: a DENSE mesh keeps its per-vertex cone too. The
+        // projected pass exists because a coarse mesh shows the cone as
+        // its own big triangles; on a mesh with a vertex every few
+        // centimetres the cone is already smooth, and walking its thousands
+        // of triangles on the EE every frame cost 6 ms for three props.
+        // Density = vertices over the box's surface area (world units^2).
+        if (pb.obj >= 0 && pb.obj < (int)objectGeometry.size()) {
+          size_t nv = 0;
+          for (const GeoPart& gp : objectGeometry[pb.obj].parts)
+            nv += gp.vertices.size();
+          const float area = 8.0F * (pb.h[0] * pb.h[1] + pb.h[1] * pb.h[2] +
+                                     pb.h[0] * pb.h[2]);
+          if (area > 0.0F && (float)nv > FLASH_DENSE_RECEIVER * area)
+            continue;
+        }
         const float px2 = ex2 - dx * t, py2 = ey2 - dy * t,
                     pz2 = ez2 - dz * t;
         const float perp = sqrtf(px2 * px2 + py2 * py2 + pz2 * pz2);
@@ -1185,6 +1200,10 @@ void TerrainGame::updateAndRenderLightPools() {
           } else if (runtimeObjects[oi].dirty) {
             rebuildObjectGeometry(oi);
           }
+          // This pass copies WORLD-space triangles and must land on the base
+          // pass's exact depth, which a shared instance (model space, VU1's
+          // own transform) cannot promise - it goes back to a solo bake.
+          unshareObject(oi);
           ObjectGeometry& g = objectGeometry[oi];
           // Nothing to re-render: animated models (skinned buffers), which
           // keep the cone instead. A physics body (LOCAL verts under a live
@@ -1224,6 +1243,8 @@ void TerrainGame::updateAndRenderLightPools() {
                                   ? part.vertices.size()
                                   : part.vertices.size() / 3 * 3;
             const size_t vStep = part.stripRun ? 1 : 3;
+            Vec4 rollA, rollB;
+            size_t rollAt = (size_t)-1;
             for (size_t vi = 0; vi + 3 <= nvt; vi += vStep) {
               if (part.stripRun &&
                   vi % part.stripRun + 3 > part.stripRun)
@@ -1232,9 +1253,28 @@ void TerrainGame::updateAndRenderLightPools() {
               if ((int)b.wVerts.size() >= wLimit ||
                   b.wVerts.size() >= 3997)
                 break;  // fill-rate backstop
-              const Vec4 a3 = toWorld(part.vertices[vi]);
-              const Vec4 b3 = toWorld(part.vertices[vi + 1]);
-              const Vec4 c3 = toWorld(part.vertices[vi + 2]);
+              // Modified by TyraX: a strip's join and padding triangles are
+              // zero-area - drop them before any arithmetic - and a strip
+              // triangle shares two corners with the one before it, so only
+              // the new corner goes through toWorld.
+              const Vec4& pa = part.vertices[vi];
+              const Vec4& pb = part.vertices[vi + 1];
+              const Vec4& pc = part.vertices[vi + 2];
+              if (part.stripRun && (stripSame(pa, pb) || stripSame(pb, pc) ||
+                                    stripSame(pa, pc)))
+                continue;
+              Vec4 a3, b3;
+              if (part.stripRun && rollAt == vi) {
+                a3 = rollA;
+                b3 = rollB;
+              } else {
+                a3 = toWorld(pa);
+                b3 = toWorld(pb);
+              }
+              const Vec4 c3 = toWorld(pc);
+              rollA = b3;
+              rollB = c3;
+              rollAt = vi + 1;
               float nx2 = (b3.y - a3.y) * (c3.z - a3.z) -
                           (b3.z - a3.z) * (c3.y - a3.y);
               float ny2 = (b3.z - a3.z) * (c3.x - a3.x) -
@@ -1411,8 +1451,13 @@ void TerrainGame::updateAndRenderLightPools() {
             std::vector<ShadowSubBox>& sbs = g_shadowSubBoxes[cdd.model];
             if (sbs.empty()) {
               std::vector<const std::vector<float>*> pv;
+              std::deque<std::vector<float>> lists;
               for (const GameModelPart& gp : gameModels[cdd.model].parts)
-                pv.push_back(&gp.verts);
+              {
+        lists.emplace_back();
+        if (gp.verts.empty()) stripToList(gp.stripVerts, gp.stripRun, lists.back());
+        pv.push_back(gp.verts.empty() ? &lists.back() : &gp.verts);
+      }
               buildShadowSubBoxes(pv, sbs);
             }
             for (const ShadowSubBox& box : sbs) {
@@ -2269,6 +2314,7 @@ void TerrainGame::updateAndRenderLightPools() {
           } else if (runtimeObjects[oi].dirty) {
             rebuildObjectGeometry(oi);
           }
+          unshareObject(oi);  // world-space triangles, equal depth (above)
           ObjectGeometry& g = objectGeometry[oi];
           if (g.parts.empty() || g.matrixMode) continue;
           const float* oc = runtimeObjects[oi].data.position;
@@ -2292,6 +2338,9 @@ void TerrainGame::updateAndRenderLightPools() {
               const Vec4& a3 = part.vertices[vi];
               const Vec4& b3 = part.vertices[vi + 1];
               const Vec4& c3 = part.vertices[vi + 2];
+              if (part.stripRun && (stripSame(a3, b3) || stripSame(b3, c3) ||
+                                    stripSame(a3, c3)))
+                continue;  // Modified by TyraX: strip join/padding, zero area
               float nx2 = (b3.y - a3.y) * (c3.z - a3.z) -
                           (b3.z - a3.z) * (c3.y - a3.y);
               float ny2 = (b3.z - a3.z) * (c3.x - a3.x) -
@@ -2687,13 +2736,15 @@ void TerrainGame::updateAndRenderBlobShadows() {
     // scene built from model floors (Showcase has no terrain) the ground came
     // back as the void, every caster stood miles above it and the fade hid
     // the blob on its first frame (docs/shadows.md, "A blob on a model floor").
+    // The surface under the caster, not a bridge deck above it (maxY).
+    const float casterBase = d.position[1] - halfY;
     float blobReach = shapeHx > shapeHz ? shapeHx : shapeHz;
     if (r > blobReach) blobReach = r;
     blobReach += 0.5F;
-    projCollectReceivers(cx, cz, blobReach, d.position[1] - halfY + 0.35F);
+    projCollectReceivers(cx, cz, blobReach, casterBase + 0.35F);
     const bool onObjects = !g_projRecv.empty();
-    const float ground = projSurfaceAt(cx, cz);
-    const float h = (d.position[1] - halfY) - ground;
+    const float ground = projSurfaceAt(cx, cz, casterBase + 0.5F);
+    const float h = casterBase - ground;
     float fade = 1.0F - h * (1.0F / 3.0F);
     // NOT the day/night handover fade (daynight::g_shadowFade), which the
     // projected silhouettes do take: this quad sits UNDER the caster and has no
@@ -2726,7 +2777,8 @@ void TerrainGame::updateAndRenderBlobShadows() {
     auto receiver = [&](float lx, float lz) {
       const float x = cx + lx * cy + lz * sy;
       const float z = cz - lx * sy + lz * cy;
-      return Vec4(x, (onObjects ? projSurfaceAt(x, z) : groundSurfaceAt(x, z)) + lift,
+      return Vec4(x, (onObjects ? projSurfaceAt(x, z, casterBase + 0.5F)
+                                : groundSurfaceAt(x, z, casterBase + 0.5F)) + lift,
                   z, 1.0F);
     };
     // A 3x3 cell patch has only 4x4 unique corners. groundSurfaceAt also
@@ -3155,6 +3207,8 @@ void TerrainGame::setFlashSpotOff(int obj, bool spot) {
       if (part.infoBag) part.infoBag->spotLit = lit;
     if (objectGeometry[i].animInfoBag)
       objectGeometry[i].animInfoBag->spotLit = lit;
+    if (objectGeometry[i].animClearInfoBag)
+      objectGeometry[i].animClearInfoBag->spotLit = lit;
     if (StaticBatch* sb = loneBatch(i)) {
       if (lit) {
         if (batchInfoBag) sb->bag->info = batchInfoBag.get();
@@ -3200,6 +3254,8 @@ void TerrainGame::setDynLightSkip(int obj, int slot) {
     if (part.infoBag) part.infoBag->dynLightSkipSlot = slot;
   if (objectGeometry[obj].animInfoBag)
     objectGeometry[obj].animInfoBag->dynLightSkipSlot = slot;
+  if (objectGeometry[obj].animClearInfoBag)
+    objectGeometry[obj].animClearInfoBag->dynLightSkipSlot = slot;
   if (obj < (int)objectBatchOf.size()) {
     const int bi = objectBatchOf[obj];
     if (bi >= 0 && bi < (int)staticBatches.size()) {
@@ -3219,9 +3275,14 @@ void TerrainGame::setDynLightSkip(int obj, int slot) {
             batchSkipInfoBag->dynLightSkipBaked = BAKE_STATIC_LAMPS;
           }
           // One spot carves per frame, so one bag serves every lone batch.
+          // A shared static-batch info: a change bumps the revision class.
+          const int oldSkip = batchSkipInfoBag->dynLightSkipSlot;
+          const bool oldLit = batchSkipInfoBag->spotLit;
           batchSkipInfoBag->dynLightSkipSlot = slot;
           batchSkipInfoBag->spotLit =
               sb->bag->info ? sb->bag->info->spotLit : true;
+          if (oldSkip != slot || oldLit != batchSkipInfoBag->spotLit)
+            DrawEpochs::bumpClasses(DrawEpochs::kMaskStaticBatch);
           sb->bag->info = batchSkipInfoBag.get();
         }
       }
@@ -3231,8 +3292,8 @@ void TerrainGame::setDynLightSkip(int obj, int slot) {
 
 
 
-float TerrainGame::projSurfaceAt(float x, float z) {
-  float best = groundSurfaceAt(x, z);
+float TerrainGame::projSurfaceAt(float x, float z, float maxY) {
+  float best = groundSurfaceAt(x, z, maxY);
   for (const ProjRecv& r : g_projRecv) {
     if (r.top <= best) continue;
     if (x < r.minX || x > r.maxX || z < r.minZ || z > r.maxZ) continue;
@@ -3867,13 +3928,25 @@ void TerrainGame::renderProjShadows() {
     // tier re-aims it.
     auto renderAtFloor = [&](StaPipBag* bag) {
       if (!bag || !bag->vertices || bag->count == 0) return;
+      // A shared instance's bag holds MODEL-space vertices under objMat
+      // (scale included): its floor test reads the world height through the
+      // matrix, and a clamped copy is made in world space and drawn under
+      // the identity for this one submit. The silhouette rasterizes alone
+      // into its own slot target, so nothing needs its depth to match.
+      const bool sharedCaster = g.shared;
+      const float* om = g.objMat.data;
       bool below = false;
       if (groundOk && !g.matrixMode)
-        for (u32 vi = 0; vi < bag->count; ++vi)
-          if (bag->vertices[vi].y < gy0 - 0.05F) {
+        for (u32 vi = 0; vi < bag->count; ++vi) {
+          const Vec4& v = bag->vertices[vi];
+          const float wy = sharedCaster
+                               ? om[1] * v.x + om[5] * v.y + om[9] * v.z + om[13]
+                               : v.y;
+          if (wy < gy0 - 0.05F) {
             below = true;
             break;
           }
+        }
       if (!below) {
         renderWorldBag(bag);
         return;
@@ -3891,13 +3964,20 @@ void TerrainGame::renderProjShadows() {
       // copy is rewritten in place with no wait. Only a size change - which
       // reallocates - still drains. A still caster also keeps its bytes and
       // its bbox stamp, so its baked stream is not re-built every frame.
-      ProjClampEntry& ce = projClampCache[bag];
+      // A shared instance's bag is the MODEL's, drawn by every copy under its
+      // own matrix, so its copy is keyed by the instance too and made in
+      // world space through that instance's objMat (docs/instance-sharing.md).
+      ProjClampEntry& ce =
+          projClampCache[{bag, sharedCaster ? static_cast<const void*>(&g) : nullptr}];
       const u32 content = bag->contentVersion ? *bag->contentVersion : 0U;
       if (ce.src != bag->vertices || ce.count != bag->count ||
           ce.bbox != bag->bboxVersion || ce.content != content ||
-          ce.floorY != gy0 || ce.arr.empty()) {
+          ce.floorY != gy0 || ce.arr.empty() ||
+          (sharedCaster && !std::equal(om, om + 16, ce.mat))) {
         if (ce.arr.size() != bag->count) Tyra::Vif1Queue::drain();
         ce.arr.assign(bag->vertices, bag->vertices + bag->count);
+        if (sharedCaster)
+          for (Vec4& v : ce.arr) v = g.objMat * v;
         for (Vec4& v : ce.arr)
           if (v.y < gy0) v.y = gy0;
         ce.src = bag->vertices;
@@ -3905,9 +3985,14 @@ void TerrainGame::renderProjShadows() {
         ce.bbox = bag->bboxVersion;
         ce.content = content;
         ce.floorY = gy0;
+        if (sharedCaster) std::copy(om, om + 16, ce.mat);
         ce.stamp = ++g_bboxStamp;
       }
       BagArray<Vec4>& projClamp = ce.arr;
+      // (the info bag is the base pass's, shared with the silhouette bag -
+      // swapped to the identity for this submit and handed straight back)
+      M4x4* const keepModel = bag->info->model;
+      if (sharedCaster) bag->info->model = &model;
       Vec4* const keepVerts = bag->vertices;
       const u32 keepStamp = bag->bboxVersion;
       // The bag is aimed at the shared clamp buffer for ONE render and put
@@ -3925,6 +4010,7 @@ void TerrainGame::renderProjShadows() {
       bag->vertices = keepVerts;
       bag->contentVersion = keepContent;
       bag->bboxVersion = keepStamp;
+      bag->info->model = keepModel;
     };
     // Which bag a static part casts from (TYRA_CHEAP_PROJ_CASTER, above).
     // The base bag is textured with per-vertex colours - 75 vertices a VU1
@@ -4015,7 +4101,8 @@ void TerrainGame::renderProjShadows() {
 #endif
     };
     if (anim) {
-      for (auto& ap : g.animParts) renderAtFloor(ap.bag.get());
+      for (auto& ap : g.animParts)
+        if (!ap.hidden) renderAtFloor(ap.bag.get());
     } else {
       for (GeoPart& part : g.parts)
         if (!part.lodHidden) renderAtFloor(casterBag(part));
@@ -4169,6 +4256,9 @@ void TerrainGame::renderProjShadows() {
     } else if (runtimeObjects[wo].dirty) {
       rebuildObjectGeometry(wo);
     }
+    // The wall patch is coplanar with the wall: world-space triangles at the
+    // base pass's exact depth, so a shared wall goes back to a solo bake.
+    unshareObject(wo);
     ObjectGeometry& wg = objectGeometry[wo];
     if (wg.parts.empty() || wg.matrixMode) break;
     b.wallVerts.clear();
@@ -4193,6 +4283,9 @@ void TerrainGame::renderProjShadows() {
         const Vec4& a3 = part.vertices[vi];
         const Vec4& b3 = part.vertices[vi + 1];
         const Vec4& c3 = part.vertices[vi + 2];
+        if (part.stripRun && (stripSame(a3, b3) || stripSame(b3, c3) ||
+                              stripSame(a3, c3)))
+          continue;  // Modified by TyraX: strip join/padding, zero area
         // The same facing cull as the light pass, against the same torch: a
         // face the light cannot reach must not take its shadow either - this
         // is what keeps the silhouette off the wall's INNER face.

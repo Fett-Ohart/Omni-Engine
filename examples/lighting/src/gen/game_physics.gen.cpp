@@ -15,6 +15,7 @@ void TerrainGame::physBuildShape(int index, PhysBody& b) {
   b.sigShape = d.type * 4096 + (d.model + 1) * 16 + (d.animModel + 1) +
                (d.physTumble ? 0x40000000 : 0);
   b.valid = true;
+  b.edges = 0;
   b.verts = b.planes = 0;
   for (int k = 0; k < 6; ++k) b.invI[k] = 0.0F;
 
@@ -127,11 +128,14 @@ void TerrainGame::physBuildShape(int index, PhysBody& b) {
     out[3] = (pl[3] + ns[0] * off[0] + ns[1] * off[1] + ns[2] * off[2]) * il -
              (out[0] * b.comL[0] + out[1] * b.comL[1] + out[2] * b.comL[2]);
   }
+  b.edges = (short)Tyra::convexEdges(b.lv, b.verts, b.lp, b.planes, b.le);
+
 }
 
 
 
 int TerrainGame::physBodyFor(int index) {
+  unsigned& revision=rbRevisionFor(index,sceneGeneration,(int)runtimeObjects.size());
   if (physBodiesScene != currentScene) {
     physBodies.clear();
     physSlotOf.clear();
@@ -166,6 +170,10 @@ int TerrainGame::physBodyFor(int index) {
                      b.lastRot[1] != d.rotation[1] ||
                      b.lastRot[2] != d.rotation[2];
   if (moved) {
+    // World-contact reuse: a teleport, a carry, a script or a rebuilt shape
+    // starts this body's world contacts over (docs/physics.md).
+    const size_t slot = (size_t)physSlotOf[index];
+    if (slot < physWorldCache.size()) physWorldCache[slot].valid = false;
     float m[9];
     rbEulerToMat(d.rotation, m);
     rbMatToQuat(m, b.q);
@@ -176,6 +184,7 @@ int TerrainGame::physBodyFor(int index) {
   }
   if (moved || b.lastSpin[0] != o.spin[0] || b.lastSpin[1] != o.spin[1] ||
       b.lastSpin[2] != o.spin[2]) {
+    ++revision;
     for (int k = 0; k < 3; ++k) {
       b.w[k] = o.spin[k] * (PI / 180.0F);
       b.lastSpin[k] = o.spin[k];
@@ -221,11 +230,103 @@ void TerrainGame::physPushAt(int index, float px, float py, float pz,
 void TerrainGame::updateObjectPhysics() {
   // GRAVITY is units/s^2; velocities are per-frame displacements.
   const float gravityPerFrame = GRAVITY * g_frameDt * g_frameDt;
+  // PHYS_OFFSCREEN_SLEEP_S needs the frustum of the one view there is.
+  const bool offscreenSleepBlocked = MULTIPLAYER_MODE == 2 && playerTwoActive;
   // Below this approach speed a contact is resting and does not bounce -
   // otherwise gravity's own frame of fall would buzz a crate on the floor.
   const float bounceThreshold = 3.0F * gravityPerFrame + 0.004F;
   const int count = (int)runtimeObjects.size();
   const float wakeSpeed = sqrtf(PHYS_WAKE_SPEED2);
+  constexpr bool coherence = true;
+  static Tyra::SeparatingAxisHistory axisHistory;
+  if(coherence) axisHistory.begin(sceneGeneration);
+  // PRE-BAKE (docs/static-batching.md, "Bodies leave without a bake"): the
+  // frame a physics body first moves baked its local-space geometry for the
+  // matrix path - in the middle of the hit: a toppled stack woke a dozen
+  // bodies and paid a dozen bakes at once (+5 ms of Objects, lost frames on
+  // a PS2). Bake them ahead, a few a frame from the first frames of the
+  // scene. A body asleep in a batch gets the state a body that has rejoined
+  // its batch is already in (local geometry, kept and not drawn while the
+  // batch draws it); a solo body moves to the matrix path at its rest pose,
+  // the same picture.
+  {
+    static unsigned prebakeGen = ~0u;
+    static int prebakeNext = 0;
+    if (prebakeGen != sceneGeneration) prebakeGen = sceneGeneration, prebakeNext = 0;
+    for (int done = 0; prebakeNext < (int)runtimeObjects.size() && done < 4; ++prebakeNext) {
+      const int i = prebakeNext;
+      const RuntimeObject& o = runtimeObjects[i];
+      if (!o.data.physics || !o.active || o.dirty) continue;
+      const bool batched = i < (int)objectBatchOf.size() && objectBatchOf[i] != -1;
+      if (objectGeometry[i].matrixMode) continue;
+      if (batched && !objectGeometry[i].parts.empty()) continue;
+      if (!physFastPathEligible(i)) continue;
+      rebuildObjectGeometry(i, true);
+      ++done;
+    }
+    // ...and the VIF streams of the bodies near the camera that still sit in
+    // a batch: drawing a bag the first time bakes its stream (the engine's
+    // cache, StaPipCore::prebakeBag), which a falling stack paid for every
+    // crate in the frame it fell. Kept resident like a car's tier 0: each
+    // again every 120 frames, four a frame.
+    static std::vector<u32> prebakeAt;
+    static int prebakeVifNext = 0;
+    if (prebakeAt.size() != runtimeObjects.size()) prebakeAt.assign(runtimeObjects.size(), 0u);
+    const int n = (int)runtimeObjects.size();
+    for (int step = 0, done = 0; n > 0 && step < n && done < 4; ++step) {
+      const int i = prebakeVifNext = (prebakeVifNext + 1) % n;
+      if (i >= (int)objectBatchOf.size() || objectBatchOf[i] == -1) continue;
+      const RuntimeObject& o = runtimeObjects[i];
+      ObjectGeometry& g = objectGeometry[i];
+      if (!o.data.physics || !o.active || !g.matrixMode || g.parts.empty()) continue;
+      if (prebakeAt[i] != 0u && g_frameStamp - prebakeAt[i] < 120u) continue;
+      const float dx = o.data.position[0] - cameraPosition.x;
+      const float dy = o.data.position[1] - cameraPosition.y;
+      const float dz = o.data.position[2] - cameraPosition.z;
+      if (dx * dx + dy * dy + dz * dz > 40.0F * 40.0F) continue;
+      prebakeAt[i] = g_frameStamp ? g_frameStamp : 1u;
+      for (GeoPart& part : g.parts)
+        if (part.bag && part.bag->count > 0) stapip.core.prebakeBag(&*part.bag);
+      ++done;
+    }
+  }
+
+  struct SatGeometry { bool valid=false; RbV normals[44],edges[66]; };
+  static std::vector<SatGeometry> satGeometry;
+  struct WorldGeometry {
+    bool valid=false; unsigned revision=0; float key[14];
+    V3 ax,ay,az; float matrix[9],half[3]; RbV centre,extent,vertices[8];
+    Tyra::CollisionObb box;
+  };
+  static std::vector<WorldGeometry> worldGeometry;
+  static unsigned worldGeometryGeneration=~0u;
+  auto worldShape = [&](int index,const CollisionBox& cb) -> WorldGeometry& {
+    auto& g=worldGeometry[index];const auto& d=runtimeObjects[index].data;
+    const float key[14]={d.position[0],d.position[1],d.position[2],
+      d.rotation[0],d.rotation[1],d.rotation[2],cb.center[0],cb.center[1],cb.center[2],
+      cb.half[0],cb.half[1],cb.half[2],cb.yaw,float(d.type)};
+    bool same=g.valid;
+    for(int k=0;k<14 && same;++k)same=g.key[k]==key[k];
+    if(!same) {++g.revision;for(int k=0;k<14;++k)g.key[k]=key[k];}
+    if(!coherence || !same) {
+      g.ax=boxRotate({1,0,0},d);g.ay=boxRotate({0,1,0},d);g.az=boxRotate({0,0,1},d);
+      const float matrix[9]={g.ax.x,g.ay.x,g.az.x,g.ax.y,g.ay.y,g.az.y,g.ax.z,g.ay.z,g.az.z};
+      for(int k=0;k<9;++k)g.matrix[k]=matrix[k];
+      for(int k=0;k<3;++k)g.half[k]=cb.half[k];
+      g.centre=rbAdd(rbV(d.position[0],d.position[1],d.position[2]),
+          rbMat(g.matrix,rbV(cb.center[0],cb.center[1],cb.center[2])));
+      const auto& ax=g.ax;const auto& ay=g.ay;const auto& az=g.az;const float* h=g.half;
+      g.extent=rbV(fabsf(ax.x)*h[0]+fabsf(ay.x)*h[1]+fabsf(az.x)*h[2],
+          fabsf(ax.y)*h[0]+fabsf(ay.y)*h[1]+fabsf(az.y)*h[2],
+          fabsf(ax.z)*h[0]+fabsf(ay.z)*h[1]+fabsf(az.z)*h[2]);
+      for(int c=0;c<8;++c)g.vertices[c]=rbAdd(g.centre,rbMat(g.matrix,
+          rbV((c&1)?h[0]:-h[0],(c&2)?h[1]:-h[1],(c&4)?h[2]:-h[2])));
+      g.box={g.centre,{rbMul(rbV(ax.x,ax.y,ax.z),h[0]),
+          rbMul(rbV(ay.x,ay.y,ay.z),h[1]),rbMul(rbV(az.x,az.y,az.z),h[2])}};
+      g.valid=true;
+    }
+    return g;
+  };
 
   static std::vector<RbStep> steps;
   static std::vector<RbContact> contacts;
@@ -233,6 +334,9 @@ void TerrainGame::updateObjectPhysics() {
   static std::vector<int> bodies;   // every physics object this frame
   steps.clear();
   contacts.clear();
+  // Initial storage only: every reduced manifold is retained, including
+  // dense stacks. Capacity grows and is reused across subsequent frames.
+  if (contacts.capacity() < PHYS_MAX_CONTACTS) contacts.reserve(PHYS_MAX_CONTACTS);
   bodies.clear();
   // The physics objects, as indices. Walking every object in the scene to
   // find the few with data.physics set - reading two fields out of a
@@ -251,6 +355,61 @@ void TerrainGame::updateObjectPhysics() {
     physObjIndexCount = count;
   }
 
+  // A body placed resting on the terrain starts asleep. Every body used to
+  // start awake and spend the physSleep countdown confirming it had not
+  // moved: 82 crates on a road cost ~9 ms a frame for the first three seconds
+  // of every scene load on a physical PS2 (30 FPS). The test is a still body
+  // (no velocity, no spin) whose hull touches flat ground at three corners or
+  // more and goes below it nowhere - a body set on another body, in the air or
+  // on a slope keeps the old path. Checked once per body per scene, the first
+  // frame it is active, so a script's On Start push is seen first.
+  static std::vector<unsigned char> restChecked;
+  static unsigned restCheckedGen = ~0u;
+  if (restCheckedGen != sceneGeneration) {
+    restChecked.assign((size_t)count, 0);
+    restCheckedGen = sceneGeneration;
+  } else if ((int)restChecked.size() < count) {
+    restChecked.resize((size_t)count, 0);
+  }
+  for (int i : physObjIndex) {
+    RuntimeObject& o = runtimeObjects[i];
+    if (restChecked[(size_t)i] || !o.active) continue;
+    restChecked[(size_t)i] = 1;
+    if (i == carryIndex || i == thrownIndex || o.restFrames != 0) continue;
+    if (o.velocityX != 0.0F || o.velocityY != 0.0F || o.velocityZ != 0.0F ||
+        o.spin[0] != 0.0F || o.spin[1] != 0.0F || o.spin[2] != 0.0F)
+      continue;
+    const PhysBody& b = physBodies[physBodyFor(i)];
+    float R[9];
+    rbQuatToMat(b.q, R);
+    const RbV com = rbAdd(rbV(o.data.position[0], o.data.position[1],
+                              o.data.position[2]),
+                          rbMat(R, rbV(b.comL[0], b.comL[1], b.comL[2])));
+    const float hs = 0.35F;
+    RbV nT = rbV(terrainHeightAt(com.x - hs, com.z) - terrainHeightAt(com.x + hs, com.z),
+                 2.0F * hs,
+                 terrainHeightAt(com.x, com.z - hs) - terrainHeightAt(com.x, com.z + hs));
+    if (nT.y * nT.y < 0.81F * rbDot(nT, nT)) continue;  // steeper than ~25 deg
+    constexpr float kRestTol = 0.02F;
+    bool atRest;
+    if (b.verts == 0) {
+      const float gap = com.y - b.radius - terrainHeightAt(com.x, com.z);
+      atRest = fabsf(gap) < kRestTol;
+    } else {
+      int touching = 0;
+      atRest = true;
+      for (int k = 0; k < b.verts && atRest; ++k) {
+        const RbV p = rbAdd(com, rbMat(R, rbV(b.lv[k * 3], b.lv[k * 3 + 1],
+                                              b.lv[k * 3 + 2])));
+        const float gap = p.y - terrainHeightAt(p.x, p.z);
+        if (gap < -kRestTol) atRest = false;
+        else if (gap < kRestTol) ++touching;
+      }
+      atRest = atRest && touching >= 3;
+    }
+    if (atRest) o.restFrames = PHYS_ASLEEP;
+  }
+
   // --- 1. awake bodies: sync, integrate forces, predict the pose ------------
   for (int i : physObjIndex) {
     RuntimeObject& o = runtimeObjects[i];
@@ -267,17 +426,33 @@ void TerrainGame::updateObjectPhysics() {
       break;
     }
   if (!anyAwake) return;  // a settled scene pays one pass over its bodies
+  // No scene-sized collider allocation for empty or wholly sleeping scenes.
+  if(worldGeometryGeneration!=sceneGeneration || worldGeometry.size()!=runtimeObjects.size()) {
+    worldGeometry.clear();worldGeometry.resize(runtimeObjects.size());
+    worldGeometryGeneration=sceneGeneration;
+  }
   // physBodies may grow while slots are handed out - take every slot now,
   // before any reference into the vector is held.
   physBodies.reserve(physBodies.size() + bodies.size());
-  for (int i : bodies) physBodyFor(i);
+  // A sleeper that already has its slot is synced only when it is about to
+  // be a partner (below): syncing all of them every frame was a fixed cost
+  // per body in the scene, ~2.4 us each on a PS2, however few were awake.
+  // Only a NEW slot can grow physBodies, and every new one is taken here.
+  for (int i : bodies)
+    if (!PHYS_LEAN_BOOKKEEPING || i >= (int)physSlotOf.size() || physSlotOf[i] < 0 ||
+        physBodiesScene != currentScene || !physAsleep(runtimeObjects[i]))
+      physBodyFor(i);
   stepOf.assign(count, -1);
+  if(coherence) satGeometry.resize(bodies.size());
 
   auto makeStep = [&](int i, bool asleep) -> int {
     RuntimeObject& o = runtimeObjects[i];
     const int slot = physSlotOf[i];
     const PhysBody& b = physBodies[slot];
-    RbStep s;
+    // Built in place: an RbStep is ~800 bytes (hull corners at two poses),
+    // and copying it in per body was part of the prediction stage's cost.
+    steps.emplace_back();
+    RbStep& s = steps.back();
     s.obj = i;
     s.slot = slot;
     s.asleep = asleep;
@@ -320,26 +495,110 @@ void TerrainGame::updateObjectPhysics() {
       rbWorldInvI(s.R1, b.invI, s.invIw);
     }
     s.nv = b.verts;
-    for (int k = 0; k < b.verts; ++k) {
-      const RbV l = rbV(b.lv[k * 3], b.lv[k * 3 + 1], b.lv[k * 3 + 2]);
-      s.wv0[k] = rbAdd(s.x0, rbMat(s.R0, l));
-      s.wv[k] = asleep ? s.wv0[k] : rbAdd(s.x1, rbMat(s.R1, l));
+    Tyra::collisionTransformPoints(s.R0, s.x0, b.lv, b.verts, s.wv0);
+    if (asleep) {
+      for (int k = 0; k < b.verts; ++k) s.wv[k] = s.wv0[k];
+    } else Tyra::collisionTransformPoints(s.R1, s.x1, b.lv, b.verts, s.wv);
+    if (s.sphere) {
+      const RbV r = rbV(s.sphereR, s.sphereR, s.sphereR);
+      s.bounds = {rbSub(s.x1, r), rbAdd(s.x1, r)};
+      const RbV from = rbSub(s.x0, r), to = rbAdd(s.x0, r);
+      s.bounds.mn = {std::min(s.bounds.mn.x, from.x),
+                     std::min(s.bounds.mn.y, from.y), std::min(s.bounds.mn.z, from.z)};
+      s.bounds.mx = {std::max(s.bounds.mx.x, to.x),
+                     std::max(s.bounds.mx.y, to.y), std::max(s.bounds.mx.z, to.z)};
+    } else {
+      s.bounds = Tyra::convexMotionBounds(s.wv, s.nv, rbSub(s.x1, s.x0));
     }
-    steps.push_back(s);
+    s.box = o.data.type == 0 && b.verts == 8;
+    if (s.box) {
+      float lo[3]={1e30F,1e30F,1e30F}, hi[3]={-1e30F,-1e30F,-1e30F};
+      for (int v=0;v<b.verts;++v) for(int k=0;k<3;++k) {
+        lo[k]=std::min(lo[k],b.lv[v*3+k]);hi[k]=std::max(hi[k],b.lv[v*3+k]);
+      }
+      s.obb.centre=rbAdd(s.x1,rbMat(s.R1,rbV((lo[0]+hi[0])*.5F,
+          (lo[1]+hi[1])*.5F,(lo[2]+hi[2])*.5F)));
+      for(int k=0;k<3;++k) s.obb.halfAxes[k]=rbMul(
+          rbV(s.R1[k],s.R1[k+3],s.R1[k+6]),(hi[k]-lo[k])*.5F);
+    }
+    if(coherence)satGeometry[steps.size()-1].valid=false;
     stepOf[i] = (short)(steps.size() - 1);
     return (int)steps.size() - 1;
   };
   steps.reserve(bodies.size());
-  for (int i : bodies)
-    if (!physAsleep(runtimeObjects[i])) makeStep(i, false);
+  for (int i : bodies) {
+    RuntimeObject& o = runtimeObjects[i];
+    if (physAsleep(o)) continue;
+    bpTouch(i);  // the solver may move it: the next refresh must look
+    // HELD (PHYS_HOLD_AFTER): no step, so it is an immovable partner like a
+    // sleeper; its countdown to sleep goes on. Not if the solver did not
+    // leave it this way: a script or a push that moved it or gave it speed.
+    PhysBody& hb = physBodies[physSlotOf[i]];
+    if (hb.holdFrames >= PHYS_HOLD_AFTER && o.restFrames > 0 &&
+        o.velocityX * o.velocityX + o.velocityY * o.velocityY +
+                o.velocityZ * o.velocityZ < PHYS_REST_SPEED2 &&
+        o.data.position[0] == hb.lastPos[0] && o.data.position[1] == hb.lastPos[1] &&
+        o.data.position[2] == hb.lastPos[2] && o.data.rotation[0] == hb.lastRot[0] &&
+        o.data.rotation[1] == hb.lastRot[1] && o.data.rotation[2] == hb.lastRot[2]) {
+      const int sleepAt = everyFrames(o.data.physSleep);
+      if (o.restFrames < sleepAt) ++o.restFrames;
+      if (o.restFrames >= sleepAt) {
+        o.restFrames = PHYS_ASLEEP;  // as the write-back puts a body to sleep
+        bodyMarkAsleep(i);
+        o.velocityX = o.velocityY = o.velocityZ = 0.0F;
+        for (int k = 0; k < 3; ++k) hb.w[k] = 0.0F, o.spin[k] = hb.lastSpin[k] = 0.0F;
+      }
+      continue;
+    }
+    if (hb.holdFrames >= PHYS_HOLD_AFTER) hb.holdFrames = 0;  // let go: solve it again
+    makeStep(i, false);
+  }
   const int awakeCount = (int)steps.size();
+#if TYRA_FRAME_PROFILE
+  ftrig::physAwake += (u32)awakeCount;
+#endif
+  // Every body held (PHYS_HOLD_AFTER) or asleep: nothing moves, nothing to
+  // index or solve this frame.
+  if (awakeCount == 0) return;
 
+  auto transformedShape = [&](const RbStep& s,const PhysBody& b) -> SatGeometry& {
+    auto& g=satGeometry[stepOf[s.obj]];
+    if(!g.valid) {
+      for(int k=0;k<b.planes;++k)g.normals[k]=rbMat(s.R1,rbV(b.lp[k*4],b.lp[k*4+1],b.lp[k*4+2]));
+      for(int k=0;k<b.edges;++k)g.edges[k]=rbMat(s.R1,rbV(b.le[k*3],b.le[k*3+1],b.le[k*3+2]));
+      g.valid=true;
+    }
+    return g;
+  };
+
+  auto satContact = [&](const RbStep& A, const PhysBody& Ba,
+                         const RbV* bv, int bnv, const RbV* bn, int bnn,
+                         const RbV* be, int bne, RbCand& result, RbV motionB,
+                          const Tyra::CollisionObb* boxB = nullptr, int other = -1) {
+    if (!Tyra::collisionBoundsOverlap(A.bounds,
+        Tyra::convexMotionBounds(bv, bnv, motionB))) return false;
+    RbV normals[44], edges[66];
+    for (int k = 0; !coherence && k < Ba.planes; ++k)
+      normals[k] = rbMat(A.R1, rbV(Ba.lp[k*4], Ba.lp[k*4+1], Ba.lp[k*4+2]));
+    for (int k = 0; !coherence && k < Ba.edges; ++k)
+      edges[k] = rbMat(A.R1, rbV(Ba.le[k*3], Ba.le[k*3+1], Ba.le[k*3+2]));
+    Tyra::ConvexContact c;
+    const SatGeometry* geometry=coherence?&transformedShape(A,Ba):nullptr;
+    const Tyra::ConvexView av = {A.wv,A.nv,geometry?geometry->normals:normals,
+        Ba.planes,geometry?geometry->edges:edges,Ba.edges};
+    const Tyra::ConvexView bvView = {bv,bnv,bn,bnn,be,bne};
+    if (!Tyra::convexMotionContact(av, bvView, rbSub(A.x1, A.x0), motionB, c,
+        A.box ? &A.obb : nullptr, boxB,
+        coherence?&axisHistory.acquire(A.obj,other):nullptr))
+      return false;
+    result.n = c.normal; result.p = c.point; result.depth = c.depth;
+    return true;
+  };
   RbCand cand[48];
   RbCand red[4];
   auto emit = [&](int a, int b, const RbCand* cs, int n) {
     const int m = rbReduce(cs, n, red);
     for (int k = 0; k < m; ++k) {
-      if ((int)contacts.size() >= PHYS_MAX_CONTACTS) return;
       RbContact c;
       c.a = (short)a;
       c.b = (short)b;
@@ -348,6 +607,78 @@ void TerrainGame::updateObjectPhysics() {
       c.depth = red[k].depth;
       contacts.push_back(c);
     }
+  };
+
+  // World-contact reuse (TYRA_PHYS_WORLD_REUSE, docs/physics.md, "World-
+  // contact reuse"). A body whose pose is within tolerance of the pose its
+  // world contacts were last computed at (the reference), and moved less
+  // than every count margin measured on that query, re-emits them carried
+  // rigidly to the current pose: p' = x1 + R1 R1ref^T (p - x1ref),
+  // depth' = depth - n.(p' - p), n unchanged. Count-stable: the margins are
+  // the distances from each threshold that decides the contact COUNT (the
+  // terrain gate, every corner's height above the ground, rbReduce's choice,
+  // the static obstacles within reach). The reference is replaced only by a
+  // fresh query (a miss), so drift is bounded by the tolerance. Invalidated
+  // by physWorldVersion (static obstacles changed, see broadPhaseRefresh),
+  // an external pose write (physBodyFor), a new scene; a moving static
+  // obstacle (bpMovingList) whose box reaches the body's query area, and a
+  // portal (swallow or doorway aim) this frame, force a fresh query.
+  const bool wrOn = TYRA_PHYS_WORLD_REUSE && !kBroadPhaseVerify && !bpVerifyAll;
+  static std::vector<Tyra::BroadBox> wrMovingStatic;
+  if (wrOn) {
+    // The refresh the first broadPhaseWorldNear below would do, here: a
+    // frame where every body reuses still sees this frame's obstacles.
+    if (bpFrame != g_frameStamp) broadPhaseRefresh();
+    if (physWorldCacheGen != sceneGeneration) {
+      physWorldCache.clear();
+      physWorldCacheGen = sceneGeneration;
+    }
+    if (physWorldCache.size() < physBodies.size()) physWorldCache.resize(physBodies.size());
+    wrMovingStatic.clear();
+    for (int j : bpMovingList)
+      if (!runtimeObjects[j].data.physics) wrMovingStatic.push_back(bpCache[(size_t)j].box);
+  }
+  static unsigned wrHits = 0, wrTried = 0, wrChecks = 0, wrCountMis = 0, wrLogAt = 0;
+  static float wrMaxN = 0.0F, wrMaxP = 0.0F, wrMaxD = 0.0F;
+  float wrMT = 1e30F, wrMS = 1e30F, wrSf = 5.0F;  // this body's margins
+  // Would body S reuse its cached world contacts this frame?
+  auto wrProbe = [&](const RbStep& S, float reach) -> bool {
+    if ((size_t)S.slot >= physWorldCache.size()) return false;
+    const PhysWorldContacts& e = physWorldCache[(size_t)S.slot];
+    if (!e.valid || e.obj != S.obj || e.version != physWorldVersion) return false;
+    const float tp = PHYS_WORLD_REUSE_TOL_POS;
+    const RbV d1 = rbSub(S.x1, e.x1), d0 = rbSub(S.x0, e.x0);
+    if (fabsf(d1.x) > tp || fabsf(d1.y) > tp || fabsf(d1.z) > tp ||
+        fabsf(d0.x) > tp || fabsf(d0.y) > tp || fabsf(d0.z) > tp)
+      return false;
+    float dr = 0.0F;
+    for (int k = 0; k < 9; ++k) dr = fmaxf(dr, fabsf(S.R1[k] - e.R1[k]));
+    if (dr > PHYS_WORLD_REUSE_TOL_ROT) return false;
+    // the count-stable rule: moved less than every margin since the reference
+    const float d = sqrtf(fmaxf(rbDot(d1, d1), rbDot(d0, d0))) + 3.0F * dr * e.rmax;
+    if (d * e.sf + PHYS_WORLD_REUSE_EPS >= e.mT || d + PHYS_WORLD_REUSE_EPS >= e.mS)
+      return false;
+    // a moving static obstacle whose box reaches this body's query area
+    for (const Tyra::BroadBox& m : wrMovingStatic)
+      if (m.mn[0] <= S.x1.x + reach && m.mx[0] >= S.x1.x - reach &&
+          m.mn[1] <= S.x1.y + reach && m.mx[1] >= S.x1.y - reach &&
+          m.mn[2] <= S.x1.z + reach && m.mx[2] >= S.x1.z - reach)
+        return false;
+    return true;
+  };
+  // The cached contacts of step si, carried to its current pose.
+  auto wrCarry = [&](int si, const RbStep& S, RbContact* out) -> int {
+    const PhysWorldContacts& e = physWorldCache[(size_t)S.slot];
+    for (int k = 0; k < e.n; ++k) {
+      RbContact c = e.c[k];
+      c.a = (short)si;
+      const RbV l = rbMatT(e.R1, rbSub(c.p, e.x1));
+      const RbV p2 = rbAdd(S.x1, rbMat(S.R1, l));
+      c.depth -= rbDot(c.n, rbSub(p2, c.p));
+      c.p = p2;
+      if (out) out[k] = c; else contacts.push_back(c);
+    }
+    return e.n;
   };
 
   // --- 2. contacts against the world ----------------------------------------
@@ -379,37 +710,6 @@ void TerrainGame::updateObjectPhysics() {
         }
       }
     }
-    const float hC = terrainHeightAt(x1.x, x1.z);
-    if (!swallowed && x1.y - B.radius < hC + B.radius + 0.1F) {
-      const float hs = 0.35F;
-      RbV nT = rbV(terrainHeightAt(x1.x - hs, x1.z) - terrainHeightAt(x1.x + hs, x1.z),
-                   2.0F * hs,
-                   terrainHeightAt(x1.x, x1.z - hs) - terrainHeightAt(x1.x, x1.z + hs));
-      nT = rbMul(nT, 1.0F / sqrtf(rbDot(nT, nT)));
-      int n = 0;
-      if (S.sphere) {
-        const RbV bottom = rbSub(x1, rbMul(nT, S.sphereR));
-        const float h = terrainHeightAt(bottom.x, bottom.z);
-        if (bottom.y < h) {
-          cand[n].n = nT;
-          cand[n].p = bottom;
-          cand[n].depth = (h - bottom.y) * nT.y;
-          ++n;
-        }
-      } else {
-        for (int k = 0; k < S.nv && n < 48; ++k) {
-          const RbV p = S.wv[k];
-          const float h = terrainHeightAt(p.x, p.z);
-          if (p.y >= h) continue;
-          cand[n].n = nT;
-          cand[n].p = p;
-          cand[n].depth = (h - p.y) * nT.y;
-          ++n;
-        }
-      }
-      if (n) emit(si, -1, cand, n);
-    }
-
     // Aiming into a linked opening this frame: solids the opening is cut
     // into stop blocking this body (the walkers' doorway rule, shared through
     // portalDoorwayOpens). The segment is padded by the body's extent, since
@@ -437,6 +737,55 @@ void TerrainGame::updateObjectPhysics() {
     }
 
     const float reach = B.radius + sqrtf(rbDot(S.v, S.v)) + 0.05F;
+
+    // World-contact reuse: portals are not modelled by the margins, so a
+    // body with a portal at work this frame always queries fresh.
+    const size_t wrC0 = contacts.size();
+    const bool wrHit = wrOn && !swallowed && !aimOn && wrProbe(S, reach);
+    if (wrOn) ++wrTried;
+    if (wrHit) ++wrHits;
+    if (wrHit && !TYRA_PHYS_WORLD_REUSE_VERIFY) {
+      wrCarry(si, S, nullptr);
+      continue;
+    }
+    wrMT = 1e30F, wrMS = 1e30F, wrSf = 5.0F;
+
+    const float hC = terrainHeightAt(x1.x, x1.z);
+    wrMT = fminf(wrMT, fabsf(x1.y - B.radius - (hC + B.radius + 0.1F)));  // the gate
+    if (!swallowed && x1.y - B.radius < hC + B.radius + 0.1F) {
+      const float hs = 0.35F;
+      RbV nT = rbV(terrainHeightAt(x1.x - hs, x1.z) - terrainHeightAt(x1.x + hs, x1.z),
+                   2.0F * hs,
+                   terrainHeightAt(x1.x, x1.z - hs) - terrainHeightAt(x1.x, x1.z + hs));
+      nT = rbMul(nT, 1.0F / sqrtf(rbDot(nT, nT)));
+      wrSf = 1.0F + 2.0F * sqrtf(nT.x * nT.x + nT.z * nT.z) / fmaxf(nT.y, 0.2F);
+      int n = 0;
+      if (S.sphere) {
+        const RbV bottom = rbSub(x1, rbMul(nT, S.sphereR));
+        const float h = terrainHeightAt(bottom.x, bottom.z);
+        wrMT = fminf(wrMT, fabsf(bottom.y - h));
+        if (bottom.y < h) {
+          cand[n].n = nT;
+          cand[n].p = bottom;
+          cand[n].depth = (h - bottom.y) * nT.y;
+          ++n;
+        }
+      } else {
+        for (int k = 0; k < S.nv && n < 48; ++k) {
+          const RbV p = S.wv[k];
+          const float h = terrainHeightAt(p.x, p.z);
+          wrMT = fminf(wrMT, fabsf(p.y - h));  // every corner, contact or not
+          if (p.y >= h) continue;
+          cand[n].n = nT;
+          cand[n].p = p;
+          cand[n].depth = (h - p.y) * nT.y;
+          ++n;
+        }
+      }
+      if (n > 4) wrMT = fminf(wrMT, rbReduceMargin(cand, n));
+      if (n) emit(si, -1, cand, n);
+    }
+
     // Broad phase: the candidates within the body's reach (in 3D); then a
     // centre + reject radius from the collision box, no trigonometry.
     {
@@ -447,13 +796,14 @@ void TerrainGame::updateObjectPhysics() {
       area.mx[0] = x1.x + reach;
       area.mx[1] = x1.y + reach;
       area.mx[2] = x1.z + reach;
-      broadPhaseNear(area, bpNearPhys);
+      broadPhaseWorldNear(area, bpNearPhys);
     }
     for (int j : bpNearPhys) {
       if (j == S.obj) continue;
       RuntimeObject& s = runtimeObjects[j];
       if (!s.active || s.data.physics || !physObstacle(s.data)) continue;
       const CollisionBox scb = objectCollisionBox(s);
+      WorldGeometry& staticShape=worldShape(j,scb);
       const float sc2 = scb.center[0] * scb.center[0] +
                         scb.center[1] * scb.center[1] +
                         scb.center[2] * scb.center[2];
@@ -463,6 +813,28 @@ void TerrainGame::updateObjectPhysics() {
                   dz = s.data.position[2] - x1.z;
       const float rr = sqrtf(sc2) + sqrtf(sh2) + reach;
       if (dx * dx + dy * dy + dz * dz > rr * rr) continue;
+      // World-contact reuse: every count threshold below needs the body's
+      // sphere, swept by its motion, to reach the obstacle's box. A mesh or
+      // a moving obstacle gives no margin (never reused from this query).
+      if (wrOn) {
+        const bool mesh = s.data.collision == 1 && s.data.type == 5 &&
+                          s.data.model >= 0 && s.data.model < (int)gameModels.size() &&
+                          !gameModels[s.data.model].collider.empty();
+        if (mesh || (j < (int)bpMovingNow.size() && bpMovingNow[(size_t)j])) {
+          wrMS = 0.0F;
+        } else {
+          const RbV l = rbMatT(staticShape.matrix, rbSub(x1, staticShape.centre));
+          const float lv[3] = {l.x, l.y, l.z};
+          float d2 = 0.0F;
+          for (int k = 0; k < 3; ++k) {
+            const float e = fabsf(lv[k]) - staticShape.half[k];
+            if (e > 0.0F) d2 += e * e;
+          }
+          const RbV mv = rbSub(x1, S.x0);
+          const float gap = sqrtf(d2) - B.radius - sqrtf(rbDot(mv, mv)) - 0.15F;
+          wrMS = fminf(wrMS, gap > 0.0F ? gap : 0.0F);
+        }
+      }
       const GameModel* sgm = nullptr;
       if (s.data.type == 5 && s.data.model >= 0 &&
           s.data.model < (int)gameModels.size())
@@ -537,6 +909,17 @@ void TerrainGame::updateObjectPhysics() {
           ++n;
         }
         if (S.sphere && n < 48) {
+          const RbV from = toLocal(S.x0), to = toLocal(S.x1);
+          float fraction, localNormal[3];
+          const float scaleMin=std::min(fabsf(sc[0]),std::min(fabsf(sc[1]),fabsf(sc[2])));
+          if(sgm->collider.sweepSphere(Vec4(from.x,from.y,from.z,1),
+              Vec4(to.x,to.y,to.z,1),S.sphereR/scaleMin,&fraction,localNormal)) {
+            RbV normal=rbMat(Rs,rbV(localNormal[0]/sc[0],localNormal[1]/sc[1],localNormal[2]/sc[2]));
+            normal=rbMul(normal,1.0F/sqrtf(rbDot(normal,normal)));
+            const RbV hit=rbAdd(S.x0,rbMul(rbSub(S.x1,S.x0),fraction));
+            cand[n].n=normal; cand[n].p=rbSub(hit,rbMul(normal,S.sphereR));
+            cand[n].depth=std::max(0.0F,rbDot(rbSub(hit,S.x1),normal)); ++n;
+          }
           // The ball's sides: its sphere out of steep faces, side-aware.
           const RbV up = dirLocal(rbV(0.0F, 1.0F, 0.0F));
           const float ul = sqrtf(rbDot(up, up));
@@ -544,7 +927,7 @@ void TerrainGame::updateObjectPhysics() {
           Vec4 center(lc.x, lc.y, lc.z, 1.0F);
           const Vec4 prevLocal(lp0.x, lp0.y, lp0.z, 1.0F);
           const float sAvg = (sc[0] + sc[2]) * 0.5F;
-          if (sgm->collider.resolveSphere(&center, S.sphereR / sAvg, 0.7F,
+          if (n < 48 && sgm->collider.resolveSphere(&center, S.sphereR / sAvg, 0.7F,
                                           Vec4(up.x / ul, up.y / ul, up.z / ul, 0.0F),
                                           &prevLocal)) {
             const RbV w = rbAdd(sp, rbMat(Rs, rbV(center.x * sc[0], center.y * sc[1],
@@ -568,48 +951,26 @@ void TerrainGame::updateObjectPhysics() {
       // only (its floor keeps carrying the body), a FLOOR portal opens it all.
       const bool doorway = aimOn && portalDoorwayOpens(s, aimPlane, aimPoint);
       if (doorway && fabsf(aimPlane[1]) >= 0.5F) continue;
-      const CollisionBox cb = objectCollisionBox(s);
-      const V3 ax = boxRotate({1.0F, 0.0F, 0.0F}, s.data);
-      const V3 ay = boxRotate({0.0F, 1.0F, 0.0F}, s.data);
-      const V3 az = boxRotate({0.0F, 0.0F, 1.0F}, s.data);
-      const float Bm[9] = {ax.x, ay.x, az.x, ax.y, ay.y, az.y, ax.z, ay.z, az.z};
-      const RbV bc = rbAdd(rbV(s.data.position[0], s.data.position[1],
-                               s.data.position[2]),
-                           rbMat(Bm, rbV(cb.center[0], cb.center[1], cb.center[2])));
-      const float h[3] = {cb.half[0], cb.half[1], cb.half[2]};
+      const V3& ax=staticShape.ax;const V3& ay=staticShape.ay;const V3& az=staticShape.az;
+      const float* Bm=staticShape.matrix;const float* h=staticShape.half;
+      const RbV bc=staticShape.centre,wh=staticShape.extent;
+      if (!Tyra::collisionBoundsOverlap(S.bounds,
+          {rbSub(bc, wh), rbAdd(bc, wh)})) continue;
       if (S.sphere) {
-        const RbV l = rbMatT(Bm, rbSub(x1, bc));
-        const float lc[3] = {l.x, l.y, l.z};
-        float cl[3];
-        bool inside = true;
-        for (int k = 0; k < 3; ++k) {
-          cl[k] = lc[k] < -h[k] ? -h[k] : (lc[k] > h[k] ? h[k] : lc[k]);
-          if (cl[k] != lc[k]) inside = false;
+        const RbV l=rbMatT(Bm,rbSub(x1,bc));
+        const float lc[3]={l.x,l.y,l.z};float cl[3];bool inside=true;
+        for(int k=0;k<3;++k){cl[k]=std::max(-h[k],std::min(h[k],lc[k]));inside &= cl[k]==lc[k];}
+        RbV normal;float depth=0;
+        if(inside){int axis=0;float pen=1e30F;
+          for(int k=0;k<3;++k){float d=h[k]-fabsf(lc[k]);if(d<pen){pen=d;axis=k;}}
+          float v[3]={0,0,0};v[axis]=lc[axis]<0?-1.0F:1.0F;
+          normal=rbV(v[0],v[1],v[2]);depth=pen+S.sphereR;
+        }else{
+          const RbV delta=rbV(lc[0]-cl[0],lc[1]-cl[1],lc[2]-cl[2]);
+          const float distance=sqrtf(rbDot(delta,delta));
+          if(distance<S.sphereR){normal=rbMul(delta,1.0F/distance);depth=S.sphereR-distance;}
         }
-        RbV nL;
-        float depth;
-        if (!inside) {
-          const RbV dv = rbV(lc[0] - cl[0], lc[1] - cl[1], lc[2] - cl[2]);
-          const float dl = sqrtf(rbDot(dv, dv));
-          if (dl >= S.sphereR) continue;
-          nL = rbMul(dv, 1.0F / dl);
-          depth = S.sphereR - dl;
-        } else {
-          int ak = 0;
-          float pen = 1e30F;
-          for (int k = 0; k < 3; ++k) {
-            const float pk = h[k] - fabsf(lc[k]);
-            if (pk < pen) pen = pk, ak = k;
-          }
-          float nv3[3] = {0.0F, 0.0F, 0.0F};
-          nv3[ak] = lc[ak] < 0.0F ? -1.0F : 1.0F;
-          nL = rbV(nv3[0], nv3[1], nv3[2]);
-          depth = pen + S.sphereR;
-        }
-        cand[0].n = rbMat(Bm, nL);
-        cand[0].p = rbSub(x1, rbMul(cand[0].n, S.sphereR));
-        cand[0].depth = depth;
-        n = 1;
+        if(depth>0){cand[0].n=rbMat(Bm,normal);cand[0].p=rbSub(x1,rbMul(cand[0].n,S.sphereR));cand[0].depth=depth;n=1;}
       } else {
         // Hull corners inside the box, pushed out through the face they
         // came in by (side-aware - a thin wall must not eject a fast corner
@@ -666,6 +1027,24 @@ void TerrainGame::updateObjectPhysics() {
           ++n;
         }
       }
+      if (!n && S.sphere) {
+        const RbV p0 = rbMatT(Bm,rbSub(S.x0,bc)), p1 = rbMatT(Bm,rbSub(S.x1,bc));
+        const float from[3]={p0.x,p0.y,p0.z}, to[3]={p1.x,p1.y,p1.z};
+        const float mn[3]={-h[0]-S.sphereR,-h[1]-S.sphereR,-h[2]-S.sphereR};
+        const float mx[3]={h[0]+S.sphereR,h[1]+S.sphereR,h[2]+S.sphereR};
+        float t,sign;int axis;
+        if(Tyra::collisionSweepBox(from,to,mn,mx,3,t,axis,sign)) {
+          float normal[3]={0,0,0};normal[axis]=sign;
+          cand[0].n=rbMat(Bm,rbV(normal[0],normal[1],normal[2]));
+          cand[0].p=rbSub(rbAdd(S.x0,rbMul(rbSub(S.x1,S.x0),t)),rbMul(cand[0].n,S.sphereR));
+          cand[0].depth=std::max(0.0F,(sign>0?mx[axis]-to[axis]:to[axis]-mn[axis])); n=1;
+        }
+      }
+      if (!n && !S.sphere) {
+        const RbV axes[3]={{ax.x,ax.y,ax.z},{ay.x,ay.y,ay.z},{az.x,az.y,az.z}};
+        if (satContact(S,B,staticShape.vertices,8,axes,3,axes,3,cand[0],
+            rbV(0,0,0),&staticShape.box,j)) n = 1;
+      }
       if (doorway) {  // through a wall portal only the floor answers
         int m = 0;
         for (int k = 0; k < n; ++k)
@@ -674,15 +1053,388 @@ void TerrainGame::updateObjectPhysics() {
       }
       if (n) emit(si, -1, cand, n);
     }
+
+    // World-contact reuse: a fresh query (a miss) becomes the reference.
+    if (wrOn && !wrHit) {
+      PhysWorldContacts& e = physWorldCache[(size_t)S.slot];
+      const int n = (int)(contacts.size() - wrC0);
+      e.valid = n <= PHYS_WORLD_REUSE_MAX;
+      if (e.valid) {
+        e.obj = S.obj;
+        e.version = physWorldVersion;
+        e.x0 = S.x0;
+        e.x1 = S.x1;
+        for (int k = 0; k < 9; ++k) e.R1[k] = S.R1[k];
+        e.n = n;
+        for (int k = 0; k < n; ++k) e.c[k] = contacts[wrC0 + (size_t)k];
+        e.mT = (swallowed || aimOn) ? 0.0F : wrMT;
+        e.mS = wrMS;
+        e.sf = wrSf;
+        e.rmax = B.radius;
+      }
+    }
+#if TYRA_PHYS_WORLD_REUSE_VERIFY
+    // The oracle: what reuse would have emitted against the fresh contacts.
+    if (wrHit) {
+      RbContact rc[PHYS_WORLD_REUSE_MAX];
+      const int m = wrCarry(si, S, rc);
+      const int nf = (int)(contacts.size() - wrC0);
+      ++wrChecks;
+      if (m != nf) {
+        ++wrCountMis;
+      } else {
+        auto mx = [](float& acc, float a, float b) {
+          const float d = fabsf(a - b);
+          if (d > acc || d != d) acc = d != d ? 1e30F : d;
+        };
+        for (int k = 0; k < m; ++k) {
+          const RbContact& f = contacts[wrC0 + (size_t)k];
+          const RbContact& r = rc[k];
+          mx(wrMaxN, f.n.x, r.n.x); mx(wrMaxN, f.n.y, r.n.y); mx(wrMaxN, f.n.z, r.n.z);
+          mx(wrMaxP, f.p.x, r.p.x); mx(wrMaxP, f.p.y, r.p.y); mx(wrMaxP, f.p.z, r.p.z);
+          mx(wrMaxD, f.depth, r.depth);
+        }
+      }
+    }
+#endif
   }
+#if TYRA_PHYS_WORLD_REUSE_VERIFY
+  if (g_frameStamp - wrLogAt >= 300u) {  // every ~300 frames, cumulative
+    wrLogAt = g_frameStamp;
+    char line[200];
+    snprintf(line, sizeof(line),
+             "WORLDREUSE tried=%u hits=%u checks=%u countMismatch=%u maxN=%g maxP=%g maxD=%g",
+             wrTried, wrHits, wrChecks, wrCountMis, (double)wrMaxN, (double)wrMaxP,
+             (double)wrMaxD);
+    TYRA_LOG(line);
+  }
+#else
+  (void)wrChecks, (void)wrCountMis, (void)wrLogAt, (void)wrMaxN, (void)wrMaxP, (void)wrMaxD;
+#endif
 
   // --- 3. contacts between bodies -------------------------------------------
   // A sleeping partner is immovable this frame; a hit hard enough wakes it
   // for the next one, and so does its support sliding out from under it.
+  // Index predicted body bounds once, rather than scanning every body per
+  // awake body. Sleeping COMs use their orientation, not the object origin.
+  static Tyra::BroadPhase bodyPairs;
+  static std::vector<int> nearBodies;
+  struct LocalBoundsCache {bool valid=false;unsigned revision=0;Tyra::CollisionBounds bounds;};
+  static std::vector<LocalBoundsCache> localBoundsCache;
+  static unsigned localBoundsGeneration=~0u;
+  if(coherence && (localBoundsGeneration!=sceneGeneration || localBoundsCache.size()!=runtimeObjects.size())) {
+    localBoundsCache.clear();localBoundsCache.resize(runtimeObjects.size());localBoundsGeneration=sceneGeneration;
+  }
+  // LEAN (PHYS_LEAN_BOOKKEEPING): the pair grid holds the awake bodies only;
+  // sleepers and held bodies, which do not move, come from the scene broad
+  // phase that the world contacts above already refreshed. Rebuilding a grid
+  // of every body in the scene each frame was a fixed ~0.3 ms on a PS2 with
+  // one body awake.
+  static std::vector<int> pairObjs, pairGridObj, sleeperNear;
+  pairGridObj.clear();
+  if (PHYS_LEAN_BOOKKEEPING)
+    for (int si = 0; si < awakeCount; ++si) pairGridObj.push_back(steps[si].obj);
+  else
+    pairGridObj.assign(bodies.begin(), bodies.end());
+  // The pair-candidate cache (TYRA_PHYS_PAIR_CACHE, docs/physics.md, "The
+  // pair-candidate cache"). Per awake body: an inflated box ib (its pair box
+  // +- PHYS_PAIR_CACHE_MARGIN), the awake bodies whose ib overlaps it
+  // (pair-grid slots, ascending, a symmetric relation) and the sleepers the
+  // scene broad phase returns for ib (+ the live query's 1e-3 widening).
+  // While every awake body's box stays inside its ib, its live candidates
+  // are a subset of its lists: the lists are filtered by the EXACT tests the
+  // live queries apply (inclusive overlap with the current boxes, the
+  // scene's always-entries kept) and merged in object order as the live
+  // merge does - same list, same order, no grid build, no broadPhaseNear.
+  // A body that left its ib is re-inflated and re-listed (O(awake) each).
+  // More than PHYS_PAIR_CACHE_MAX_ESCAPES of them, a new awake set, a new
+  // scene or a bpVersion bump rebuild the cache whole (about the live
+  // path's cost). The live path runs instead while a physics body outside
+  // the awake set is in the moving index (a held or settling body: its box
+  // can change without a bpVersion bump), and under either verify switch.
+  struct PairCacheBody {
+    Tyra::BroadBox ib;
+    std::vector<short> grid;  // awake partners: pair-grid slots, ascending
+    std::vector<int> sleep;   // sleeper candidates: objects, ascending
+  };
+  static std::vector<PairCacheBody> pcBody;
+  static std::vector<int> pcObjs, pcTmp, pcEsc, pcCheck;
+  static std::vector<short> pcNear;
+  static std::vector<unsigned char> pcAlways;
+  static std::vector<Tyra::BroadBox> pcCur;
+  static Tyra::BroadPhase pcGrid;
+  static unsigned pcGen = ~0u, pcVersion = ~0u;
+  static bool pcValid = false;
+  static unsigned pcHit = 0, pcPartial = 0, pcFull = 0, pcFallback = 0;
+  bool pcReady = false;  // the cache holds this frame's lists
+  auto pcOverlap = [](const Tyra::BroadBox& a, const Tyra::BroadBox& b) {
+    return a.mn[0] <= b.mx[0] && a.mx[0] >= b.mn[0] && a.mn[1] <= b.mx[1] &&
+           a.mx[1] >= b.mn[1] && a.mn[2] <= b.mx[2] && a.mx[2] >= b.mn[2];
+  };
+  auto pcInside = [](const Tyra::BroadBox& in, const Tyra::BroadBox& out) {
+    for (int k = 0; k < 3; ++k)
+      if (in.mn[k] < out.mn[k] || in.mx[k] > out.mx[k]) return false;
+    return true;
+  };
+  auto pcInflate = [](const Tyra::BroadBox& b, float m) {
+    Tyra::BroadBox r;
+    for (int k = 0; k < 3; ++k) { r.mn[k] = b.mn[k] - m; r.mx[k] = b.mx[k] + m; }
+    return r;
+  };
+  // Pair slot p's sleepers: the scene broad phase over its inflated box,
+  // physics bodies outside the awake set (data.physics flips bump bpVersion).
+  auto pcSleepers = [&](int p) {
+    const Tyra::BroadBox q = pcInflate(pcBody[(size_t)p].ib, 1e-3F);
+    broadPhaseNear(q, pcTmp);
+    std::vector<int>& sl = pcBody[(size_t)p].sleep;
+    sl.clear();
+    for (int j : pcTmp) {
+      if (!runtimeObjects[j].data.physics) continue;
+      if (stepOf[j] >= 0 && !steps[stepOf[j]].asleep) continue;
+      sl.push_back(j);
+    }
+  };
+  // Awake body si's candidates from the cache, filtered by the live tests
+  // and merged in object order exactly as the live LEAN merge below.
+  auto pcEmit = [&](int si, const Tyra::BroadBox& area, std::vector<int>& out) {
+    const PairCacheBody& b = pcBody[(size_t)si];
+    out.clear();
+    pcNear.clear();
+    for (short k : b.grid)
+      if (pcOverlap(area, pcCur[(size_t)k])) pcNear.push_back(k);
+    const Tyra::BroadBox wide = pcInflate(area, 1e-3F);
+    size_t a = 0;
+    for (int j : b.sleep) {
+      const BroadPhaseCache& e = bpCache[(size_t)j];
+      if (!pcAlways[(size_t)j] && !(e.present && pcOverlap(wide, e.box))) continue;
+      if (!runtimeObjects[j].data.physics) continue;
+      if (stepOf[j] >= 0 && !steps[stepOf[j]].asleep) continue;  // awake: from the grid
+      while (a < pcNear.size() && pairGridObj[(size_t)pcNear[a]] < j)
+        out.push_back(pairGridObj[(size_t)pcNear[a++]]);
+      out.push_back(j);
+    }
+    while (a < pcNear.size()) out.push_back(pairGridObj[(size_t)pcNear[a++]]);
+  };
+  if (TYRA_PHYS_PAIR_CACHE && PHYS_LEAN_BOOKKEEPING && !kBroadPhaseVerify &&
+      !bpVerifyAll && awakeCount > 0) {
+    const int pcNa = (int)pairGridObj.size();
+    const int pcN = (int)runtimeObjects.size();
+    pcCur.resize((size_t)pcNa);
+    bool pcAnyObstacle = false;
+    for (int p = 0; p < pcNa; ++p) {
+      // exactly the box the live pair grid below is handed (LEAN: every
+      // pair-grid body is an awake step)
+      const int j = pairGridObj[(size_t)p];
+      const RbStep& st = steps[stepOf[j]];
+      Tyra::BroadBox& box = pcCur[(size_t)p];
+      if (coherence) {
+        const auto& tight = st.bounds;
+        const float lo[3] = {tight.mn.x, tight.mn.y, tight.mn.z};
+        const float hi[3] = {tight.mx.x, tight.mx.y, tight.mx.z};
+        for (int k = 0; k < 3; ++k) { box.mn[k] = lo[k] - 1e-4F; box.mx[k] = hi[k] + 1e-4F; }
+      } else {
+        const PhysBody& B = physBodies[physSlotOf[j]];
+        const float v[3] = {st.x1.x, st.x1.y, st.x1.z};
+        const float prev[3] = {st.x0.x, st.x0.y, st.x0.z};
+        for (int k = 0; k < 3; ++k) {
+          box.mn[k] = std::min(v[k], prev[k]) - B.radius;
+          box.mx[k] = std::max(v[k], prev[k]) + B.radius;
+        }
+      }
+      pcAnyObstacle = pcAnyObstacle || physObstacle(runtimeObjects[j].data);
+    }
+    // No awake obstacle: the live loop queries nothing either (and refreshes
+    // nothing); the cache is left as it is, still checked next frame.
+    if (pcAnyObstacle) {
+      // the refresh the live path's first broadPhaseNear would do, here
+      if (bpFrame != g_frameStamp) broadPhaseRefresh();
+      bool unsafe = pcNa > 32767;
+      for (int j : bpMovingList) {
+        if (unsafe) break;
+        if (j < pcN && runtimeObjects[j].data.physics &&
+            !(stepOf[j] >= 0 && !steps[stepOf[j]].asleep))
+          unsafe = true;
+      }
+      bool full = !pcValid || pcGen != sceneGeneration || pcObjs != pairGridObj ||
+                  pcVersion != bpVersion;
+      if (!unsafe && !full) {
+        pcEsc.clear();
+        for (int p = 0; p < pcNa; ++p)
+          if (!pcInside(pcCur[(size_t)p], pcBody[(size_t)p].ib)) pcEsc.push_back(p);
+        full = (int)pcEsc.size() > PHYS_PAIR_CACHE_MAX_ESCAPES;
+      }
+      if (unsafe) {
+        pcValid = false;
+        ++pcFallback;
+      } else if (full) {
+        // Whole rebuild: the inflated boxes, a grid over them, one query each.
+        pcValid = false;
+        pcBody.resize((size_t)pcNa);
+        pcGrid.begin(pcNa);
+        for (int p = 0; p < pcNa; ++p) {
+          pcBody[(size_t)p].ib = pcInflate(pcCur[(size_t)p], PHYS_PAIR_CACHE_MARGIN);
+          pcGrid.set(p, pcBody[(size_t)p].ib, false);
+        }
+        pcGrid.commit();
+        Tyra::BroadBox far;
+        for (int k = 0; k < 3; ++k) far.mn[k] = far.mx[k] = 3e29F;
+        pcGrid.queryBox(far, pcTmp);  // its always-entries: not exact, so live
+        if (!pcTmp.empty()) {
+          ++pcFallback;
+        } else {
+          for (int p = 0; p < pcNa; ++p) {
+            pcGrid.queryBox(pcBody[(size_t)p].ib, pcTmp);
+            std::vector<short>& g = pcBody[(size_t)p].grid;
+            g.clear();
+            for (int k : pcTmp) g.push_back((short)k);
+          }
+          // the scene's always-entries: what a query off every grid returns
+          broadPhaseNear(far, pcTmp);
+          pcAlways.assign((size_t)pcN, 0);
+          for (int j : pcTmp) pcAlways[(size_t)j] = 1;
+          for (int p = 0; p < pcNa; ++p) pcSleepers(p);
+          pcObjs = pairGridObj;
+          pcGen = sceneGeneration;
+          pcVersion = bpVersion;
+          pcValid = true;
+          pcReady = true;
+          ++pcFull;
+        }
+      } else {
+        // Partial: the escaped bodies only, by brute force over the awake set.
+        if (pcEsc.empty()) ++pcHit; else ++pcPartial;
+        for (int e : pcEsc) {
+          PairCacheBody& be = pcBody[(size_t)e];
+          be.ib = pcInflate(pcCur[(size_t)e], PHYS_PAIR_CACHE_MARGIN);
+          be.grid.clear();
+          for (int k = 0; k < pcNa; ++k) {
+            const bool ov = pcOverlap(be.ib, pcBody[(size_t)k].ib);
+            if (ov) be.grid.push_back((short)k);
+            if (k == e) continue;
+            std::vector<short>& gk = pcBody[(size_t)k].grid;
+            auto it = std::lower_bound(gk.begin(), gk.end(), (short)e);
+            const bool has = it != gk.end() && *it == (short)e;
+            if (ov && !has) gk.insert(it, (short)e);
+            else if (!ov && has) gk.erase(it);
+          }
+          pcSleepers(e);
+        }
+        pcReady = true;
+      }
+    }
+  }
+  // The verify build keeps the cache but lets the live path decide.
+  const bool pcUse = pcReady && !TYRA_PHYS_PAIR_CACHE_VERIFY;
+  if (!pcUse) {
+  bodyPairs.begin((int)pairGridObj.size());
+  for (size_t pairIndex=0; pairIndex<pairGridObj.size(); ++pairIndex) {
+    const int j=pairGridObj[pairIndex];
+    const PhysBody& B = physBodies[physSlotOf[j]];
+    RbV c, previous;Tyra::CollisionBounds tight{};
+    if (stepOf[j] >= 0) {
+      c=steps[stepOf[j]].x1;previous=steps[stepOf[j]].x0;
+      if(coherence)tight=steps[stepOf[j]].bounds;
+    }
+    else {
+      float R[9];
+      rbQuatToMat(B.q, R);
+      const auto& o = runtimeObjects[j];
+      c = rbAdd(rbV(o.data.position[0], o.data.position[1], o.data.position[2]),
+                rbMat(R, rbV(B.comL[0], B.comL[1], B.comL[2])));
+      previous = c;
+      if(coherence) {
+        if(!B.verts) {
+          const RbV r=rbV(B.radius,B.radius,B.radius);tight={rbSub(c,r),rbAdd(c,r)};
+        } else {
+          auto& cached=localBoundsCache[j];
+          if(!cached.valid || cached.revision!=rbRevisions[j]) {
+            cached.bounds={{1e30F,1e30F,1e30F},{-1e30F,-1e30F,-1e30F}};
+            for(int k=0;k<B.verts;++k) {
+              const float* v=B.lv+k*3;
+              cached.bounds.mn.x=std::min(cached.bounds.mn.x,v[0]);cached.bounds.mx.x=std::max(cached.bounds.mx.x,v[0]);
+              cached.bounds.mn.y=std::min(cached.bounds.mn.y,v[1]);cached.bounds.mx.y=std::max(cached.bounds.mx.y,v[1]);
+              cached.bounds.mn.z=std::min(cached.bounds.mn.z,v[2]);cached.bounds.mx.z=std::max(cached.bounds.mx.z,v[2]);
+            }
+            cached.revision=rbRevisions[j];cached.valid=true;
+          }
+          tight=Tyra::collisionTransformBounds(cached.bounds,R,c);
+        }
+      }
+    }
+    Tyra::BroadBox box;
+    const float v[3] = {c.x, c.y, c.z}, prev[3] = {previous.x,previous.y,previous.z};
+    if(coherence) {
+      const float lo[3]={tight.mn.x,tight.mn.y,tight.mn.z},hi[3]={tight.mx.x,tight.mx.y,tight.mx.z};
+      for(int k=0;k<3;++k){box.mn[k]=lo[k]-1e-4F;box.mx[k]=hi[k]+1e-4F;}
+    } else for (int k = 0; k < 3; ++k) {
+      box.mn[k] = std::min(v[k],prev[k]) - B.radius;
+      box.mx[k] = std::max(v[k],prev[k]) + B.radius;
+    }
+    bodyPairs.set((int)pairIndex, box, false);
+  }
+  bodyPairs.commit();
+  }
   for (int si = 0; si < awakeCount; ++si) {
     const int i = steps[si].obj;
     if (!physObstacle(runtimeObjects[i].data)) continue;
-    for (int j : bodies) {
+    Tyra::BroadBox pairArea;
+    const RbStep& queryStep = steps[si];
+    const float queryRadius = physBodies[queryStep.slot].radius;
+    const float queryCentre[3] = {queryStep.x1.x, queryStep.x1.y, queryStep.x1.z};
+    const float queryPrev[3] = {queryStep.x0.x,queryStep.x0.y,queryStep.x0.z};
+    if(coherence) {
+      const auto& bounds=queryStep.bounds;
+      const float lo[3]={bounds.mn.x,bounds.mn.y,bounds.mn.z},hi[3]={bounds.mx.x,bounds.mx.y,bounds.mx.z};
+      for(int k=0;k<3;++k){pairArea.mn[k]=lo[k]-1e-4F;pairArea.mx[k]=hi[k]+1e-4F;}
+    } else for (int k = 0; k < 3; ++k) {
+      pairArea.mn[k] = std::min(queryCentre[k],queryPrev[k]) - queryRadius;
+      pairArea.mx[k] = std::max(queryCentre[k],queryPrev[k]) + queryRadius;
+    }
+    if (pcUse) {
+      pcEmit(si, pairArea, pairObjs);
+    } else {
+    bodyPairs.queryBox(pairArea, nearBodies);
+    pairObjs.clear();
+    if (PHYS_LEAN_BOOKKEEPING) {
+      // Both lists ascend by object index: merge them into the order the
+      // full grid gave (contacts are solved in that order).
+      Tyra::BroadBox wide = pairArea;
+      for (int k = 0; k < 3; ++k) wide.mn[k] -= 1e-3F, wide.mx[k] += 1e-3F;
+      broadPhaseNear(wide, sleeperNear);
+      size_t a = 0;
+      for (int j : sleeperNear) {
+        if (!runtimeObjects[j].data.physics) continue;
+        if (stepOf[j] >= 0 && !steps[stepOf[j]].asleep) continue;  // awake: from the grid
+        while (a < nearBodies.size() && pairGridObj[(size_t)nearBodies[a]] < j)
+          pairObjs.push_back(pairGridObj[(size_t)nearBodies[a++]]);
+        pairObjs.push_back(j);
+      }
+      while (a < nearBodies.size()) pairObjs.push_back(pairGridObj[(size_t)nearBodies[a++]]);
+    } else {
+      for (int candidate : nearBodies) pairObjs.push_back(pairGridObj[(size_t)candidate]);
+    }
+#if TYRA_PHYS_PAIR_CACHE_VERIFY
+    if (pcReady) {
+      static unsigned pcChkBodies = 0, pcChkMis = 0, pcChkLogged = 0, pcChkAt = 0;
+      pcEmit(si, pairArea, pcCheck);
+      ++pcChkBodies;
+      if (pcCheck != pairObjs) {
+        ++pcChkMis;
+        if (pcChkLogged < 8) {
+          ++pcChkLogged;
+          TYRA_LOG("PAIRCACHE mismatch frame=", (unsigned)g_frameStamp, " body=", i,
+                   " live=", (int)pairObjs.size(), " cache=", (int)pcCheck.size());
+        }
+      }
+      if (g_frameStamp - pcChkAt >= 300u) {  // every ~300 frames, cumulative
+        pcChkAt = g_frameStamp;
+        TYRA_LOG("PAIRCACHE bodies=", pcChkBodies, " mismatch=", pcChkMis, " hit=", pcHit,
+                 " partial=", pcPartial, " full=", pcFull, " fallback=", pcFallback);
+      }
+    }
+#endif
+    }
+    for (int j : pairObjs) {
       if (j == i) continue;
       RuntimeObject& ob = runtimeObjects[j];
       if (!physObstacle(ob.data)) continue;
@@ -691,27 +1443,20 @@ void TerrainGame::updateObjectPhysics() {
       const bool jAsleep = stepOf[j] < 0 || steps[stepOf[j]].asleep;
       if (!jAsleep && j < i) continue;  // an awake pair is visited once
       const PhysBody& Bj = physBodies[physSlotOf[j]];
-      const RbStep& A0 = steps[si];
-      const RbV pj = stepOf[j] >= 0
-                         ? steps[stepOf[j]].x1
-                         : rbV(ob.data.position[0], ob.data.position[1],
-                               ob.data.position[2]);
-      // bounding-sphere reject before a sleeper is expanded into a step
-      const float rr = physBodies[A0.slot].radius + Bj.radius +
-                       sqrtf(rbDot(A0.v, A0.v)) +
-                       sqrtf(Bj.comL[0] * Bj.comL[0] + Bj.comL[1] * Bj.comL[1] +
-                             Bj.comL[2] * Bj.comL[2]);
-      const RbV dd = rbSub(pj, A0.x1);
-      if (rbDot(dd, dd) > rr * rr) continue;
       int sj = stepOf[j];
-      if (sj < 0) sj = makeStep(j, true);
+      if (sj < 0) {
+        physBodyFor(j);  // its slot exists: a sync, never a new slot
+        sj = makeStep(j, true);
+      }
       const RbStep& A = steps[si];
       const RbStep& Bs = steps[sj];
       const PhysBody& Ba = physBodies[A.slot];
+      // The grid's swept sphere bounds deliberately over-select. Reject by
+      // cached hull/sphere envelopes before vertex planes, SAT or CCD. This
+      // is conservative for every contact path below, including linear TOI.
+      if (!Tyra::collisionBoundsOverlap(A.bounds, Bs.bounds)) continue;
       const RbV d = rbSub(A.x1, Bs.x1);
       const float d2 = rbDot(d, d);
-      const float rs = Ba.radius + Bj.radius;
-      if (d2 > rs * rs) continue;
       int n = 0;
       if (A.sphere && Bs.sphere) {
         const float dl = sqrtf(d2 > 1e-10F ? d2 : 1e-10F);
@@ -728,24 +1473,19 @@ void TerrainGame::updateObjectPhysics() {
         const RbStep& Ss = A.sphere ? A : Bs;
         const PhysBody& Hb = physBodies[Hs.slot];
         const RbV lc = rbMatT(Hs.R1, rbSub(Ss.x1, Hs.x1));
-        int best = -1;
-        float sep = -1e30F;
-        for (int k = 0; k < Hb.planes; ++k) {
-          const float* pl = Hb.lp + k * 4;
-          const float s = pl[0] * lc.x + pl[1] * lc.y + pl[2] * lc.z - pl[3];
-          if (s > sep) sep = s, best = k;
-        }
-        if (best >= 0 && sep < Ss.sphereR) {
-          const float* pl = Hb.lp + best * 4;
-          RbV nw = rbMat(Hs.R1, rbV(pl[0], pl[1], pl[2]));  // hull -> sphere
-          cand[0].p = rbSub(Ss.x1, rbMul(nw, Ss.sphereR));
-          cand[0].depth = Ss.sphereR - sep;
-          cand[0].n = A.sphere ? nw : rbMul(nw, -1.0F);
-          n = 1;
+        Tyra::ConvexContact contact;
+        if (Tyra::sphereConvexContact(lc,Ss.sphereR,Hb.lv,Hb.verts,Hb.lp,Hb.planes,contact)) {
+          const RbV nw = rbMat(Hs.R1, contact.normal);
+          cand[0].p = rbAdd(Hs.x1, rbMat(Hs.R1, contact.point));
+          cand[0].depth = contact.depth;
+          cand[0].n = A.sphere ? nw : rbMul(nw, -1.0F); n = 1;
         }
       } else {
+        // box against box: the clipped face patch (rbBoxBoxManifold)
+        if (A.box && Bs.box) n = rbBoxBoxManifold(A.obb, Bs.obb, cand);
+        const bool patched = n > 0;
         // hull against hull: each one's corners inside the other
-        for (int k = 0; k < A.nv && n < 48; ++k) {
+        for (int k = 0; !patched && k < A.nv && n < 48; ++k) {
           const RbV rel = rbSub(A.wv[k], Bs.x1);
           if (rbDot(rel, rel) > Bj.radius * Bj.radius) continue;
           float depth;
@@ -757,7 +1497,7 @@ void TerrainGame::updateObjectPhysics() {
           cand[n].depth = depth;
           ++n;
         }
-        for (int k = 0; k < Bs.nv && n < 48; ++k) {
+        for (int k = 0; !patched && k < Bs.nv && n < 48; ++k) {
           const RbV rel = rbSub(Bs.wv[k], A.x1);
           if (rbDot(rel, rel) > Ba.radius * Ba.radius) continue;
           float depth;
@@ -770,11 +1510,29 @@ void TerrainGame::updateObjectPhysics() {
           ++n;
         }
       }
+      if (!n && A.sphere && Bs.sphere) {
+        Tyra::ConvexContact c;
+        if (Tyra::sphereSweepContact(A.x0,A.x1,A.sphereR,Bs.x0,Bs.x1,Bs.sphereR,c)) {
+          cand[0].n=c.normal; cand[0].p=c.point; cand[0].depth=c.depth; n=1;
+        }
+      }
+      if (!n && !A.sphere && !Bs.sphere) {
+        RbV normals[44], edges[66];
+        for (int k=0; !coherence && k<Bj.planes; ++k)
+          normals[k]=rbMat(Bs.R1,rbV(Bj.lp[k*4],Bj.lp[k*4+1],Bj.lp[k*4+2]));
+        for (int k=0; !coherence && k<Bj.edges; ++k)
+          edges[k]=rbMat(Bs.R1,rbV(Bj.le[k*3],Bj.le[k*3+1],Bj.le[k*3+2]));
+        const SatGeometry* geometry=coherence?&transformedShape(Bs,Bj):nullptr;
+        if(satContact(A,Ba,Bs.wv,Bs.nv,geometry?geometry->normals:normals,Bj.planes,
+            geometry?geometry->edges:edges,Bj.edges,cand[0],rbSub(Bs.x1,Bs.x0),
+            Bs.box?&Bs.obb:nullptr,Bs.obj)) n=1;
+      }
       if (!n) continue;
       if (Bs.asleep) {
         // Wake the sleeper on a real hit, or when it rides on this body and
         // this body is moving out from under it.
-        bool wake = false;
+        // A HELD body (awake, skipped by the solver) goes on any touch.
+        bool wake = !physAsleep(ob);
         for (int k = 0; k < n && !wake; ++k) {
           const RbV ra = rbSub(cand[k].p, A.x1);
           const float vn = rbDot(rbAdd(A.v, rbCross(A.w, ra)), cand[k].n);
@@ -789,118 +1547,304 @@ void TerrainGame::updateObjectPhysics() {
   }
 
   // --- 4. sequential impulses -------------------------------------------------
+  // Islands: bodies joined by contacts in which both can move. A contact
+  // against the world or a sleeper changes only its own body, so islands
+  // never touch each other's state, and running every pass island by island
+  // - each island's contacts in their original order - gives the same
+  // result as running each pass over all contacts. It keeps an island's few
+  // contacts in the data cache for all its passes instead of streaming the
+  // whole contact list from memory once per pass (82 awake crates: 326
+  // contacts, solve 4.1 ms on a physical PS2 before this).
   const int nc = (int)contacts.size();
+  const int ns = (int)steps.size();
+  static std::vector<int> islandRoot, islandStart, islandOrder;
+  islandRoot.resize(ns);
+  for (int i = 0; i < ns; ++i) islandRoot[i] = i;
+  auto rootOf = [&](int i) {
+    while (islandRoot[i] != i) i = islandRoot[i] = islandRoot[islandRoot[i]];
+    return i;
+  };
   for (int k = 0; k < nc; ++k) {
-    RbContact& c = contacts[k];
-    RbStep& A = steps[c.a];
-    c.ra = rbSub(c.p, A.x1);
-    RbV vrel = rbAdd(A.v, rbCross(A.w, c.ra));
-    const RbV ca = rbCross(c.ra, c.n);
-    float kn = A.invMass + rbDot(rbCross(rbMat(A.invIw, ca), c.ra), c.n);
-    float e = A.bounce, f = A.friction;
-    if (c.b >= 0) {
-      RbStep& Bs = steps[c.b];
-      c.rb = rbSub(c.p, Bs.x1);
-      vrel = rbSub(vrel, rbAdd(Bs.v, rbCross(Bs.w, c.rb)));
-      const RbV cb = rbCross(c.rb, c.n);
-      kn += Bs.invMass + rbDot(rbCross(rbMat(Bs.invIw, cb), c.rb), c.n);
-      if (Bs.bounce > e) e = Bs.bounce;
-      f = 0.5F * (f + Bs.friction);
-    } else {
-      c.rb = rbV(0.0F, 0.0F, 0.0F);
-    }
-    c.kn = kn > 1e-9F ? kn : 1e-9F;
-    c.vnPred = rbDot(vrel, c.n);
-    c.bounceTarget = -c.vnPred > bounceThreshold ? -e * c.vnPred : 0.0F;
-    // Coulomb friction coefficient from the authored 0..1 "Friction".
-    c.mu = 0.05F + 0.95F * f;
-    c.jn = c.jp = 0.0F;
-    c.ft = rbV(0.0F, 0.0F, 0.0F);
-    if (c.n.y > 0.5F) A.grounded = true;
-    if (c.b >= 0 && c.n.y < -0.5F) steps[c.b].grounded = true;
+    const RbContact& c = contacts[k];
+    if (c.b < 0 || steps[c.b].asleep) continue;
+    const int ra = rootOf(c.a), rb = rootOf(c.b);
+    if (ra != rb) islandRoot[ra < rb ? rb : ra] = ra < rb ? ra : rb;
   }
-  auto applyImpulse = [&](RbContact& c, RbV P) {
-    RbStep& A = steps[c.a];
-    A.v = rbAdd(A.v, rbMul(P, A.invMass));
-    A.w = rbAdd(A.w, rbMat(A.invIw, rbCross(c.ra, P)));
-    if (c.b >= 0) {
-      RbStep& Bs = steps[c.b];
-      Bs.v = rbSub(Bs.v, rbMul(P, Bs.invMass));
-      Bs.w = rbSub(Bs.w, rbMat(Bs.invIw, rbCross(c.rb, P)));
-    }
+  islandStart.assign(ns + 1, 0);
+  for (int k = 0; k < nc; ++k) ++islandStart[rootOf(contacts[k].a) + 1];
+  for (int i = 0; i < ns; ++i) islandStart[i + 1] += islandStart[i];
+  islandOrder.resize(nc);
+  {
+    static std::vector<int> fill;
+    fill.assign(islandStart.begin(), islandStart.end() - 1);
+    for (int k = 0; k < nc; ++k) islandOrder[fill[rootOf(contacts[k].a)]++] = k;
+  }
+
+  // Warm start (docs/physics.md): last frame's impulses, grouped by body
+  // object. Impulses are per-frame displacements, so a support impulse
+  // scales with the square of the frame time.
+  static std::vector<RbWarm> warmPrev;
+  static std::vector<int> warmStart, warmFill;
+  static unsigned warmGen = ~0u, warmFrame = 0u;
+  static float warmDt = 0.0F;
+  // Only the previous frame's: after a stretch with every body asleep (no
+  // solve, nothing stored) the remembered impulses are stale.
+  const bool warmOn = warmGen == sceneGeneration && warmDt > 0.0F &&
+                      warmFrame + 1u == g_frameStamp;
+  float warmScale = 0.0F;
+  if (warmOn) {
+    const float r = g_frameDt / warmDt;
+    warmScale = PHYS_WARM_FACTOR * fminf(fmaxf(r * r, 0.25F), 4.0F);
+  }
+
+  // Which steps another body touched this frame: only a body alone on the
+  // world can be held (PHYS_HOLD_AFTER).
+  static std::vector<unsigned char> touchedByBody;
+  touchedByBody.assign(steps.size(), 0);
+  for (int k = 0; k < nc; ++k)
+    if (contacts[k].b >= 0) touchedByBody[contacts[k].a] = touchedByBody[contacts[k].b] = 1;
+  // The passes run on packed copies of the bodies and write the velocities
+  // back once at the end.
+  static std::vector<RbSolveBody> solveBodies;
+  solveBodies.resize(ns);
+  for (int i = 0; i < ns; ++i) {
+    const RbStep& s = steps[i];
+    RbSolveBody& d = solveBodies[i];
+    d.v = s.v, d.w = s.w, d.vp = s.vp, d.wp = s.wp;
+    d.invMass = s.invMass;
+  }
+  // This frame's impulses, grouped by body object, for the next warm start.
+  // They go to a second buffer: the contacts built later still look last
+  // frame's up.
+  static std::vector<RbWarm> warmNext;
+  static std::vector<int> warmStartNext;
+  warmStartNext.assign((size_t)count + 1, 0);
+  for (int k = 0; k < nc; ++k) ++warmStartNext[(size_t)steps[contacts[k].a].obj + 1];
+  for (int i = 0; i < count; ++i) warmStartNext[(size_t)i + 1] += warmStartNext[(size_t)i];
+  warmFill.assign(warmStartNext.begin(), warmStartNext.end() - 1);
+  warmNext.resize((size_t)nc);
+  // Each island goes through all of its solve in one go: its contacts are
+  // built, warm-started, run through every pass and stored for the next
+  // warm start while they are in the data cache. One contact is 212 bytes,
+  // so building the whole list first and then streaming it four times
+  // (build, warm apply, passes, warm store) missed the 8 KB D-cache all the
+  // way (72 awake crates, 287 contacts: setup + passes 3.09 -> 2.58 ms on a
+  // physical PS2, bitwise the same result - docs/architecture-loop.md R2-B).
+  int maxIsland = 0;
+  for (int island = 0; island < ns; ++island)
+    if (islandStart[island + 1] - islandStart[island] > maxIsland)
+      maxIsland = islandStart[island + 1] - islandStart[island];
+  static std::vector<RbSolveContact> solveIsl;
+  if ((int)solveIsl.size() < maxIsland) solveIsl.resize((size_t)maxIsland);
+  // Normal velocity at the contact: (v + w x r) . n == v . n + w . (r x n).
+  auto normalVel = [](const RbSolveContact& c, RbV v, RbV w, RbV rXn) {
+    return rbDot(v, c.n) + rbDot(w, rXn);
   };
-  auto relVel = [&](const RbContact& c) {
-    const RbStep& A = steps[c.a];
-    RbV v = rbAdd(A.v, rbCross(A.w, c.ra));
-    if (c.b >= 0) {
-      const RbStep& Bs = steps[c.b];
-      v = rbSub(v, rbAdd(Bs.v, rbCross(Bs.w, c.rb)));
-    }
-    return v;
-  };
-  for (int it = 0; it < PHYS_ITERATIONS; ++it)
-    for (int k = 0; k < nc; ++k) {
-      RbContact& c = contacts[k];
-      RbV vrel = relVel(c);
-      const float vn = rbDot(vrel, c.n);
-      float nj = c.jn + (c.bounceTarget - vn) / c.kn;
-      if (nj < 0.0F) nj = 0.0F;
-      const float dj = nj - c.jn;
-      c.jn = nj;
-      if (dj != 0.0F) applyImpulse(c, rbMul(c.n, dj));
-      // friction, against whatever tangential slip is left
-      vrel = relVel(c);
-      const RbV vt = rbSub(vrel, rbMul(c.n, rbDot(vrel, c.n)));
-      const float vtl2 = rbDot(vt, vt);
-      if (vtl2 < 1e-14F) continue;
-      const float vtl = sqrtf(vtl2);
-      const RbV t = rbMul(vt, 1.0F / vtl);
-      const RbStep& A = steps[c.a];
-      float kt = A.invMass +
-                 rbDot(rbCross(rbMat(A.invIw, rbCross(c.ra, t)), c.ra), t);
-      if (c.b >= 0) {
-        const RbStep& Bs = steps[c.b];
-        kt += Bs.invMass +
-              rbDot(rbCross(rbMat(Bs.invIw, rbCross(c.rb, t)), c.rb), t);
+  for (int island = 0; island < ns; ++island) {
+    const int first = islandStart[island], last = islandStart[island + 1];
+    if (first == last) continue;
+    for (int idx = first; idx < last; ++idx) {
+      const RbContact& src = contacts[islandOrder[idx]];
+      RbSolveContact& c = solveIsl[idx - first];
+      RbStep& A = steps[src.a];
+      c.a = src.a;
+      c.n = src.n;
+      c.depth = src.depth;
+      c.ra = rbSub(src.p, A.x1);
+      RbV vrel = rbAdd(A.v, rbCross(A.w, c.ra));
+      // (invIw (ra x n)) x ra . n == invIw (ra x n) . (ra x n)
+      c.raXn = rbCross(c.ra, c.n);
+      c.aN = rbMat(A.invIw, c.raXn);
+      float kn = A.invMass + rbDot(c.aN, c.raXn);
+      // Friction along two fixed tangents with their masses inverted once, the
+      // accumulated pair clamped to the Coulomb circle - instead of the slip
+      // direction, whose mass needed a matrix product, a square root and two
+      // divisions in every pass.
+      c.t1 = fabsf(c.n.x) > 0.57F ? rbV(c.n.y, -c.n.x, 0.0F) : rbV(0.0F, c.n.z, -c.n.y);
+      c.t1 = rbMul(c.t1, 1.0F / sqrtf(rbDot(c.t1, c.t1)));
+      c.t2 = rbCross(c.n, c.t1);
+      const RbV raT1 = rbCross(c.ra, c.t1), raT2 = rbCross(c.ra, c.t2);
+      c.aT1 = rbMat(A.invIw, raT1);
+      c.aT2 = rbMat(A.invIw, raT2);
+      float kt1 = A.invMass + rbDot(c.aT1, raT1);
+      float kt2 = A.invMass + rbDot(c.aT2, raT2);
+      float e = A.bounce, f = A.friction;
+      c.b = -1;
+      if (src.b >= 0) {
+        RbStep& Bs = steps[src.b];
+        c.rb = rbSub(src.p, Bs.x1);
+        vrel = rbSub(vrel, rbAdd(Bs.v, rbCross(Bs.w, c.rb)));
+        c.rbXn = rbCross(c.rb, c.n);
+        c.bN = rbMat(Bs.invIw, c.rbXn);
+        kn += Bs.invMass + rbDot(c.bN, c.rbXn);
+        const RbV rbT1 = rbCross(c.rb, c.t1), rbT2 = rbCross(c.rb, c.t2);
+        c.bT1 = rbMat(Bs.invIw, rbT1);
+        c.bT2 = rbMat(Bs.invIw, rbT2);
+        kt1 += Bs.invMass + rbDot(c.bT1, rbT1);
+        kt2 += Bs.invMass + rbDot(c.bT2, rbT2);
+        // A sleeping partner has zero velocity, mass and inertia this frame:
+        // every term it adds is zero, so the passes treat it as the world.
+        if (!Bs.asleep) c.b = src.b;
+        if (Bs.bounce > e) e = Bs.bounce;
+        f = 0.5F * (f + Bs.friction);
+      } else {
+        c.rb = c.rbXn = c.bN = c.bT1 = c.bT2 = rbV(0.0F, 0.0F, 0.0F);
       }
-      if (kt < 1e-9F) continue;
-      RbV nf = rbAdd(c.ft, rbMul(t, -vtl / kt));
-      const float lim = c.mu * c.jn;
-      const float nfl2 = rbDot(nf, nf);
-      if (nfl2 > lim * lim) nf = rbMul(nf, lim / sqrtf(nfl2));
-      applyImpulse(c, rbSub(nf, c.ft));
-      c.ft = nf;
+      c.invKn = 1.0F / (kn > 1e-9F ? kn : 1e-9F);
+      c.invKt1 = 1.0F / (kt1 > 1e-9F ? kt1 : 1e-9F);
+      c.invKt2 = 1.0F / (kt2 > 1e-9F ? kt2 : 1e-9F);
+      c.vnPred = rbDot(vrel, c.n);
+      c.bounceTarget = -c.vnPred > bounceThreshold ? -e * c.vnPred : 0.0F;
+      // Coulomb friction coefficient from the authored 0..1 "Friction".
+      c.mu = 0.05F + 0.95F * f;
+      c.jn = c.jp = 0.0F;
+      c.f1 = c.f2 = 0.0F;
+      c.bAny = src.b;
+      if (warmOn && A.obj + 1 < (int)warmStart.size()) {
+        const int bo = src.b >= 0 ? steps[src.b].obj : -1;
+        const RbV local = rbMatT(A.R1, c.ra);
+        const float tol = 0.15F * physBodies[A.slot].radius;
+        float best = tol * tol;
+        const RbWarm* hit = nullptr;
+        for (int w = warmStart[A.obj]; w < warmStart[A.obj + 1]; ++w) {
+          const RbWarm& h = warmPrev[(size_t)w];
+          if (h.b != bo) continue;
+          const RbV d = rbSub(h.local, local);
+          const float d2 = rbDot(d, d);
+          if (d2 < best) best = d2, hit = &h;
+        }
+        if (hit) {
+          c.jn = hit->jn * warmScale;
+          // Friction, in this frame's tangents and inside its circle.
+          float f1 = rbDot(hit->ft, c.t1) * warmScale;
+          float f2 = rbDot(hit->ft, c.t2) * warmScale;
+          const float lim = c.mu * c.jn, l2 = f1 * f1 + f2 * f2;
+          if (l2 > lim * lim) {
+            const float sc = lim / sqrtf(l2);
+            f1 *= sc, f2 *= sc;
+          }
+          c.f1 = f1, c.f2 = f2;
+        }
+      }
+      if (c.n.y > 0.5F) A.grounded = true;
+      if (src.b >= 0 && c.n.y < -0.5F) steps[src.b].grounded = true;
     }
-  // Split impulse: the overlap still left after the velocity solve is
-  // removed through pseudo velocities that move the body and are then
-  // forgotten, so pushing a body out of the ground never launches it.
-  for (int it = 0; it < PHYS_POS_ITERATIONS; ++it)
-    for (int k = 0; k < nc; ++k) {
-      RbContact& c = contacts[k];
-      RbStep& A = steps[c.a];
-      const float vnNow = rbDot(relVel(c), c.n);
+    for (int k = first; k < last; ++k) {
+      const RbSolveContact& c = solveIsl[k - first];
+      if (c.jn == 0.0F && c.f1 == 0.0F && c.f2 == 0.0F) continue;
+      RbSolveBody& A = solveBodies[c.a];
+      const RbV P = rbAdd(rbMul(c.n, c.jn),
+                          rbAdd(rbMul(c.t1, c.f1), rbMul(c.t2, c.f2)));
+      const RbV wa = rbAdd(rbMul(c.aN, c.jn),
+                           rbAdd(rbMul(c.aT1, c.f1), rbMul(c.aT2, c.f2)));
+      A.v = rbAdd(A.v, rbMul(P, A.invMass));
+      A.w = rbAdd(A.w, wa);
+      if (c.b >= 0) {
+        RbSolveBody& B = solveBodies[c.b];
+        const RbV wb = rbAdd(rbMul(c.bN, c.jn),
+                             rbAdd(rbMul(c.bT1, c.f1), rbMul(c.bT2, c.f2)));
+        B.v = rbSub(B.v, rbMul(P, B.invMass));
+        B.w = rbSub(B.w, wb);
+      }
+    }
+    for (int it = 0; it < PHYS_ITERATIONS; ++it)
+      for (int k = first; k < last; ++k) {
+        RbSolveContact& c = solveIsl[k - first];
+        RbSolveBody& A = solveBodies[c.a];
+        RbSolveBody* B = c.b >= 0 ? &solveBodies[c.b] : nullptr;
+        float vn = normalVel(c, A.v, A.w, c.raXn);
+        if (B) vn -= normalVel(c, B->v, B->w, c.rbXn);
+        float nj = c.jn + (c.bounceTarget - vn) * c.invKn;
+        if (nj < 0.0F) nj = 0.0F;
+        const float dj = nj - c.jn;
+        c.jn = nj;
+        if (dj != 0.0F) {
+          A.v = rbAdd(A.v, rbMul(c.n, dj * A.invMass));
+          A.w = rbAdd(A.w, rbMul(c.aN, dj));
+          if (B) {
+            B->v = rbSub(B->v, rbMul(c.n, dj * B->invMass));
+            B->w = rbSub(B->w, rbMul(c.bN, dj));
+          }
+        }
+        // friction, against whatever tangential slip is left. With no
+        // normal impulse and none accumulated the clamp zeroes it exactly.
+        if (c.jn == 0.0F && c.f1 == 0.0F && c.f2 == 0.0F) continue;
+        RbV vrel = rbAdd(A.v, rbCross(A.w, c.ra));
+        if (B) vrel = rbSub(vrel, rbAdd(B->v, rbCross(B->w, c.rb)));
+        float n1 = c.f1 - rbDot(vrel, c.t1) * c.invKt1;
+        float n2 = c.f2 - rbDot(vrel, c.t2) * c.invKt2;
+        const float lim = c.mu * c.jn, l2 = n1 * n1 + n2 * n2;
+        if (l2 > lim * lim) {
+          const float sc = lim / sqrtf(l2);
+          n1 *= sc, n2 *= sc;
+        }
+        const float d1 = n1 - c.f1, d2 = n2 - c.f2;
+        c.f1 = n1, c.f2 = n2;
+        if (d1 == 0.0F && d2 == 0.0F) continue;
+        const RbV P = rbAdd(rbMul(c.t1, d1), rbMul(c.t2, d2));
+        A.v = rbAdd(A.v, rbMul(P, A.invMass));
+        A.w = rbAdd(A.w, rbAdd(rbMul(c.aT1, d1), rbMul(c.aT2, d2)));
+        if (B) {
+          B->v = rbSub(B->v, rbMul(P, B->invMass));
+          B->w = rbSub(B->w, rbAdd(rbMul(c.bT1, d1), rbMul(c.bT2, d2)));
+        }
+      }
+    // Split impulse: the overlap still left after the velocity solve is
+    // removed through pseudo velocities that move the body and are then
+    // forgotten, so pushing a body out of the ground never launches it.
+    // The real velocities no longer change here, so each contact's target
+    // is fixed before the passes.
+    for (int k = first; k < last; ++k) {
+      RbSolveContact& c = solveIsl[k - first];
+      const RbSolveBody& A = solveBodies[c.a];
+      float vnNow = normalVel(c, A.v, A.w, c.raXn);
+      if (c.b >= 0) {
+        const RbSolveBody& B = solveBodies[c.b];
+        vnNow -= normalVel(c, B.v, B.w, c.rbXn);
+      }
       const float remaining = c.depth - (vnNow - c.vnPred);
-      const float target =
+      c.posTarget =
           remaining > PHYS_SLOP ? PHYS_BAUMGARTE * (remaining - PHYS_SLOP) : 0.0F;
-      RbV vp = rbAdd(A.vp, rbCross(A.wp, c.ra));
-      if (c.b >= 0) {
-        const RbStep& Bs = steps[c.b];
-        vp = rbSub(vp, rbAdd(Bs.vp, rbCross(Bs.wp, c.rb)));
-      }
-      float nj = c.jp + (target - rbDot(vp, c.n)) / c.kn;
-      if (nj < 0.0F) nj = 0.0F;
-      const float dj = nj - c.jp;
-      c.jp = nj;
-      if (dj == 0.0F) continue;
-      const RbV P = rbMul(c.n, dj);
-      A.vp = rbAdd(A.vp, rbMul(P, A.invMass));
-      A.wp = rbAdd(A.wp, rbMat(A.invIw, rbCross(c.ra, P)));
-      if (c.b >= 0) {
-        RbStep& Bs = steps[c.b];
-        Bs.vp = rbSub(Bs.vp, rbMul(P, Bs.invMass));
-        Bs.wp = rbSub(Bs.wp, rbMat(Bs.invIw, rbCross(c.rb, P)));
-      }
     }
+    for (int it = 0; it < PHYS_POS_ITERATIONS; ++it)
+      for (int k = first; k < last; ++k) {
+        RbSolveContact& c = solveIsl[k - first];
+        RbSolveBody& A = solveBodies[c.a];
+        RbSolveBody* B = c.b >= 0 ? &solveBodies[c.b] : nullptr;
+        float vpn = normalVel(c, A.vp, A.wp, c.raXn);
+        if (B) vpn -= normalVel(c, B->vp, B->wp, c.rbXn);
+        float nj = c.jp + (c.posTarget - vpn) * c.invKn;
+        if (nj < 0.0F) nj = 0.0F;
+        const float dj = nj - c.jp;
+        c.jp = nj;
+        if (dj == 0.0F) continue;
+        A.vp = rbAdd(A.vp, rbMul(c.n, dj * A.invMass));
+        A.wp = rbAdd(A.wp, rbMul(c.aN, dj));
+        if (B) {
+          B->vp = rbSub(B->vp, rbMul(c.n, dj * B->invMass));
+          B->wp = rbSub(B->wp, rbMul(c.bN, dj));
+        }
+      }
+    for (int k = first; k < last; ++k) {
+      const RbSolveContact& c = solveIsl[k - first];
+      const RbStep& A = steps[c.a];
+      RbWarm& w = warmNext[(size_t)warmFill[(size_t)A.obj]++];
+      w.b = c.bAny >= 0 ? steps[c.bAny].obj : -1;
+      w.local = rbMatT(A.R1, c.ra);
+      w.jn = c.jn;
+      w.ft = rbAdd(rbMul(c.t1, c.f1), rbMul(c.t2, c.f2));
+    }
+  }
+  for (int i = 0; i < ns; ++i) {
+    RbStep& s = steps[i];
+    const RbSolveBody& d = solveBodies[i];
+    s.v = d.v, s.w = d.w, s.vp = d.vp, s.wp = d.wp;
+  }
+  warmPrev.swap(warmNext);
+  warmStart.swap(warmStartNext);
+  warmGen = sceneGeneration;
+  warmFrame = g_frameStamp;
+  warmDt = g_frameDt;
 
   // --- 5. integrate and write back ------------------------------------------
   for (int si = 0; si < awakeCount; ++si) {
@@ -939,12 +1883,30 @@ void TerrainGame::updateObjectPhysics() {
     const float speed2 = rbDot(v, v);
     const float spin2 = rbDot(w, w);
     bool sleepNow = false;
-    if (S.grounded && speed2 < PHYS_REST_SPEED2 && spin2 < PHYS_REST_W2) {
+    // Out of sight (PHYS_OFFSCREEN_SLEEP_S): the countdown starts below the
+    // WAKE speed and four times the rest spin, and ends sooner. Still only on
+    // something, so nothing freezes in the air.
+    bool offscreen = false;
+    if (PHYS_OFFSCREEN_SLEEP_S > 0.0F && !offscreenSleepBlocked && S.grounded &&
+        speed2 < PHYS_WAKE_SPEED2) {
+      const float r = 0.87F * fmaxf(o.data.scale[0], fmaxf(o.data.scale[1], o.data.scale[2])) + 0.5F;
+      const Tyra::Vec4 mn(x.x - r, x.y - r, x.z - r, 1.0F);
+      const Tyra::Vec4 mx(x.x + r, x.y + r, x.z + r, 1.0F);
+      offscreen = Tyra::CoreBBox::frustumCheckAABB(
+                      engine->renderer.core.renderer3D.frustumPlanes.getAll(), mn, mx) ==
+                  Tyra::CoreBBoxFrustum::OUTSIDE_FRUSTUM;
+    }
+    if (S.grounded && ((speed2 < PHYS_REST_SPEED2 && spin2 < PHYS_REST_W2) ||
+                       (offscreen && spin2 < 4.0F * PHYS_REST_W2))) {
       // Countdown length is per-object (Properties > Physics > Sleep after,
       // seconds); everyFrames tracks the measured frame time so the wait is
       // wall-clock true with vsync off too. On completion the counter pins
       // to PHYS_ASLEEP - the asleep test never re-derives the threshold.
-      const int sleepAt = everyFrames(o.data.physSleep);
+      int sleepAt = everyFrames(o.data.physSleep);
+      if (offscreen) {
+        const int soon = everyFrames(PHYS_OFFSCREEN_SLEEP_S);
+        if (sleepAt > soon) sleepAt = soon;
+      }
       if (o.restFrames < sleepAt) ++o.restFrames;
       if (o.restFrames >= sleepAt) {
         o.restFrames = PHYS_ASLEEP;
@@ -955,7 +1917,14 @@ void TerrainGame::updateObjectPhysics() {
     } else {
       o.restFrames = 0;
     }
+    // Resting alone on the world: counts towards being held.
+    if (S.grounded && speed2 < PHYS_REST_SPEED2 && spin2 < PHYS_REST_W2 &&
+        !touchedByBody[(size_t)si])
+      ++B.holdFrames;
+    else
+      B.holdFrames = 0;
     if (sleepNow) {
+      bodyMarkAsleep(S.obj);
       v = w = rbV(0.0F, 0.0F, 0.0F);
       // Keep the pose where the solver left it.
     }
@@ -977,8 +1946,12 @@ void TerrainGame::updateObjectPhysics() {
     o.data.position[2] = pos.z;
     // A body that does not tumble keeps its authored Euler angles exactly
     // (no conversion round trip for a quaternion that never moved).
-    if (turned)
+    if (turned) {
       for (int k = 0; k < 3; ++k) o.data.rotation[k] = rot[k];
+      // The broad-phase box and the render matrix read these angles' sines
+      // and cosines: hand them over from R instead of recomputing them.
+      rotTrigSeedFromMatrix(S.obj, o.data.rotation, R);
+    }
     o.velocityX = v.x;
     o.velocityY = v.y;
     o.velocityZ = v.z;
@@ -997,6 +1970,24 @@ void TerrainGame::updateObjectPhysics() {
       // from then on (refreshed in renderScene - no EE re-bake per frame);
       // the rest fall back to the legacy world-space rebuild.
       ObjectGeometry& g = objectGeometry[S.obj];
+      // A body that slept in a static batch leaves it before its own path
+      // draws it: the matrix promotion below never sets `dirty`, which is
+      // what the batch would otherwise demote it by - it would draw twice.
+      if (S.obj < (int)objectBatchOf.size() && objectBatchOf[S.obj] != -1) {
+        if ((size_t)S.obj >= bodyBatchHome.size()) bodyBatchHome.resize((size_t)S.obj + 1);
+        bodyBatchHome[(size_t)S.obj].clear();
+        for (size_t bi = 0; bi < staticBatches.size(); ++bi) {
+          StaticBatch& sb = staticBatches[bi];
+          for (size_t k = 0; k < sb.members.size();) {
+            if (sb.members[k].object != S.obj) { ++k; continue; }
+            bodyBatchHome[(size_t)S.obj].push_back({(int)bi, sb.members[k].part});
+            batchMemberLeaves(sb, (int)bi, k);  // a patch, not a re-bake
+            sb.members.erase(sb.members.begin() + (long)k);
+            if (k < sb.shown.size()) sb.shown.erase(sb.shown.begin() + (long)k);
+          }
+        }
+        objectBatchOf[S.obj] = -1;
+      }
       if (!g.matrixMode && !o.dirty && physFastPathEligible(S.obj))
         rebuildObjectGeometry(S.obj, true);
       if (!g.matrixMode) o.dirty = true;
@@ -1072,8 +2063,17 @@ void TerrainGame::renderScene() {
   std::vector<CostRow> costRows;
   if (costSeq) { costRows.reserve(runtimeObjects.size()+20); engine->renderer.core.sync.align3D(); }
   auto costStart = [&]() -> u32 { return (costSeq || (Tyra::HardwareTrace::active && Tyra::HardwareTrace::detailed)) ? profTicks() : 0; };
+  // The whole-frame geometry capture (docs/devkit.md) names every VU1 chain
+  // after the stage that sent it: for that one frame each stage closes its
+  // batch and drains at its end, exactly as the cost capture does, and marks
+  // the boundary.
+  const bool vuTag = livedbg::vuFrameTagging();
   auto costEnd = [&](const char* label, int object, u32 start) {
     if (Tyra::HardwareTrace::active && Tyra::HardwareTrace::detailed) Tyra::HardwareTrace::record(label, start, profTicks(), object + 1);
+    if (vuTag) {
+      engine->renderer.core.sync.align3D();
+      livedbg::vuFrameMark(label, object);
+    }
     if (!costSeq) return;
     engine->renderer.core.sync.align3D();
     if (costRows.size() < 4088) costRows.push_back({object,label,profTicks()-start});
@@ -1416,16 +2416,24 @@ void TerrainGame::renderScene() {
   // It runs BEFORE the reflection capture so the capture knows whether this
   // frame already paid for a chunk build (terrainBuiltThisFrame).
   if (!splitSecondPass) {
-    terrainBuiltThisFrame = 0;
+    // A chunk settleTerrainChunks built before the frame still cost this
+    // frame its EE time: the reflection capture keeps waiting for it.
+    terrainBuiltThisFrame = g_terrainSettled;
+    g_terrainSettled = 0;
+    const bool settled = g_terrainSettleRan;
+    g_terrainSettleRan = false;
     const bool p2Focus = playerTwoActive && players[1].objIndex >= 0;
     // A streamed map builds up to two missing chunks a frame. A resident one
     // only ever rebuilds for a LOD band change, and two of those in one frame
     // were the heaviest frames of the Motor District drive: one a frame
     // halved its late frames on a PS2 (docs/terrain.md).
-    updateTerrainChunks(terrainFocusX, terrainFocusZ,
-                        p2Focus ? players[1].x : 0.0F,
-                        p2Focus ? players[1].z : 0.0F, p2Focus,
-                        terrainWholeMapResident() ? 1 : 2);
+    // settleTerrainChunks already spent this frame's build budget before
+    // the frame: a second build here would bake its stream inside the frame.
+    if (!settled)
+      updateTerrainChunks(terrainFocusX, terrainFocusZ,
+                          p2Focus ? players[1].x : 0.0F,
+                          p2Focus ? players[1].z : 0.0F, p2Focus,
+                          terrainWholeMapResident() ? 1 : 2);
   }
   // Amortised capture (docs/reflective-materials.md): with a second env
   // target the capture is split over THREE frames into the BACK target - the
@@ -1506,9 +2514,13 @@ void TerrainGame::renderScene() {
       skyMat.data[13] = probeEye.y;
       skyMat.data[14] = probeEye.z;
       const Tyra::PipelineZTest prevZTest = skyDome.infoBag->zTestType;
+      stapip.core.flushDeferred();  // before the shared info changes too
       skyDome.infoBag->zTestType = PipelineZTest_AllPass;
       renderWorldBag(skyDome.bag.get());
       renderSkyBodies(probeEye, envLook);
+      // The draw above may only be recorded (StaPip frame recording,
+      // docs/dod-submission.md): submit it before the shared info changes.
+      stapip.core.flushDeferred();
       skyDome.infoBag->zTestType = prevZTest;
     }
     // The world under the car matters more to paint than another distant prop.
@@ -1661,7 +2673,21 @@ void TerrainGame::renderScene() {
   heavyActive = interleaveBegin(costSeq != 0);
   heavyCollect = heavyActive;
   heavyBlendAt = -1;
+  // No submission batch around these two when they are drawn here: tried
+  // on a PS2 (2026-11-11, vehicle-playground) - it halved the frame's
+  // flushes, 84 -> 40, and the frame's work did not move
+  // (docs/devkit.md, "What a flush costs").
   { const u32 ct=costStart(); renderStaticBatches(); costEnd("Static_batches",-1,ct); }
+  // MEMSTAT 60, 300, 900 and 1500 frames after the load: the early ones once
+  // everything resident has baked, the later two once load-time scratch has
+  // gone - the number to compare with the HUD's MEM.
+  if (DEBUG_SHOW_MEM && !splitSecondPass && memStatCountdown >= 0) {
+    ++memStatCountdown;
+    if (memStatCountdown == 60 || memStatCountdown == 300 ||
+        memStatCountdown == 900 || memStatCountdown == 1500)
+      logGeometryMemory();
+    if (memStatCountdown > 1500) memStatCountdown = -1;
+  }
   // Roads are generated once at scene load, but their ready bags still incur
   // per-frame culling and submission. Price that work separately: otherwise a
   // road-only scene misleadingly reports the whole cost as "Procedural".
@@ -1775,6 +2801,10 @@ void TerrainGame::renderScene() {
     // it stays in the same bucket. The reflection coordinates still update
     // continuously; only the broad Fresnel/specular modulation is stepped.
     const int paint = 0;
+    // The lite shine (VEHICLE_SHINE_LITE): a car nobody drives gets colours
+    // that do not depend on the view - built once, kept while the camera
+    // turns, so its pass is the baked block replayed.
+    const bool paintLite = paint && false;
 #if TYRA_VU1_EXP_PAINT
     part.envTexBag->paintVu = false;
 #endif
@@ -1810,7 +2840,8 @@ void TerrainGame::renderScene() {
                             paintKey(fwdL.z), paintKey(hL.x),
                             paintKey(hL.y),   paintKey(hL.z)};
       bool paintChanged = !part.envPaintValid ||
-                          part.envPaintLod != (signed char)part.shownLod;
+                          part.envPaintLod != (signed char)part.shownLod ||
+                          part.envPaintLite != paintLite;
 #if TYRA_VU1_EXP_PAINT
       paintChanged = paintChanged ||
           part.envPaintSource != part.envTexBag->coordinates ||
@@ -1830,11 +2861,13 @@ void TerrainGame::renderScene() {
         if (delta < 0) delta = -delta;
         if (delta > maxDelta) maxDelta = delta;
       }
-      if (!paintChanged && maxDelta >= 4) paintChanged = true;
+      if (!paintChanged && !paintLite && maxDelta >= 4)
+        paintChanged = true;
       if (paintChanged) {
         for (int k = 0; k < 6; ++k) part.envPaintKey[k] = key[k];
         part.envPaintLod = (signed char)part.shownLod;
         part.envPaintValid = true;
+        part.envPaintLite = paintLite;
 #if TYRA_VU1_EXP_PAINT
         part.envPaintSource = part.envTexBag->coordinates;
         part.envPaintCount = part.envBag->count;
@@ -1866,57 +2899,29 @@ void TerrainGame::renderScene() {
         // result is identical to the per-vertex loop it replaces. The loop
         // ran ~1.4 ms of EE on the CC96 every frame the camera turned
         // (physical PS2, 2026-09-23). The map is built once per normal array.
-        if (part.paintMapSrc != nrm || part.paintMapCount != n
 #if TYRA_VU1_EXP_PAINT
-            || part.paintMapVersion != normalStamp
-#endif
-        ) {
-#if TYRA_VU1_EXP_PAINT
+        if (part.paintMapVersion != normalStamp) {
           part.paintMapVersion = normalStamp;
-#endif
-          part.paintMapSrc = nrm;
-          part.paintMapCount = n;
-          part.paintNormals.clear();
-          part.paintMap.assign(n, 0);
-          u32 cap = 64;
-          while (cap < n * 2U) cap <<= 1;
-          std::vector<int> table(cap, -1);
-          bool overflow = false;
-          for (u32 k = 0; k < n && !overflow; ++k) {
-            u32 bits[3];
-            memcpy(bits, &nrm[k], sizeof(bits));
-            u32 h = (bits[0] * 0x9E3779B1U) ^ (bits[1] * 0x85EBCA6BU) ^
-                    (bits[2] * 0xC2B2AE35U);
-            for (u32 slot = h & (cap - 1);; slot = (slot + 1) & (cap - 1)) {
-              const int e = table[slot];
-              if (e < 0) {
-                if (part.paintNormals.size() >= 65535U) { overflow = true; break; }
-                table[slot] = (int)part.paintNormals.size();
-                part.paintMap[k] = (unsigned short)part.paintNormals.size();
-                part.paintNormals.push_back(nrm[k]);
-                break;
-              }
-              u32 other[3];
-              memcpy(other, &part.paintNormals[(size_t)e], sizeof(other));
-              if (other[0] == bits[0] && other[1] == bits[1] &&
-                  other[2] == bits[2]) {
-                part.paintMap[k] = (unsigned short)e;
-                break;
-              }
-            }
-          }
-          if (overflow) {  // too many to index in 16 bits: one slot per vertex
-            part.paintNormals.assign(nrm, nrm + n);
-            part.paintMap.clear();
-          }
-          TYRA_LOG("VEHPAINT normals ", (int)n, " distinct ",
-                   (int)part.paintNormals.size());
+          part.paintMapSrc = part.paintMapSrc2 = nullptr;  // rebuild both
         }
+#endif
+        paintMapEnsure(part, nrm, n);
         static std::vector<Tyra::Color> paintColors;
         const u32 un = (u32)part.paintNormals.size();
         paintColors.resize(un);
         const Tyra::Vec4* un4 = part.paintNormals.data();
-        for (u32 k = 0; k < un; ++k) {
+        for (u32 k = 0; k < un && paintLite; ++k) {
+          // A steady sheen with no rim and no moving highlight: the level a
+          // roof or a bonnet seen from the street gets from the full paint,
+          // and a soft sky-light on whatever faces straight up. Car-local y
+          // is up in both the matrix and the world-baked normals.
+          float up = un4[k].y > 0.0F ? un4[k].y : 0.0F;
+          up *= up;
+          up *= up;
+          paintColors[k].r = paintColors[k].g = paintColors[k].b = 128.0F * 0.75F;
+          paintColors[k].a = 1.0F + 40.0F * up;
+        }
+        for (u32 k = 0; k < un && !paintLite; ++k) {
           const float df = un4[k].x * fwdL.x + un4[k].y * fwdL.y +
                            un4[k].z * fwdL.z;
           // 0.3 floor keeps the authored strength's overall level and spends
@@ -1964,6 +2969,9 @@ void TerrainGame::renderScene() {
   // Owned object streams remain alive until the next VIF1 synchronization.
   stapip.core.beginSubmissionBatch();
   int impostorSwitchBudget = 4;
+  // Vertices of near-model bake per frame, shared by every object waiting to
+  // leave its impostor (advanceNearStage).
+  int nearBakeBudget = 1024;
   // The game side of the object loop, lap by lap, for the render-cost capture
   // only (docs/profiling.md, "The game side of the object loop"). A lap is a
   // bare COUNT read - no drain - so the sections add up to the loop and sit
@@ -1986,6 +2994,7 @@ void TerrainGame::renderScene() {
     // Batched members render via renderStaticBatches above; their dirty flag
     // is consumed by the batch rebuild, never by the solo path.
     if (i < (int)objectBatchOf.size() && objectBatchOf[i] != -1) continue;
+    if (objectDrawnInstanced(i)) continue;  // renderProcInstances draws it
     if (lp) { lpT = profTicks(); ++lpNTested; }
     // Something that moves EVERY frame asked for the matrix path (an endless
     // scroller's clones - see RuntimeObject::wantsMatrixPath). One local-space
@@ -2014,7 +3023,26 @@ void TerrainGame::renderScene() {
         const float threshold = d.impostorDistance * (g.impostor ? .9F : 1.0F);
         far = dx*dx + dy*dy + dz*dz > threshold*threshold;
       }
-      if (far != g.impostor && impostorSwitchBudget > 0) {
+      // Back past the threshold before the full model was ready.
+      if (far == g.impostor && g.nearStaging) {
+        g.nearStage.clear();
+        g.nearStaging = g.nearStageDone = false;
+      }
+      // Far-to-near costs a whole-model bake (~3000 vertices for a grove
+      // tree, ms of EE). Spread it: the card keeps drawing while the arrays
+      // fill a frame's budget at a time, and the switch below waits for them.
+      bool switchNow = far != g.impostor;
+      if (switchNow && !far && nearStageEligible(i)) {
+        if (!g.nearStaging) {
+          g.nearStage.clear();
+          g.nearStagePart = g.nearStageVert = 0;
+          g.nearStaging = true;
+          g.nearStageDone = false;
+        }
+        if (!g.nearStageDone) g.nearStageDone = advanceNearStage(i, nearBakeBudget);
+        switchNow = g.nearStageDone;
+      }
+      if (switchNow && impostorSwitchBudget > 0) {
         --impostorSwitchBudget;
         g.impostor = far;
         if (DEBUG_SHOW_PROFILER)
@@ -2081,6 +3109,7 @@ void TerrainGame::renderScene() {
           part.sts[k] = Vec4(v[6],v[7],1.0F,0.0F);
         }
         part.texBag->texture = src.texture;
+        part.texBag->filter = src.textureFilter;
         part.baseStamp = ++g_bboxStamp;
         part.bag->bboxVersion = part.baseStamp;
         if (DEBUG_SHOW_PROFILER && g.impostorView != view)
@@ -2175,6 +3204,10 @@ void TerrainGame::renderScene() {
       Texture* envTex = engine->renderer.core.envMap.getTexture();
       for (GeoPart& part : objectGeometry[i].parts)
         if (part.envTexBag && part.envTexBag->texture == envTex) {
+          // The capture changes the view and the shared env state: what is
+          // recorded so far must be submitted first (StaPip frame
+          // recording, docs/dod-submission.md).
+          stapip.core.flushDeferred();
           stapip.core.endSubmissionBatch();
           renderObjectProbe(i);
           stapip.core.beginSubmissionBatch();
@@ -2207,7 +3240,7 @@ void TerrainGame::renderScene() {
         renderEnvPass(i, objectGeometry[i], part);
         if (lp) lpCompanion += profTicks() - lpB;
       }
-    if (costSeq) stapip.core.endSubmissionBatch();
+    if (costSeq || vuTag) stapip.core.endSubmissionBatch();
     costEnd("Object",i,costObjectStart);
     // 3600: the Obj_* detail gives way first, so a big scene keeps its
     // Object rows and every phase after them under the 4088-row cap.
@@ -2239,7 +3272,7 @@ void TerrainGame::renderScene() {
       costRows.push_back({i,"Obj_render_total",t.attrib.renderTicks});
 #endif
     }
-    if (costSeq) stapip.core.beginSubmissionBatch();
+    if (costSeq || vuTag) stapip.core.beginSubmissionBatch();
     if (lp) lpT = profTicks();
     // Back to zero the moment this object's bags are out. The numbers are
     // RENDERER STATE, not a property of the bag, so everything drawn after an
@@ -2366,6 +3399,11 @@ void TerrainGame::renderScene() {
   // around. The split's second half is the same case with ITS camera.
   // Centres are view-independent, so two Vec4 writes per system replace any
   // re-simulation (the portal through-view trick).
+  // Cloth before the particles (docs/cloth.md): opaque geometry that belongs
+  // with the scene; drawn after the alpha-blended quads a curtain would erase
+  // the smoke in front of it. World-space vertices, identity model matrix.
+  for (ClothSystem& cs : cloths)
+    if (cs.bag && cs.bag->count > 0) renderWorldBag(cs.bag.get());
   if (!particles.empty()) {
     Vec4 fwd = cameraLookAt - cameraPosition;
     const float fl = sqrtf(fwd.x * fwd.x + fwd.y * fwd.y + fwd.z * fwd.z);
@@ -2403,6 +3441,9 @@ void TerrainGame::renderScene() {
   }
   for (ParticleSystem& ps : particles)
     if (ps.bag && ps.bag->count > 0) renderWorldBag(ps.bag.get());
+  // One-shot bursts share the emitters' slot in the frame: after the
+  // scene, before the HUD, so they blend over solid geometry.
+  if (fx.bag && fx.bag->count > 0) renderWorldBag(fx.bag.get());
 
   if (blssParts) engine->renderer.core.blss.endParticles();
   if (DEBUG_SHOW_PROFILER) g_profParticles += profTicks() - profPart0;
@@ -2467,14 +3508,20 @@ void TerrainGame::renderScene() {
     }
     stapip.core.setTelemetryEnabled(costOldTelemetry);
     // Finish footer last; the host rejects partial transfers and old sequences.
-    FILE* f=fopen(FileUtils::fromCwd("rendercost.txt").c_str(),"wb");
-    if (f) {
-      fprintf(f,"TXRP 1 %u %d %u %.3f\n",costSeq,currentScene,(unsigned)costRows.size(),totalMs);
-      for (const CostRow& r:costRows)
-        fprintf(f,"%d %s %.3f\n",r.object,r.label,r.ticks/294912.0F);
-      fprintf(f,"END %u\n",costSeq);
-      fclose(f);
+    // One buffer, handed to the devkit's file channel: devlink on a console,
+    // a host: write elsewhere (docs/devlink.md).
+    std::string report;
+    report.reserve(64 + costRows.size()*48);
+    char line[160];
+    snprintf(line,sizeof(line),"TXRP 1 %u %d %u %.3f\n",costSeq,currentScene,(unsigned)costRows.size(),totalMs);
+    report += line;
+    for (const CostRow& r:costRows) {
+      snprintf(line,sizeof(line),"%d %s %.3f\n",r.object,r.label,r.ticks/294912.0F);
+      report += line;
     }
+    snprintf(line,sizeof(line),"END %u\n",costSeq);
+    report += line;
+    livedbg::writeDevFile("rendercost.txt",report.data(),(int)report.size());
   }
 
 }
@@ -2606,21 +3653,30 @@ void TerrainGame::renderMirrors() {
 // shells rewrite hullMat between submits on the same fact), so restoring it
 // right after the call is safe.
 void TerrainGame::renderMirroredObject(int index) {
+  // The target's own draw earlier in the frame may still be recorded: submit
+  // it before its info points at the mirror matrix (docs/dod-submission.md).
+  stapip.core.flushDeferred();
   if (index < 0 || index >= (int)runtimeObjects.size()) return;
   RuntimeObject& o = runtimeObjects[index];
   // no mirror-in-mirror: a mirror listing another mirror would recurse the
   // illusion with a matrix that is only valid for the outer plane
-  if (!o.active || !o.visible || o.data.type == 15) return;
+  // feed-only objects show in reflections though hidden in the main view
+  if (!o.active || (!o.visible && !o.feedOnly) || o.data.type == 15) return;
   if (beyondDrawDistance(o.data, cameraPosition)) return;
   ObjectGeometry& g = objectGeometry[index];
   // Fast-path bodies hold local vertices under objMat - the copy composes
   // reflection * objMat, exactly like the animated path right below.
-  if (g.matrixMode) mirrorObjMat = mirrorMat * g.objMat;
+  // Shared instances (model-space bake under objMat) compose the same way.
+  const bool local = g.matrixMode || g.shared;
+  if (local) mirrorObjMat = mirrorMat * g.objMat;
   for (GeoPart& part : g.parts) {
     if (!part.bag) continue;
-    part.infoBag->model = g.matrixMode ? &mirrorObjMat : &mirrorMat;
+    part.infoBag->model = local ? &mirrorObjMat : &mirrorMat;
     renderObjectBag(index, part.bag.get());
-    part.infoBag->model = g.matrixMode ? &g.objMat : &model;
+    // A recorded draw reads its matrix at submit: submit it before the
+    // shared mirror matrix and the info move on (docs/dod-submission.md).
+    stapip.core.flushDeferred();
+    part.infoBag->model = local ? &g.objMat : &model;
   }
   if (g.animInfoBag && !g.animParts.empty()) {
     // The anim bags point at whatever updateAndRenderAnimObjects last
@@ -2628,9 +3684,12 @@ void TerrainGame::renderMirroredObject(int index) {
     // target that skipped this frame's skinning reflects its held pose.
     mirrorAnimMat = mirrorMat * g.animMat;
     g.animInfoBag->model = &mirrorAnimMat;
+    if (g.animClearInfoBag) g.animClearInfoBag->model = &mirrorAnimMat;
     for (ObjectGeometry::AnimPart& ap : g.animParts)
-      if (ap.bag && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
+      if (ap.bag && !ap.hidden && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
+    stapip.core.flushDeferred();  // see above
     g.animInfoBag->model = &g.animMat;
+    if (g.animClearInfoBag) g.animClearInfoBag->model = &g.animMat;
   }
 }
 
@@ -2977,9 +4036,13 @@ void TerrainGame::renderCameraFeed() {
       skyMat.data[13] = eye.y;
       skyMat.data[14] = eye.z;
       const Tyra::PipelineZTest prevZTest = skyDome.infoBag->zTestType;
+      stapip.core.flushDeferred();  // before the shared info changes too
       skyDome.infoBag->zTestType = PipelineZTest_AllPass;
       renderWorldBag(skyDome.bag.get());
       renderSkyBodies(eye, look);
+      // The draw above may only be recorded (StaPip frame recording,
+      // docs/dod-submission.md): submit it before the shared info changes.
+      stapip.core.flushDeferred();
       skyDome.infoBag->zTestType = prevZTest;
     }
     renderTerrain();  // resident chunks - the ring follows the MAIN camera
@@ -3004,7 +4067,9 @@ void TerrainGame::renderFeedObject(int index) {
   if (index < 0 || index >= (int)runtimeObjects.size()) return;
   RuntimeObject& ro = runtimeObjects[index];
   // no mirrors/portals in a feed: their surfaces are main-pass tricks
-  if (!ro.active || !ro.visible || ro.data.type == 15 || ro.data.type == 16)
+  // feed-only objects are hidden in the main view and drawn only here
+  if (!ro.active || (!ro.visible && !ro.feedOnly) || ro.data.type == 15 ||
+      ro.data.type == 16)
     return;
   if (ro.dirty) rebuildObjectGeometry(index);
   ObjectGeometry& og = objectGeometry[index];
@@ -3013,7 +4078,7 @@ void TerrainGame::renderFeedObject(int index) {
     if (part.bag && !part.lodHidden) renderObjectBag(index, part.bag.get());
   if (og.animInfoBag && !og.animParts.empty())
     for (ObjectGeometry::AnimPart& ap : og.animParts)
-      if (ap.bag && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
+      if (ap.bag && !ap.hidden && ap.bag->count > 0) renderObjectBag(index, ap.bag.get());
 }
 
 
@@ -3122,9 +4187,13 @@ void TerrainGame::renderObjectProbe(int index) {
     skyMat.data[13] = probeEye.y;
     skyMat.data[14] = probeEye.z;
     const Tyra::PipelineZTest prevZTest = skyDome.infoBag->zTestType;
+    stapip.core.flushDeferred();  // before the shared info changes too
     skyDome.infoBag->zTestType = PipelineZTest_AllPass;
     renderWorldBag(skyDome.bag.get());
     renderSkyBodies(probeEye, probeLook);
+    // The draw above may only be recorded (StaPip frame recording,
+    // docs/dod-submission.md): submit it before the shared info changes.
+    stapip.core.flushDeferred();
     skyDome.infoBag->zTestType = prevZTest;
   }
   renderTerrain();
@@ -3710,7 +4779,7 @@ bool TerrainGame::renderOnePortalView(int pi) {
     }
     if (g.animInfoBag)
       for (ObjectGeometry::AnimPart& ap : g.animParts)
-        if (ap.bag && ap.bag->count > 0) renderObjectBag(ti, ap.bag.get());
+        if (ap.bag && !ap.hidden && ap.bag->count > 0) renderObjectBag(ti, ap.bag.get());
   };
   // Two-sided carry: if the object in the hands is passing through THIS
   // portal, its through-view draws it mapped to the FAR side - the half that
@@ -4389,6 +5458,7 @@ bool TerrainGame::updatePortals(float prevX, float prevY, float prevZ,
         ro.data.position[0] = nx2;
         ro.data.position[1] = ny2;
         ro.data.position[2] = nz2;
+        broadPhaseInvalidate();  // a teleported collider must be visible immediately
         float nvx, nvy, nvz;
         mapDir(ro.velocityX, vy, ro.velocityZ, &nvx, &nvy, &nvz);
         ro.velocityX = nvx;
@@ -4735,12 +5805,22 @@ void TerrainGame::buildHighlightProxy(int index) {
 
   if (o.data.type == 5) {
     size_t total = 0;
-    for (const GeoPart& part : g.parts) total += part.vertices.size();
-    g.hullProxyVerts.reserve(total);
     for (const GeoPart& part : g.parts)
-      if (part.bag)
+      total += part.shared ? part.shared->vertices.size() : part.vertices.size();
+    g.hullProxyVerts.reserve(total);
+    for (const GeoPart& part : g.parts) {
+      if (!part.bag) continue;
+      if (part.shared) {
+        // The shells are drawn in WORLD space (renderOutlineShells scales
+        // them about the eye), so a shared instance's model-space bake goes
+        // through its objMat on the way in. Built once per rebuild.
+        for (const Vec4& v : part.shared->vertices)
+          g.hullProxyVerts.push_back(g.objMat * v);
+      } else {
         g.hullProxyVerts.insert(g.hullProxyVerts.end(), part.vertices.begin(),
                                 part.vertices.end());
+      }
+    }
   } else {
     SceneObjectData low = o.data;
     low.primDetail = 1;
@@ -4937,11 +6017,20 @@ void TerrainGame::resetTerrainChunks() {
     // two disjoint rects.
     const float spanX = TERRAIN_CHUNK_CELLS * ((float)TERRAIN_WIDTH / cellsX);
     const float spanZ = TERRAIN_CHUNK_CELLS * ((float)TERRAIN_DEPTH / cellsZ);
-    const int nx = (int)(2.0F * TERRAIN_VIEW_DISTANCE / spanX) + 3;
-    const int nz = (int)(2.0F * TERRAIN_VIEW_DISTANCE / spanZ) + 3;
+    int nx = (int)(2.0F * TERRAIN_VIEW_DISTANCE / spanX) + 3;
+    int nz = (int)(2.0F * TERRAIN_VIEW_DISTANCE / spanZ) + 3;
+    // Budgeted building looks up to one chunk ahead of the view rect.
+    if (TERRAIN_CHUNK_BUDGET_US > 0) ++nx, ++nz;
     const int rects = (MULTIPLAYER_MODE != 0 && PLAYER2_INDEX >= 0) ? 2 : 1;
     if (nx * nz * rects < pool) pool = nx * nz * rects;
   }
+  // ...and builds into a slot nobody draws, so a rebuild needs one spare.
+  if (TERRAIN_CHUNK_BUDGET_US > 0) pool += 1;
+  terrainJob = TerrainBuildJob();
+  terrainLeadX = terrainLeadZ = 0.0F;
+  terrainPrevFocusValid = false;
+  terrainAheadSlot = -1;
+  terrainAheadBag = 0;
 
   terrainChunks.clear();
   terrainChunks.resize(pool);  // sized once per scene - slots stay put
@@ -5032,13 +6121,45 @@ int TerrainGame::terrainLodStep(int cx, int cz) const {
 // checker colors and baked shading the old whole-map build used - a chunk
 // streamed in later is pixel-identical to one built at scene load.
 void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
+  DrawEpochs::ClassWriter epochWriter(DrawEpochs::kMaskTerrainChunk);  // stamp revision class
   TerrainChunk& ch = terrainChunks[slot];
   ++terrainBuiltThisFrame;
+  g_terrainBuiltSlots.push_back(slot);
   if (ch.cx >= 0)  // recycling: unmap the chunk this slot held
     terrainChunkSlot[ch.cz * terrainChunksX + ch.cx] = -1;
   ch.cx = cx;
   ch.cz = cz;
   terrainChunkSlot[cz * terrainChunksX + cx] = (short)slot;
+  TerrainBuildJob job;
+  job.slot = slot;
+  job.cx = cx;
+  job.cz = cz;
+  terrainChunkWork(job, 0, 0);  // no budget: the whole chunk, now
+}
+
+// The body of a chunk build, resumable (docs/terrain.md, "Built to a time
+// budget"). Stage 0 sets the chunk up, stage 1 emits quad rows, stage 2 binds
+// the bags (the tail); returns true once the tail has run. With budgetT 0 it
+// runs straight through - buildTerrainChunk, byte for byte the old build.
+// Otherwise a row (and the tail) starts only while this frame's settle,
+// begun at t0, stays inside budgetT ticks with the last row's cost added -
+// or when it is the frame's first unit of terrain work, so a job always
+// moves. Everything a later call needs is in the job or the slot itself; the
+// cheap per-chunk constants are simply derived again.
+bool TerrainGame::terrainChunkWork(TerrainBuildJob& job, u32 t0, u32 budgetT) {
+  TerrainChunk& ch = terrainChunks[(size_t)job.slot];
+  const int slot = job.slot, cx = job.cx, cz = job.cz;
+  const bool begin = job.stage == 0;
+  auto mayStart = [&](u32 predicted) -> bool {
+    if (!budgetT || g_terrainFrameUnits == 0) return true;
+    return profTicks() - t0 + predicted <= budgetT;
+  };
+  u32 rowT0 = 0;
+  auto rowDone = [&]() {
+    if (!budgetT) return;
+    job.rowTicks = profTicks() - rowT0;
+    ++g_terrainFrameUnits;
+  };
 
   const int cellsX = HM_W - 1;
   const int cellsZ = HM_D - 1;
@@ -5054,7 +6175,7 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
     if (iz > HM_D - 1) iz = HM_D - 1;
     return TERRAIN_HEIGHTS[iz * HM_W + ix];
   };
-  {
+  if (begin) {
     // Height extent over this chunk's vertex grid - the portal dead-zone
     // test in renderTerrain does an exact AABB-vs-plane check with it.
     const int mgx0 = cx * TERRAIN_CHUNK_CELLS;
@@ -5193,8 +6314,10 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
   // that never happens draws the whole terrain at HALF brightness. That is
   // invisible in PCSX2, where host: always serves the file, and shows up on a
   // real console the moment an asset does not arrive.
-  const bool textured =
-      TERRAIN_TEXTURE >= 0 && loadedTextures[TERRAIN_TEXTURE] != nullptr;
+  if (begin)
+    job.textured =
+        TERRAIN_TEXTURE >= 0 && loadedTextures[TERRAIN_TEXTURE] != nullptr;
+  const bool textured = job.textured;
   const bool hasMat = TERRAIN_HAS_MATERIAL;
   const float k = textured ? 128.0F : 255.0F;
   const float baseA[3] = {hasMat ? TERRAIN_TINT_R * k : 96.0F,
@@ -5221,12 +6344,14 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
   // rather than uniformly. Gameplay never notices - terrainHeightAt samples
   // TERRAIN_HEIGHTS and not the mesh - and with the feature off every stride is
   // 1 and this whole build is the pre-LOD one, quad for quad.
-  const int lod = terrainLodStep(cx, cz);
-  ch.lod = (unsigned char)lod;
-  ch.lodW = (unsigned char)terrainLodStep(cx - 1, cz);
-  ch.lodE = (unsigned char)terrainLodStep(cx + 1, cz);
-  ch.lodN = (unsigned char)terrainLodStep(cx, cz - 1);
-  ch.lodS = (unsigned char)terrainLodStep(cx, cz + 1);
+  if (begin) {
+    ch.lod = (unsigned char)terrainLodStep(cx, cz);
+    ch.lodW = (unsigned char)terrainLodStep(cx - 1, cz);
+    ch.lodE = (unsigned char)terrainLodStep(cx + 1, cz);
+    ch.lodN = (unsigned char)terrainLodStep(cx, cz - 1);
+    ch.lodS = (unsigned char)terrainLodStep(cx, cz + 1);
+  }
+  const int lod = ch.lod;
   // A vertex on an edge whose neighbour is COARSER has to sit on the
   // NEIGHBOUR's segment, or the two meshes disagree along that line and the
   // difference shows as a hairline of background - the classic geomipmap crack.
@@ -5293,7 +6418,8 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
   // Applied AFTER the shade cache (which stays sun-independent), so a sunset
   // only re-colours chunks (groundShadowFoldWanted / the stale check in
   // updateTerrainChunks) instead of re-shading the map.
-  const bool foldOn = groundShadowFoldWanted(currentScene);
+  if (begin) job.foldOn = groundShadowFoldWanted(currentScene);
+  const bool foldOn = job.foldOn;
 #ifdef GROUND_SHADOWS_ON
   // The chunk masks the fold samples: acquired on first use and held for the
   // scene (the game already pins them all on a small map).
@@ -5398,20 +6524,23 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
   // representation too: a stripped chunk is a THIRD of the list's vertices,
   // and reserving the list size for it would hand back the RAM the change was
   // meant to save on every resident chunk of a streamed map.
-  const bool strips = hasMat && minPackageSize() >= 75U;
+  if (begin) job.strips = hasMat && minPackageSize() >= 75U;
+  const bool strips = job.strips;
   const u32 stripRun = 75U;
   const size_t reserveN =
       strips ? (size_t)quadsZ * (size_t)(2 * (quadsX + 1) + 2) + 3
              : (size_t)quadsX * quadsZ * 6;
 
-  ch.vertices.clear();
-  ch.colors.clear();
-  ch.sts.clear();
-  ch.emisCols.clear();
-  if (terrainMapLit) ch.emisCols.reserve(reserveN);
-  ch.vertices.reserve(reserveN);
-  ch.colors.reserve(reserveN);
-  if (textured) ch.sts.reserve(reserveN);
+  if (begin) {
+    ch.vertices.clear();
+    ch.colors.clear();
+    ch.sts.clear();
+    ch.emisCols.clear();
+    if (terrainMapLit) ch.emisCols.reserve(reserveN);
+    ch.vertices.reserve(reserveN);
+    ch.colors.reserve(reserveN);
+    if (textured) ch.sts.reserve(reserveN);
+  }
 
   // Painted terrain layers: find which layers have any weight on this chunk's
   // vertices - each gets one extra alpha-blended pass sharing ch.vertices.
@@ -5421,6 +6550,10 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
   const unsigned char* splatW8 = TERRAIN_SPLAT_WEIGHTS;
   int activeLayers[TERRAIN_MAX_LAYERS] = {};
   int activeN = 0;
+  if (!begin) {  // the layer set was chosen when the job began
+    activeN = (int)ch.layerPasses.size();
+    for (int a = 0; a < activeN; ++a) activeLayers[a] = ch.layerPasses[a].layer;
+  } else {
   if (layerN > 0 && splatW8) {
     for (int l = 0; l < layerN; ++l) {
       bool any = false;
@@ -5441,6 +6574,10 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
     lp.sts.clear();
     lp.colors.reserve(reserveN);
     lp.sts.reserve(reserveN);
+  }
+  job.stage = 1;
+  job.row = gz0;
+  job.runStart = 0;
   }
   // Per-layer constants, hoisted out of the vertex loops: the tint scaled for
   // modulate, the tiling and the whole-repeat UV rebase are properties of the
@@ -5502,7 +6639,7 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
       return w > 255.0F ? 255.0F : w;
     };
     const Color ec(tintC(0), tintC(1), tintC(2), 128.0F);
-    size_t runStart = 0;
+    size_t& runStart = job.runStart;  // carried across a budgeted job's frames
     auto runLen = [&]() { return ch.vertices.size() - runStart; };
     // Repeat one already-emitted vertex across EVERY parallel array the
     // chunk keeps - they are all indexed by the same vertex, so padding one
@@ -5557,7 +6694,10 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
       carry();
       repeatAt(idx);
     };
-    for (int z = gz0; z < gz1; z += lod) {
+    for (; job.row < gz1; job.row += lod) {
+      if (!mayStart(job.rowTicks)) return false;
+      rowT0 = budgetT ? profTicks() : 0;
+      const int z = job.row;
       const int zN = z + lod > gz1 ? gz1 : z + lod;
       // Each quad ROW is one strip; consecutive rows are joined inside the
       // run by repeating a vertex either side of the seam (four zero-area
@@ -5573,6 +6713,7 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
         pushRaw(xN, z);
         pushRaw(xN, zN);
       }
+      rowDone();
     }
     // The chunk's last run owes the multiple of 3; a count that is not one
     // runs the VU1 vertex loop off into micro memory. The padding repeats the
@@ -5580,7 +6721,10 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
     while (!ch.vertices.empty() && runLen() % 3 != 0)
       repeatAt(ch.vertices.size() - 1);
   } else {
-    for (int z = gz0; z < gz1; z += lod) {
+    for (; job.row < gz1; job.row += lod) {
+      if (!mayStart(job.rowTicks)) return false;
+      rowT0 = budgetT ? profTicks() : 0;
+      const int z = job.row;
       for (int x = gx0; x < gx1; x += lod) {
         // The far corner, clamped: an edge chunk covers the map's remainder, so
         // the last quad of a row may be shorter than the stride.
@@ -5676,8 +6820,13 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
           lst(x0, z1);
         }
       }
+      rowDone();
     }
   }
+  // Every row is in; the tail binds the bags (about two rows' worth).
+  job.stage = 2;
+  if (!mayStart(2U * job.rowTicks)) return false;
+  rowT0 = budgetT ? profTicks() : 0;
 
   // Terrain lightmap STs: the chunk's world XZ normalized over the terrain
   // extent - one map covers the whole terrain, sampled per pixel. Both
@@ -5805,14 +6954,14 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
     std::string want;
     const unsigned short* gsRows = nullptr;
 #ifdef GROUND_SHADOWS_ON
-    if (SCENE_GROUND && layerInfoBag && ch.cx < SCENE_GROUND_CHUNKS_X) {
+    if (SCENE_GROUND && layerInfoBag && cx < SCENE_GROUND_CHUNKS_X) {
       gsRows = SCENE_GROUND +
-               (ch.cz * SCENE_GROUND_CHUNKS_X + ch.cx) * TERRAIN_CHUNK_CELLS;
+               (cz * SCENE_GROUND_CHUNKS_X + cx) * TERRAIN_CHUNK_CELLS;
       bool any = false;
       for (int r = 0; r < TERRAIN_CHUNK_CELLS; ++r) any = any || gsRows[r];
       if (any)
         want = "gshadow/s" + std::to_string(g_activeScene) + "_" +
-               std::to_string(ch.cx) + "_" + std::to_string(ch.cz) + ".png";
+               std::to_string(cx) + "_" + std::to_string(cz) + ".png";
     }
 #endif
     if (want != ch.gsTexPath) {
@@ -5951,6 +7100,9 @@ void TerrainGame::buildTerrainChunk(int slot, int cx, int cz) {
       if (v.z > ch.aabbMax[2]) ch.aabbMax[2] = v.z;
     }
   }
+  rowDone();  // the tail counts as one unit too
+  job.stage = 3;
+  return true;
 }
 
 
@@ -5997,6 +7149,449 @@ int TerrainGame::countPendingChunks(float focusX, float focusZ) {
 
 
 
+// An authored model drawn through the instanced path (batchStatic 2): it
+// has no solo bag and no batch membership - renderProcInstances draws it.
+bool TerrainGame::objectDrawnInstanced(int i) const {
+  return i >= 0 && i < SCENE_OBJECT_COUNT && SCENE_OBJECTS[i].batchStatic == 2 &&
+         SCENE_OBJECTS[i].type == 5 && SCENE_OBJECTS[i].model >= 0 &&
+         i < (int)runtimeObjects.size() && runtimeObjects[i].active &&
+         runtimeObjects[i].visible;
+}
+
+// Terrain chunks built BEFORE the frame records (docs/terrain-lod.md, "Built
+// before the frame"). A chunk whose LOD band changed was rebuilt inside the
+// frame, in renderScene, and its new stream (and its ground-shadow pass) was
+// then baked by its first draw: 2-4 ms of EE in one frame on a PS2, a lost
+// frame each time a car crossed a band. The same update runs here, with the
+// focus the update just set, and every bag of a chunk it built is baked now
+// (StaPipCore::prebakeBag, which refuses while a frame records). The call in
+// renderScene stays and finds the ring settled; anything left over (a
+// second missing chunk, the split view's other focus) builds there as
+// before.
+void TerrainGame::settleTerrainChunks() {
+  g_terrainBuiltSlots.clear();
+  terrainBuiltThisFrame = 0;
+  if (TERRAIN_CHUNK_BUDGET_US > 0) {
+    settleTerrainChunksBudgeted();
+    return;
+  }
+  const bool p2Focus = playerTwoActive && players[1].objIndex >= 0;
+  updateTerrainChunks(terrainFocusX, terrainFocusZ,
+                      p2Focus ? players[1].x : 0.0F,
+                      p2Focus ? players[1].z : 0.0F, p2Focus,
+                      terrainWholeMapResident() ? 1 : 2);
+  g_terrainSettled = terrainBuiltThisFrame;
+  g_terrainSettleRan = true;
+  g_terrainAhead.resize(terrainChunks.size(), 0);
+  auto bakeChunk = [&](int slot) {
+    TerrainChunk& ch = terrainChunks[(size_t)slot];
+    auto bake = [&](Tyra::StaPipBag* b) {
+      if (b && b->count > 0) stapip.core.prebakeBag(b);
+    };
+    bake(ch.bag.get());
+    for (TerrainChunk::LayerPass& lp : ch.layerPasses) bake(lp.bag.get());
+    bake(ch.aoBag.get());
+    bake(ch.gsBag.get());
+    bake(ch.emisBag.get());
+    g_terrainAhead[(size_t)slot] = 1;
+  };
+  for (int slot : g_terrainBuiltSlots)
+    if (slot >= 0 && slot < (int)terrainChunks.size() &&
+        terrainChunks[(size_t)slot].cx >= 0)
+      bakeChunk(slot);
+  g_terrainBuiltSlots.clear();
+  // A resident map draws only the chunks inside the view rect, and a chunk
+  // drawn for the first time (or after its baked stream expired unseen)
+  // baked it inside the frame: ~1-1.4 ms with its ground-shadow pass, one
+  // after another as a car drove toward them. Chunks within one chunk of
+  // the rect are baked here, one a frame, before they are drawn; leaving
+  // that margin forgets it, because the cache drops what goes unseen.
+  if (!terrainWholeMapResident() || terrainDrawRectCount <= 0) return;
+  int next = -1;
+  for (int s = 0; s < (int)terrainChunks.size(); ++s) {
+    const TerrainChunk& ch = terrainChunks[(size_t)s];
+    if (ch.cx < 0 || !ch.bag || ch.bag->count == 0) continue;
+    bool near = false;
+    for (int r = 0; r < terrainDrawRectCount && !near; ++r)
+      near = ch.cx >= terrainDrawRect[r][0] - 1 &&
+             ch.cx <= terrainDrawRect[r][2] + 1 &&
+             ch.cz >= terrainDrawRect[r][1] - 1 &&
+             ch.cz <= terrainDrawRect[r][3] + 1;
+    if (!near) g_terrainAhead[(size_t)s] = 0;
+    else if (!g_terrainAhead[(size_t)s] && next < 0) next = s;
+  }
+  if (next >= 0) bakeChunk(next);
+}
+
+// A resident chunk whose detail has gone stale - its own band moved, or a
+// NEIGHBOUR's did, which is a crack along the edge they share. An edge is only
+// ever snapped to a COARSER neighbour (edgeMix), so what the mesh depends on
+// is max(own, neighbour) per edge: a neighbour that stays at or below this
+// chunk's stride changes nothing, and rebuilding for it was 26% of a drive's
+// rebuilds.
+bool TerrainGame::terrainChunkStale(const TerrainChunk& ch) const {
+  const int lod = terrainLodStep(ch.cx, ch.cz);
+  auto edge = [&](int was, int now) {
+    return (was > ch.lod ? was : ch.lod) == (now > lod ? now : lod);
+  };
+  return !(ch.lod == lod && edge(ch.lodW, terrainLodStep(ch.cx - 1, ch.cz)) &&
+           edge(ch.lodE, terrainLodStep(ch.cx + 1, ch.cz)) &&
+           edge(ch.lodN, terrainLodStep(ch.cx, ch.cz - 1)) &&
+           edge(ch.lodS, terrainLodStep(ch.cx, ch.cz + 1)));
+}
+
+// --- Built to a time budget (docs/terrain.md; TERRAIN_CHUNK_BUDGET_US) -------
+// The measured problem (docs/architecture-loop.md, R9-A): at ~22 u/s the
+// Motor District drive rebuilt one chunk a frame for long stretches, 1.0-3.8 ms
+// each (build + pre-bake), and the frames where that met a crash missed the
+// vsync. The work is the same; it is now spread: one job at a time, rows into
+// a slot nobody draws, then its bags pre-baked one by one, then live.
+
+// The chunk's bags in pre-bake order: base, layers, occlusion, shadow, light.
+Tyra::StaPipBag* TerrainGame::terrainChunkBagAt(TerrainChunk& ch, int i) {
+  const int layers = (int)ch.layerPasses.size();
+  if (i == 0) return ch.bag.get();
+  if (i <= layers) return ch.layerPasses[(size_t)(i - 1)].bag.get();
+  if (i == layers + 1) return ch.aoBag.get();
+  if (i == layers + 2) return ch.gsBag.get();
+  if (i == layers + 3) return ch.emisBag.get();
+  return nullptr;
+}
+
+// One bag's pre-bake as a unit of budgeted work. False = it would not fit in
+// what is left of this frame's budget (predicted from the measured cost per
+// vertex); the first unit of a frame always runs. budgetT 0 = no budget.
+bool TerrainGame::terrainBakeBudgeted(Tyra::StaPipBag* b, u32 t0, u32 budgetT) {
+  if (!b || b->count == 0) return true;
+  if (budgetT && g_terrainFrameUnits > 0 &&
+      profTicks() - t0 + (u32)(g_terrainBakeTicksPerVert * (float)b->count) > budgetT)
+    return false;
+  const u32 b0 = profTicks();
+  stapip.core.prebakeBag(b);
+  const float per = (float)(profTicks() - b0) / (float)b->count;
+  g_terrainBakeTicksPerVert = g_terrainBakeTicksPerVert > 0.0F
+      ? 0.75F * g_terrainBakeTicksPerVert + 0.25F * per : per;
+  ++g_terrainFrameUnits;
+  return true;
+}
+
+// The job still describes what the map wants: its chunk is still unbuilt (or
+// still drawn by the slot it replaces), still inside the ring, and - once its
+// rows began - still at the detail, texture and shadow fold they were cut for.
+// Anything else and the half-built chunk is dropped; the picker starts over.
+bool TerrainGame::terrainJobValid() const {
+  const TerrainBuildJob& j = terrainJob;
+  if (j.slot < 0 || j.slot >= (int)terrainChunks.size()) return false;
+  if (terrainChunks[(size_t)j.slot].cx >= 0) return false;
+  const short mapped = terrainChunkSlot[j.cz * terrainChunksX + j.cx];
+  if (j.replaces >= 0 ? mapped != j.replaces : mapped >= 0) return false;
+  bool inRing = false;
+  for (int r = 0; r < terrainBuildRectCount && !inRing; ++r)
+    inRing = j.cx >= terrainBuildRect[r][0] - 1 && j.cx <= terrainBuildRect[r][2] + 1 &&
+             j.cz >= terrainBuildRect[r][1] - 1 && j.cz <= terrainBuildRect[r][3] + 1;
+  if (!inRing) return false;
+  if (j.stage >= 1) {
+    const TerrainChunk& b = terrainChunks[(size_t)j.slot];
+    if (b.lod != terrainLodStep(j.cx, j.cz) ||
+        b.lodW != terrainLodStep(j.cx - 1, j.cz) ||
+        b.lodE != terrainLodStep(j.cx + 1, j.cz) ||
+        b.lodN != terrainLodStep(j.cx, j.cz - 1) ||
+        b.lodS != terrainLodStep(j.cx, j.cz + 1))
+      return false;
+    const bool textured =
+        TERRAIN_TEXTURE >= 0 && loadedTextures[TERRAIN_TEXTURE] != nullptr;
+    if (textured != j.textured) return false;
+    if (groundShadowFoldWanted(currentScene) != j.foldOn) return false;
+  }
+  return true;
+}
+
+// The next job, in the old order of importance: a missing chunk of the
+// (look-ahead-widened) ring, nearest the predicted focus first; a chunk on the
+// wrong side of a sunrise/sunset fold; a chunk whose detail is stale, nearest
+// the focus first. Each needs a free slot to be built into.
+bool TerrainGame::terrainPickJob() {
+  int freeSlot = -1;
+  for (int s = 0; s < (int)terrainChunks.size() && freeSlot < 0; ++s)
+    if (terrainChunks[(size_t)s].cx < 0) freeSlot = s;
+  if (freeSlot < 0) return false;
+  const int cellsX = HM_W - 1;
+  const int cellsZ = HM_D - 1;
+  const float spanX = TERRAIN_CHUNK_CELLS * ((float)TERRAIN_WIDTH / cellsX);
+  const float spanZ = TERRAIN_CHUNK_CELLS * ((float)TERRAIN_DEPTH / cellsZ);
+  const float startX = -TERRAIN_WIDTH * 0.5F;
+  const float startZ = -TERRAIN_DEPTH * 0.5F;
+  const float px = terrainFocusX + terrainLeadX, pz = terrainFocusZ + terrainLeadZ;
+  auto dist2 = [&](int cx, int cz) {
+    const float dx = startX + (cx + 0.5F) * spanX - px;
+    const float dz = startZ + (cz + 0.5F) * spanZ - pz;
+    return dx * dx + dz * dz;
+  };
+  auto start = [&](int cx, int cz, int replaces) {
+    terrainJob = TerrainBuildJob();
+    terrainJob.slot = freeSlot;
+    terrainJob.cx = cx;
+    terrainJob.cz = cz;
+    terrainJob.replaces = replaces;
+    return true;
+  };
+  int bestCx = -1, bestCz = -1;
+  float bestD = 0.0F;
+  for (int r = 0; r < terrainBuildRectCount; ++r)
+    for (int cz = terrainBuildRect[r][1]; cz <= terrainBuildRect[r][3]; ++cz)
+      for (int cx = terrainBuildRect[r][0]; cx <= terrainBuildRect[r][2]; ++cx) {
+        if (terrainChunkSlot[cz * terrainChunksX + cx] >= 0) continue;
+        const float d = dist2(cx, cz);
+        if (bestCx < 0 || d < bestD) bestCx = cx, bestCz = cz, bestD = d;
+      }
+  if (bestCx >= 0) return start(bestCx, bestCz, -1);
+#ifdef GROUND_SHADOWS_ON
+  if (g_groundShadowFold) {
+    const signed char want = groundShadowFoldWanted(currentScene) ? 1 : 0;
+    for (int s = 0; s < (int)terrainChunks.size(); ++s)
+      if (terrainChunks[(size_t)s].cx >= 0 && s < (int)g_terrainFoldState.size() &&
+          g_terrainFoldState[(size_t)s] != want)
+        return start(terrainChunks[(size_t)s].cx, terrainChunks[(size_t)s].cz, s);
+  }
+#endif
+  if (TERRAIN_LOD_DISTANCE <= 0.0F) return false;
+  int best = -1;
+  for (int s = 0; s < (int)terrainChunks.size(); ++s) {
+    const TerrainChunk& ch = terrainChunks[(size_t)s];
+    if (ch.cx < 0 || !terrainChunkStale(ch)) continue;
+    const float d = dist2(ch.cx, ch.cz);
+    if (best < 0 || d < bestD) best = s, bestD = d;
+  }
+  if (best < 0) return false;
+  return start(terrainChunks[(size_t)best].cx, terrainChunks[(size_t)best].cz, best);
+}
+
+// The finished chunk takes its place: the slot it replaces is freed (its
+// buffers keep their capacity for the next job) and the new one is mapped.
+void TerrainGame::terrainJobGoLive() {
+  DrawEpochs::ClassWriter epochWriter(DrawEpochs::kMaskTerrainChunk);  // the drawn set changed
+  TerrainBuildJob& j = terrainJob;
+  if (g_terrainAhead.size() < terrainChunks.size())
+    g_terrainAhead.resize(terrainChunks.size(), 0);
+  if (j.replaces >= 0) {
+    TerrainChunk& old = terrainChunks[(size_t)j.replaces];
+    old.cx = old.cz = -1;
+    g_terrainAhead[(size_t)j.replaces] = 0;
+  }
+  TerrainChunk& ch = terrainChunks[(size_t)j.slot];
+  ch.cx = j.cx;
+  ch.cz = j.cz;
+  terrainChunkSlot[j.cz * terrainChunksX + j.cx] = (short)j.slot;
+  g_terrainAhead[(size_t)j.slot] = 1;  // every bag was pre-baked
+  ++g_terrainBudgetStats.built;
+  terrainJob = TerrainBuildJob();
+}
+
+// Moves the job as far as the budget allows (budgetT 0: to the end). True =
+// it went live.
+bool TerrainGame::terrainJobAdvance(u32 t0, u32 budgetT) {
+  TerrainBuildJob& j = terrainJob;
+  if (j.stage < 3) {
+    if (!terrainChunkWork(j, t0, budgetT)) return false;
+  }
+  TerrainChunk& ch = terrainChunks[(size_t)j.slot];
+  const int bags = (int)ch.layerPasses.size() + 4;
+  while (j.bake < bags) {
+    if (!terrainBakeBudgeted(terrainChunkBagAt(ch, j.bake), t0, budgetT)) return false;
+    ++j.bake;
+  }
+  terrainJobGoLive();
+  return true;
+}
+
+void TerrainGame::settleTerrainChunksBudgeted() {
+  const u32 t0 = profTicks();
+  const u32 budgetT = (u32)TERRAIN_CHUNK_BUDGET_US * 294912U / 1000U;
+  g_terrainFrameUnits = 0;
+  g_terrainSettled = 0;
+  g_terrainSettleRan = true;
+  if (terrainChunksX <= 0 || terrainChunksZ <= 0 || !infoBag) return;
+  const int cellsX = HM_W - 1;
+  const int cellsZ = HM_D - 1;
+  const float spanX = TERRAIN_CHUNK_CELLS * ((float)TERRAIN_WIDTH / cellsX);
+  const float spanZ = TERRAIN_CHUNK_CELLS * ((float)TERRAIN_DEPTH / cellsZ);
+  const float startX = -TERRAIN_WIDTH * 0.5F;
+  const float startZ = -TERRAIN_DEPTH * 0.5F;
+
+  // Look-ahead: the focus' travel this frame, projected TERRAIN_CHUNK_LEAD_FRAMES
+  // ahead and clamped to one chunk. A jump of more than a chunk is a teleport
+  // or a scene cut, not travel.
+  {
+    float dx = terrainFocusX - terrainPrevFocusX;
+    float dz = terrainFocusZ - terrainPrevFocusZ;
+    if (!terrainPrevFocusValid || fabsf(dx) > spanX || fabsf(dz) > spanZ) dx = dz = 0.0F;
+    terrainPrevFocusX = terrainFocusX;
+    terrainPrevFocusZ = terrainFocusZ;
+    terrainPrevFocusValid = true;
+    auto clampTo = [](float v, float m) { return v > m ? m : (v < -m ? -m : v); };
+    terrainLeadX = clampTo(dx * (float)TERRAIN_CHUNK_LEAD_FRAMES, spanX);
+    terrainLeadZ = clampTo(dz * (float)TERRAIN_CHUNK_LEAD_FRAMES, spanZ);
+  }
+  // The ring: rects, LOD foci, eviction. Budget 0 = it builds nothing itself.
+  const bool p2Focus = playerTwoActive && players[1].objIndex >= 0;
+  updateTerrainChunks(terrainFocusX, terrainFocusZ,
+                      p2Focus ? players[1].x : 0.0F,
+                      p2Focus ? players[1].z : 0.0F, p2Focus, 0);
+  const bool wholeMap = terrainWholeMapResident();
+  if (g_terrainAhead.size() < terrainChunks.size())
+    g_terrainAhead.resize(terrainChunks.size(), 0);
+  int forced = 0;
+
+  // Correctness first. A missing chunk INSIDE the view rect is a hole the
+  // camera can see: it is finished now, whatever it costs (the old one or two
+  // a frame). The job's own chunk is finished in place; anything else is built
+  // whole into a free slot, taking the job's slot if it must.
+  for (int n = 0; n < (wholeMap ? 1 : 2); ++n) {
+    int hx = -1, hz = -1;
+    float hd = 0.0F;
+    for (int r = 0; r < terrainDrawRectCount; ++r)
+      for (int cz = terrainDrawRect[r][1]; cz <= terrainDrawRect[r][3]; ++cz)
+        for (int cx = terrainDrawRect[r][0]; cx <= terrainDrawRect[r][2]; ++cx) {
+          if (terrainChunkSlot[cz * terrainChunksX + cx] >= 0) continue;
+          const float dx = startX + (cx + 0.5F) * spanX - terrainFocusX;
+          const float dz = startZ + (cz + 0.5F) * spanZ - terrainFocusZ;
+          const float d = dx * dx + dz * dz;
+          if (hx < 0 || d < hd) hx = cx, hz = cz, hd = d;
+        }
+    if (hx < 0) break;
+    if (terrainJob.slot >= 0 && !terrainJobValid()) {
+      terrainJob = TerrainBuildJob();
+      ++g_terrainBudgetStats.aborted;
+    }
+    if (terrainJob.slot >= 0 && terrainJob.cx == hx && terrainJob.cz == hz) {
+      terrainJobAdvance(t0, 0);
+      ++forced;
+      continue;
+    }
+    int slot = -1;
+    for (int s = 0; s < (int)terrainChunks.size() && slot < 0; ++s)
+      if (terrainChunks[(size_t)s].cx < 0 && s != terrainJob.slot) slot = s;
+    if (slot < 0 && terrainJob.slot >= 0) {
+      slot = terrainJob.slot;  // a hole beats a chunk being built ahead
+      terrainJob = TerrainBuildJob();
+      ++g_terrainBudgetStats.aborted;
+    }
+    if (slot < 0) break;
+    buildTerrainChunk(slot, hx, hz);
+    ++forced;
+  }
+  // ...and the chunk each focus stands in, if its detail is stale: the old
+  // stride is not drawn under the camera while a job works elsewhere.
+  if (TERRAIN_LOD_DISTANCE > 0.0F) {
+    const int foci = p2Focus ? 2 : 1;
+    for (int f = 0; f < foci; ++f) {
+      const float fx = f ? players[1].x : terrainFocusX;
+      const float fz = f ? players[1].z : terrainFocusZ;
+      int cx = (int)((fx - startX) / spanX), cz = (int)((fz - startZ) / spanZ);
+      if (cx < 0 || cz < 0 || cx >= terrainChunksX || cz >= terrainChunksZ) continue;
+      const int s = terrainChunkSlot[cz * terrainChunksX + cx];
+      if (s < 0 || !terrainChunkStale(terrainChunks[(size_t)s])) continue;
+      if (terrainJob.slot >= 0 && terrainJob.cx == cx && terrainJob.cz == cz &&
+          terrainJobValid()) {
+        terrainJobAdvance(t0, 0);
+      } else {
+        buildTerrainChunk(s, cx, cz);  // in place, the old way
+      }
+      ++forced;
+    }
+  }
+  // Forced builds bake now, as the unbudgeted settle does.
+  for (int slot : g_terrainBuiltSlots)
+    if (slot >= 0 && slot < (int)terrainChunks.size() &&
+        terrainChunks[(size_t)slot].cx >= 0) {
+      TerrainChunk& ch = terrainChunks[(size_t)slot];
+      const int bags = (int)ch.layerPasses.size() + 4;
+      for (int i = 0; i < bags; ++i) terrainBakeBudgeted(terrainChunkBagAt(ch, i), t0, 0);
+      g_terrainAhead[(size_t)slot] = 1;
+    }
+  g_terrainBuiltSlots.clear();
+  if (forced > 0) ++g_terrainFrameUnits;  // forced work spent this frame's share
+
+  // The budget. Units of work (a row, a tail, a bag's pre-bake) run while the
+  // settle stays inside it; the first unit of the frame always runs.
+  bool hit = false;
+  for (int guard = 0; guard < 64; ++guard) {
+    if (g_terrainFrameUnits > 0 && profTicks() - t0 >= budgetT) {
+      hit = terrainJob.slot >= 0;
+      break;
+    }
+    if (terrainJob.slot >= 0 && !terrainJobValid()) {
+      terrainJob = TerrainBuildJob();
+      ++g_terrainBudgetStats.aborted;
+    }
+    if (terrainJob.slot < 0 && !terrainPickJob()) break;
+    if (!terrainJobAdvance(t0, budgetT)) {
+      hit = true;
+      break;
+    }
+  }
+
+  // A resident map draws only the chunks inside the view rect, and a chunk
+  // drawn for the first time (or after its baked stream expired unseen)
+  // baked it inside the frame. Chunks within one chunk of the rect are baked
+  // here before they are drawn - bag by bag, with what is left of the budget.
+  if (wholeMap && terrainDrawRectCount > 0 && !hit) {
+    int next = -1;
+    for (int s = 0; s < (int)terrainChunks.size(); ++s) {
+      const TerrainChunk& ch = terrainChunks[(size_t)s];
+      if (ch.cx < 0 || !ch.bag || ch.bag->count == 0) continue;
+      bool near = false;
+      for (int r = 0; r < terrainDrawRectCount && !near; ++r)
+        near = ch.cx >= terrainDrawRect[r][0] - 1 &&
+               ch.cx <= terrainDrawRect[r][2] + 1 &&
+               ch.cz >= terrainDrawRect[r][1] - 1 &&
+               ch.cz <= terrainDrawRect[r][3] + 1;
+      if (!near) g_terrainAhead[(size_t)s] = 0;
+      else if (!g_terrainAhead[(size_t)s] && next < 0) next = s;
+    }
+    if (next != terrainAheadSlot) terrainAheadSlot = next, terrainAheadBag = 0;
+    if (next >= 0) {
+      TerrainChunk& ch = terrainChunks[(size_t)next];
+      const int bags = (int)ch.layerPasses.size() + 4;
+      while (terrainAheadBag < bags &&
+             terrainBakeBudgeted(terrainChunkBagAt(ch, terrainAheadBag), t0, budgetT))
+        ++terrainAheadBag;
+      if (terrainAheadBag >= bags) {
+        g_terrainAhead[(size_t)next] = 1;
+        terrainAheadSlot = -1;
+        terrainAheadBag = 0;
+      } else {
+        hit = true;
+      }
+    }
+  }
+
+  // Forced work is unbudgeted by definition; the reflection capture still
+  // waits a frame after it (terrainBuiltThisFrame), as it did after any build.
+  terrainBuiltThisFrame = forced;
+  g_terrainSettled = forced;
+  TerrainBudgetStats& st = g_terrainBudgetStats;
+  ++st.frames;
+  if (g_terrainFrameUnits > 0 || forced > 0) ++st.workFrames;
+  if (hit) ++st.budgetHits;
+  st.forced += (unsigned)forced;
+  const unsigned us = (unsigned)((unsigned long long)(profTicks() - t0) * 1000U / 294912U);
+  if (forced > 0) {
+    if (us > st.forcedMaxUs) st.forcedMaxUs = us;
+  } else if (us > st.maxUs) {
+    st.maxUs = us;
+  }
+#if TERRAIN_CHUNK_BUDGET_REPORT
+  if (st.frames % 300 == 0) {
+    TYRA_LOG("TERRAINBUDGET frames ", st.frames, " work ", st.workFrames, " hit ",
+             st.budgetHits, " built ", st.built, " forced ", st.forced,
+             " aborted ", st.aborted, " max_us ", st.maxUs, " forced_max_us ",
+             st.forcedMaxUs, " budget_us ", (int)TERRAIN_CHUNK_BUDGET_US);
+    st.maxUs = st.forcedMaxUs = 0;
+  }
+#endif
+}
+
 // Keeps the resident chunk set centered on the view focus. View distance off
 // (0) = the whole map stays resident (small maps - matches the old
 // behavior). Otherwise chunks outside the focus rect are freed - with one
@@ -6022,9 +7617,12 @@ void TerrainGame::updateTerrainChunks(float focusX, float focusZ,
     int cx0, cz0, cx1, cz1;
     float fx, fz;
   };
-  Rect rects[2];
+  Rect rects[2], views[2];
   int rectCount = 0;
+  // With a look-ahead (budgeted building) the first focus' rect is widened
+  // to cover the predicted focus too; `views` keeps the plain view rects.
   auto addRect = [&](float fx, float fz) {
+    auto viewRect = [&](float fx, float fz) {
     Rect r = {0, 0, terrainChunksX - 1, terrainChunksZ - 1, fx, fz};
     if (TERRAIN_VIEW_DISTANCE > 0.0F) {
       auto clampX = [&](int v) {
@@ -6038,6 +7636,17 @@ void TerrainGame::updateTerrainChunks(float focusX, float focusZ,
       r.cz0 = clampZ((int)((fz - TERRAIN_VIEW_DISTANCE - startZ) / spanZ));
       r.cz1 = clampZ((int)((fz + TERRAIN_VIEW_DISTANCE - startZ) / spanZ));
     }
+    return r;
+    };
+    Rect r = viewRect(fx, fz);
+    views[rectCount] = r;
+    if (rectCount == 0 && (terrainLeadX != 0.0F || terrainLeadZ != 0.0F)) {
+      const Rect a = viewRect(fx + terrainLeadX, fz + terrainLeadZ);
+      if (a.cx0 < r.cx0) r.cx0 = a.cx0;
+      if (a.cz0 < r.cz0) r.cz0 = a.cz0;
+      if (a.cx1 > r.cx1) r.cx1 = a.cx1;
+      if (a.cz1 > r.cz1) r.cz1 = a.cz1;
+    }
     rects[rectCount++] = r;
   };
   addRect(focusX, focusZ);
@@ -6050,10 +7659,10 @@ void TerrainGame::updateTerrainChunks(float focusX, float focusZ,
   // anyway. The view rects then only cull what renderTerrain draws.
   terrainDrawRectCount = rectCount;
   for (int r = 0; r < rectCount; ++r) {
-    terrainDrawRect[r][0] = rects[r].cx0;
-    terrainDrawRect[r][1] = rects[r].cz0;
-    terrainDrawRect[r][2] = rects[r].cx1;
-    terrainDrawRect[r][3] = rects[r].cz1;
+    terrainDrawRect[r][0] = views[r].cx0;
+    terrainDrawRect[r][1] = views[r].cz0;
+    terrainDrawRect[r][2] = views[r].cx1;
+    terrainDrawRect[r][3] = views[r].cz1;
   }
   const bool wholeMap = terrainWholeMapResident();
   if (wholeMap)
@@ -6062,6 +7671,13 @@ void TerrainGame::updateTerrainChunks(float focusX, float focusZ,
       rects[r].cx1 = terrainChunksX - 1;
       rects[r].cz1 = terrainChunksZ - 1;
     }
+  terrainBuildRectCount = rectCount;
+  for (int r = 0; r < rectCount; ++r) {
+    terrainBuildRect[r][0] = rects[r].cx0;
+    terrainBuildRect[r][1] = rects[r].cz0;
+    terrainBuildRect[r][2] = rects[r].cx1;
+    terrainBuildRect[r][3] = rects[r].cz1;
+  }
 
   // The LOD bands' own foci, SNAPPED to half a chunk. Detail is a step
   // function, so its input may as well be one: without the snap the field
@@ -6118,7 +7734,7 @@ void TerrainGame::updateTerrainChunks(float focusX, float focusZ,
 
     int slot = -1;
     for (int s = 0; s < (int)terrainChunks.size(); ++s)
-      if (terrainChunks[s].cx < 0) {
+      if (terrainChunks[s].cx < 0 && s != terrainJob.slot) {
         slot = s;
         break;
       }
@@ -6153,13 +7769,7 @@ void TerrainGame::updateTerrainChunks(float focusX, float focusZ,
     int slot = -1;
     for (int s = 0; s < (int)terrainChunks.size(); ++s) {
       const TerrainChunk& ch = terrainChunks[s];
-      if (ch.cx < 0) continue;
-      if (ch.lod == terrainLodStep(ch.cx, ch.cz) &&
-          ch.lodW == terrainLodStep(ch.cx - 1, ch.cz) &&
-          ch.lodE == terrainLodStep(ch.cx + 1, ch.cz) &&
-          ch.lodN == terrainLodStep(ch.cx, ch.cz - 1) &&
-          ch.lodS == terrainLodStep(ch.cx, ch.cz + 1))
-        continue;
+      if (ch.cx < 0 || !terrainChunkStale(ch)) continue;
       slot = s;
       break;
     }
@@ -6257,10 +7867,193 @@ bool TerrainGame::objectOutsideSplitBand(int i) const {
 
 
 
+// ---------------------------------------------------------------------------
+// Retained draw records (docs/record-renderer.md, phase 1)
+// ---------------------------------------------------------------------------
+// Terrain chunks, static batches, road and procedural chunks keep one record
+// per bag in a StaPipRecordList, at a position that is the draw order (chunk
+// slot x pass, batch index, procChunks index). A list is rewritten when its
+// producer's revision class moves - every writer of these bags already bumps
+// it for the stamp pass (DrawEpochs::ClassWriter) - and culled in one pass a
+// view, with the producer's own rules as record data. The old loops stay as
+// the kill switch (TYRA_STAPIP_RECORD_LISTS 0) and as the verify oracle.
+
+void TerrainGame::recordViewBase(Tyra::StaPipRecordView& v) {
+  v.frustum = engine->renderer.core.renderer3D.frustumPlanes.getAll();
+  v.eye[0] = cameraPosition.x;
+  v.eye[1] = cameraPosition.y;
+  v.eye[2] = cameraPosition.z;
+  v.splitBand = splitBandActive;
+  if (splitBandActive)
+    for (int k = 0; k < 3; ++k) {
+      v.bandP[k] = splitBandP[k];
+      v.bandN[0][k] = splitBandN[0][k];
+      v.bandN[1][k] = splitBandN[1][k];
+    }
+  v.groundRadius = g_groundDrawRadius;
+  v.occluded = [](void* self, const float* mn, const float* mx) {
+    return static_cast<TerrainGame*>(self)->occlusionHiddenAabb(mn, mx);
+  };
+  v.occCtx = this;
+}
+
+unsigned int TerrainGame::cullRecords(Tyra::StaPipRecordList& list,
+                                      const Tyra::StaPipRecordView& v) {
+  if (recVisible.size() < list.size()) recVisible.resize(list.size());
+  return list.cull(v, recVisible.data());
+}
+
+#if TYRA_STAPIP_RECORD_LIST_VERIFY
+// Verify: the old loop, dry, must produce exactly the records' sequence; and
+// the retained list must equal one rebuilt from the live state right now (a
+// writer that skipped its class bump shows as recBad even when the culled
+// sequence happens to agree this frame).
+void TerrainGame::recVerify(int which, Tyra::StaPipRecordList& list,
+                            unsigned int n, void (TerrainGame::*legacy)()) {
+  struct Stat { unsigned frames, draws, seqBad, recBad; };
+  static Stat st[4] = {};
+  static const char* names[4] = {"terrain", "batches", "roads", "proc"};
+  Stat& t = st[which];
+  std::vector<Tyra::StaPipBag*> dry;
+  recDry = &dry;
+  (this->*legacy)();
+  recDry = nullptr;
+  bool seqOk = dry.size() == n;
+  for (unsigned int k = 0; seqOk && k < n; ++k)
+    seqOk = dry[k] == list.bag(recVisible[k]);
+  Tyra::StaPipRecordList fresh, freshB;
+  if (which == 0) syncTerrainRecords(fresh, true);
+  else if (which == 1) syncBatchRecords(fresh, true);
+  else if (which == 2) syncProcRecords(fresh, freshB, true);
+  else syncProcRecords(freshB, fresh, true);
+  unsigned int first = 0;
+  const unsigned int rb = list.diff(fresh, &first);
+  ++t.frames;
+  t.draws += n;
+  if (!seqOk) {
+    ++t.seqBad;
+    if (t.seqBad <= 8)
+      printf("RECLISTVERIFY BUG seq list=%s records=%u legacy=%u\n",
+             names[which], n, (unsigned)dry.size());
+  }
+  if (rb != 0) {
+    ++t.recBad;
+    if (t.recBad <= 8)
+      printf("RECLISTVERIFY BUG rec list=%s diff=%u first=%u\n", names[which],
+             rb, first);
+  }
+  if (t.frames % 600 == 0)
+    printf("RECLISTVERIFY list=%s frames=%u draws=%u seqBad=%u recBad=%u\n",
+           names[which], t.frames, t.draws, t.seqBad, t.recBad);
+}
+#endif
+
+void TerrainGame::syncTerrainRecords(Tyra::StaPipRecordList& L, bool force) {
+  const unsigned int tok = DrawEpochs::g.cls[DrawEpochs::kClassTerrainChunk];
+  size_t maxLayers = 0;
+  for (const TerrainChunk& ch : terrainChunks)
+    if (ch.layerPasses.size() > maxLayers) maxLayers = ch.layerPasses.size();
+  const int stride = (int)maxLayers + 4;  // base, layers, ao, gs, emis
+  const unsigned int want = (unsigned int)(terrainChunks.size() * stride);
+  if (!force && L.synced && L.syncToken == tok && stride == terrainRecStride &&
+      L.size() == want)
+    return;
+  terrainRecStride = stride;
+  L.clear();
+  L.resize(want);
+  const int cellsX = HM_W - 1, cellsZ = HM_D - 1;
+  const float stepX = (float)TERRAIN_WIDTH / cellsX;
+  const float stepZ = (float)TERRAIN_DEPTH / cellsZ;
+  for (size_t si = 0; si < terrainChunks.size(); ++si) {
+    TerrainChunk& ch = terrainChunks[si];
+    if (ch.cx < 0 || !ch.bag || ch.bag->count == 0) continue;
+    const unsigned int base = (unsigned int)(si * stride);
+    Tyra::StaPipRecordList::Record r;
+    for (int k = 0; k < 3; ++k) {
+      r.mn[k] = ch.aabbMin[k];
+      r.mx[k] = ch.aabbMax[k];
+    }
+    r.rules = Tyra::StaPipRecordList::kRuleFrustum |
+              Tyra::StaPipRecordList::kRuleSplit |
+              Tyra::StaPipRecordList::kRuleGround |
+              Tyra::StaPipRecordList::kRuleRing |
+              Tyra::StaPipRecordList::kRuleExit;
+    r.cx = ch.cx;
+    r.cz = ch.cz;
+    // The portal exit test's box: the chunk's cell rect at its built height
+    // extent (renderTerrainLegacy's x0w..x1w, minY..maxY, z0w..z1w).
+    const int gx0 = ch.cx * TERRAIN_CHUNK_CELLS;
+    const int gz0 = ch.cz * TERRAIN_CHUNK_CELLS;
+    const int gx1 = gx0 + TERRAIN_CHUNK_CELLS > cellsX
+                        ? cellsX
+                        : gx0 + TERRAIN_CHUNK_CELLS;
+    const int gz1 = gz0 + TERRAIN_CHUNK_CELLS > cellsZ
+                        ? cellsZ
+                        : gz0 + TERRAIN_CHUNK_CELLS;
+    r.auxMn[0] = -TERRAIN_WIDTH * 0.5F + gx0 * stepX;
+    r.auxMx[0] = -TERRAIN_WIDTH * 0.5F + gx1 * stepX;
+    r.auxMn[1] = ch.minY;
+    r.auxMx[1] = ch.maxY;
+    r.auxMn[2] = -TERRAIN_DEPTH * 0.5F + gz0 * stepZ;
+    r.auxMx[2] = -TERRAIN_DEPTH * 0.5F + gz1 * stepZ;
+    r.bag = ch.bag.get();
+    ch.bag->revisionClass = DrawEpochs::kClassTerrainChunk;  // see static batches
+    L.set(base, r);
+    for (size_t a = 0; a < ch.layerPasses.size(); ++a) {
+      TerrainChunk::LayerPass& lp = ch.layerPasses[a];
+      if (!lp.bag || lp.bag->count == 0) continue;
+      r.bag = lp.bag.get();
+      L.set(base + 1 + (unsigned int)a, r);
+    }
+    if (ch.aoBag && ch.aoBag->count > 0) {
+      r.bag = ch.aoBag.get();
+      L.set(base + (unsigned int)stride - 3, r);
+    }
+    if (ch.gsBag && ch.gsBag->count > 0) {
+      r.bag = ch.gsBag.get();
+      r.group = 1;  // only while there is a sun (renderTerrain's group mask)
+      L.set(base + (unsigned int)stride - 2, r);
+      r.group = 0;
+    }
+    if (ch.emisBag && ch.emisBag->count > 0) {
+      r.bag = ch.emisBag.get();
+      L.set(base + (unsigned int)stride - 1, r);
+    }
+  }
+  L.syncToken = tok;
+  L.synced = true;
+}
+
 void TerrainGame::renderTerrain() {
 #if TYRA_FRAME_PROFILE
   stapip.core.setTelemetryProducer(Tyra::StaPipProducerTerrain);
 #endif
+#if TYRA_STAPIP_RECORD_LISTS
+  syncTerrainRecords(terrainRecs, false);
+  Tyra::StaPipRecordView v;
+  recordViewBase(v);
+  if (terrainWholeMapResident() && terrainDrawRectCount > 0) {
+    v.rects = terrainDrawRect;
+    v.nRects = terrainDrawRectCount;
+  }
+  v.exitPlane = portalExitPlaneOn;
+  for (int k = 0; k < 4; ++k) v.exitPlaneV[k] = portalExitPlane[k];
+  // The ground shadow pass only while there IS a sun (renderTerrainLegacy).
+  v.groupMask = (!daynight::active(currentScene) || daynight::g_sun[1] >= 0.0F)
+                    ? 0xFF : 0xFE;
+  const unsigned int n = cullRecords(terrainRecs, v);
+#if TYRA_STAPIP_RECORD_LIST_VERIFY
+  recVerify(0, terrainRecs, n, &TerrainGame::renderTerrainLegacy);
+#endif
+  for (unsigned int k = 0; k < n; ++k)
+    renderWorldBag(terrainRecs.bag(recVisible[k]),
+                   recVis(terrainRecs, recVisible[k]));
+#else
+  renderTerrainLegacy();
+#endif
+}
+
+void TerrainGame::renderTerrainLegacy() {
   const bool ringCull = terrainWholeMapResident() && terrainDrawRectCount > 0;
   for (TerrainChunk& ch : terrainChunks) {
     if (ch.cx < 0 || !ch.bag || ch.bag->count == 0) continue;
@@ -6329,16 +8122,17 @@ void TerrainGame::renderTerrain() {
               tmx) == Tyra::CoreBBoxFrustum::OUTSIDE_FRUSTUM)
         continue;
     }
-    renderWorldBag(ch.bag.get());
+    ch.bag->revisionClass = DrawEpochs::kClassTerrainChunk;  // see static batches
+    recEmitWorld(ch.bag.get());
     // Painted layers: alpha-blend over the base pass right away (same
     // geometry = equal depth passes the GS >= z-test; keeping base + layers
     // adjacent also keeps the texture cache warm per chunk).
     for (TerrainChunk::LayerPass& lp : ch.layerPasses)
-      if (lp.bag && lp.bag->count > 0) renderWorldBag(lp.bag.get());
+      if (lp.bag && lp.bag->count > 0) recEmitWorld(lp.bag.get());
     // Terrain lightmap, last and in this order: the occlusion multiplies
     // base + layers per pixel, then the baked emissive light is added on top
     // (a light pool must not be darkened by its own surroundings' occlusion).
-    if (ch.aoBag && ch.aoBag->count > 0) renderWorldBag(ch.aoBag.get());
+    if (ch.aoBag && ch.aoBag->count > 0) recEmitWorld(ch.aoBag.get());
     // The sun's shadow darkens the sunlit ground, not the lamps' light - and
     // only while there IS a sun: with the day cycle running and the sun below
     // the horizon (the moon owns the light, daynight::tick's handover) the
@@ -6347,9 +8141,9 @@ void TerrainGame::renderTerrain() {
     // (docs/shadows.md, "Ground shadow maps").
     if (ch.gsBag && ch.gsBag->count > 0 &&
         (!daynight::active(currentScene) || daynight::g_sun[1] >= 0.0F))
-      renderWorldBag(ch.gsBag.get());
+      recEmitWorld(ch.gsBag.get());
     if (ch.emisBag && ch.emisBag->count > 0)
-      renderWorldBag(ch.emisBag.get());
+      recEmitWorld(ch.emisBag.get());
   }
 }
 }

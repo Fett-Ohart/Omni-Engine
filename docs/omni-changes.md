@@ -35,6 +35,7 @@ that only touch the PS2 side are offered back upstream.
 | 19 | The fork is named TyraX Omni: README note, NOTICE addendum, this list | Docs |
 | 20 | Soak runs on PC: `TYRAX_SOAK`, `soak.log`, crash and hang reports, PS2-equivalent memory figure | PC target |
 | 25 | Xbox boots in xemu and draws the hello scene; nxdk/pbGL traps fixed and documented | Xbox target |
+| PRNUM | Roads, traffic, weather (rain, wet roads, puddles), lit street lamps, breakable street furniture, road streaming and shared model geometry: upstream PR #285 merged in (project format 147; its road formats renumbered 133-147). Also: rain and other billboard sprites draw on PC and Xbox, and a rare PC crash on exit is fixed | Upstream port + PC target |
 
 ## Platform rule
 

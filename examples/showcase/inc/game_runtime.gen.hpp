@@ -60,6 +60,8 @@
 // TYRA_FRAME_PROFILE is 0 in the shipped engine header, so this include costs
 // a preprocessor pass and nothing else.
 #include "debug/frame_profile.hpp"
+#include "renderer/core/texture/world_detail.hpp"  // world detail dial
+#include <deque>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -203,6 +205,13 @@ extern int g_activeScene;
 // frame drops (a vsynced PAL game that misses the budget snaps to 25 FPS -
 // without compensation that also meant half-speed gameplay).
 extern float g_frameRate;
+// Modified by TyraX (foot IK): frame counter for IK traces, and the build
+// switches TYRAX_FOOT_IK_TRACE / TYRAX_FOOT_NEURAL_EE.
+inline u32 g_frameNumber = 0;
+constexpr bool FOOT_IK_TRACE = false;
+// Test-only scalar twin. Normal builds execute the dense products with VU0
+// macro-mode instructions, sharing no micro-memory with project kernels.
+constexpr bool FOOT_NEURAL_FORCE_EE = false;
 extern float g_frameDt;
 // The clock the project's own VU1 stages AND scripts read, in seconds
 // (vu::Ctx::time). Wrapped in the game loop - see the setTime call there.
@@ -355,6 +364,7 @@ inline constexpr float kBroadPhaseMargin = 0.5F;
 inline constexpr bool kBroadPhaseVerify = false;
 inline void updateFrameClock() {
   ++g_frameStamp;
+  ++g_frameNumber;
   u32 now;
   now = Tyra::Platform::cycles();
   const u32 delta = now - g_frameClockLast;
@@ -365,6 +375,11 @@ inline void updateFrameClock() {
   if (dt > nominal * 0.9F && dt < nominal * 1.1F) dt = nominal;
   if (dt < nominal * 0.25F) dt = nominal * 0.25F;
   if (dt > nominal * 4.0F) dt = nominal * 4.0F;
+#if defined(TYRAX_PARITY_FRAME)
+  // Side by side (docs/pc-target.md): every frame is exactly one nominal
+  // step, so a PC run and a PCSX2 run reach the same state at the same frame.
+  dt = nominal;
+#endif
   g_frameDt = dt;
   g_frameScale = dt * 50.0F;
 }
@@ -947,6 +962,7 @@ inline void bakedLampAdd(const V3& wp, float& r, float& g, float& b) {
     b += L.col[2] * k;
   }
 }
+
 inline float g_dynLightTime = 0.0F;
 // The starfield's own clock. It cannot borrow g_dynLightTime: that one only
 // advances while the scene HAS dynamic lights, so a night sky over an unlit
@@ -1170,9 +1186,28 @@ inline void dynLightAt(Tyra::Engine* engine, float wx, float wy, float wz,
 /** Point lights baked additively on top of the directional term. Linear
  * distance falloff * N.L, tinted by the light color and scaled by its
  * brightness. wp = world-space vertex position. */
+// Modified by TyraX: the point lights that can reach the object being built
+// (pointCollectLocal, once per rebuildObjectGeometry) - every vertex used to
+// test every scene light with a square root. Only while g_pointLocalSet.
+inline std::vector<const BakedPointLight*> g_pointLocal;
+inline bool g_pointLocalSet = false;
+inline void pointCollectLocal(float cx, float cy, float cz, float radius) {
+  g_pointLocal.clear();
+  for (const BakedPointLight& L : g_scenePointLights) {
+    const float dx = L.pos.x - cx, dy = L.pos.y - cy, dz = L.pos.z - cz;
+    const float reach = radius + L.radius;
+    if (dx * dx + dy * dy + dz * dz < reach * reach) g_pointLocal.push_back(&L);
+  }
+  g_pointLocalSet = true;
+}
+
 inline V3 pointLightAt(const V3& wp, const V3& n) {
   V3 add = {0.0F, 0.0F, 0.0F};
-  for (const BakedPointLight& L : g_scenePointLights) {
+  const size_t count =
+      g_pointLocalSet ? g_pointLocal.size() : g_scenePointLights.size();
+  for (size_t li = 0; li < count; ++li) {
+    const BakedPointLight& L =
+        g_pointLocalSet ? *g_pointLocal[li] : g_scenePointLights[li];
     V3 d = {L.pos.x - wp.x, L.pos.y - wp.y, L.pos.z - wp.z};
     const float dist = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
     if (dist >= L.radius) continue;
@@ -1576,6 +1611,20 @@ inline int spawnObjectThunk(int templateIndex, float x, float y, float z, float 
 inline void despawnObjectThunk(int objectIndex) {
   if (g_animGame) g_animGame->despawnObjectAt(objectIndex);
 }
+// One-shot particle burst (ScriptContext::spawnFx) - see updateFxBursts.
+inline void spawnFxThunk(int kind, const float* pos, const float* dir,
+                  const float* color, float size, int count, float life,
+                  float speed) {
+  if (g_animGame)
+    g_animGame->spawnFxBurst(kind, pos, dir, color, size, count, life, speed);
+}
+// ScriptContext::playSound - the game's own sample table, so scripts share
+// the one copy the boot sequence already loaded into SPU RAM.
+inline int g_sfxRotateCh = 0;
+inline void playSoundThunk(int soundIndex, int volume, int channel) {
+  if (!g_animGame) return;
+  g_animGame->playSoundIndex(soundIndex, volume, channel);
+}
 // Prefabs and runtime procedural volumes reach the flow graphs the same way:
 // through ScriptContext function pointers, so a generated script never needs
 // to know TerrainGame exists.
@@ -1599,20 +1648,17 @@ inline void generateVolumeThunk(int volumeIndex, int seed, bool clear) {
 // ke: material emission (MTL Ke), null/zero = matte - see the floor below.
 // textured: this batch draws with a texture (a model part's map_Kd or a
 // primitive material's) - switches the color to modulation scale (128 = 1.0).
-inline void pushVert(BagArray<Vec4>& verts, BagArray<Color>& cols,
-              BagArray<Vec4>& sts, const SceneObjectData& o, V3 p, V3 n,
-              float u, float v, const float* kdArg = nullptr,
-              bool texturedArg = false, unsigned char selfAo = 255,
-              const float* keArg = nullptr) {
-  const float* kd = kdArg ? kdArg : g_primKd;
-  const float* ke = keArg ? keArg : g_primKe;
-  const bool textured = texturedArg || g_primTextured;
-  p.x *= o.scale[0], p.y *= o.scale[1], p.z *= o.scale[2];
-  const V3 lp = p;  // local (scaled) position - what g_bakeLocal pushes
-  const V3 ln = n;  // ...and the matching un-rotated normal
-  p = rotated(p, o.rotation);
-  n = rotated(n, o.rotation);
-  const V3 wp = {p.x + o.position[0], p.y + o.position[1], p.z + o.position[2]};
+// The baked colour of ONE vertex: wp/n are its WORLD position and normal (the
+// object's scale, rotation and position already applied - see pushVert). Split
+// out of pushVert so the shared-instance bake (bakeSharedObject) lights a
+// model-space vertex with exactly the same arithmetic without storing it:
+// every byte of the colour comes from here either way. The g_litNormals
+// capture stays in pushVert (it is a vertex attribute, not a colour); the
+// g_aoSts push stays here because it rides the AO branch.
+inline Color shadeVertexColor(const SceneObjectData& o, const V3& wp,
+                              const V3& n, float u, float v, const float* kd,
+                              const float* ke, bool textured,
+                              unsigned char selfAo) {
   // Global illumination takes the whole shade over when it owns the surface
   // (docs/global-illumination.md): black here for a lightmapped one - the
   // additive atlas pass puts every photon back per pixel - and the probe
@@ -1626,8 +1672,6 @@ inline void pushVert(BagArray<Vec4>& verts, BagArray<Color>& cols,
     // VU1 lights this one. Its color must carry the ALBEDO only - the light
     // arrives per frame through the bag, and doubling it here is the same
     // mistake the lightmap/probe routes are arranged to avoid.
-    g_litNormals->push_back(g_bakeLocal ? Vec4(ln.x, ln.y, ln.z, 0.0F)
-                                        : Vec4(n.x, n.y, n.z, 0.0F));
     shade = {1.0F, 1.0F, 1.0F};
     giHere = true;
   } else if (g_prelitTex) {
@@ -1695,13 +1739,11 @@ inline void pushVert(BagArray<Vec4>& verts, BagArray<Color>& cols,
     if (shade.y < ke[1]) shade.y = ke[1];
     if (shade.z < ke[2]) shade.z = ke[2];
   }
-  verts.push_back(g_bakeLocal ? Vec4(lp.x, lp.y, lp.z, 1.0F)
-                              : Vec4(wp.x, wp.y, wp.z, 1.0F));
   // In textured mode the color modulates the texture (128 = 1.0). Kd may
   // exceed 1 (material brightness) - cap at the GS's 255 so untextured
   // colors cannot wrap.
   const float scale = textured ? 128.0F : 255.0F;
-  auto c255 = [](float v) { return v > 255.0F ? 255.0F : v; };
+  auto c255 = [](float c) { return c > 255.0F ? 255.0F : c; };
   float cr = c255(o.color[0] * scale * shade.x);
   float cg = c255(o.color[1] * scale * shade.y);
   float cb = c255(o.color[2] * scale * shade.z);
@@ -1713,7 +1755,41 @@ inline void pushVert(BagArray<Vec4>& verts, BagArray<Color>& cols,
     bakedLampAdd(wp, cr, cg, cb);
     cr = c255(cr), cg = c255(cg), cb = c255(cb);
   }
-  cols.push_back(Color(cr, cg, cb, 128.0F));
+  return Color(cr, cg, cb, 128.0F);
+}
+
+inline void pushVert(BagArray<Vec4>& verts, BagArray<Color>& cols,
+              BagArray<Vec4>& sts, const SceneObjectData& o, V3 p, V3 n,
+              float u, float v, const float* kdArg = nullptr,
+              bool texturedArg = false, unsigned char selfAo = 255,
+              const float* keArg = nullptr) {
+  const float* kd = kdArg ? kdArg : g_primKd;
+  const float* ke = keArg ? keArg : g_primKe;
+  const bool textured = texturedArg || g_primTextured;
+  p.x *= o.scale[0], p.y *= o.scale[1], p.z *= o.scale[2];
+  const V3 lp = p;  // local (scaled) position - what g_bakeLocal pushes
+  const V3 ln = n;  // ...and the matching un-rotated normal
+  // Modified by TyraX: one rotation for the whole object, not 12 software
+  // sines/cosines per vertex (rotated() recomputes them every call) - that
+  // was a third of a dense prop's first build. Keyed by the exact angles, so
+  // the result is the one rotated() gives.
+  static float tRot[3] = {0.0F, 0.0F, 0.0F};
+  static RotTrig tTrig = rotTrigOf(tRot);
+  if (o.rotation[0] != tRot[0] || o.rotation[1] != tRot[1] ||
+      o.rotation[2] != tRot[2]) {
+    tTrig = rotTrigOf(o.rotation);
+    tRot[0] = o.rotation[0], tRot[1] = o.rotation[1], tRot[2] = o.rotation[2];
+  }
+  p = rotatedBy(p, tTrig);
+  n = rotatedBy(n, tTrig);
+  const V3 wp = {p.x + o.position[0], p.y + o.position[1], p.z + o.position[2]};
+  if (g_litNormals)
+    g_litNormals->push_back(g_bakeLocal ? Vec4(ln.x, ln.y, ln.z, 0.0F)
+                                        : Vec4(n.x, n.y, n.z, 0.0F));
+  const Color c = shadeVertexColor(o, wp, n, u, v, kd, ke, textured, selfAo);
+  verts.push_back(g_bakeLocal ? Vec4(lp.x, lp.y, lp.z, 1.0F)
+                              : Vec4(wp.x, wp.y, wp.z, 1.0F));
+  cols.push_back(c);
   // staged-material path only (kdArg = a model part whose UVs the loader
   // already remapped)
   if (!kdArg && g_primUvRect)
@@ -2279,6 +2355,11 @@ inline void drawFontText(Engine* engine, int fontIdx, const char* s, float cx,
 // wired in as a shippable debug option. (COP0 Count runs at 294.912 MHz =
 // half the 590 MHz EE clock; /294912 converts ticks to milliseconds.)
 inline u32 g_profScene = 0, g_profHighlight = 0, g_profParticles = 0;
+// Cloth (docs/cloth.md) is simulated in the LOOP, not inside renderScene,
+// so without a counter of its own its cost shows up only as the gap
+// between FRAME and the phases - which is exactly the shape that makes a
+// feature impossible to price. CLOTH on the HUD is it.
+inline u32 g_profCloth = 0;
 inline u32 profTicks() {
   u32 v;
   v = Tyra::Platform::cycles();
@@ -2797,29 +2878,39 @@ inline void drawDebugHud(Engine* engine, const Vec4& camPos, const Vec4& camAt) 
     // Whole-frame time = wall clock between successive HUD calls (this runs
     // once per frame); the phase sums come from renderScene. Averaged over a
     // ~1s window so the numbers hold still enough to read.
-    static u32 lastTick = 0, frames = 0, frameAcc = 0;
-    static u32 sScene = 0, sHl = 0, sPart = 0;
+    static u32 lastTick = 0, frames = 0, frameAcc = 0, frameWorst = 0;
+    static u32 sScene = 0, sHl = 0, sPart = 0, sCloth = 0;
     static char l1[40] = "PROFILER...", l2[40] = "";
     const u32 now = profTicks();
-    if (lastTick) frameAcc += now - lastTick;
+    if (lastTick) {
+      frameAcc += now - lastTick;
+      // The window's single worst frame (a streaming hitch hides in the
+      // average): log only, the HUD keeps the steady numbers.
+      if (now - lastTick > frameWorst) frameWorst = now - lastTick;
+    }
     lastTick = now;
     sScene += g_profScene;
     sHl += g_profHighlight;
     sPart += g_profParticles;
-    g_profScene = g_profHighlight = g_profParticles = 0;
+    sCloth += g_profCloth;
+    g_profScene = g_profHighlight = g_profParticles = g_profCloth = 0;
     if (++frames >= 50) {
       const float k = 1.0F / (294912.0F * (float)frames);  // ticks -> avg ms
       snprintf(l1, sizeof(l1), "FRAME %.2f SCENE %.2f", frameAcc * k,
                sScene * k);
-      snprintf(l2, sizeof(l2), "HL %.2f PART %.2f", sHl * k, sPart * k);
+      snprintf(l2, sizeof(l2), "HL %.2f PART %.2f CLOTH %.2f", sHl * k,
+               sPart * k, sCloth * k);
       // The same window in the log, so a console run over ps2link (or a
       // headless emulator) can be read without a picture of the HUD - with
       // the EE memory in use, which a dense scene runs out of first.
       char mem[24];
       snprintf(mem, sizeof(mem), "MEM %.1f/32",
                32.0F - engine->info.getAvailableRAM());
-      TYRA_LOG("PROFILE ", l1, " ", l2, " ", mem);
-      frames = frameAcc = sScene = sHl = sPart = 0;
+      char worst[24];
+      snprintf(worst, sizeof(worst), "WORST %.2f",
+               frameWorst * (1.0F / 294912.0F));
+      TYRA_LOG("PROFILE ", l1, " ", l2, " ", mem, " ", worst);
+      frames = frameAcc = frameWorst = sScene = sHl = sPart = sCloth = 0;
     }
     drawHudText(engine, l1, 16.0F, y);
     y += 20.0F;
@@ -3587,6 +3678,41 @@ struct ShadowSubBox {
 // keyed by gameModels index; cleared whenever the model table changes size.
 inline std::vector<std::vector<ShadowSubBox>> g_shadowSubBoxes;
 
+// Modified by TyraX (GoBox): a stripped part drops its triangle list after
+// load (see loadModel); the rare consumers that want triangles get them
+// back from the strip here. Runs are `run` vertices long and independent;
+// joins and padding make zero-area triangles, which are skipped.
+// Modified by TyraX: two strip corners at one position (a join or padding
+// vertex) - the triangle they make has no area.
+// Modified by TyraX: vertices per square world unit above which a model is
+// dense enough to keep the flashlight's per-vertex cone instead of taking
+// the projected receiver pass (updateAndRenderLightPools).
+inline constexpr float FLASH_DENSE_RECEIVER = 200.0F;
+
+inline bool stripSame(const Vec4& a, const Vec4& b) {
+  return a.x == b.x && a.y == b.y && a.z == b.z;
+}
+
+inline void stripToList(const std::vector<float>& strip, unsigned run,
+                        std::vector<float>& out) {
+  out.clear();
+  const size_t n = strip.size() / 8;
+  if (run < 3) return;
+  for (size_t i = 0; i + 3 <= n; ++i) {
+    if (i % run + 3 > run) continue;  // never across a run boundary
+    const float* a = &strip[i * 8];
+    const float* b = &strip[(i + 1) * 8];
+    const float* c = &strip[(i + 2) * 8];
+    auto same = [](const float* x, const float* y) {
+      return x[0] == y[0] && x[1] == y[1] && x[2] == y[2];
+    };
+    if (same(a, b) || same(b, c) || same(a, c)) continue;
+    out.insert(out.end(), a, a + 8);
+    out.insert(out.end(), b, b + 8);
+    out.insert(out.end(), c, c + 8);
+  }
+}
+
 inline void buildShadowSubBoxes(
     const std::vector<const std::vector<float>*>& parts,
     std::vector<ShadowSubBox>& out) {
@@ -4226,8 +4352,13 @@ static void emitCasterVolume(const ProjBox& castPb, const ModelVec& gameModels,
     if (!g_shadowMeshTried[cdd.model]) {
       g_shadowMeshTried[cdd.model] = 1;
       std::vector<const std::vector<float>*> pv;
+      std::deque<std::vector<float>> lists;
       for (const auto& gp : gameModels[cdd.model].parts)
-        pv.push_back(&gp.verts);
+      {
+        lists.emplace_back();
+        if (gp.verts.empty()) stripToList(gp.stripVerts, gp.stripRun, lists.back());
+        pv.push_back(gp.verts.empty() ? &lists.back() : &gp.verts);
+      }
       buildShadowMesh(pv, sm);
       // Over budget: the build's decimated proxy, when it baked one. The
       // real mesh is tried first so a model that fits never casts from an
@@ -4253,8 +4384,13 @@ static void emitCasterVolume(const ProjBox& castPb, const ModelVec& gameModels,
     std::vector<ShadowSubBox>& sbs = g_shadowSubBoxes[cdd.model];
     if (sbs.empty()) {
       std::vector<const std::vector<float>*> pv;
+      std::deque<std::vector<float>> lists;
       for (const auto& gp : gameModels[cdd.model].parts)
-        pv.push_back(&gp.verts);
+      {
+        lists.emplace_back();
+        if (gp.verts.empty()) stripToList(gp.stripVerts, gp.stripRun, lists.back());
+        pv.push_back(gp.verts.empty() ? &lists.back() : &gp.verts);
+      }
       buildShadowSubBoxes(pv, sbs);
     }
     for (const ShadowSubBox& box : sbs) {
