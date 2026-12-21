@@ -25,6 +25,7 @@
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
+#include <algorithm>
 #include <unordered_map>
 #include <string>
 #include "debug/debug.hpp"
@@ -34,6 +35,7 @@ static unsigned skelTicks() { unsigned t; t = Tyra::Platform::cycles(); return t
 #endif
 
 #include "loaders/3d/builder/mesh_builder_data.hpp"
+#include "renderer/3d/pipeline/static/core/programs/stapip_vu1_shared_defines.h"  // TyraX: VU1 skinning
 
 namespace Tyra {
 
@@ -612,7 +614,9 @@ bool SkelInstance::advance(float dt) {
 
 bool SkelInstance::ensurePose(u8 lod) {
   if (lod >= maxLodLevels) lod = maxLodLevels - 1;
-  if (!poseDirty && lod == lastSkinnedLod) return false;
+  // Modified by TyraX: skinStale - ensurePalette evaluated the pose for VU1
+  // skinning and left the EE arrays behind it.
+  if (!poseDirty && !skinStale && lod == lastSkinnedLod) return false;
   // a pure LOD switch reuses the current palette - only the skin reruns
 #if TYRA_SKEL_PROFILE
   const u32 t0 = skelTicks();
@@ -636,8 +640,144 @@ bool SkelInstance::ensurePose(u8 lod) {
   }
 #endif
   poseDirty = false;
+  skinStale = false;
   lastSkinnedLod = lod;
   return true;
+}
+
+// ---- Added by TyraX: VU1 skinning (docs/vu1-skinning.md) -------------------
+
+bool SkelInstance::vu1Supported() const {
+  return !palette.empty() && palette.size() <= VU1_SKIN_MAX_BONES;
+}
+
+bool SkelInstance::ensurePalette() {
+  if (!poseDirty) return false;
+  evalPose();
+  poseDirty = false;
+  skinStale = true;
+  return true;
+}
+
+SkelInstance::Vu1Arrays SkelInstance::vu1Arrays(size_t part, u8 lod) {
+  auto& chain = partLods[part];
+  if (lod >= chain.size()) lod = (u8)(chain.size() - 1);
+  const PartLod& pl = chain[lod];
+  const PartBind& b = *pl.bind;
+  if (!b.vu1) {
+    auto vu = std::make_shared<PartBind::Vu1>();
+    const u32 slots = (u32)palette.size();
+    const u32 base = StaPipSkinLayout::paletteAddr(slots);
+    vu->positions.resize(b.count);
+    vu->normals.resize(b.count);
+    vu->stream.resize(b.count);
+    u32 c = 0;  // the unique-corner index the bind arrays are packed by
+    for (u32 v = 0; v < b.count; v++) {
+      const u32 src = b.skinSource[v];
+      if (src != v) {
+        vu->positions[v] = vu->positions[src];
+        vu->normals[v] = vu->normals[src];
+        vu->stream[v] = vu->stream[src];
+        continue;
+      }
+      vu->positions[v] = b.bindPositions[c];
+      vu->normals[v] = b.bindNormals[c];
+      const Vec4& w = b.skinWeights[c];
+      const u8* jj = &b.sortedJoints[(size_t)c * 4];
+      StaPipSkinVertex& sv = vu->stream[v];
+      // 32768 = 1.0, the sum exact: the rounding remainder goes to the
+      // heaviest weight (slot 0 - the joints are sorted by weight).
+      s32 sum = 0;
+      for (int k = 0; k < 4; ++k) {
+        const s32 q = (s32)(w.xyzw[k] * 32768.0F + 0.5F);
+        sv.weights[k] = (u16)(q < 0 ? 0 : q > 32768 ? 32768 : q);
+        sum += sv.weights[k];
+      }
+      sv.weights[0] = (u16)((s32)sv.weights[0] + (32768 - sum));
+      for (int k = 0; k < 4; ++k)
+        sv.joints[k] = (u16)(base + 4 * (jj[k] < slots ? jj[k] : 0));
+      c++;
+    }
+    // Per package: which bones move it, and its bind-space box.
+    const u32 pv = StaPipSkinLayout::packageVerts(slots);
+    std::vector<u8> seen(slots, 0);
+    vu->pkgFirst.push_back(0);
+    for (u32 at = 0; at < b.count; at += pv) {
+      const u32 end = at + pv < b.count ? at + pv : b.count;
+      float box[6] = {FLT_MAX, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, -FLT_MAX};
+      std::fill(seen.begin(), seen.end(), 0);
+      for (u32 v = at; v < end; ++v) {
+        const Vec4& p = vu->positions[v];
+        for (int a = 0; a < 3; ++a) {
+          if (p.xyzw[a] < box[a]) box[a] = p.xyzw[a];
+          if (p.xyzw[a] > box[3 + a]) box[3 + a] = p.xyzw[a];
+        }
+        const StaPipSkinVertex& sv = vu->stream[v];
+        for (int k = 0; k < 4; ++k)
+          if (sv.weights[k] != 0) seen[(sv.joints[k] - base) / 4] = 1;
+      }
+      for (u32 j = 0; j < slots; ++j) {
+        if (!seen[j]) continue;
+        vu->pkgSlot.push_back((u8)j);
+        vu->pkgBox.insert(vu->pkgBox.end(), box, box + 6);
+      }
+      vu->pkgFirst.push_back((u32)vu->pkgSlot.size());
+    }
+    b.vu1 = vu;
+  }
+  const PartBind::Vu1& vu = *b.vu1;
+  return {const_cast<Vec4*>(vu.positions.data()),
+          const_cast<Vec4*>(vu.normals.data()), const_cast<Vec4*>(pl.uvPtr),
+          vu.stream.data(), b.count};
+}
+
+const float* SkelInstance::vu1Bounds(size_t part, u8 lod, CoreBBox* main) {
+  auto& chain = partLods[part];
+  if (lod >= chain.size()) lod = (u8)(chain.size() - 1);
+  PartLod& pl = chain[lod];
+  if (!pl.bind->vu1) vu1Arrays(part, lod);
+  const PartBind::Vu1& vu = *pl.bind->vu1;
+  if (pl.vu1Stamp != paletteStamp) {
+    pl.vu1Stamp = paletteStamp;
+    const u32 packages = (u32)vu.pkgFirst.size() - 1;
+    pl.vu1Boxes.resize((size_t)packages * 6);
+    float lo[3] = {FLT_MAX, FLT_MAX, FLT_MAX};
+    float hi[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+    for (u32 k = 0; k < packages; ++k) {
+      float* out = &pl.vu1Boxes[(size_t)k * 6];
+      out[0] = out[1] = out[2] = FLT_MAX;
+      out[3] = out[4] = out[5] = -FLT_MAX;
+      for (u32 e = vu.pkgFirst[k]; e < vu.pkgFirst[k + 1]; ++e) {
+        // Centre through the bone's matrix, half extents through |rotation|.
+        const float* bb = &vu.pkgBox[(size_t)e * 6];
+        const float* m = palette[vu.pkgSlot[e]].data;  // column-major
+        const float c[3] = {(bb[0] + bb[3]) * 0.5F, (bb[1] + bb[4]) * 0.5F,
+                            (bb[2] + bb[5]) * 0.5F};
+        const float h[3] = {(bb[3] - bb[0]) * 0.5F, (bb[4] - bb[1]) * 0.5F,
+                            (bb[5] - bb[2]) * 0.5F};
+        for (int r = 0; r < 3; ++r) {
+          const float cc =
+              m[r] * c[0] + m[4 + r] * c[1] + m[8 + r] * c[2] + m[12 + r];
+          const float hh = fabsf(m[r]) * h[0] + fabsf(m[4 + r]) * h[1] +
+                           fabsf(m[8 + r]) * h[2];
+          if (cc - hh < out[r]) out[r] = cc - hh;
+          if (cc + hh > out[3 + r]) out[3 + r] = cc + hh;
+        }
+      }
+      if (out[0] > out[3]) out[0] = out[1] = out[2] = out[3] = out[4] = out[5] = 0.0F;
+      for (int r = 0; r < 3; ++r) {
+        if (out[r] < lo[r]) lo[r] = out[r];
+        if (out[3 + r] > hi[r]) hi[r] = out[3 + r];
+      }
+    }
+    if (lo[0] > hi[0]) lo[0] = lo[1] = lo[2] = hi[0] = hi[1] = hi[2] = 0.0F;
+    Vec4 corners[2];
+    corners[0].set(lo[0], lo[1], lo[2], 1.0F);
+    corners[1].set(hi[0], hi[1], hi[2], 1.0F);
+    pl.vu1Main = CoreBBox(corners, 2);
+  }
+  *main = pl.vu1Main;
+  return pl.vu1Boxes.data();
 }
 
 bool SkelInstance::update(float dt) {
@@ -779,6 +919,7 @@ void SkelInstance::evalPose() {
     mulM4(palette[j].data, globals[model->palette[j].node].data,
           model->palette[j].ibm.data);
   poseReady = true;
+  if (++paletteStamp == 0) paletteStamp = 1;  // TyraX: vu1Bounds' key
 }
 
 void SkelInstance::applyPoseAdjust() {

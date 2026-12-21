@@ -138,3 +138,12 @@
 // (1 + VU1_CLIP_STREAM_VERTS * GS registers) quadwords follow the clip
 // program's input (src/vugen.cpp kClipStreamVerts).
 #define VU1_CLIP_STREAM_VERTS 30
+
+// Added by TyraX: VU1 skinning (docs/vu1-skinning.md). While a skinned bag
+// draws, its bone palette - four quadwords a bone, column-major - sits right
+// below the clip scratch (VU1_STAPIP_DBUFFER_END - 4 * bones up to it), and
+// the double buffer shrinks to fit under it (StaPipSkinLayout in
+// stapip_skin_bag.hpp), so crossing packages still take the clip programs.
+// Each package carries its weights and joints at +2+3N (2N quadwords) and one
+// META quadword at +2+5N whose x is the draw program's entry.
+#define VU1_SKIN_MAX_BONES 64

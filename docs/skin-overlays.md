@@ -27,6 +27,9 @@ part). Paths are game paths (no `res/`).
 
 ## How it works
 
+- **Overlays keep the EE skin.** A character with any overlay set is skinned
+  on the EE, because these passes read the skinned corners. Characters without
+  overlays are skinned on VU1 ([vu1-skinning](vu1-skinning.md)).
 - **Levels cost a palette, not texels.** At first use the overlay's base
   texture is loaded and `kSkinOvStages` (32) palette variants are built with
   `alpha = clamp((order - (1 - level)) / soft) * strength` (the

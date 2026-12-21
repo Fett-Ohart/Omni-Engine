@@ -140,6 +140,18 @@ class StaPipCore {
    * vertices) and COPIED the inside ones together into the copy pool, every
    * frame. Default on; false restores it for an A/B. */
   void setSliceClip(bool on) { sliceClip = on; }
+
+  /** Added by TyraX: can a bag be skinned on VU1 right now (StaPipBag::skin,
+   * docs/vu1-skinning.md)? Needs VU1 clipping with streamed whole packages
+   * and the skin step resident in micro memory. Always false on PC and Xbox,
+   * which draw with OpenGL: there the caller skins on the CPU. */
+  bool canSkinOnVU1() const {
+#if defined(TYRA_PC)
+    return false;
+#else
+    return qbufferRenderer.hasSkinDecoder() && wholeClip();
+#endif
+  }
   /** Modified by TyraX: a bag that crosses the frustum joins the open
    * submission batch too (docs/stapip-stamps.md, "Batching"). It used to close
    * and submit a packet of its own - ~70 us a bag on a physical PS2, mostly the
@@ -536,6 +548,8 @@ class StaPipCore {
 #endif
   M4x4 crossLastModel;
 #endif
+  void renderSkinned(StaPipBag* bag, bool partial);  // Added by TyraX
+  u32 skinMaxVertCount(const StaPipBag* bag) const;  // Added by TyraX
   bool wholeClip() const {
     return streamClip && qbufferRenderer.isVU1ClippingEnabled();
   }

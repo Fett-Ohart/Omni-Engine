@@ -902,6 +902,18 @@ class StaPipQBufferRenderer {
   const bool& isVU1ClippingEnabled() const { return vu1Clipping; }
   bool hasQuantizedDecoder() const { return quantizedDecoderResident; }
 
+  /** Added by TyraX: VU1 skinning (docs/vu1-skinning.md). True when the skin
+   * step is resident (VU1 clipping on and room in micro memory). */
+  bool hasSkinDecoder() const { return skinDecoderResident; }
+  /** Right after sendObjectData of a skinned bag: shrinks the double buffer
+   * and uploads the palette. */
+  void beginSkinRun(const StaPipSkinBag* skin);
+  /** Before the skinned bag's last flushBuffers: that packet restores the
+   * double buffer. */
+  void finishSkinRun() { skinEnding = true; }
+  /** After it: restores the double buffer if that packet could not. */
+  void endSkinRun();
+
   /** Paint eligibility, NOT a request to silently discard paint at draw time.
    * Query before preparing the EE/VU representation. Rejected requests assert
    * at submission (skip the draw under NDEBUG) rather than rendering stale
@@ -1297,6 +1309,12 @@ class StaPipQBufferRenderer {
   packet2_t* billboardProgramsPacket;
   bool billboardSetActive = false;
   bool quantizedDecoderResident = false;
+  bool skinDecoderResident = false;  // Added by TyraX: VU1 skinning
+  bool skinRun = false;              // a skinned bag's packages are being built
+  bool skinEnding = false;           // its last flush is next (finishSkinRun)
+  void addSkinRestore(packet2_t* packet);
+  void addSkinPackage(packet2_t* packet, StaPipQBuffer* buffer,
+                      StaPipVU1Program* program);
   bool billboardsResident = false;
   /** Modified by TyraX: the colour billboard program lives in the on-demand
    * packet while the texture and grass programs are resident. */

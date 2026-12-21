@@ -20,6 +20,7 @@
 #include "./stapip_lighting_bag.hpp"
 #include "./stapip_texture_bag.hpp"
 #include "./stapip_billboard_bag.hpp"
+#include "./stapip_skin_bag.hpp"
 #include "renderer/core/texture/models/texture.hpp"
 #include "./packaging/stapip_bag_packages_bbox.hpp"
 #include "renderer/core/draw_epochs.hpp"  // Modified by TyraX: revisionClass
@@ -280,6 +281,11 @@ class StaPipBag {
    * "is this bag already in the recorded list" is one compare instead of a
    * scan of the whole list (docs/record-renderer.md, phase 1). */
   u32 recordMark = 0;
+
+  /** Optional (TyraX addition). When set, VU1 skins this bag: `vertices`
+   * and the lighting normals are the bind pose - see StaPipSkinBag and
+   * docs/vu1-skinning.md. */
+  const StaPipSkinBag* skin = nullptr;
 
   /**
    * @param maxVertCount This parameter is available in renderer API.

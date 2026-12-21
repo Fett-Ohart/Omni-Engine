@@ -39,6 +39,8 @@ class StaPipVU1Program : public VU1Program {
                               const u16& vu1DBufferSize) const;
 
   static VU1Program& quantizedDecoder();
+  /** Added by TyraX: the VU1 skin step (docs/vu1-skinning.md). */
+  static VU1Program& skinDecoder();
   void addBufferDataToPacket(packet2_t* packet, StaPipQBuffer* buffer,
                              prim_t* prim, const bool& emitState);
 

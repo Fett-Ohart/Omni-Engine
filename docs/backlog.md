@@ -34,6 +34,20 @@ in order, each step checked by the same PS2 machine-code diff:
 - Windows and macOS builds (written for, not yet built). Linux is the main
   PC target.
 
+## VU1 skinning: what is left (2026-12-21)
+
+Done: the PS2 skins animated characters on VU1 (docs/vu1-skinning.md). Left:
+
+- Skin overlays (grime, damage, running water) on the skin step: their
+  passes and the water UV projection still read EE-skinned corners, so a
+  character wearing one stays on the EE path.
+- Skin unique vertices once per package instead of every corner (real-PS2
+  VU1 cost, about 45 cycles a corner today).
+- The raytraced-mirror proxy reads corners on the EE; give it the palette.
+- Trim the 1.6 MB: per-corner bind positions and normals duplicate the
+  per-vertex bind data the EE fallback keeps.
+- Measure on a real PS2 (PCSX2 hardly charges the skin step's VU1 time).
+
 ## Xbox target: what is left (2026-12-20)
 
 Done: the engine and the hello sample build with nxdk into a bootable Xbox
