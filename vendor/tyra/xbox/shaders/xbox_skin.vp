@@ -49,6 +49,7 @@ DP4 R0.w, R8, c[84];
 RCP R1.x, R0.w;
 MUL o[HPOS].xyz, R0, R1.x;
 MOV o[HPOS].w, R0.w;
+MOV o[FOGC].x, R0.w;
 DP3 R2.x, R9, c[85];
 DP3 R2.y, R9, c[86];
 DP3 R2.z, R9, c[87];
