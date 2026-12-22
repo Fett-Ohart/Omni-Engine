@@ -414,7 +414,8 @@ the NV2A draws into its top-left square, `endTarget` waits for the GPU,
 copies the square into a texture, then clears that corner's depth and
 stencil, since the extra buffer shares the frame's depth buffer. Mirror
 objects re-draw geometry and need no target; both work. The raytraced mirror
-(VU0) is still a sky-only stand-in on PC and Xbox.
+is traced on the CPU since 2.29.4 (`vu0_raytracer_pc.cpp`, shared with PC); its
+cost on the Xbox has not been measured.
 
 The Xbox is a 32-bit x86 machine (733 MHz Pentium III, 64 MB shared RAM, an
 NV2A GPU of the GeForce 3 family). Being 32-bit, the engine's pointer-in-`u32`
@@ -536,7 +537,7 @@ Each of these cost a debugging session; the fix is in the tree.
 | Boot in xemu with a real console's BIOS | Works: logo, then the hello scene at a steady 60 fps |
 | Static pipeline: colours, textures, directional lighting, depth modes | Works, drawn as inline arrays, lighting in an NV2A vertex program; env pass, add/sub blending written, not yet seen. The log prints `N fps, V vertices a frame, R push rewinds` every 5 s |
 | Editor-made games (texture-feeds, mirror-room, vehicle-playground examples) | Boot and draw; vehicle-playground (roads, traffic, 65,000 vertices a frame) matches the PC picture at ~32 fps in xemu |
-| Mirrors (re-drawn geometry) and camera feeds (render to texture) | Work, matching the PS2 pictures; raytraced mirror is sky only |
+| Mirrors (re-drawn geometry) and camera feeds (render to texture) | Work, matching the PS2 pictures; raytraced mirror is traced on the CPU, built but not run here |
 | Sprites (the logo) | Works; animated boot splashes (flipbooks) play |
 | Video modes | 480i/480p, 720p and widescreen from the dashboard settings ("Video modes" above); checked in xemu |
 | Anti-aliasing | 4x (or 2x) multisampling at 640x480 ("Anti-aliasing" above); checked in xemu |

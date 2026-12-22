@@ -111,6 +111,15 @@ data-memory protocol and the texel packing. The generated game
 proxies, plane basis, the per-mirror `Texture` (created at scene load, GS-freed
 and deleted on scene switch) and the draw.
 
+### On PC, Xbox and PS3
+
+These have no VU0, so `vendor/tyra/pc/src/vu0_raytracer_pc.cpp` takes the
+engine file's place and traces the same proxies in plain C++, with the kernel's
+rules: nearest of spheres, slabs and triangles, the same lambert and sky, the
+texture sampled nearest. A change to the kernel, to a setter or to the sampler
+belongs in both files. It runs on the main processor, so the cost still grows
+with the square of the resolution.
+
 ## Cost and constraints
 
 - **VU0 runs the trace synchronously** — macro-mode COP2 code (the engine's

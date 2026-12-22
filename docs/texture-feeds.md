@@ -125,7 +125,8 @@ that, and the difference is the pose - PCSX2 shares do not travel.
 - The editor viewport shows the base material. The PC and Xbox targets draw
   camera feeds through the same `RendererCoreEnvMap` calls (an OpenGL
   framebuffer on PC, pbkit's extra buffer on Xbox: docs/pc-target.md,
-  docs/xbox-target.md); the raytraced-mirror stream is sky only there.
+  docs/xbox-target.md); the raytraced-mirror stream is traced on the
+  CPU there (docs/raytraced-reflections.md).
 
 Serialized as `"camera": {"feed", "feedTerrain", "feedObjects"}` on the Camera
 and `"textureFeed": "camera:<name>" | "mirror:<name>"` on the surface; codegen

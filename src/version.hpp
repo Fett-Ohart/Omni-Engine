@@ -5621,7 +5621,11 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 29
-#define TYRAX_VERSION_PATCH 3
+#define TYRAX_VERSION_PATCH 4
+// 2.29.4 (Omni): the raytraced mirror traces its reflection on PC, Xbox and PS3
+// too: vendor/tyra/pc/src/vu0_raytracer_pc.cpp follows the VU0 kernel's rules in
+// plain C++ instead of painting the sky. Nothing generated changes; the PS2
+// build does not compile that file. No format change.
 // 2.29.3 (Omni): a streamed road chunk built or dropped bumps the road revision
 // class (src/roadstream.cpp). Without it the retained draw records kept the
 // bag of a freed chunk and drew it: big-city crashed while driving. Generated
