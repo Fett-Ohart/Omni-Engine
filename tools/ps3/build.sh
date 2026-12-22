@@ -6,7 +6,8 @@
 # PROJECT is a project folder whose generated code and bin/ are up to date;
 # `tyrax-editor --build-ps3` (Build > Build for PS3) prepares both and then
 # calls this. KIT is what tools/ps3/setup.sh installed. The result is
-# PROJECT/ps3/NAME/: NAME.self with the game's files beside it.
+# PROJECT/ps3/NAME/: NAME.self with the game's files beside it, and
+# PROJECT/ps3/NAME.pkg, the same as a package that installs.
 set -euo pipefail
 
 if [ "$#" -lt 2 ]; then
@@ -57,10 +58,35 @@ make -C "$BUILD" --no-print-directory -j"$(getconf _NPROCESSORS_ONLN)" omni-ps3-
 OUT="$PROJECT/ps3/$NAME"
 mkdir -p "$OUT"
 printf '*\n' > "$PROJECT/ps3/.gitignore"
-rsync -rt --delete --exclude='*.elf' --exclude='*.elf.sym' --exclude='/live*' \
-  --exclude='/replay.*' --exclude='/log.txt' --exclude='/crash.txt' \
-  --exclude='/launch.scene' --exclude='/ps2link.run' --exclude='/vucap.bin' \
-  --exclude='/.gitignore' --exclude='*.tmp' --exclude='/pc-memcard' \
-  --exclude="/$NAME.self" "$PROJECT/bin/" "$OUT/"
+game_files() {  # destination, and what else to leave alone there
+  rsync -rt --delete --exclude='*.elf' --exclude='*.elf.sym' --exclude='/live*' \
+    --exclude='/replay.*' --exclude='/log.txt' --exclude='/crash.txt' \
+    --exclude='/launch.scene' --exclude='/ps2link.run' --exclude='/vucap.bin' \
+    --exclude='/.gitignore' --exclude='*.tmp' --exclude='/pc-memcard' \
+    --exclude="/$2" "$PROJECT/bin/" "$1/"
+}
+game_files "$OUT" "$NAME.self"
 cp "$BUILD/omni-ps3-game-ps3/omni-ps3-game.self" "$OUT/$NAME.self"
+
+# The package: the files again, with the program as EBOOT.BIN, its title and
+# its picture. The title id is made from the name, so that a new build
+# replaces the old one and two games do not replace each other.
+PACKAGE="$BUILD/package"
+PKG="$PROJECT/ps3/$NAME.pkg"
+ID="OMNI$(printf '%05d' $(($(printf '%s' "$NAME" | cksum | cut -d' ' -f1) % 100000)))"
+CONTENT="UP0001-${ID}_00-0000000000000000"
+rm -rf "$PACKAGE" "$PKG"
+mkdir -p "$PACKAGE/USRDIR"
+if cp "$ENGINE/package/ICON0.PNG" "$PACKAGE/ICON0.PNG" &&
+   game_files "$PACKAGE/USRDIR" EBOOT.BIN &&
+   make_self_npdrm "$BUILD/omni-ps3-game.stripped.elf" "$PACKAGE/USRDIR/EBOOT.BIN" "$CONTENT" > "$BUILD/package.log" 2>&1 &&
+   sfo --title "$NAME" --appid "$ID" -f "$PS3DEV/bin/sfo.xml" "$PACKAGE/PARAM.SFO" >> "$BUILD/package.log" 2>&1 &&
+   pkg --contentid "$CONTENT" "$PACKAGE/" "$PKG" >> "$BUILD/package.log" 2>&1 &&
+   package_finalize "$PKG" >> "$BUILD/package.log" 2>&1; then
+  echo "[ps3] Package: $PKG"
+else
+  rm -f "$PKG"
+  echo "[ps3] No package was made (see $BUILD/package.log); the .self is fine." >&2
+fi
+rm -rf "$PACKAGE"
 echo "[ps3] PlayStation 3 build complete: $OUT/$NAME.self"

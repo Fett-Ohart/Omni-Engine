@@ -5621,7 +5621,12 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 29
-#define TYRAX_VERSION_PATCH 4
+#define TYRAX_VERSION_PATCH 5
+// 2.30.1 (Omni): the full-screen effects (bloom, colour grading, film grain,
+// motion blur, depth of field, god rays, heat haze) are drawn on PC with OpenGL
+// and on PS3: one list of blended rectangles, vendor/tyra/pc/src/pc_postfx.hpp,
+// and a small Device in each target. Build for PS3 also makes a .pkg
+// (tools/ps3/build.sh). PS2 machine code is the same. No format change.
 // 2.29.4 (Omni): the raytraced mirror traces its reflection on PC, Xbox and PS3
 // too: vendor/tyra/pc/src/vu0_raytracer_pc.cpp follows the VU0 kernel's rules in
 // plain C++ instead of painting the sky. Nothing generated changes; the PS2

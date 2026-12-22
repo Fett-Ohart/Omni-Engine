@@ -72,9 +72,11 @@ diff:
   a cube of maps), a softer edge in xemu (it gives no filtered compare),
   the map's cost on real hardware. Post effects: bloom and colour grading
   work on Xbox (2026-12-21); motion blur, depth of field, god rays and film
-  grain are left, and the PC's `Platform::Pc::postFx` is still a no-op.
-  Heat haze (`setHeatHaze` + up to 8 world-space sources) is drawn on Xbox
-  and PS2; the PC's is open. Projected pools
+  grain are left there. PC (OpenGL) and PS3 draw all of them since 2.30.1; the
+  Vulkan build's `Platform::Pc::postFx` is still a no-op (`pc_postfx.hpp` needs
+  a Device there).
+  Heat haze (`setHeatHaze` + up to 8 world-space sources) is drawn on Xbox,
+  PS2, PC and PS3. Projected pools
   on vertex-program-lit
   and bumped bags divide per vertex (coarse on big triangles).
 - Lit spheres in texture-feeds show light stripes on Xbox (a second pass

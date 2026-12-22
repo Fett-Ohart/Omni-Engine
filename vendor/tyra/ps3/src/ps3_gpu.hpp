@@ -39,6 +39,8 @@ void setSurface(const Surface& s);
  * all of it. A half shows the middle rows of the full picture. */
 void setWindow(const Surface& s, int half);
 const Surface& backBuffer();
+/** What present() showed last, or nullptr before the second frame. */
+const Surface* frontBuffer();
 void clearSurface(float r, float g, float b, float a, bool color, bool depth,
                   bool stencil, u32 stencilMask);
 
@@ -67,6 +69,7 @@ struct TextureImage {
   void* memory = nullptr;
   u32 offset = 0;
   int width = 0, height = 0, levels = 1;
+  u32 pitch = 0;  // bytes a row of a linear image; 0: the pixels, no more
   bool linear = false;
 };
 /** Copies RGBA8 pixels into graphics memory. Power-of-two sizes are swizzled

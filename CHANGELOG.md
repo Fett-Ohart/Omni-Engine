@@ -8,6 +8,11 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.30.1
+
+- **Bloom, colour grading, film grain, motion blur, depth of field, god rays and heat haze are drawn on PC and PS3.** A Classic game that uses them looked plainer there than on the PS2; now the picture follows the PS2's, so a PC game with a night grade or bloom changes when it is built again. PC games that draw with Vulkan do not have them yet, and Xbox still has only bloom, grading and heat haze. Setting `TYRA_PC_NO_POSTFX=1` leaves them out on PC, to compare. Seen on PC and in the PS3 emulator, not on a real PS3.
+- **Build for PS3 also makes a `.pkg`** beside the game's folder, to install it like any other homebrew. It installs and runs in the RPCS3 emulator; it has not been tried on a console.
+
 ## 2.29.4
 
 - **The raytraced mirror reflects on PC, Xbox and PS3.** It showed only the sky there; now it shows the same balls, boxes, textured models and player as on the PS2, and so do screens fed from it. Seen on PC and in the PS3 emulator; built for Xbox but not tried on one, where a large reflection may cost frame rate. Build the game again to get it.

@@ -23,14 +23,17 @@ PS3 yet**.
 | Skeletal animation | yes | on the main processor, like the PC |
 | Mirrors | yes | render targets; the raytraced mirror is traced on the CPU, as on PC and Xbox (raytraced-mirror and texture-feeds run) |
 | Worlds made while the game runs (blocks-terrain), a city with streamed roads (big-city), a forest (deep-forest) | yes | |
-| 20 more examples, among them portals, night-walk, day-night, physics-playground, character-generator | a short run each | no crashes; portals, night-walk, big-city, blocks-terrain, texture-feeds and world-facts compared with the PC, the others only looked at |
+| All the other examples but two, about 75 seconds each | yes | no crashes; portals, night-walk, big-city, blocks-terrain, texture-feeds and world-facts compared with the PC, the others only looked at |
 | Sound effects and music | yes | looping engine sounds too, from builds made with *Build for PS3* |
 | Conversations | yes | |
 | Controller: sticks, buttons | yes | rumble and real button pressure are written, not tried |
 | Saves | saved, restarted, loaded | files beside the game, not `dev_hdd0/savedata`; the messages still say memory card (PS2) |
+| Full-screen effects: bloom, colour grading, film grain, motion blur, depth of field, god rays, heat haze | yes | the PC's list (`pc_postfx.hpp`, [pc-target.md](pc-target.md) "Post effects"); the same picture as on PC |
 | Split screen | yes | the picture matches the PC target's; played with one controller |
 | Hardware shadow, two controllers | not tried | |
-| Anti-aliasing, the SPUs, a `.pkg` to install | not written | |
+| A `.pkg` to install | installed and run | made by PSL1GHT's own tools |
+| iop-compute and vu-lab | do not build | they are about the PS2's own extra processors |
+| Anti-aliasing, the SPUs | not written | |
 
 ## Building
 
@@ -54,6 +57,14 @@ the game's files without compiling anything for the PS2
 and its files. The engine is compiled the first time and kept for every game,
 in the kit's `build/` folder. A game's saves in that folder survive the next
 build.
+
+Beside it is `<project>/ps3/<name>.pkg`, the same game as a package that
+installs: in RPCS3 with *File > Install Packages*, and meant for a console that
+is set up for homebrew, where the game then has its own place in the menu. Its
+title is the project's name, its picture `vendor/tyra/ps3/package/ICON0.PNG`,
+and its title id is made from the name, so a new build replaces the old one. An
+installed game keeps its saves in its own folder; removing the game removes
+them.
 
 **The samples, or by hand:** `setup.sh` prints the lines to build with. Without `TYRA_PS2SDK_SRC`, `TYRA_PS3_PNG`
 and `TYRA_PS3_ZLIB` only the two samples that do not use the engine are built.
@@ -103,7 +114,7 @@ stand-in that touches no window, graphics card or thread library is reused.
 | `vendor/tyra/ps3/shaders/` | Cg programs, compiled at build time by PSL1GHT's own `rsx-cgc` (NVIDIA's discontinued compiler is not needed) and linked in. |
 | `vendor/tyra/ps3/shim/` | What the kit's libraries lack: `std::mutex`, `std::condition_variable`, `nanosleep`, `aligned_alloc`, `getcwd`, a few header names. |
 | `vendor/tyra/ps3/cmake/ps2_registers.cmake` | Copies ps2sdk's register headers with each hardware address turned into a place in an ordinary array. |
-| Shared with PC | `pc_audio.cpp` (the mixer; the sound port is ours), `pc_memcard.cpp`, `ps2sdk_stubs.cpp`, `disc_map_pc.cpp`, `vu0_raytracer_pc.cpp`, `pc/shim/`. |
+| Shared with PC | `pc_audio.cpp` (the mixer; the sound port is ours), `pc_memcard.cpp`, `ps2sdk_stubs.cpp`, `disc_map_pc.cpp`, `vu0_raytracer_pc.cpp`, `pc_postfx.hpp` (what the screen effects draw), `pc/shim/`. |
 
 ## What is different on this console
 

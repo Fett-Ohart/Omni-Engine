@@ -30,6 +30,7 @@
 #include <screenshot.h>
 #include "pc_gl.hpp"
 #include "pc_internal.hpp"
+#include "pc_postfx.hpp"
 #include "renderer/core/renderer_core.hpp"
 #include "renderer/core/paths/path1/vif1_queue.hpp"
 #include "renderer/core/2d/sprite/sprite.hpp"
@@ -951,9 +952,207 @@ void forgetTexture(const Texture* texture) {
   shownTargets.erase(texture);
 }
 
-// Post effects: not drawn on PC yet (docs/pc-target.md); the Xbox target
-// has heat haze, bloom and grading (vendor/tyra/xbox/src/xbox_platform.cpp).
-void postFx(RendererCore*, const RendererCorePostFx&, int) {}
+// --- the full-screen effects (pc_postfx.hpp has the list of rectangles) ---
+namespace {
+
+const char* kPostVertex = R"(#version 330 core
+layout(location = 0) in vec4 aPosUV;
+uniform float uDepth;
+out vec2 vUV;
+void main() {
+  gl_Position = vec4(aPosUV.xy, uDepth, 1.0);
+  vUV = aPosUV.zw;
+}
+)";
+
+const char* kPostFragment = R"(#version 330 core
+in vec2 vUV;
+uniform sampler2D uTex;
+uniform vec4 uColor;
+out vec4 outColor;
+void main() { outColor = vec4(texture(uTex, vUV).rgb * uColor.rgb, 1.0); }
+)";
+
+class PostDevice {
+ public:
+  bool hasPrevious() const { return shownTex != 0; }
+
+  /** Before the first rectangle of a pass: sizes, program, state. */
+  void begin(const RendererSettings& settings) {
+    if (!program) build();
+    glfwGetFramebufferSize(gWindow, &frameW, &frameH);
+    const int w = static_cast<int>(settings.getWidth());
+    const int h = static_cast<int>(settings.getHeight());
+    size(PostFx::Image::Half, w / 2, h / 2);
+    size(PostFx::Image::Low0, w / 8, h / 8);
+    size(PostFx::Image::Low1, w / 8, h / 8);
+    size(PostFx::Image::Copy, frameW, frameH);
+    grabbed = false;
+    glUseProgram(program);
+    glUniform1i(uTex, 0);
+    glBindVertexArray(vao);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glActiveTexture(GL_TEXTURE0);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_STENCIL_TEST);
+    glDepthMask(0);
+    glDepthFunc(GL_LEQUAL);
+    glColorMask(1, 1, 1, 0);
+  }
+
+  void end() {
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glColorMask(1, 1, 1, 1);
+    glDepthMask(1);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    frameWindow();
+  }
+
+  void draw(const PostFx::Quad& q) {
+    using PostFx::Image;
+    using PostFx::Mix;
+    // The window's own picture cannot be read, only copied.
+    if (q.from == Image::Frame && !grabbed) {
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      glBindTexture(GL_TEXTURE_2D, of(Image::Copy).texture);
+      glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, frameW, frameH);
+    }
+    if (q.from == Image::Frame) grabbed = true;
+    if (q.to == Image::Copy) return;  // that was the copy
+    if (q.to == Image::Frame) {
+      grabbed = false;
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      glViewport(0, 0, frameW, frameH);
+    } else {
+      glBindFramebuffer(GL_FRAMEBUFFER, of(q.to).fbo);
+      glViewport(0, 0, of(q.to).w, of(q.to).h);
+    }
+
+    glBindTexture(GL_TEXTURE_2D,
+                  q.from == Image::Previous ? shownTex
+                  : q.from == Image::Frame  ? of(Image::Copy).texture
+                                            : of(q.from).texture);
+    const GLint filter = q.linear ? GL_LINEAR : GL_NEAREST;
+    const GLint wrap = q.from == Image::Noise ? GL_REPEAT : GL_CLAMP_TO_EDGE;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
+
+    const float color[4] = {q.color[0], q.color[1], q.color[2], 1.0F};
+    glUniform4fv(uColor, 1, color);
+    if (q.mix == Mix::Put) {
+      glDisable(GL_BLEND);
+    } else {
+      glEnable(GL_BLEND);
+      glBlendEquation(q.mix == Mix::Sub ? GL_FUNC_REVERSE_SUBTRACT
+                                        : GL_FUNC_ADD);
+      if (q.mix == Mix::Lerp) {
+        glBlendColor(0.0F, 0.0F, 0.0F, q.amount);
+        glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
+      } else if (q.mix == Mix::Gain) {
+        glBlendFunc(GL_DST_COLOR, GL_SRC_COLOR);
+      } else {
+        glBlendFunc(GL_ONE, GL_ONE);
+      }
+    }
+    if (q.depth >= 0.0F) {
+      glEnable(GL_DEPTH_TEST);
+      glUniform1f(uDepth, q.depth * 2.0F - 1.0F);
+    } else {
+      glDisable(GL_DEPTH_TEST);
+      glUniform1f(uDepth, 0.0F);
+    }
+
+    // Everything counts from the top left; GL's pictures from the bottom.
+    const float x0 = q.x0 * 2.0F - 1.0F, x1 = q.x1 * 2.0F - 1.0F;
+    const float y0 = 1.0F - q.y0 * 2.0F, y1 = 1.0F - q.y1 * 2.0F;
+    const float v0 = 1.0F - q.v0, v1 = 1.0F - q.v1;
+    const float quad[6][4] = {{x0, y0, q.u0, v0}, {x1, y0, q.u1, v0},
+                              {x0, y1, q.u0, v1}, {x1, y0, q.u1, v0},
+                              {x1, y1, q.u1, v1}, {x0, y1, q.u0, v1}};
+    glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STREAM_DRAW);
+    glVertexAttribPointer(0, 4, GL_FLOAT, 0, 16, nullptr);
+    glEnableVertexAttribArray(0);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+  }
+
+ private:
+  struct Picture {
+    GLuint texture = 0, fbo = 0;
+    int w = 0, h = 0;
+  };
+  Picture pictures[8];
+  GLuint program = 0, vao = 0, vbo = 0;
+  GLint uTex = -1, uColor = -1, uDepth = -1;
+  int frameW = 0, frameH = 0;
+  bool grabbed = false;  // Copy holds the frame as it is now
+
+  Picture& of(PostFx::Image i) { return pictures[static_cast<int>(i)]; }
+
+  static GLuint texture(int w, int h, const void* pixels) {
+    GLuint t = 0;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, pixels);
+    return t;
+  }
+
+  void size(PostFx::Image image, int w, int h) {
+    Picture& p = of(image);
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (p.w == w && p.h == h) return;
+    p.w = w;
+    p.h = h;
+    glActiveTexture(GL_TEXTURE0);
+    if (p.texture) glDeleteTextures(1, &p.texture);
+    p.texture = texture(w, h, nullptr);
+    if (!p.fbo) glGenFramebuffers(1, &p.fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, p.fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           p.texture, 0);
+  }
+
+  void build() {
+    program = glCreateProgram();
+    glAttachShader(program, compile(GL_VERTEX_SHADER, kPostVertex));
+    glAttachShader(program, compile(GL_FRAGMENT_SHADER, kPostFragment));
+    glLinkProgram(program);
+    uTex = glGetUniformLocation(program, "uTex");
+    uColor = glGetUniformLocation(program, "uColor");
+    uDepth = glGetUniformLocation(program, "uDepth");
+    glGenVertexArrays(1, &vao);
+    glGenBuffers(1, &vbo);
+    static unsigned char pixels[64 * 64 * 4];
+    PostFx::noise(pixels);
+    of(PostFx::Image::Noise).texture = texture(64, 64, pixels);
+    const unsigned char white[4] = {255, 255, 255, 255};
+    of(PostFx::Image::White).texture = texture(1, 1, white);
+  }
+};
+
+PostDevice postDevice;
+
+}  // namespace
+
+// TYRA_PC_NO_POSTFX=1 leaves them out, to compare.
+void postFx(RendererCore* core, const RendererCorePostFx& fx, int passes) {
+  static const bool off = std::getenv("TYRA_PC_NO_POSTFX") != nullptr;
+  if (off || targetSize > 0) return;
+  Vif1Queue::beforeForeignWork();  // the 3D recorded before it goes first
+  overlay().drawScene(core);
+  const auto& settings = core->getSettings();
+  postDevice.begin(settings);
+  PostFx::run(postDevice, core, fx, passes,
+              settings.getWindowAspect() / windowAspect());
+  postDevice.end();
+}
 
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
   Vif1Queue::beforeForeignWork();  // the 3D recorded before it goes first
