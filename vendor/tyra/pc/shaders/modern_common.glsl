@@ -56,6 +56,7 @@ layout(set = 0, binding = 9) uniform sampler2D uMirror2;
 // hash() of 256 x 256 whole places, repeating: noise() reads the four round a
 // spot at once, for a tenth of the work of making them up.
 layout(set = 0, binding = 10) uniform sampler2D uHash;
+#ifndef OWN_PUSH
 layout(push_constant) uniform P {
   int skin;      // first joint, or -1
   int cascade;   // shadow map being drawn, or -1
@@ -66,6 +67,7 @@ layout(push_constant) uniform P {
   vec4 tint;  // w: has a normal picture
 } p;
 #define MATERIAL (kMaterial >= 0 ? kMaterial : p.material)
+#endif
 
 float hash(vec2 v) {
   vec3 q = fract(vec3(v.xyx) * 0.1031);

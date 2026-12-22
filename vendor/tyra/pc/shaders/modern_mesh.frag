@@ -185,7 +185,7 @@ vec4 haze(vec2 q, float opacity, float which, bool shining, vec3 view) {
   a = clamp(a, 0.0, 1.0) * opacity;
   if (a < 0.002) discard;
   vec3 c = linear(vColor.rgb) * light;
-  if (shining) return vec4(c * a * mix(4.0, 2.2, s.world.z), 0.0);
+  if (shining) return vec4(c * a * mix(4.0, 2.2, s.world.z), 0.02);
   vec3 n = normalize(view + vec3(0.0, 1.0, 0.0));
   c = shade(c, n, vWorld, sunlight(vWorld, n), Stuff(1.0, 0.0, 0.0, 0.35));
   return vec4(air(c, vWorld) * a, a);

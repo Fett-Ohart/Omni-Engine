@@ -157,5 +157,6 @@ void main() {
   c = clamp(vec3(dot(p.grade[0], one), dot(p.grade[1], one), dot(p.grade[2], one)), 0.0, 1.0);
   vec2 q = vUV - 0.5;
   c *= 1.0 - dot(q, q) * 0.28;
-  outColor = vec4(c, 1.0);
+  // For modern_steady.frag: 1 where smoke or a spark is.
+  outColor = vec4(c, f.lens.w < 0.5 ? 1.0 : step(0.002, seen.a) * step(seen.a, 0.2));
 }
