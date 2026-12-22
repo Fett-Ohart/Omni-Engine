@@ -146,8 +146,15 @@ validation layers.
   the patch. Both count for a thing of size
   1, more for bigger ones. Over the last fifth of a distance (`Scene::fade`)
   both are drawn, each in its own share of the dots, so nothing pops.
-  `Stats::steps` is the card's time for each step of a picture. Not done: skipping
-  what is hidden behind hills or houses.
+  `Stats::steps` is the card's time for each step of a picture.
+- **Behind hills and houses.** `makeHider` takes a simple shape that stays
+  inside a hill or a house, `hide` puts it in a frame. The processor draws them
+  into a small depth picture (`src/pc_modern_hide.hpp`, 256 x 144) and leaves
+  out of the main view what is wholly behind it; shadows are not touched. The
+  picture must be the same to the last dot with `Scene::hide` off. About 1.3 ms
+  for 32 thousand triangles and ten thousand things; `Stats::hidden` and
+  `Stats::hideMs` tell. Without a hider nothing changes. Test:
+  `tools/verify-hide-picture.cpp`.
 - **Day and night.** `Scene::hour` places the sun or moon and colours sky,
   light, fog and water. `Scene::lamps` lights the nearest eight at night;
   lamps cast no shadows.
