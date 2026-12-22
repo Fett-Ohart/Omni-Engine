@@ -992,7 +992,7 @@ void prepare() {
   pl.setLayoutCount = 2;
   pl.pSetLayouts = toneSets;
   const VkPushConstantRange small32{
-      VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 64};
+      VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 112};
   pl.pPushConstantRanges = &small32;
   check(vkCreatePipelineLayout(device(), &pl, nullptr, &toneLayout), "layout");
   layout = toneLayout;
@@ -1277,9 +1277,22 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
   struct Kept {
     const Instance* at;
     float shown;  // 1 = all of it; for the shaders, see modern_fade.glsl
+    float far = 0;
   };
   static std::vector<Kept> kept[4];
+  // The nearest first, so that the card needn't colour what gets covered; the
+  // ground, which lies under everything, last.
+  static std::vector<std::pair<float, size_t>> order;
+  order.clear();
   for (size_t n = 0; n < draws.size(); n++) {
+    const Draw& d = draws[n];
+    const Group& g = groups[d.instances];
+    const V3 to = sub(g.centre, eye.at);
+    const bool land = d.material == Material::Land || d.material == Material::Terrain;
+    order.push_back({cascade >= 0 || water ? 0 : land ? 1e9F : d.skin >= 0 ? 0 : std::sqrt(dot(to, to)) - std::max(g.radius, 0.0F), n});
+  }
+  if (cascade < 0 && !water && eye.cull) std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& c) { return a.first < c.first; });
+  for (const auto& [away, n] : order) {
     const Draw& d = draws[n];
     const bool isWater = d.material == Material::Water || d.material == Material::Haze;
     if (cascade >= 0 ? (!d.shadow || isWater) : isWater != water || d.material == Material::Mirror) continue;
@@ -1319,7 +1332,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     size_t total = 0;
     for (const Instance& at : all) {
       if (!cull) {
-        kept[0].push_back({&at, 1.0F}), total++;
+        kept[0].push_back({&at, 1.0F, 0.0F}), total++;
         continue;
       }
       if (!inside(eye.sides, whole, at)) continue;
@@ -1351,10 +1364,10 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       const auto drawn = [&](int k) { return (cascade > 0 || (cascade == 0 && whole.balls >= 0)) && k < 3 && d.lod[k].mesh >= 0 ? k + 1 : k; };
       const int one = drawn(level), two = drawn(level + 1);
       if (next > 0 && one != two) {
-        kept[one].push_back({&at, 1 - next});
-        kept[two].push_back({&at, -next});
+        kept[one].push_back({&at, 1 - next, far});
+        kept[two].push_back({&at, -next, far});
       } else {
-        kept[one].push_back({&at, shown});
+        kept[one].push_back({&at, shown, far});
       }
       total++;
     }
@@ -1386,6 +1399,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       if (kept[level].empty()) continue;
       const Mesh& m = meshes[level ? d.lod[level - 1].mesh : d.mesh];
       const size_t first = streamUsed;
+      if (cascade < 0 && kept[level].size() > 1) std::sort(kept[level].begin(), kept[level].end(), [](const Kept& a, const Kept& c) { return a.far < c.far; });
       for (const Kept& k : kept[level]) {
         out[streamUsed] = *k.at;
         out[streamUsed++].tint[3] = k.shown;
@@ -1886,11 +1900,12 @@ float sizeFor(const Scene& sc) {
   shown.frameMs = frame, shown.processorMs = std::max(0.0F, frame - Tyra::Platform::Pc::waited());
   if (sc.renderScale > 0) return sc.renderScale;
   static int seen = 0;
-  if (seen++ % 30 == 0) pace.budget = sc.targetMs > 0 ? sc.targetMs : 1000 / Tyra::Platform::Pc::frameRate();
+  if (const char* own = seen ? nullptr : std::getenv("TYRA_PC_PACE")) pace.set(own);
+  if (seen++ % 30 == 0 || pace.budget <= 0) pace.budget = sc.targetMs > 0 ? sc.targetMs : 1000 / Tyra::Platform::Pc::frameRate();
   pace.least = std::clamp(sc.leastScale, 0.25F, 1.0F), pace.leastBraced = std::clamp(sc.leastBraced, 0.25F, pace.least);
   // Times from a window nobody sees mean nothing.
   if (glfwGetWindowAttrib(Tyra::Platform::Pc::window(), GLFW_ICONIFIED)) pace.forget(now);
-  else if (frame > 0) pace.sample(frame, shown.cardMs, shown.processorMs, now);
+  else if (frame > 0) pace.sample(frame, shown.cardMs, shown.processorMs, now, shown.steps[0]);
   return pace.evaluate(now);
 }
 }  // namespace
@@ -1900,6 +1915,11 @@ void release(int token) { pace.release(token); }
 void releaseBraces() { pace.releaseAll(); }
 std::string bracesLearned() { return pace.remembered(); }
 void learnBraces(const std::string& lines) { pace.remember(lines); }
+void tunePace(const std::string& settings) {
+  pace = decltype(pace){};
+  if (const char* own = std::getenv("TYRA_PC_PACE")) pace.set(own);
+  pace.set(settings);
+}
 std::string paceWords() {
   static const char* const limits[] = {"not known", "nothing", "graphics card", "processor"};
   char t[200];
@@ -2031,11 +2051,30 @@ void render(const Scene& sc) {
   b.viewProj = mul(proj, lookAt(eye, {sc.look[0], sc.look[1], sc.look[2]}, {0, 1, 0}));
   b.invViewProj = inverse(b.viewProj);
   const float ends[4] = {nearAt, 14.0F, 55.0F, 220.0F};
+  // The far shadow maps take turns: what they show hardly moves from one picture
+  // to the next, so the one that waits keeps its last picture and that picture's
+  // matrix. Not when the view has moved on too far for it, or pictures are slow.
+  static M4 lastShadow[kCascades];
+  static float lastSun = -100;
+  static int turnOf = 0;
+  static bool drawnOnce = false;
+  bool redraw[kCascades];
+  const int every = sc.shadowEvery > 0 ? std::min(sc.shadowEvery, 8) : shown.frameMs > 25 ? 1 : pace.strained && sc.renderScale <= 0 ? 4 : 2;
+  const bool sunMoved = std::fabs(sc.hour - lastSun) > 0.02F;
+  turnOf++;
   for (int i = 0; i < kCascades; i++) {
     b.shadow[i] = shadowMatrix(eye, forward, sun, i ? ends[i] * 0.8F : nearAt,
                                ends[i + 1], tanY, aspect);
     b.cascade[i] = ends[i + 1];
+    const float* a = b.shadow[i].m;
+    const float* was = lastShadow[i].m;
+    // How far its middle has gone, as a part of its half width.
+    const float off = std::max(std::fabs(a[12] - was[12]), std::fabs(a[13] - was[13]));
+    redraw[i] = !drawnOnce || i == 0 || every == 1 || sunMoved || a[0] != was[0] || off > 0.03F || turnOf % every == (i - 1) * (every / 2);
+    if (redraw[i]) lastShadow[i] = b.shadow[i];
+    else b.shadow[i] = lastShadow[i];
   }
+  if (sunMoved) lastSun = sc.hour;
   auto set4 = [](float* o, float x, float y, float z, float w) {
     o[0] = x, o[1] = y, o[2] = z, o[3] = w;
   };
@@ -2146,9 +2185,11 @@ void render(const Scene& sc) {
 
   // --- sun shadows
   barrier(cmd, shadowMap.image, VK_IMAGE_ASPECT_DEPTH_BIT,
-          VK_IMAGE_LAYOUT_UNDEFINED,
+          drawnOnce ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
           VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+  drawnOnce = true;
   for (int i = 0; i < kCascades; i++) {
+    if (!redraw[i]) continue;
     VkRenderingAttachmentInfo d{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     d.imageView = shadowLayer[i];
     d.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
@@ -2161,7 +2202,7 @@ void render(const Scene& sc) {
     ri.pDepthAttachment = &d;
     vkCmdBeginRendering(cmd, &ri);
     view(cmd, kShadowSize, kShadowSize, false);
-    drawList(cmd, slot, i, false, {sidesOf(b.shadow[i]), eye, sc.detail, sc.cull, std::max(sc.fade, 1e-4F)});
+    drawList(cmd, slot, i, false, {sidesOf(b.shadow[i]), eye, sc.detail * (i && pace.strained && sc.renderScale <= 0 ? 0.6F : 1.0F), sc.cull, std::max(sc.fade, 1e-4F)});
     vkCmdEndRendering(cmd);
   }
   barrier(cmd, shadowMap.image, VK_IMAGE_ASPECT_DEPTH_BIT,
@@ -2194,7 +2235,9 @@ void render(const Scene& sc) {
     deep.imageView = mirrorDepth.view, deep.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     deep.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, deep.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     VkRenderingInfo pass{VK_STRUCTURE_TYPE_RENDERING_INFO};
-    pass.renderArea.extent = {static_cast<uint32_t>(seenW), static_cast<uint32_t>(seenH)};
+    // All of the picture, not only the part in use: what new memory held would
+    // get into the blurred ones.
+    pass.renderArea.extent = {static_cast<uint32_t>(mirrorW), static_cast<uint32_t>(mirrorH)};
     pass.layerCount = pass.colorAttachmentCount = 1;
     pass.pColorAttachments = &to, pass.pDepthAttachment = &deep;
     vkCmdBeginRendering(cmd, &pass);
@@ -2300,13 +2343,14 @@ void render(const Scene& sc) {
   blitMips(cmd, hdr.image, drawW, drawH, hdrMips);
   const auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
   const float* extra = nullptr;
+  uint32_t extraSize = 32;
   auto fullScreen = [&](VkPipeline p, VkDescriptorSet from, const float* four) {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 0,
                             1, &from, 0, nullptr);
     // Four numbers: the sizes. The first passes take more: `extra`.
     vkCmdPushConstants(cmd, toneLayout, stages, 0, 16, four);
-    if (extra) vkCmdPushConstants(cmd, toneLayout, stages, 16, 32, extra);
+    if (extra) vkCmdPushConstants(cmd, toneLayout, stages, 16, extraSize, extra);
     vkCmdDraw(cmd, 3, 1, 0, 0);
   };
   auto into = [&](Img& im, int w, int h, VkPipeline p, VkDescriptorSet from,
@@ -2332,6 +2376,7 @@ void render(const Scene& sc) {
   const float sizes[4] = {static_cast<float>(drawW), static_cast<float>(drawH),
                           static_cast<float>(width), static_cast<float>(height)};
   // Shade in corners and rays of sunlight, at half the size.
+  float sunU = 0.5F, sunV = 0.5F, sunThere = 0;
   {
     // Where the sun stands on the picture, and how much of it to show there.
     const float to[3] = {disc.x, disc.y, disc.z};
@@ -2344,6 +2389,8 @@ void render(const Scene& sc) {
       const float off = std::max({-u, u - 1, -v, v - 1, 0.0F});
       rays = sc.rays * (1 - sc.clouds) * std::clamp(1 - off / 0.45F, 0.0F, 1.0F);
     }
+    sunU = u, sunV = v;
+    sunThere = at[3] > 0.05F && isDay && std::max({-u, u - 1, -v, v - 1}) < 0 ? 1 - std::min(sc.clouds, 1.0F) : 0.0F;
     const float lens[8] = {tanY * aspect, tanY, nearAt, rays, u, v, rays, 0};
     const int halfW = std::max(width / 2, 1), halfH = std::max(height / 2, 1);
     const int partW = std::clamp(drawW / 2, 1, halfW), partH = std::clamp(drawH / 2, 1, halfH);
@@ -2355,9 +2402,12 @@ void render(const Scene& sc) {
   }
   // Low sun colours the rays most.
   const float strong = 0.16F + 0.30F * std::clamp(1 - disc.y * 1.6F, 0.0F, 1.0F);
-  const float finish[8] = {std::clamp(sc.corners, 0.0F, 1.0F), 1, std::clamp(sc.ink, 0.0F, 1.0F), 0,
-                           now.light[0] * strong, now.light[1] * strong, now.light[2] * strong, 0};
-  extra = finish;
+  float finish[24] = {std::clamp(sc.corners, 0.0F, 1.0F), 1, std::clamp(sc.ink, 0.0F, 1.0F), sunU,
+                      now.light[0] * strong, now.light[1] * strong, now.light[2] * strong, sunV};
+  std::memcpy(finish + 8, sc.grade, sizeof sc.grade);
+  finish[20] = nearAt / std::max(sc.focus, 0.1F), finish[21] = std::clamp(sc.blur, 0.0F, 1.0F);
+  finish[22] = std::clamp(sc.flare, 0.0F, 1.0F) * sunThere, finish[23] = 1 / aspect;
+  extra = finish, extraSize = sizeof finish;
   if (scale < 1.0F) {
     into(small, drawW, drawH, pToneSmall, toneSet, sizes);
     extra = nullptr;

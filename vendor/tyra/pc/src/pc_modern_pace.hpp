@@ -2,9 +2,12 @@
 # TyraX PC target - Sharp Enough in the engine: how large the 3D is drawn.
 # Licensed under Apache License 2.0
 #
-# A port of the governor of the Godot plugin "Sharp Enough"
+# Grown out of the governor of the Godot plugin "Sharp Enough"
 # (github.com/Fett-Ohart/Sharp-Enough), Copyright (c) 2026 Joshua C.,
-# MIT license.
+# MIT license. What differs here: a new size costs the engine nothing, so it
+# acts within a few pictures; it dares a step up to see whether that fits; and a
+# heads-up learns how much more work it brings, not how small it once got, so
+# that it holds on any card, at any size.
 #
 # It knows nothing of graphics: it is told how long pictures took (sample) and
 # says how large the next one should be drawn (evaluate). Tested by itself in
@@ -15,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <sstream>
@@ -33,36 +37,67 @@ class Pace {
   float step = 0.05F;         // sizes to settle on are multiples of this
   float mostDown = 0.15F;     // the largest single way down
   float budget = 1000.0F / 60.0F;  // milliseconds a picture may take
-  float dropAt = 0.95F;       // smaller when the slow ones pass this much of it
-  float raiseAt = 0.80F;      // larger only if that would stay under this much
-  size_t window = 30;         // pictures looked at
-  float slowEnd = 0.9F;       // judge by the slowest tenth, not by the average
-  float settle = 0.35F;       // seconds before new times count after a change
-  float raiseWait = 2.0F;     // seconds of ease before going up
+  float dropAt = 0.96F;       // smaller when the slow ones pass this much of it
+  float raiseAt = 0.87F;      // larger only if that would stay under this much
+  float dareAt = 0.82F;       // under this much it dares a step up all the same
+  int window = 12;            // pictures looked at
+  float slowEnd = 0.85F;      // judge by the slow ones, not by the average
+  int settle = 4;             // pictures after a change that don't count yet
+  float raiseWait = 0.8F;     // seconds of ease before going up
+  float dareWait = 20.0F;     // at most this long before it dares again
   float hitch = 4.0F;         // this many budgets is a hiccup, and ignored...
   int hitchRun = 3;           // ...unless so many come in a row
   bool onlyIfCard = true;     // smaller doesn't help a slow processor
   /** Changes glide in small steps, so that nobody sees one. */
-  float glide = 0.02F, glideDown = 0.06F, glideUp = 0.2F, glideBraced = 0.02F;
-  float urgentAt = 1.3F;      // so far over budget it glides twice as fast
+  float glide = 0.02F, glideDown = 0.03F, glideUp = 0.05F, glideBraced = 0.0F;
+  float urgentAt = 1.2F;      // so far over budget it goes all the way at once
   float quickBack = 4.0F;     // the way back after a heads-up is this much faster
+  float expects = 1.6F;       // a heads-up nobody knows yet: this much more work
+  float braceMore = 1.1F;     // and a little to spare on what is known
   bool learnFixed = true;     // learn the part of the time that size can't change
 
   enum class Limit { Unknown, None, Card, Processor };
   float scale = 1.0F, target = 1.0F, fixedMs = 0.0F;
   Limit limit = Limit::Unknown;
+  bool strained = false;  // smaller won't do: the engine should save elsewhere
   std::string why;  // of the last change: "load", "headroom" or "brace"
 
-  /** One picture's times in milliseconds; 0 = not known. `now` in seconds. */
-  void sample(float frameMs, float cardMs, float processorMs, double now) {
-    if (now < settleUntil || gliding()) return;
+  /** Settings by name, "raiseAt=0.9 window=8", to try them without building. */
+  void set(const std::string& words) {
+    std::istringstream all(words);
+    for (std::string w; all >> w;) {
+      const size_t cut = w.find('=');
+      if (cut == std::string::npos) continue;
+      const float v = std::strtof(w.c_str() + cut + 1, nullptr);
+      const std::map<std::string, float*> parts = {{"dropAt", &dropAt}, {"raiseAt", &raiseAt}, {"dareAt", &dareAt}, {"slowEnd", &slowEnd}, {"raiseWait", &raiseWait}, {"dareWait", &dareWait},
+                                                   {"glide", &glide}, {"glideDown", &glideDown}, {"glideUp", &glideUp}, {"glideBraced", &glideBraced}, {"urgentAt", &urgentAt},
+                                                   {"quickBack", &quickBack}, {"expects", &expects}, {"braceMore", &braceMore}, {"mostDown", &mostDown}};
+      const std::string name = w.substr(0, cut);
+      if (const auto p = parts.find(name); p != parts.end()) *p->second = v;
+      if (name == "window") window = std::max(4, static_cast<int>(v));
+      if (name == "settle") settle = std::max(0, static_cast<int>(v));
+    }
+  }
+
+  /** One picture's times in milliseconds; 0 = not known. `now` in seconds.
+   * `sureMs`: the part of the card's time that size surely can't change. */
+  void sample(float frameMs, float cardMs, float processorMs, double now, float sureMs = 0) {
+    if (gliding()) return;
+    if (unsettled > 0) return void(unsettled--);
+    (void)now;
     if (frameMs > budget * hitch) {
       if (++hitches < hitchRun) return;
     } else {
       hitches = 0;
     }
     push(frame, frameMs), push(card, cardMs), push(processor, processorMs);
-    if (probeScale > 0 && card.size() >= std::min<size_t>(window, 20)) {
+    sure = sure <= 0 ? sureMs : sure + (sureMs - sure) * 0.2F;
+    if (frame.size() >= 3) {
+      const float full = predict(cardMs > 0 ? at(card, slowEnd) : at(frame, slowEnd), scale, 1);
+      if (braces.empty()) usual = usual <= 0 ? full : usual + (full - usual) * 0.2F;
+      for (auto& [token, b] : braces) b.peak = std::max(b.peak, full);
+    }
+    if (probeScale > 0 && card.size() >= static_cast<size_t>(window)) {
       learnFixedPart(probeScale, probeLoad, scale, at(card, 0.5F, true));
       probeScale = -1;
     }
@@ -85,18 +120,22 @@ class Pace {
   bool gliding() const { return std::fabs(scale - target) > 0.0005F; }
 
   /** A heads-up: something heavy is about to start. The size goes down now, not
-   * after the first slow pictures. `cap` is the largest size meanwhile, less
-   * than 0 = what was learned from this reason before. `seconds` less than 0 =
-   * until released. */
+   * after the first slow pictures: call it a fifth of a second before. `cap` is
+   * the largest size meanwhile; less than 0 = by how much more work this reason
+   * brought before. `seconds` less than 0 = until released. */
   int brace(const std::string& reason, float cap, double seconds, double now) {
+    Brace b;
     if (cap < 0) {
       const auto known = learned.find(reason);
-      cap = known == learned.end() ? 0.85F : known->second;
+      const float more = known == learned.end() ? expects : known->second * braceMore;
+      const float still = fixed(usual) * more, room = budget * raiseAt - still;
+      cap = usual <= 0 ? 0.85F : room <= 0 ? 0 : down(std::sqrt(room / std::max(usual * more - still, 0.001F)));
+      // Smaller alone won't do, and one knows it already.
+      if (usual > 0 && known != learned.end() && cap < floorBraced()) strained = true, strainedAt = now;
     }
-    Brace b;
     b.reason = reason, b.cap = std::clamp(cap, floorBraced(), most);
     b.until = seconds >= 0 ? now + seconds : std::numeric_limits<double>::infinity();
-    b.lowest = b.before = target;
+    b.before = target, b.usual = usual;
     braces[++lastToken] = b;
     return lastToken;
   }
@@ -117,7 +156,8 @@ class Pace {
     return r;
   }
 
-  /** What it learned for each reason, a line each, to keep between sessions. */
+  /** What it learned for each reason, a line each, to keep between sessions:
+   * how many times the usual work it brought. */
   std::string remembered() const {
     std::ostringstream s;
     s.imbue(std::locale::classic());
@@ -132,7 +172,7 @@ class Pace {
       s.imbue(std::locale::classic());
       float cap = 0;
       std::string reason;
-      if (s >> cap && s.get() == ' ' && std::getline(s, reason) && !reason.empty() && std::isfinite(cap)) learned[reason] = std::clamp(cap, floorBraced(), most);
+      if (s >> cap && s.get() == ' ' && std::getline(s, reason) && !reason.empty() && std::isfinite(cap) && cap >= 1) learned[reason] = std::clamp(cap, 1.0F, 6.0F);
     }
   }
   float learnedFor(const std::string& reason) const {
@@ -148,7 +188,8 @@ class Pace {
   /** Forgets the last pictures' times: after a pause, or in a new place. */
   void forget(double now) {
     frame.clear(), card.clear(), processor.clear();
-    calmSince = -1, settleUntil = now + settle;
+    (void)now;
+    calmSince = -1, unsettled = settle;
   }
 
   float frameMs() const { return at(frame, slowEnd); }
@@ -157,34 +198,36 @@ class Pace {
 
   /** The card's time at another size, from its time at this one. */
   float predict(float load, float from, float to) const {
-    const float fixed = std::min(fixedMs, load * 0.6F);
-    return fixed + (load - fixed) * (to * to) / (from * from);
+    const float still = fixed(load);
+    return still + (load - still) * (to * to) / (from * from);
   }
 
  private:
   struct Brace {
     std::string reason;
-    float cap = 1, lowest = 1, before = 1;
+    float cap = 1, before = 1, usual = 0, peak = 0;
     double until = 0;
-    bool dropped = false;
   };
   std::vector<float> frame, card, processor;
   std::map<int, Brace> braces;
   std::map<std::string, float> learned;
-  double settleUntil = 0, calmSince = -1, nextGlide = 0;
-  int lastToken = 0, hitches = 0, fixedSamples = 0;
+  double calmSince = -1, nextGlide = 0, raisedAt = -1e9, nextRaise = 0, strainedAt = 0;
+  int unsettled = 0, lastToken = 0, hitches = 0, fixedSamples = 0, regrets = 0;
   float recoverTo = 0, probeScale = -1, probeLoad = 0;
+  float usual = 0;  // the slow pictures' time at full size, without a heads-up
+  float sure = 0;
   bool urgent = false;
 
   void push(std::vector<float>& to, float v) {
     to.push_back(v);
-    if (to.size() > window) to.erase(to.begin(), to.end() - static_cast<std::ptrdiff_t>(window));
+    if (to.size() > static_cast<size_t>(window)) to.erase(to.begin(), to.end() - window);
   }
   static float at(std::vector<float> v, float part, bool middle = false) {
     if (v.empty()) return 0;
     std::sort(v.begin(), v.end());
     return v[middle ? v.size() / 2 : static_cast<size_t>(std::lround(static_cast<float>(v.size() - 1) * part))];
   }
+  float fixed(float load) const { return std::min(std::max(fixedMs, sure), load * 0.75F); }
   float down(float v) const { return std::floor(v / step + 0.0001F) * step; }
   float floorBraced() const { return std::min(leastBraced, least); }
   float floorNow() const { return braced() ? floorBraced() : least; }
@@ -199,7 +242,7 @@ class Pace {
     const bool less = target < scale;
     float wait = less ? glideDown : glideUp;
     if (less && why == "brace") wait = glideBraced;
-    else if (less && urgent) wait *= 0.5F;
+    else if (less && urgent) wait = 0;
     if (scale < recoverTo - 0.001F && !less) wait /= quickBack;
     scale = less ? std::max(scale - glide, target) : std::min(scale + glide, target);
     if (gliding())
@@ -209,7 +252,7 @@ class Pace {
   }
 
   void decide(double now, float top) {
-    if (frame.size() < std::min<size_t>(window, 10)) return;
+    if (frame.size() < 5) return;
     const float f = frameMs(), c = cardMs(), p = processorMs();
     // Waiting for the screen, a picture takes as long as the screen says however
     // busy the card is, so the card's own time is the honest one.
@@ -218,15 +261,24 @@ class Pace {
     limit = !known ? Limit::Unknown
             : c < budget * 0.7F && f < budget * 1.1F ? Limit::None
             : p > c * 1.15F && c < budget * dropAt ? Limit::Processor : Limit::Card;
+    if (strained && load < budget * 0.75F && !braced() && now - strainedAt > 1) strained = false;
     if (load > budget * dropAt || f > budget * 1.25F) {
       calmSince = -1;
-      if ((onlyIfCard && known && limit == Limit::Processor) || target <= floorNow() + 0.001F) return;
-      const float fixed = std::min(fixedMs, load * 0.6F), room = budget * raiseAt - fixed;
-      const float want = room <= 0 ? 0 : target * std::sqrt(room / std::max(load - fixed, 0.001F));
+      if (onlyIfCard && known && limit == Limit::Processor) return;
+      // Up was a mistake: it takes longer until the next try.
+      if (now - raisedAt < 4) regrets = std::min(regrets + 1, 6), raisedAt = -1e9;
+      nextRaise = now + std::min(raiseWait * static_cast<float>(1 << regrets), dareWait);
+      if (target <= floorNow() + 0.001F) {
+        if (known) strained = true, strainedAt = now;
+        return;
+      }
+      const float still = fixed(load), room = budget * raiseAt - still;
+      const float want = room <= 0 ? 0 : target * std::sqrt(room / std::max(load - still, 0.001F));
       urgent = load > budget * urgentAt;
-      change(std::max(std::clamp(down(want), target - mostDown, target - step), floorNow()), now, "load");
+      change(std::max(std::clamp(down(want), target - (urgent ? 1 : mostDown), target - step), floorNow()), now, "load");
       return;
     }
+    if (now - raisedAt > 4 && raisedAt > 0) regrets = 0;
     // A heads-up that went under the everyday floor is over: up to it at once.
     if (target < least - 0.001F && !braced()) return change(std::min(least, top), now, "headroom");
     // Heavy work comes in bursts. Going up in the pauses would only make the
@@ -235,15 +287,18 @@ class Pace {
       calmSince = -1;
       return;
     }
+    // As far as surely fits; one step to see, if only the guess says no.
     const float up = std::min(down(target + step + 0.0001F), top);
-    if (predict(load, target, up) >= budget * raiseAt) {
+    float to = up;
+    while (to + step <= std::min(top, target + 0.151F) + 0.0001F && predict(load, target, to + step) < budget * raiseAt) to += step;
+    if (predict(load, target, up) >= budget * raiseAt && load >= budget * dareAt) {
       calmSince = -1;
       return;
     }
     if (calmSince < 0)
       calmSince = now;
-    else if (now - calmSince >= waitToRaise())
-      change(up, now, "headroom");
+    else if (now - calmSince >= waitToRaise() && now >= nextRaise)
+      raisedAt = now, change(std::min(to, top), now, "headroom");
   }
 
   float waitToRaise() {
@@ -255,23 +310,20 @@ class Pace {
   void change(float to, double now, const char* reason) {
     to = std::clamp(to, floorNow(), most);
     if (std::fabs(to - target) < 0.001F) return;
-    const bool load = std::string(reason) == "load";
     // The time before a calm step up, to learn the fixed part afterwards. A way
     // down mostly comes from the load itself changing, which would mislead.
     if (learnFixed && std::string(reason) == "headroom" && !braced() && card.size() >= 10 && !gliding()) probeScale = scale, probeLoad = at(card, 0.5F, true);
-    if (!load) urgent = false;
+    if (std::string(reason) != "load") urgent = false;
     target = to, why = reason, calmSince = -1;
-    for (auto& [token, b] : braces) b.lowest = std::min(b.lowest, target), b.dropped |= load;
     nextGlide = std::min(nextGlide, now);
   }
 
   void learn(const Brace& b) {
-    if (b.reason.empty()) return;
-    // Pushed down all the same: remember how low. Never needed: a step less.
-    const float seen = b.dropped ? b.lowest : b.cap + step;
+    if (b.reason.empty() || b.usual <= 0 || b.peak <= 0) return;
+    const float seen = std::clamp(b.peak / b.usual, 1.0F, 6.0F);
     const auto old = learned.find(b.reason);
-    const float mean = ((old == learned.end() ? seen : old->second) + seen) / 2;
-    learned[b.reason] = std::clamp(std::round(mean / step) * step, floorBraced(), most);
+    // Quick to believe in more, slow to forget.
+    learned[b.reason] = old == learned.end() ? seen : old->second + (seen - old->second) * (seen > old->second ? 0.7F : 0.2F);
   }
 
   // Two times at two sizes tell what did not shrink: time = fixed + k * size^2.

@@ -10,7 +10,8 @@ under it as that release's notes, and the release's own page carries the date.
 
 ## 2.25.0
 
-- **Sharp Enough is part of the Modern engine.** A PC game draws its 3D a little smaller while the graphics card is short of time and sharp again when there is room; menus and text always stay sharp. A game can give a heads-up before something heavy starts, so the picture is ready before the first slow moment, and it learns how much each kind needs ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/pc-target.md)).
+- **Sharp Enough is part of the Modern engine.** A PC game draws its 3D a little smaller while the graphics card is short of time and sharp again when there is room; menus and text always stay sharp. It acts within a few pictures and learns how heavy each kind of moment is. A game can give a heads-up before something heavy starts, so the picture is ready before the first slow moment, and it learns how much each kind needs ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/pc-target.md)).
+- **Shadows cost less.** Far shadows are drawn by turns instead of with every picture; nothing looks different.
 - **More than 60 pictures a second.** A Modern game may follow the screen's own rate, with a setting for screens with adaptive sync.
 
 - **Real reflections.** In a Modern game a mirror shows the world in front of it, your own character included, and so does water: clear when it is still, broken up and blurry when it is wavy. Bronze and polished stone show it softly. A game can turn it down or off.

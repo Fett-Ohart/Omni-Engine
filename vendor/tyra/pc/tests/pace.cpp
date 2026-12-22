@@ -112,19 +112,19 @@ int main() {
   }
   {
     Game s(9);
+    s.run(2);
     int token = s.g.brace("ai_dm", -1, -1, s.t);
-    s.card = 30, s.run(4);
-    const float reached = s.g.scale;
+    s.card = 20, s.run(4);
     s.g.release(token), s.card = 9, s.run(20);
     const float learned = s.g.learnedFor("ai_dm");
-    check(learned < 0.85F && learned >= reached - 0.001F, "learns to go lower next time", learned);
+    check(learned > 1.8F && learned < 2.7F, "learns how much more work it brings, really 2.2 times", learned);
     Pace later;
     later.remember(s.g.remembered());
-    check(same(later.learnedFor("ai_dm"), learned), "and remembers it in another session", later.learnedFor("ai_dm"));
-    later.remember("nonsense\nnan x\n0.7\n9 much\n\n-5 less");
-    check(later.learnedFor("much") <= 1 && later.learnedFor("less") >= 0.649F && later.learnedFor("x") < 0, "a broken file does no harm");
+    check(std::fabs(later.learnedFor("ai_dm") - learned) < 0.006F, "and remembers it in another session", later.learnedFor("ai_dm"));
+    later.remember("nonsense\nnan x\n0.7 old\n900 much\n\n-5 less");
+    check(later.learnedFor("much") <= 6 && later.learnedFor("less") < 0 && later.learnedFor("x") < 0 && later.learnedFor("old") < 0, "a broken or an older file does no harm");
     token = s.g.brace("ai_dm", -1, -1, s.t), s.run(2), s.g.release(token);
-    check(s.g.learnedFor("ai_dm") > learned, "and less low when it wasn't needed", s.g.learnedFor("ai_dm"));
+    check(s.g.learnedFor("ai_dm") < learned && s.g.learnedFor("ai_dm") > 1.5F, "and slowly forgets when it wasn't needed", s.g.learnedFor("ai_dm"));
   }
   {
     Game s(15);
@@ -202,6 +202,55 @@ int main() {
     }
     std::printf("  six heavy moments: %d slow pictures without a heads-up, %d with\n", slow[0], slow[1]);
     check(slow[1] * 2 < slow[0], "a heads-up at least halves the slow pictures", slow[1]);
+  }
+  {  // As measured on a Radeon RX 6800 at 4K, 120 a second: part of the work
+     // doesn't care about the size, and after a light spell the card's own speed
+     // needs a tenth of a second to come up.
+    int slow[2], first[2] = {0, 0};
+    float calm = 1;
+    for (int told = 0; told < 2; told++) {
+      Game s(8.8F);
+      s.g.budget = 1000.0F / 120, s.g.least = 0.5F, s.g.leastBraced = 0.45F, s.screen = false;
+      const auto part = [&](double sec, float card, float fixed, bool rise) {
+        for (double end = s.t + sec, from = s.t; s.t < end;) {
+          const float up = rise ? 1 + 0.4F * std::max(0.0F, 1 - static_cast<float>(s.t - from) / 0.1F) : 1;
+          s.card = card * up, s.fixed = fixed * up, s.run(1.01 / 60);
+        }
+      };
+      part(6, 8.8F, 1.2F, false), s.slow = 0;
+      for (int k = 0; k < 8; k++) {
+        const int token = told ? s.g.brace("heavy", -1, -1, s.t) : 0;
+        part(0.25, 8.8F, 1.2F, false);
+        const int was = s.slow;
+        part(2, 14, 2.4F, true), first[told] += s.slow - was;
+        if (told) s.g.release(token);
+        part(4, 8.8F, 1.2F, false);
+      }
+      slow[told] = s.slow;
+      if (told) calm = s.g.scale;
+    }
+    std::printf("  the measured card: %d slow pictures without a heads-up, %d with (%d and %d in the heavy moments)\n", slow[0], slow[1], first[0], first[1]);
+    check(first[1] * 4 < first[0], "a heads-up comes before the slow pictures, not after", first[1]);
+    check(calm >= 0.85F, "and the size comes back in the calm four seconds between", calm);
+  }
+  {  // A calm scene that fits at a larger size must not stay small.
+    Game s(20);
+    s.g.budget = 1000.0F / 120, s.g.least = 0.5F, s.fixed = 1.5F, s.screen = false;
+    s.run(5), s.card = 8.0F;
+    for (const double end = s.t + 8; s.t < end;) s.run(0.1);
+    check(s.g.scale >= 0.9F, "a calm scene gets its size back within eight seconds", s.g.scale);
+  }
+  {
+    Game s(30);
+    s.fixed = 22, s.run(5);
+    check(s.g.strained, "says so when smaller doesn't help");
+    s.card = 8, s.fixed = 2, s.run(8);
+    check(!s.g.strained, "and when it is over");
+  }
+  {
+    Pace p;
+    p.set("raiseAt=0.9 window=2 nonsense glideUp=0.1 x=");
+    check(same(p.raiseAt, 0.9F) && p.window == 4 && same(p.glideUp, 0.1F), "takes settings by name");
   }
   std::printf("pace: %d checks, %d failed\n", checks, failed);
   return failed != 0;
