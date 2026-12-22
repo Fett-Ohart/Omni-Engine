@@ -143,6 +143,10 @@ validation layers.
   `TYRA_PC_PACE="raiseAt=0.9 window=8"` or `M::tunePace`. Tests: `cmake --build
   <folder> --target tyra-pc-test-pace`, then run it. Tuned on numbers from a
   Radeon RX 6800 at 4K and 120 Hz.
+- **Packed pictures.** `M::makePacked(w, h, mips, M::Packed::BC7, blocks, bytes)`
+  takes what a `.dds` file holds after its header, the largest size first. 265
+  pictures up to 4096 wide load in a few seconds that way. It answers -1 on a
+  card without them (phones), so keep a plain one for that case.
 - **A pipeline for each material.** `kMaterial` in `modern_common.glsl` leaves out
   of the big mesh shader what a material doesn't need; use `MATERIAL` there, not
   `p.material`. `noise()` reads its random numbers from a small picture

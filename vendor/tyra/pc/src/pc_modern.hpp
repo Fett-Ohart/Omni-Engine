@@ -241,6 +241,14 @@ void freeMesh(int mesh);
 int makeSimpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most = 0.05F);
 /** Nothing waits for the card: the picture travels with the next render(). */
 int makeTexture(int w, int h, const unsigned char* rgba);
+/** A picture already packed into blocks of 4 x 4 dots, as .dds files hold it:
+ * a quarter of the memory on the card, or an eighth, and nothing to work out.
+ * `blocks` holds the mips one after another, the largest first, `bytes` in all;
+ * fewer than there could be is fine. BC1 has no soft alpha, BC7 looks best.
+ * Colours are read as display values, like makeTexture's, so sRGB files too.
+ * -1 = this card can't, or too few bytes (then nothing is made). */
+enum class Packed { BC1, BC3, BC7 };
+int makePacked(int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes);
 /** Another picture in its place, for everything that shows it: a small one first,
  * then the sharp one when somebody comes near. */
 void setTexture(int texture, int w, int h, const unsigned char* rgba);

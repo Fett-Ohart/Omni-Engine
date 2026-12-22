@@ -387,6 +387,7 @@ struct PicCopy {
   VkDeviceSize at;
   VkImage to;
   int w, h, mips;
+  int block = 0;  // bytes of 4 x 4 dots, if packed: then every mip is there
 };
 struct Going {  // let go of, but a picture on its way may still show it
   uint64_t until;
@@ -463,10 +464,29 @@ std::pair<VkBuffer, VkDeviceSize> onWay(const void* data, VkDeviceSize size) {
 }
 
 void blitMips(VkCommandBuffer cmd, VkImage image, int w, int h, int mips);
+VkDeviceSize packedBytes(int w, int h, int block) {
+  return static_cast<VkDeviceSize>((w + 3) / 4) * static_cast<VkDeviceSize>((h + 3) / 4) * static_cast<VkDeviceSize>(block);
+}
 
 void sendAll(VkCommandBuffer cmd) {
   for (const PicCopy& p : picCopies) {
     barrier(cmd, p.to, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    if (p.block) {
+      std::vector<VkBufferImageCopy> all;
+      VkDeviceSize at = p.at;
+      for (int m = 0; m < p.mips; m++) {
+        const int w = std::max(p.w >> m, 1), h = std::max(p.h >> m, 1);
+        VkBufferImageCopy c{};
+        c.bufferOffset = at;
+        c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, static_cast<uint32_t>(m), 0, 1};
+        c.imageExtent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
+        all.push_back(c);
+        at += packedBytes(w, h, p.block);
+      }
+      vkCmdCopyBufferToImage(cmd, p.from, p.to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<uint32_t>(all.size()), all.data());
+      barrier(cmd, p.to, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+      continue;
+    }
     VkBufferImageCopy c{};
     c.bufferOffset = p.at;
     c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -1709,18 +1729,17 @@ void setMesh(int mesh, const std::vector<Vertex>& v,
 }
 
 namespace {
-Tex onItsWay(int w, int h, const unsigned char* rgba) {
-  int mips = 1;
-  while ((std::max(w, h) >> mips) > 0) mips++;
+// An empty picture in the shared blocks.
+Tex roomFor(int w, int h, int mips, VkFormat format, VkImageUsageFlags more) {
   Tex t;
   VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   ii.imageType = VK_IMAGE_TYPE_2D;
-  ii.format = VK_FORMAT_R8G8B8A8_UNORM;
+  ii.format = format;
   ii.extent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
   ii.mipLevels = static_cast<uint32_t>(mips);
   ii.arrayLayers = 1;
   ii.samples = VK_SAMPLE_COUNT_1_BIT;
-  ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+  ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | more;
   check(vkCreateImage(device(), &ii, nullptr, &t.img.image), "image");
   VkMemoryRequirements req;
   vkGetImageMemoryRequirements(device(), t.img.image, &req);
@@ -1732,15 +1751,17 @@ Tex onItsWay(int w, int h, const unsigned char* rgba) {
   vi.format = ii.format;
   vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, ii.mipLevels, 0, 1};
   check(vkCreateImageView(device(), &vi, nullptr, &t.img.view), "image view");
+  return t;
+}
+Tex onItsWay(int w, int h, const unsigned char* rgba) {
+  int mips = 1;
+  while ((std::max(w, h) >> mips) > 0) mips++;
+  const Tex t = roomFor(w, h, mips, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
   const auto [from, at] = onWay(rgba, static_cast<VkDeviceSize>(w) * static_cast<VkDeviceSize>(h) * 4);
   picCopies.push_back({from, at, t.img.image, w, h, mips});
   return t;
 }
-}  // namespace
-
-int makeTexture(int w, int h, const unsigned char* rgba) {
-  prepare();
-  const Tex t = onItsWay(w, h, rgba);
+int keep(const Tex& t) {
   int id = static_cast<int>(texs.size());
   if (freeTexs.empty()) texs.push_back(t);
   else id = freeTexs.back(), freeTexs.pop_back(), texs[static_cast<size_t>(id)] = t;
@@ -1752,6 +1773,28 @@ int makeTexture(int w, int h, const unsigned char* rgba) {
   if (!pictureNo) sendNow();
   else sendIfMuch();
   return id;
+}
+}  // namespace
+
+int makeTexture(int w, int h, const unsigned char* rgba) {
+  prepare();
+  return keep(onItsWay(w, h, rgba));
+}
+
+int makePacked(int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes) {
+  prepare();
+  const VkFormat format = how == Packed::BC1 ? VK_FORMAT_BC1_RGBA_UNORM_BLOCK : how == Packed::BC3 ? VK_FORMAT_BC3_UNORM_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
+  VkPhysicalDeviceFeatures can;
+  vkGetPhysicalDeviceFeatures(physicalDevice(), &can);
+  const int block = how == Packed::BC1 ? 8 : 16;
+  if (!can.textureCompressionBC || w < 1 || h < 1 || w % 4 || h % 4 || mips < 1 || (std::max(w, h) >> (mips - 1)) < 1) return -1;
+  VkDeviceSize need = 0;
+  for (int m = 0; m < mips; m++) need += packedBytes(std::max(w >> m, 1), std::max(h >> m, 1), block);
+  if (bytes < need) return -1;
+  const Tex t = roomFor(w, h, mips, format, 0);
+  const auto [from, at] = onWay(blocks, need);
+  picCopies.push_back({from, at, t.img.image, w, h, mips, block});
+  return keep(t);
 }
 
 void setTexture(int texture, int w, int h, const unsigned char* rgba) {
