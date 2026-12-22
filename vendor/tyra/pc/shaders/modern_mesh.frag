@@ -1,12 +1,12 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "modern_common.glsl"
-#include "modern_leaf.glsl"
 #include "modern_fade.glsl"
 layout(set = 1, binding = 0) uniform sampler2D uTex;
 layout(set = 1, binding = 1) uniform sampler2D uNormal;
 layout(set = 1, binding = 2) uniform sampler2D uRough;
 layout(set = 1, binding = 3) uniform sampler2D uGlow;
+#include "modern_leaf.glsl"
 layout(location = 0) in vec3 vWorld;
 layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec2 vUV;
@@ -263,17 +263,27 @@ void main() {
   } else if (MATERIAL == 5) {
     albedo = linear(terrain(vWorld, n, vColor.r, vColor.g));
   } else if (MATERIAL == 2) {
-    if (leafHole(vUV)) discard;
-    m.through = 0.45;
-    albedo *= mix(0.85 + 0.3 * hash(floor(vUV)), 1.0, flat_ * 0.8);
-    albedo *= mix(vec3(1.0), vec3(1.02, 1.18, 0.80), s.season.x);
+    vec2 card = floor(vUV);  // each has its own shade
+    float leafy = 1.0;
+    if (vUV.x < 0.0) {
+      Far f = farTree(vUV, vNormal);
+      albedo = linear(f.color.rgb * min(vColor.rgb, 1.0));
+      n = f.face, leafy = f.leaf, card = floor(vUV * 26.0);
+    } else {
+      if (leafHole(vUV)) discard;
+      // A surface with a normal picture is the far stand-in's, not the leaves'.
+      if (p.tint.w > 0.5) albedo = linear(min(vColor.rgb, 1.0));
+    }
+    m.through = 0.45 * leafy;
+    albedo *= mix(1.0, mix(0.85 + 0.3 * hash(card), 1.0, flat_ * 0.8), leafy);
+    albedo *= mix(vec3(1.0), vec3(1.02, 1.18, 0.80), s.season.x * leafy);
     float year = max(s.season.y, s.season.z);
     if (year > 0.0) {
       // Trees turn one by one, and on each some leaves before the others.
-      float own = noise(vWorld.xz * 0.09 + 11.0), turn = clamp(year * 1.9 - own * 0.6 - hash(floor(vUV) + 5.1) * 0.35, 0.0, 1.0);
-      float hue = clamp(noise(vWorld.xz * 0.055) * 1.5 - 0.35 + (hash(floor(vUV) + 8.8) - 0.5) * 0.35, 0.0, 1.0);
+      float own = noise(vWorld.xz * 0.09 + 11.0), turn = clamp(year * 1.9 - own * 0.6 - hash(card + 5.1) * 0.35, 0.0, 1.0);
+      float hue = clamp(noise(vWorld.xz * 0.055) * 1.5 - 0.35 + (hash(card + 8.8) - 0.5) * 0.35, 0.0, 1.0);
       vec3 leaf = mix(mix(kLeafFirst, kLeafThen, smoothstep(0.0, 0.5, hue)), kLeafLast, smoothstep(0.5, 1.0, hue));
-      albedo = mix(albedo, linear(leaf) * clamp(dot(albedo, vec3(0.25, 0.65, 0.10)) / 0.16, 0.6, 1.4), turn);
+      albedo = mix(albedo, linear(leaf) * clamp(dot(albedo, vec3(0.25, 0.65, 0.10)) / 0.16, 0.6, 1.4), turn * leafy);
     }
   } else if (MATERIAL == 4) {
     outColor = vec4(air(albedo * mix(5.5, 3.2, s.world.z), vWorld), 1.0);
@@ -330,7 +340,8 @@ void main() {
     outColor = vec4(mirrored(int(-p.more.w) - 1, vec2(0.0), 0.0), 0.0);
     return;
   }
-  float shadow = sunlight(vWorld, n);
+  // A flat stand-in must not stand in its own shadow: look past it to the sun.
+  float shadow = sunlight(MATERIAL == 2 && vUV.x < 0.0 ? vWorld + s.sunDir.xyz * 4.0 : vWorld, n);
   if (MATERIAL == 7 && p.more.w > 0.0) {  // a mirror with a picture of its own
     vec3 even = normalize(vNormal);
     vec2 at = mirrorShift(n, gl_FrontFacing ? even : -even) * 0.5;

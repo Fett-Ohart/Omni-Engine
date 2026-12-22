@@ -187,6 +187,9 @@ struct Scene {
    * flowers, turning leaves and straw, leaves fallen from the trees, and snow
    * lying on whatever faces up (nobody with a skeleton is snowed in). */
   float spring = 0.0F, autumn = 0.0F, bare = 0.0F, snow = 0.0F;
+  /** How much the light from below has the land's colour (green, straw, snow):
+   * 1 = out in the grass, 0 = a town of stone, where it would tint every wall. */
+  float meadow = 1.0F;
   /** Under a roof no snow lies and nothing gets wet. Boxes: x, z, half width, half depth, turn, and
    * the height of the roof's underside; the nearest 8 are used. */
   std::vector<float> roofs;

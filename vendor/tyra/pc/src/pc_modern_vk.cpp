@@ -2210,7 +2210,7 @@ void render(const Scene& sc) {
   }
   // Starlight has no direction: it lifts the shade and the sky itself.
   const float starry = std::clamp(sc.starlight, 0.0F, 1.0F) * now.stars;
-  b.night[0] = starry, b.night[1] = 1 + 4.5F * starry;
+  b.night[0] = starry, b.night[1] = 1 + 4.5F * starry, b.night[2] = std::clamp(sc.meadow, 0.0F, 1.0F);
   for (int c = 0; c < 3; c++) now.top[c] *= 1 + 1.2F * starry, now.horizon[c] *= 1 + 1.5F * starry;
   // The light itself never lies flat, or shadows would run to the horizon.
   const V3 sun = unit({disc.x, std::max(disc.y, 0.16F), disc.z});

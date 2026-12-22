@@ -219,12 +219,20 @@ validation layers.
   the names for `surfaceType("wood")` live in `src/pc_style.hpp`, and
   `makeSurface` adds pictures for colour, bumps, roughness/metal and glow.
   [The painterly rules](pc-style.md) say which numbers to stay inside.
+- **Flat stand-ins for far trees.** `makeStandIn` (`pc_modern_stand.hpp`) draws
+  a tree from eight sides while loading and gives a card of two triangles that
+  turns to the eye, or to the sun for its shadow. Make it the last `Draw::lod`
+  of the leaves, put its surface on that same Draw, and let the trunk end
+  (`gone`) where it begins. Light, autumn, bare winter branches and snow stay
+  as on the real tree. The trunk has to stand at x = z = 0.
 - **Light that lives.** `Scene::bounce` lets lit walls and ground shine back on
   what is beside them, from the picture itself; `Scene::adjust` dazzles for a
   moment after a dark place (it always settles on the painted look);
   `Scene::motion` smears what moves past, never what is as near as `player`;
   `Scene::hot` and `heat` make the air tremble over fires and far, hot land.
   All are off by default.
+- **Light from below** has the land's colour: grass green, straw, snow. In a
+  town of stone or indoors set `Scene::meadow` to 0, or every wall turns green.
 - **Soft particles.** `Material::Haze` draws smoke, sparks, drops, flames and
   bubbles as cards that never write depth: one mesh from `makeCard()`, one
   instance from `card()` for each, the furthest first. Smoke is lit like
