@@ -191,6 +191,13 @@ validation layers.
   deeper blue sky, stronger sun and darker shade; clouds take it back, nights
   stay the same. `Scene::paleNight` lightens the shade of a night, for a fight
   under storm clouds where one has to see what is coming.
+- **Painted skies.** Four dials of `Scene`, 0 to 1 and off by default: `heaps`
+  = tall clouds standing over the horizon, lit from the sun's side and coloured
+  by a low sun; `streaks` = thin ones high up, along `Scene::wind`; `rainbow` =
+  opposite the sun, so by day and only while the sun is low; `aurora` = curtains
+  of light over the north (-z) of a night. They are worked out for each dot of
+  sky (`modern_sky.frag`); what is at 0 is skipped, and the sky is then as it
+  was. Mirrors and water show them too. Not timed on a graphics card yet.
 - **What is in front, first.** With `Scene::depthFirst` the things in view are
   drawn into the depth before anything is coloured, so a dot is coloured once
   and not once for everything behind it: 1 = things without holes, which need

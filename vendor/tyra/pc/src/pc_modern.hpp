@@ -154,6 +154,12 @@ struct Scene {
   /** 0 = a dark night, 1 = a sky so full of stars that one can walk by it. */
   float starlight = 0.0F;
   float clouds = 0.0F;  // 0 = fair weather, 1 = a low grey sky and no sun
+  /** A painted sky, 0..1 each; 0 = none of it, and then it costs nothing.
+   * heaps = tall clouds standing over the horizon, lit from the sun's side;
+   * streaks = thin ones high up, drawn out by the wind; rainbow = opposite the
+   * sun, so only while that is low enough; aurora = curtains of light over the
+   * north (-z) of a night. */
+  float heaps = 0.0F, streaks = 0.0F, rainbow = 0.0F, aurora = 0.0F;
   /** Fog lying on the land: 0 = none, 1 = one sees some 25 metres. It thins out
    * going up, so from a mountain one looks over it. */
   float mist = 0.0F;

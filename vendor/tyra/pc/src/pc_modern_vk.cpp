@@ -197,7 +197,7 @@ struct SceneBlock {
       player[4], world[4], cloud[4], disc[4], lampAt[4],
       dark[16][4], darkHow[16], darkMore[4], cel[4], season[4],
       roof[8][4], roofMore[8][4], clip[4], mirrorSize[3][4], mirrorMore[4],
-      moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4], around[4];
+      moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4], around[4], paint[4];
 };
 struct Push {
   int skin, cascade, material;
@@ -2661,6 +2661,7 @@ void render(const Scene& sc) {
   set4(b.sunColor, now.light[0], now.light[1], now.light[2], std::clamp(sc.clouds, 0.0F, 1.0F));
   set4(b.skyTop, now.top[0], now.top[1], now.top[2], groundShift);
   set4(b.skyHorizon, now.horizon[0], now.horizon[1], now.horizon[2], std::clamp(sc.mist, 0.0F, 1.0F));
+  set4(b.paint, std::clamp(sc.heaps, 0.0F, 1.0F), std::clamp(sc.streaks, 0.0F, 1.0F), isDay ? std::clamp(sc.rainbow, 0.0F, 1.0F) : 0, isDay ? 0 : std::clamp(sc.aurora, 0.0F, 1.0F));
   set4(b.disc, disc.x, disc.y, disc.z, isDay ? 0.0F : 1.0F);
   // Where daylight doesn't come, nearest first.
   int shut = 0;
