@@ -94,6 +94,7 @@ that only touch the PS2 side are offered back upstream.
 | 83 | Conversations: *Tools > Conversations* (parts, answers, conditions on saved values and World Facts, voice recordings, Try it), a *Conversation* choice in Properties, three flow nodes, `--talk`, and `examples/conversations`. The player is generated game code, only in projects that have one, so it runs on PS2, Xbox and PC. 2.27.0 | Editor, codegen (no engine change) |
 | 85 | Modern path, all off or unchanged by default: Sharp Enough built in (the 3D's size follows the graphics card's own time; heads-ups with `brace` and `release`), any frame rate and adaptive sync with `Pc::frameRate()`, far shadows by turns, a pipeline for each material, soft particles (`Material::Haze`), reflections (`Material::Mirror`, water, `Scene::mirrors`), the time of year (`Scene::spring`, `autumn`, `bare`, `snow`, `roofs`), low fog, wet ground and wind (`Scene::mist`, `wet`, `wind`), colour moods, background blur and lens flare. 2.28.0 | PC target (no PS2 or Xbox change) |
 | 87 | The front page: a detailed street in the Modern look, and Sharp Enough measured as a plugin and built in | Docs (no engine change) |
+| NN | The front page: newer pictures of the detailed street, with see-through glass | Docs (no engine change) |
 
 ## Platform rule
 
