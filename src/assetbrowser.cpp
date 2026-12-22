@@ -2754,14 +2754,14 @@ void App::drawAssetBrowserModals() {
                           (int)assetWavefrontUsers(rel).size();
             if (n > 0) ++referenced;
             if (n > 0)
-                ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s - %d reference(s)",
+                ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.75f, 0.3f, 1.0f)), "%s - %d reference(s)",
                                    nameOf(rel).c_str(), n);
             else
                 ImGui::TextDisabled("%s", nameOf(rel).c_str());
         }
         ImGui::EndChild();
         if (referenced > 0)
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
+            ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.75f, 0.3f, 1.0f)),
                                "%d file(s) are still in use: objects keep their\n"
                                "path and show as missing, materials revert to plain\n"
                                "color, audio references are cleared.", referenced);

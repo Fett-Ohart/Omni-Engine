@@ -124,7 +124,7 @@ bool App::roadDrawViewport(ImVec2 imgPos, ImVec2 avail, bool imageHovered, bool 
     const ImVec2 panelPos(imgPos.x + scaled(8.0f), imgPos.y + scaled(32.0f));
     ImGui::SetCursorScreenPos(ImVec2(panelPos.x + scaled(6.0f), panelPos.y + scaled(6.0f)));
     ImGui::BeginGroup();
-    ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.35f, 1.0f), "Draw road");
+    ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.82f, 0.35f, 1.0f)), "Draw road");
     ImGui::SetNextItemWidth(scaled(180.0f));
     if (ImGui::BeginCombo("Preset##roaddraw", pr->name.c_str())) {
         for (const roadpresets::Preset* p : roadpresets::all(project_.settings.roadPresets)) {
@@ -1210,7 +1210,7 @@ bool App::drawRoadTabRoad(SceneObject& o) {
             committed = true;
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
             ImGui::SetTooltip("When two roads of the SAME priority meet and both name this\n"
-                              "material, TyraX generates a terrain-hugging junction patch at\n"
+                              "material, Omni generates a terrain-hugging junction patch at\n"
                               "build. Different priorities never make a patch: the higher road\n"
                               "runs through.");
     }

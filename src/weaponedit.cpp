@@ -14,6 +14,7 @@
 // Everything is App:: methods declared in app.hpp; the file is separate only
 // to keep app.cpp's panel section readable (the assetbrowser.cpp precedent).
 
+#include "theme.hpp"
 #include "app.hpp"
 
 #include <algorithm>
@@ -502,7 +503,7 @@ void App::drawWeaponViewmodelPreview(const WeaponDef& w) {
         ImGui::TextDisabled("\"%s\" is a placeholder shape, not a model.",
                             vm->name.c_str());
     } else if (w.animMode == 1 && !animatedModel) {
-        ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.35f, 1.0f),
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.55f, 0.35f, 1.0f)),
                            "Clip mode, but \"%s\" is a static model - nothing "
                            "will animate.",
                            vm->name.c_str());
@@ -912,12 +913,12 @@ void App::drawWeaponEditorWindow() {
 
             if (w.animMode == 1) {
                 if (!vm) {
-                    ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.35f, 1.0f),
+                    ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.55f, 0.35f, 1.0f)),
                                        "No viewmodel object - pick one in the "
                                        "Viewmodel tab.");
                 } else if (!animated) {
                     ImGui::TextColored(
-                        ImVec4(1.0f, 0.55f, 0.35f, 1.0f),
+                        theme::legible(ImVec4(1.0f, 0.55f, 0.35f, 1.0f)),
                         "\"%s\" is not an animated model, so no clip will\n"
                         "resolve (harmless - the weapon just will not move).\n"
                         "Give it a .glb/.fbx, or switch back to Procedural.",

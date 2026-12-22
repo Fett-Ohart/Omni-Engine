@@ -43,8 +43,8 @@
 #endif
 
 #define AppName "TyraX"
-#define AppPublisher "doctorspider42"
-#define AppUrl "https://github.com/doctorspider42/tyraX"
+#define AppPublisher "Rune Paw Games"
+#define AppUrl "https://github.com/Fett-Ohart/TyraX-Omni"
 
 [Setup]
 ; Never change AppId: it is what makes an install an UPDATE of the previous one

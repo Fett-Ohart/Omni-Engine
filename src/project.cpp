@@ -9029,7 +9029,7 @@ std::string load(Project& out, const std::string& projectDir) {
         }
     }
     if (tyraPath.empty())
-        return "Not a TyraX Omni project (no .tyra file): " + projectDir;
+        return "Not an Omni project (no .tyra file): " + projectDir;
     std::ifstream f(tyraPath, std::ios::binary);
     if (!f) return "Cannot open project file: " + tyraPath.string();
     std::stringstream ss;
@@ -9057,17 +9057,17 @@ std::string load(Project& out, const std::string& projectDir) {
         std::string wrote;
         if (const auto* v = root.find("editorVersion")) wrote = v->stringOr("");
         return tyraPath.filename().string() + " was saved by a newer editor" +
-               (wrote.empty() ? "" : " (TyraX Omni " + wrote + ")") +
+               (wrote.empty() ? "" : " (Omni " + wrote + ")") +
                ": project format v" + std::to_string(out.formatVersionOnDisk) +
-               ", this editor (TyraX Omni " + version::kEditorVersion +
+               ", this editor (Omni " + version::kEditorVersion +
                ") reads up to v" + std::to_string(version::kFormatVersion) +
-               ". Update TyraX Omni to open this project.";
+               ". Update Omni to open this project.";
     }
     if (out.formatVersionOnDisk < version::kMinFormatVersion) {
         return tyraPath.filename().string() +
                " is in project format v" +
                std::to_string(out.formatVersionOnDisk) +
-               ", which this editor (TyraX Omni " + version::kEditorVersion +
+               ", which this editor (Omni " + version::kEditorVersion +
                ") no longer reads - it reads v" +
                std::to_string(version::kMinFormatVersion) + " to v" +
                std::to_string(version::kFormatVersion) + ".";
