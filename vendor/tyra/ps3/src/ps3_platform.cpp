@@ -555,7 +555,7 @@ void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
 }  // namespace Tyra
 
 // The devkit's picture grab (pc_platform.cpp has the PC's): not on PS3 yet.
-int ps2_screenshot(void*, unsigned int, unsigned int, unsigned int,
-                   unsigned int, unsigned int, unsigned int) {
+extern "C" int ps2_screenshot(void*, unsigned int, unsigned int, unsigned int,
+                              unsigned int, unsigned int, unsigned int) {
   return 0;
 }

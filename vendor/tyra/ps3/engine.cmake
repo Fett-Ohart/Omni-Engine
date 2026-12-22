@@ -72,3 +72,15 @@ target_link_options(tyra_ps3 INTERFACE -Wl,--wrap=main)
 add_executable(omni-ps3-hello ${PC_DIR}/samples/hello/src/main.cpp)
 target_link_libraries(omni-ps3-hello PRIVATE tyra_ps3)
 ps3_program(omni-ps3-hello ${PC_DIR}/samples/hello/res)
+
+# --- a game the editor generated (as on PC and Xbox) ---
+# Build it in the editor (or with --build) first: that bakes bin/.
+set(TYRA_PS3_GAME "" CACHE PATH "A TyraX project to build for the PS3")
+if(TYRA_PS3_GAME)
+  file(GLOB_RECURSE GAME_SOURCES ${TYRA_PS3_GAME}/src/*.cpp)
+  list(FILTER GAME_SOURCES EXCLUDE REGEX "/src/vu0?/")
+  add_executable(omni-ps3-game ${GAME_SOURCES})
+  target_include_directories(omni-ps3-game PRIVATE ${TYRA_PS3_GAME}/inc ${TYRA_PS3_GAME}/src)
+  target_link_libraries(omni-ps3-game PRIVATE tyra_ps3)
+  ps3_program(omni-ps3-game ${TYRA_PS3_GAME}/bin)
+endif()

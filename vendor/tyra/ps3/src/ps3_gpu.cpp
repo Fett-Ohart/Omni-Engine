@@ -217,6 +217,10 @@ void present() {
   shownOne = true;
 
   rsxSetWriteBackendLabel(context, kFrameLabel, ++frame);
+  // Hand over what is written so far first: gcmSetFlip moves the graphics
+  // chip's stop mark on by its own size alone, which is past the end of the
+  // commands when some of them were not handed over yet.
+  rsxFlushBuffer(context);
   gcmSetFlip(context, back);
   rsxFlushBuffer(context);
   gcmSetWaitFlip(context);
