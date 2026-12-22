@@ -29,6 +29,7 @@ stands in for the PS2 hardware:
 | `vendor/tyra/pc/src/pc_platform.cpp` | The window (GLFW, OpenGL 3.3 core), frame begin/end, 60 Hz pacing, and the static pipeline's draw: one OpenGL draw per bag, with the same lighting maths as the VU1 programs (directional lights, the dynamic spot and point lights with their cone and falloff, GS fog, per-texture repeat or clamp). The shadow mask (`RendererCoreAlphaMask`) runs on the stencil buffer, and `ps2_screenshot` (the game's own screenshot) reads a copy of the last frame. |
 | `vendor/tyra/pc/src/pc_kernel.cpp` | The EE kernel's threads and semaphores on real host threads, so the engine's helper threads (music streamer, audio feed) run unchanged. |
 | `vendor/tyra/pc/src/pc_audio.cpp` | `audsrv` on the sound card through miniaudio: the PCM music stream with its fill-buffer callback, and 48 voices playing SPU2 ADPCM samples (decoded when loaded), mixed at 48 kHz. No sound card: a silent device keeps the same timing. |
+| `vendor/tyra/pc/src/pc_modern_sound.cpp`, `pc_modern_speaker.cpp` | The mixer of a Modern game, beside `audsrv` and only in the Vulkan build ([Sound in a Modern game](modern-sound.md)). |
 | `vendor/tyra/pc/src/pc_memcard.cpp` | `libmc` on a folder: saves are ordinary files under `$TYRA_PC_SAVE_DIR` (default `pc-memcard/` next to where the game runs). |
 | `vendor/tyra/pc/plugins/` | Plugins: folders with a Lua script that a PC game loads when it starts ([Plugins for your game](plugins-for-games.md)). `-DTYRA_PC_PLUGINS=OFF` leaves them out; the environment variable `TYRA_PC_PLUGINS` names another plugins folder. |
 | `vendor/tyra/pc/src/pc_pad.cpp` | `libpad` for the engine: an Xbox-style controller through GLFW's gamepad mapping, or the keyboard on pad 1. |
@@ -178,7 +179,10 @@ validation layers.
   the patch. Both count for a thing of size
   1, more for bigger ones. Over the last fifth of a distance (`Scene::fade`)
   both are drawn, each in its own share of the dots, so nothing pops.
-  `Stats::steps` is the card's time for each step of a picture.
+  `Stats::steps` is the card's time for each step of a picture; the last,
+  `steps[6]`, is smoothing the edges (all of the picture, whatever is in it).
+  With `Scene::depthFirst` the grass comes between finding out what is in front
+  and colouring the rest, so the ground it covers costs nothing.
 - **Behind hills and houses.** `makeHider` takes a simple shape that stays
   inside a hill or a house, `hide` puts it in a frame. The processor draws them
   into a small depth picture (`src/pc_modern_hide.hpp`, 256 x 144) and leaves
@@ -187,6 +191,28 @@ validation layers.
   for 32 thousand triangles and ten thousand things; `Stats::hidden` and
   `Stats::hideMs` tell. Without a hider nothing changes. Test:
   `tools/verify-hide-picture.cpp`.
+- **Bold days.** `Scene::vivid` (0 to 1, off by default) gives a clear day a
+  deeper blue sky, stronger sun and darker shade; clouds take it back, nights
+  stay the same. `Scene::paleNight` lightens the shade of a night, for a fight
+  under storm clouds where one has to see what is coming.
+- **Running water.** `Material::Stream` is a sheet of water that goes somewhere:
+  a brook, rapids, a waterfall. The game makes the mesh; u = metres across, v =
+  seconds since the water set out, so where it runs faster its pattern is drawn
+  out by itself. Vertex colours say the rest: red 0 in the middle to 1 at the
+  rim, where it frays; green how wild, 0 a calm brook to 1 white water; blue
+  how deep, metres / 2. Seen from both sides, sorted
+  with glass, no shadow, never solid. Two sheets one before the other make a
+  fall one can look into; spray is `makeCard()` puffs.
+- **Painted skies.** Four dials of `Scene`, 0 to 1 and off by default: `heaps`
+  = tall clouds standing over the horizon, lit from the sun's side and coloured
+  by a low sun; `streaks` = thin ones high up, along `Scene::wind`; `rainbow` =
+  opposite the sun, so by day and only while the sun is low; `aurora` = curtains
+  of light over the north (-z) of a night. They are worked out for each dot of
+  sky (`modern_sky.frag`); what is at 0 is skipped, and the sky is then as it
+  was. Mirrors and water show them too. What drifts (clouds, northern lights)
+  has no fine lines, so in pictures more than 720 dots high it is drawn on
+  fewer, down to half as many each way, and laid over the sky;
+  `TYRA_PC_CLOUDS_FULL=1` draws it dot by dot, to compare.
 - **What is in front, first.** With `Scene::depthFirst` the things in view are
   drawn into the depth before anything is coloured, so a dot is coloured once
   and not once for everything behind it: 1 = things without holes, which need
@@ -227,7 +253,8 @@ validation layers.
   the second only gives light. Left alone, both are the one moon of before.
 - **Crowds.** Any number of bodies with joints. Each is left out when it is out
   of view, with the balls round what hangs on its joints as its outline, so no
-  raised arm is cut off. `makeSimpler` makes the simpler meshes for `Draw::lod`
+  raised arm is cut off. `makeSimpler` (or `simplerShape`, on
+  any thread, then `makeMesh`) makes the simpler meshes for `Draw::lod`
   by itself (meshoptimizer, optional: without `vendor/meshoptimizer` it makes
   none). A game of 60 foxes of 45 thousand triangles went from 12.6 to 5.0
   million triangles a picture, 2.7 of them the village.
@@ -258,6 +285,14 @@ validation layers.
   Clear things are drawn the furthest first, one draw after the other, never
   hide anything behind them and throw no shadow. What stands opposite isn't seen
   in them: that takes `Material::Mirror`.
+- **Fur.** `Material::Fur` draws a body's furry parts once more over the body, with
+  the same skin, in 5 to 18 thin layers with holes in them, the more the nearer
+  it is: together they look like single hairs. `Surface::fur` is their length in
+  metres. The corners' colour says how much of it grows there (alpha) and how
+  large the picture is there (red, metres to one width / 4). Give it a simpler
+  mesh than the body and a `Draw::gone` of some 9 m. It throws no shadow, isn't
+  shown in mirrors, lies flat when wet and is followed by `Scene::steady`. Seen
+  in software drawing only, not timed on a card.
 - **Flat stand-ins for far trees.** `makeStandIn` (`pc_modern_stand.hpp`) draws
   a tree from eight sides while loading and gives a card of two triangles that
   turns to the eye, or to the sun for its shadow. Make it the last `Draw::lod`
@@ -274,6 +309,28 @@ validation layers.
   full-size picture than FSR 1, standing (27.7 against 27.0 dB) and turning
   (27.2 against 27.0). Things without joints that move, and grass in the wind,
   are not followed and get a little softer.
+- **In-between pictures.** `Scene::between` shows a made-up picture between
+  every two drawn ones (`modern_between.frag`, `pc_modern_between.hpp`): each
+  spot stands half way along the way it went, by the camera's movement and
+  `modern_ways`. What the game lays over the 3D is laid over it as well, not
+  made up. The game then draws at half the screen's rate at most, and
+  `Pc::frameRate()` and Sharp Enough go by that. The two pictures reach the
+  screen in a queue, so the window waits for the screen whatever `Pc::Screen`
+  says. The drawn picture comes one step of the screen later than without, so
+  what the hand does is seen later too. Below half the screen's rate the steps
+  get uneven. Transparent things, sparks and things without joints that move
+  are not followed and look double. `Stats::betweenMs` is what it takes.
+  To judge it: `TYRA_PC_BETWEEN_CHECK=1` with `TYRA_PC_SCREENSHOT=p%.png@60`
+  makes pictures of moments that were drawn too, `p00012-before.png` for
+  `p00011.png`. Running through the RPG's meadow they came out
+  at 35.8 dB (36.0 at 4K), against 28.1 for the picture before shown twice;
+  running and turning beside its village, 29.4 against 22.8. Look at 4K
+  as well: drawn outlines (`Scene::ink`) are three dots wide there, one at 720.
+  `modern_ways` is drawn shifted to the first sample of each dot, whose depth
+  is the one kept: a dot with a body's depth and no way would be taken for
+  something standing still, and leave a trace beside the body.
+  On a Radeon RX 6800 at 4K a made-up picture takes 2.0 to 2.4 ms, and turning
+  round, 60 drawn a second came out as 120 evenly spaced ones.
 - **Light that lives.** `Scene::bounce` lets lit walls and ground shine back on
   what is beside them, from the picture itself; `Scene::adjust` dazzles for a
   moment after a dark place (it always settles on the painted look);
@@ -303,7 +360,8 @@ validation layers.
   these is the scene drawn once more (`src/pc_modern_mirror.hpp`), so only
   `Scene::mirrors` of them, the largest on the screen, get a picture; the rest
   show the sky's colours, as does a mirror seen in a mirror.
-  Only the part of the screen the surface covers is drawn. A sheet of water is
+  Only the part of the screen the surface covers is drawn, cleared and blurred.
+  A sheet of water is
   looked at in pieces for that, and pieces behind a hider (`hide()`) don't
   count: a river's sheet may run on under the land without costing more.
   A mirror with `Draw::through` is a doorway instead: `leads` takes a spot at it
@@ -313,8 +371,40 @@ validation layers.
   round the eye. Moving whoever goes through is up to the game; it moves the
   camera only once the eye itself passes the doorway. `reflections` is
   the size of the pictures (0 = off), `mirrorGrass` adds grass to them, and
-  `Stats::steps[5]` is what they cost. Water at other heights, curved metal and
-  windows show no more than the sky yet.
+  `Stats::steps[5]` is what they cost. Lakes, ponds
+  and pools may lie at any heights: each height is a mirror of its own, up to 8
+  in a picture, and counts as one of `mirrors`. `Scene::water` is only the one
+  that is tried first. Sheets under 2 metres round, or less than 5 cm apart,
+  don't count as another water.
+- **Leaves that would hide the player.** `Scene::clearView` = metres round the
+  player's middle that are kept clear (1.1 fits a person, 0 = off, the
+  default): leaves between the eye and the player, and those right before the
+  eye, thin out to a few dots. This goes for `Material::Leaves` and for plain
+  things with `Draw::aside` (ferns); trunks, shadows and mirrors stay as
+  they are.
+- **Windows.** A mesh of `Material::Glow` glows day and night. With a surface
+  whose `room` is above 0, it is glass by day: the sky, clouds and houses
+  across the street (`Scene::around`, here up to 60 metres away) lie on it, and
+  behind it is a room with curtains, a cupboard or a shelf, that shifts as one
+  walks past. Nothing of the room is built; it is worked out in
+  `shaders/modern_window.glsl`, for less than half of what a dot of wall costs.
+  The picture's place of each corner says where on which window it is, see
+  `Surface::room` in `src/pc_modern.hpp`; it also tells coloured glass and
+  lanterns apart. At night all of it glows as it did.
+- **Curved shiny things.** `Scene::around` (dots a side, 128 is plenty; 0 = off,
+  the default) keeps a picture of all that lies round `Scene::player`: a cube,
+  one side of it drawn anew with every picture, small and with simple shapes.
+  Everything smooth enough shows it, blurred by its roughness: armour, a
+  kettle, rain pools, panes of `Material::Clear`, and mirrors without a picture
+  of their own. It is taken at one spot, so it fits what is near the player:
+  from 12 to 20 metres away it gives way to the sky's colours, and it is
+  slightly off for things beside the player. What is nearer than 0.6 metres to
+  the player's middle isn't in it; `Draw::around = false` leaves out the player,
+  who would hide the rest, so a round mirror doesn't show who holds it. Nor is
+  the sun itself, as its highlight is there already. After a jump of more than
+  5 metres the sky's colours fill in for a few pictures. One more small view of
+  the world is what it costs, also part of `Stats::steps[5]`
+  (`lookRound()` in `src/pc_modern_mirror.hpp`).
 - **Moods, blur and the lens.** `Scene::grade` is a small table the finished
   picture's colours go through; `mood()` makes one from a tint, saturation and
   contrast, `then()` joins two and `part()` weakens one. `tellApart()` makes one
@@ -324,6 +414,9 @@ validation layers.
   goes soft, and what is sharp keeps a clean edge. `Scene::flare` lets the sun
   play in the lens while nothing stands before it. All three are off by default
   and then cost nothing.
+- **River banks.** Land up to half a metre above `Scene::water` is sand and earth,
+  darkest where the water keeps it wet. The thin wash along the edge fades with
+  the daylight.
 - **The sea.** `Scene::sea` turns the water beyond a line on the map (a point
   and the way out) into a sea: rolling waves that come in sets, stand up in the
   shallows, break and leave a lace of foam, over sand that stays wet as far as
@@ -335,6 +428,12 @@ validation layers.
   the same sums as `shaders/modern_sea.glsl`, so change both. Far waves are
   part of the shading only, and the sea reflects in the picture `Scene::water`
   already pays for.
+- **Boats.** `Scene::hulls` names the boats of a picture, up to four: where each
+  is, and its rim at eight ribs from stern to bow. Water seen through that
+  opening isn't drawn, so nothing has to float higher than it should. Only what
+  is seen: how the boat rides the waves is up to the game.
+- **Shores.** `Scene::shore` says where land stands in the water; rings and
+  wakes turn back there, a little weaker, instead of running through.
 - **Moving water.** Name what touches the water in `Scene::stirs` (where, how
   wide, how hard): what `falls` in makes ring after ring, what pushes with every
   picture gets a wake. A square of 36 metres round the player really moves
@@ -391,6 +490,11 @@ objects: they must be identical. The Xbox target compiles every
 A controller is read through GLFW's gamepad mapping, Xbox layout: A = Cross,
 B = Circle, X = Square, Y = Triangle, bumpers and triggers = L1/R1/L2/R2,
 Back = Select, Start = Start, stick clicks = L3/R3.
+
+A game made for PC can also shake it: `Tyra::Platform::Pc::shake(heavy, light)`,
+each 0 to 1, said every picture (`src/pc_rumble.cpp`; Linux only so far). One
+that reads its keys itself calls `Pc::padKeys(false)`, and then controller 1 is
+only what the controller says. `padSetActDirect` still does nothing on PC.
 
 Without a controller, the keyboard is pad 1:
 
@@ -553,8 +657,8 @@ can answer:
 
 - **The Xbox target reuses this layer.** `vendor/tyra/xbox`
   ([docs/xbox-target.md](xbox-target.md)) compiles every file here except
-  `pc_platform.cpp` and `pc_pad.cpp`, with `NXDK` defined: keep anything
-  GLFW- or OpenGL-3.3-specific in those two files, and the rest portable to a
+  `pc_platform.cpp`, `pc_pad.cpp` and `pc_rumble.cpp`, with `NXDK` defined: keep
+  anything GLFW- or OpenGL-3.3-specific in those files, and the rest portable to a
   32-bit, exception-free nxdk build.
 
 - **The PS2 build does not change.** Every engine edit for the PC is either

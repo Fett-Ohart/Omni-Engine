@@ -317,6 +317,9 @@ add_executable(tyrax-editor
     src/chat_ui.cpp
     src/conversation.cpp
     src/conversations_ui.cpp
+    src/boxmap.cpp
+    src/story.cpp
+    src/story_ui.cpp
     src/credits_ui.cpp
     src/cutscene_ui.cpp
     src/devkit_ui.cpp

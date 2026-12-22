@@ -17,6 +17,7 @@
 #include <sstream>
 
 #include "audiopreview.hpp"
+#include "boxmap.hpp"
 #include "platform.hpp"
 #include "theme.hpp"
 #include "toolkit.hpp"
@@ -75,6 +76,39 @@ bool moveOrErase(std::vector<T>& v, int i, int action) {
     if (action == 2 && i + 1 < (int)v.size()) return std::swap(v[i], v[i + 1]), true;
     if (action == 3) return v.erase(v.begin() + i), true;
     return false;
+}
+
+// The parts as boxes; box 0 is the first part. Steps come first in a box, then
+// the answers, one row each.
+std::vector<boxmap::Box> mapOf(const talks::Conversation& c, const std::vector<talks::Problem>& problems) {
+    using talks::Step;
+    auto where = [&](const std::string& part) {
+        if (part.empty()) return boxmap::kEnd;
+        const int i = c.partIndex(part);
+        return i < 0 ? boxmap::kLost : i;
+    };
+    std::vector<boxmap::Box> out;
+    for (const talks::Part& p : c.parts) {
+        boxmap::Box b;
+        b.label = p.name;
+        b.tone = out.empty() ? 1 : 0;
+        for (const Step& s : p.steps) {
+            const bool some = !s.cond.what.empty();
+            switch (s.kind) {
+                case Step::Say: b.rows.push_back({s.who.empty() ? s.text : s.who + ": " + s.text, boxmap::kNowhere, some ? 1 : 0}); break;
+                case Step::SetValue: b.rows.push_back({"remember " + s.target, boxmap::kNowhere, 2}); break;
+                case Step::AddValue: b.rows.push_back({"add to " + s.target, boxmap::kNowhere, 2}); break;
+                case Step::SendEvent: b.rows.push_back({"event " + s.target, boxmap::kNowhere, 2}); break;
+                case Step::PlaySound: b.rows.push_back({"sound " + s.target, boxmap::kNowhere, 2}); break;
+                default: b.rows.push_back({some ? "if " + s.cond.what : "goes on", where(s.target), 1, some}); break;
+            }
+        }
+        for (const talks::Answer& a : p.answers) b.rows.push_back({a.text, where(a.part), 3, !a.cond.what.empty()});
+        out.push_back(std::move(b));
+    }
+    for (const talks::Problem& p : problems)
+        if (p.part >= 0 && p.part < (int)out.size()) out[p.part].hint = true;
+    return out;
 }
 
 ImU32 colour(const float* c, float a) {
@@ -429,6 +463,9 @@ void App::drawConversationsWindow() {
         if (starts.size() > 1) line += " +" + std::to_string(starts.size() - 1);
         ImGui::TextDisabled("%s", line.c_str());
     }
+    static const char* const kViews[] = {"Write", "Map"};
+    int view = talkMap_ ? 1 : 0;
+    if (ui::Segmented("##talk_view", kViews, 2, &view)) talkMap_ = view == 1;
     ImGui::Spacing();
 
     const std::vector<talks::Problem> problems = talks::check(project_, c);
@@ -436,246 +473,265 @@ void App::drawConversationsWindow() {
     const float leftW = std::max(scaled(170.0f), body.x * 0.18f);
     const float rightW = std::max(scaled(280.0f), body.x * 0.32f);
 
-    // --- the parts ----------------------------------------------------------
-    ImGui::BeginChild("##talk_parts", ImVec2(leftW, body.y));
-    ui::Caption("Parts");
-    for (int i = 0; i < (int)c.parts.size(); ++i) {
-        ImGui::PushID(i);
-        bool bad = false;
-        for (const talks::Problem& pr : problems) bad |= pr.part == i;
-        if (ui::ListRow(c.parts[i].name.c_str(), i == 0 ? "starts here" : "", i == talkPart_,
-                        ui::Glyph::Comment, bad ? ImGui::GetColorU32(sem.warn) : 0))
-            talkPart_ = i;
-        if (ImGui::IsItemHovered() && !c.parts[i].steps.empty())
-            ImGui::SetTooltip("%s", preview(c.parts[i].steps[0].text, 80).c_str());
-        ImGui::PopID();
-    }
-    if (ui::GhostButton("+ Part")) {
-        std::string name = "part";
-        for (int n = 2; c.partIndex(name) >= 0; ++n) name = "part " + std::to_string(n);
-        c.parts.push_back({name, {}, {}});
-        talkPart_ = (int)c.parts.size() - 1;
-        changed = true;
-    }
-    ImGui::EndChild();
-    ImGui::SameLine(0.0f, em);
-    if (c.parts.empty()) c.parts.push_back({"start", {}, {}});
-    talkPart_ = std::clamp(talkPart_, 0, (int)c.parts.size() - 1);
-
-    // --- the selected part, written out -------------------------------------
-    ImGui::BeginChild("##talk_part", ImVec2(body.x - leftW - rightW - em * 2.0f, body.y));
-    {
-        talks::Part& part = c.parts[talkPart_];
-        const float w = ImGui::GetContentRegionAvail().x;
-        if (talkRenameOf_ != part.name && !ImGui::IsAnyItemActive()) {
-            talkRenameOf_ = part.name;
-            talkPartName_ = part.name;
+    if (talkMap_) {
+        if (talkMapOf_ != selectedTalk_) talkMapOf_ = selectedTalk_, talkMapState_ = {};
+        talkPart_ = std::clamp(talkPart_, 0, std::max(0, (int)c.parts.size() - 1));
+        const boxmap::Result r = boxmap::draw("Map", mapOf(c, problems), talkMapState_, talkPart_,
+                                              ImVec2(body.x - rightW - em, body.y));
+        if (r.clicked >= 0) talkPart_ = r.clicked;
+        // Led back to the first part is fine here, unlike to a beginning that isn't one.
+        if (r.box >= 0 && r.box < (int)c.parts.size() && (r.to == boxmap::kEnd || r.to >= 0)) {
+            talks::Part& from = c.parts[r.box];
+            const std::string to = r.to < 0 ? "" : c.parts[r.to].name;
+            const int steps = (int)from.steps.size();
+            if (r.row < steps) from.steps[r.row].target = to;
+            else if (r.row - steps < (int)from.answers.size()) from.answers[r.row - steps].part = to;
+            changed = true;
         }
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("Part");
-        ImGui::SameLine();
-        field("##Part name", talkPartName_, "name", scaled(160.0f));
-        if (ImGui::IsItemDeactivatedAfterEdit()) {
-            if (!talkPartName_.empty() && c.partIndex(talkPartName_) < 0) {
-                for (talks::Part& p : c.parts) {
-                    for (talks::Step& s : p.steps)
-                        if (s.kind == talks::Step::GoTo && s.target == part.name)
-                            s.target = talkPartName_;
-                    for (talks::Answer& a : p.answers)
-                        if (a.part == part.name) a.part = talkPartName_;
-                }
-                part.name = talkPartName_;
-                changed = true;
+        ImGui::SameLine(0.0f, em);
+    } else {
+        // --- the parts ----------------------------------------------------------
+        ImGui::BeginChild("##talk_parts", ImVec2(leftW, body.y));
+        ui::Caption("Parts");
+        for (int i = 0; i < (int)c.parts.size(); ++i) {
+            ImGui::PushID(i);
+            bool bad = false;
+            for (const talks::Problem& pr : problems) bad |= pr.part == i;
+            if (ui::ListRow(c.parts[i].name.c_str(), i == 0 ? "starts here" : "", i == talkPart_,
+                            ui::Glyph::Comment, bad ? ImGui::GetColorU32(sem.warn) : 0))
+                talkPart_ = i;
+            if (ImGui::IsItemHovered() && !c.parts[i].steps.empty())
+                ImGui::SetTooltip("%s", preview(c.parts[i].steps[0].text, 80).c_str());
+            ImGui::PopID();
+        }
+        if (ui::GhostButton("+ Part")) {
+            std::string name = "part";
+            for (int n = 2; c.partIndex(name) >= 0; ++n) name = "part " + std::to_string(n);
+            c.parts.push_back({name, {}, {}});
+            talkPart_ = (int)c.parts.size() - 1;
+            changed = true;
+        }
+        ImGui::EndChild();
+        ImGui::SameLine(0.0f, em);
+        if (c.parts.empty()) c.parts.push_back({"start", {}, {}});
+        talkPart_ = std::clamp(talkPart_, 0, (int)c.parts.size() - 1);
+
+        // --- the selected part, written out -------------------------------------
+        ImGui::BeginChild("##talk_part", ImVec2(body.x - leftW - rightW - em * 2.0f, body.y));
+        {
+            talks::Part& part = c.parts[talkPart_];
+            const float w = ImGui::GetContentRegionAvail().x;
+            if (talkRenameOf_ != part.name && !ImGui::IsAnyItemActive()) {
+                talkRenameOf_ = part.name;
+                talkPartName_ = part.name;
             }
-            talkRenameOf_.clear();
-        }
-        int partAction = 0;
-        ImGui::SameLine();
-        if (ui::MoreButton("Part actions", ImGui::GetFrameHeight())) ImGui::OpenPopup("##part_more");
-        if (ImGui::BeginPopup("##part_more")) {
-            if (ImGui::Selectable("Move up")) partAction = 1;
-            if (ImGui::Selectable("Move down")) partAction = 2;
-            if (c.parts.size() > 1 && ImGui::Selectable("Delete part")) partAction = 3;
-            ImGui::EndPopup();
-        }
-
-        // One row's "..." menu; returns 1 up, 2 down, 3 delete.
-        auto rowMenu = [&](talks::Cond& cond) {
-            int action = 0;
-            if (ui::MoreButton("Row actions", ImGui::GetFrameHeight())) ImGui::OpenPopup("##row_more");
-            if (ImGui::BeginPopup("##row_more")) {
-                if (cond.what.empty()) {
-                    ImGui::SeparatorText("Only if");
-                    if (talkValueCombo("##Only if this value", cond.what, scaled(170.0f))) changed = true;
-                } else if (ImGui::Selectable("Always, no condition")) {
-                    cond = {};
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Part");
+            ImGui::SameLine();
+            field("##Part name", talkPartName_, "name", scaled(160.0f));
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                if (!talkPartName_.empty() && c.partIndex(talkPartName_) < 0) {
+                    for (talks::Part& p : c.parts) {
+                        for (talks::Step& s : p.steps)
+                            if (s.kind == talks::Step::GoTo && s.target == part.name)
+                                s.target = talkPartName_;
+                        for (talks::Answer& a : p.answers)
+                            if (a.part == part.name) a.part = talkPartName_;
+                    }
+                    part.name = talkPartName_;
                     changed = true;
                 }
-                ImGui::Separator();
-                if (ImGui::Selectable("Move up")) action = 1;
-                if (ImGui::Selectable("Move down")) action = 2;
-                if (ImGui::Selectable("Delete")) action = 3;
+                talkRenameOf_.clear();
+            }
+            int partAction = 0;
+            ImGui::SameLine();
+            if (ui::MoreButton("Part actions", ImGui::GetFrameHeight())) ImGui::OpenPopup("##part_more");
+            if (ImGui::BeginPopup("##part_more")) {
+                if (ImGui::Selectable("Move up")) partAction = 1;
+                if (ImGui::Selectable("Move down")) partAction = 2;
+                if (c.parts.size() > 1 && ImGui::Selectable("Delete part")) partAction = 3;
                 ImGui::EndPopup();
             }
-            return action;
-        };
-        auto complain = [&](int step) {
-            for (const talks::Problem& pr : problems)
-                if (pr.part == talkPart_ && pr.step == step) ui::StatusLine(1, pr.text.c_str());
-        };
-        complain(-1);
-        ImGui::Spacing();
 
-        const float more = ImGui::GetFrameHeight();
-        const float gap = ImGui::GetStyle().ItemSpacing.x;
-        int stepAction = 0, stepAt = -1;
-        for (int i = 0; i < (int)part.steps.size(); ++i) {
-            talks::Step& s = part.steps[i];
-            ImGui::PushID(i);
-            if (!s.cond.what.empty() && talkCondRow(s.cond)) changed = true;
-            const float right = ImGui::GetCursorPosX() + w - more;
-            switch (s.kind) {
-                case talks::Step::Say: {
-                    field("##Who", s.who, "nobody (narration)", scaled(150.0f));
-                    changed |= ImGui::IsItemDeactivatedAfterEdit();
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("The name shown. \"You\" = the player speaks. The name of\n"
-                                          "another object in the scene moves that one's mouth.");
-                    ImGui::SameLine();
-                    ImGui::SetNextItemWidth(scaled(110.0f));
-                    if (ImGui::BeginCombo("##Mood", talks::moodName(s.mood), ImGuiComboFlags_None)) {
-                        for (int m = 0; m < talks::kMoodCount; ++m)
-                            if (ImGui::Selectable(talks::moodName(m), m == s.mood)) {
-                                s.mood = m;
-                                changed = true;
-                            }
-                        ImGui::EndCombo();
-                    }
-                    ImGui::SameLine();
-                    ImGui::SetNextItemWidth(scaled(150.0f));
-                    changed |= talkSoundCombo("##Recording", s.target, "no recording", true);
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("A recording of these words, heard while they are on screen.\n"
-                                          "Import it on the Project panel's Audio page.");
-                    break;
-                }
-                case talks::Step::SetValue:
-                case talks::Step::AddValue: {
-                    ImGui::AlignTextToFramePadding();
-                    const bool set = s.kind == talks::Step::SetValue;
-                    if (ui::ChipButton(set ? "set" : "add to")) {
-                        s.kind = set ? talks::Step::AddValue : talks::Step::SetValue;
+            // One row's "..." menu; returns 1 up, 2 down, 3 delete.
+            auto rowMenu = [&](talks::Cond& cond) {
+                int action = 0;
+                if (ui::MoreButton("Row actions", ImGui::GetFrameHeight())) ImGui::OpenPopup("##row_more");
+                if (ImGui::BeginPopup("##row_more")) {
+                    if (cond.what.empty()) {
+                        ImGui::SeparatorText("Only if");
+                        if (talkValueCombo("##Only if this value", cond.what, scaled(170.0f))) changed = true;
+                    } else if (ImGui::Selectable("Always, no condition")) {
+                        cond = {};
                         changed = true;
                     }
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click to switch between set and add");
-                    ImGui::SameLine();
-                    changed |= talkValueCombo("##Value", s.target, scaled(160.0f));
-                    ImGui::SameLine();
-                    ImGui::SetNextItemWidth(scaled(80.0f));
-                    ImGui::DragFloat("##amount", &s.value, 0.1f, 0.0f, 0.0f, "%g");
-                    changed |= ImGui::IsItemDeactivatedAfterEdit();
-                    break;
+                    ImGui::Separator();
+                    if (ImGui::Selectable("Move up")) action = 1;
+                    if (ImGui::Selectable("Move down")) action = 2;
+                    if (ImGui::Selectable("Delete")) action = 3;
+                    ImGui::EndPopup();
                 }
-                case talks::Step::SendEvent:
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextUnformatted("send event");
-                    ImGui::SameLine();
-                    field("##Event", s.target, "event name", scaled(180.0f));
-                    changed |= ImGui::IsItemDeactivatedAfterEdit();
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("An On Event node with this name starts anything else:\n"
-                                          "a cutscene, a camera, an animation, a door.");
-                    break;
-                case talks::Step::PlaySound:
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextUnformatted("play sound");
-                    ImGui::SameLine();
-                    ImGui::SetNextItemWidth(scaled(220.0f));
-                    changed |= talkSoundCombo("##Sound", s.target, "<pick>", false);
-                    break;
-                case talks::Step::GoTo:
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::TextUnformatted("go to");
-                    ImGui::SameLine();
-                    changed |= talkPartCombo("##Go to part", c, s.target, scaled(180.0f));
-                    break;
-            }
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(right);
-            if (const int a = rowMenu(s.cond)) stepAction = a, stepAt = i;
-            if (s.kind == talks::Step::Say) {
-                words("##Words", s.text, w);
-                changed |= ImGui::IsItemDeactivatedAfterEdit();
-            }
-            complain(i);
+                return action;
+            };
+            auto complain = [&](int step) {
+                for (const talks::Problem& pr : problems)
+                    if (pr.part == talkPart_ && pr.step == step) ui::StatusLine(1, pr.text.c_str());
+            };
+            complain(-1);
             ImGui::Spacing();
-            ImGui::PopID();
-        }
-        if (stepAt >= 0) changed |= moveOrErase(part.steps, stepAt, stepAction);
 
-        auto addStep = [&](int kind) {
-            talks::Step s;
-            s.kind = kind;
-            if (kind == talks::Step::Say)  // the last one who spoke here goes on
-                for (const talks::Part& p : c.parts)
-                    for (const talks::Step& o : p.steps)
-                        if (o.kind == talks::Step::Say && !o.who.empty()) s.who = o.who;
-            part.steps.push_back(std::move(s));
-            changed = true;
-        };
-        static const std::pair<const char*, int> kAdd[] = {
-            {"+ Words", talks::Step::Say},         {"+ Remember", talks::Step::SetValue},
-            {"+ Send event", talks::Step::SendEvent}, {"+ Sound", talks::Step::PlaySound},
-            {"+ Go to part", talks::Step::GoTo}};
-        for (size_t k = 0; k < std::size(kAdd); ++k) {
-            ui::ChipFlow(ui::ChipButtonWidth(kAdd[k].first), k == 0);
-            if (ui::ChipButton(kAdd[k].first)) addStep(kAdd[k].second);
-        }
+            const float more = ImGui::GetFrameHeight();
+            const float gap = ImGui::GetStyle().ItemSpacing.x;
+            int stepAction = 0, stepAt = -1;
+            for (int i = 0; i < (int)part.steps.size(); ++i) {
+                talks::Step& s = part.steps[i];
+                ImGui::PushID(i);
+                if (!s.cond.what.empty() && talkCondRow(s.cond)) changed = true;
+                const float right = ImGui::GetCursorPosX() + w - more;
+                switch (s.kind) {
+                    case talks::Step::Say: {
+                        field("##Who", s.who, "nobody (narration)", scaled(150.0f));
+                        changed |= ImGui::IsItemDeactivatedAfterEdit();
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("The name shown. \"You\" = the player speaks. The name of\n"
+                                              "another object in the scene moves that one's mouth.");
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(scaled(110.0f));
+                        if (ImGui::BeginCombo("##Mood", talks::moodName(s.mood), ImGuiComboFlags_None)) {
+                            for (int m = 0; m < talks::kMoodCount; ++m)
+                                if (ImGui::Selectable(talks::moodName(m), m == s.mood)) {
+                                    s.mood = m;
+                                    changed = true;
+                                }
+                            ImGui::EndCombo();
+                        }
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(scaled(150.0f));
+                        changed |= talkSoundCombo("##Recording", s.target, "no recording", true);
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("A recording of these words, heard while they are on screen.\n"
+                                              "Import it on the Project panel's Audio page.");
+                        break;
+                    }
+                    case talks::Step::SetValue:
+                    case talks::Step::AddValue: {
+                        ImGui::AlignTextToFramePadding();
+                        const bool set = s.kind == talks::Step::SetValue;
+                        if (ui::ChipButton(set ? "set" : "add to")) {
+                            s.kind = set ? talks::Step::AddValue : talks::Step::SetValue;
+                            changed = true;
+                        }
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click to switch between set and add");
+                        ImGui::SameLine();
+                        changed |= talkValueCombo("##Value", s.target, scaled(160.0f));
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(scaled(80.0f));
+                        ImGui::DragFloat("##amount", &s.value, 0.1f, 0.0f, 0.0f, "%g");
+                        changed |= ImGui::IsItemDeactivatedAfterEdit();
+                        break;
+                    }
+                    case talks::Step::SendEvent:
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted("send event");
+                        ImGui::SameLine();
+                        field("##Event", s.target, "event name", scaled(180.0f));
+                        changed |= ImGui::IsItemDeactivatedAfterEdit();
+                        if (ImGui::IsItemHovered())
+                            ImGui::SetTooltip("An On Event node with this name starts anything else:\n"
+                                              "a cutscene, a camera, an animation, a door.");
+                        break;
+                    case talks::Step::PlaySound:
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted("play sound");
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(scaled(220.0f));
+                        changed |= talkSoundCombo("##Sound", s.target, "<pick>", false);
+                        break;
+                    case talks::Step::GoTo:
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted("go to");
+                        ImGui::SameLine();
+                        changed |= talkPartCombo("##Go to part", c, s.target, scaled(180.0f));
+                        break;
+                }
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(right);
+                if (const int a = rowMenu(s.cond)) stepAction = a, stepAt = i;
+                if (s.kind == talks::Step::Say) {
+                    words("##Words", s.text, w);
+                    changed |= ImGui::IsItemDeactivatedAfterEdit();
+                }
+                complain(i);
+                ImGui::Spacing();
+                ImGui::PopID();
+            }
+            if (stepAt >= 0) changed |= moveOrErase(part.steps, stepAt, stepAction);
 
-        ImGui::Spacing();
-        ui::Caption("The player answers");
-        int answerAction = 0, answerAt = -1;
-        for (int i = 0; i < (int)part.answers.size(); ++i) {
-            talks::Answer& a = part.answers[i];
-            ImGui::PushID(1000 + i);
-            if (!a.cond.what.empty() && talkCondRow(a.cond)) changed = true;
-            const float right = ImGui::GetCursorPosX() + w - more;
-            const float partW = scaled(190.0f);
-            const float arrow = ImGui::CalcTextSize("->").x;
-            field("##Answer", a.text, "what the player says", w - partW - more - arrow - gap * 3.0f);
-            changed |= ImGui::IsItemDeactivatedAfterEdit();
-            ImGui::SameLine();
-            ImGui::TextDisabled("->");
-            ImGui::SameLine();
-            changed |= talkPartCombo("##Leads to", c, a.part, partW);
-            ImGui::SameLine();
-            ImGui::SetCursorPosX(right);
-            if (const int act = rowMenu(a.cond)) answerAction = act, answerAt = i;
-            complain((int)part.steps.size() + i);
-            ImGui::PopID();
-        }
-        if (part.answers.empty()) {
-            const bool jumps = !part.steps.empty() && part.steps.back().kind == talks::Step::GoTo &&
-                               part.steps.back().cond.what.empty();
-            if (!jumps) ImGui::TextDisabled("No answers: the conversation ends here.");
-        }
-        if (answerAt >= 0) changed |= moveOrErase(part.answers, answerAt, answerAction);
-        if (ui::ChipButton("+ Answer")) {
-            part.answers.push_back({});
-            changed = true;
-        }
-        if (part.answers.size() > 6)
-            ui::StatusLine(1, "The game shows six answers at most.");
+            auto addStep = [&](int kind) {
+                talks::Step s;
+                s.kind = kind;
+                if (kind == talks::Step::Say)  // the last one who spoke here goes on
+                    for (const talks::Part& p : c.parts)
+                        for (const talks::Step& o : p.steps)
+                            if (o.kind == talks::Step::Say && !o.who.empty()) s.who = o.who;
+                part.steps.push_back(std::move(s));
+                changed = true;
+            };
+            static const std::pair<const char*, int> kAdd[] = {
+                {"+ Words", talks::Step::Say},         {"+ Remember", talks::Step::SetValue},
+                {"+ Send event", talks::Step::SendEvent}, {"+ Sound", talks::Step::PlaySound},
+                {"+ Go to part", talks::Step::GoTo}};
+            for (size_t k = 0; k < std::size(kAdd); ++k) {
+                ui::ChipFlow(ui::ChipButtonWidth(kAdd[k].first), k == 0);
+                if (ui::ChipButton(kAdd[k].first)) addStep(kAdd[k].second);
+            }
 
-        if (partAction) {
-            changed |= moveOrErase(c.parts, talkPart_, partAction);
-            if (partAction == 1 && talkPart_ > 0) --talkPart_;
-            if (partAction == 2 && talkPart_ + 1 < (int)c.parts.size()) ++talkPart_;
-            talkRenameOf_.clear();
+            ImGui::Spacing();
+            ui::Caption("The player answers");
+            int answerAction = 0, answerAt = -1;
+            for (int i = 0; i < (int)part.answers.size(); ++i) {
+                talks::Answer& a = part.answers[i];
+                ImGui::PushID(1000 + i);
+                if (!a.cond.what.empty() && talkCondRow(a.cond)) changed = true;
+                const float right = ImGui::GetCursorPosX() + w - more;
+                const float partW = scaled(190.0f);
+                const float arrow = ImGui::CalcTextSize("->").x;
+                field("##Answer", a.text, "what the player says", w - partW - more - arrow - gap * 3.0f);
+                changed |= ImGui::IsItemDeactivatedAfterEdit();
+                ImGui::SameLine();
+                ImGui::TextDisabled("->");
+                ImGui::SameLine();
+                changed |= talkPartCombo("##Leads to", c, a.part, partW);
+                ImGui::SameLine();
+                ImGui::SetCursorPosX(right);
+                if (const int act = rowMenu(a.cond)) answerAction = act, answerAt = i;
+                complain((int)part.steps.size() + i);
+                ImGui::PopID();
+            }
+            if (part.answers.empty()) {
+                const bool jumps = !part.steps.empty() && part.steps.back().kind == talks::Step::GoTo &&
+                                   part.steps.back().cond.what.empty();
+                if (!jumps) ImGui::TextDisabled("No answers: the conversation ends here.");
+            }
+            if (answerAt >= 0) changed |= moveOrErase(part.answers, answerAt, answerAction);
+            if (ui::ChipButton("+ Answer")) {
+                part.answers.push_back({});
+                changed = true;
+            }
+            if (part.answers.size() > 6)
+                ui::StatusLine(1, "The game shows six answers at most.");
+
+            if (partAction) {
+                changed |= moveOrErase(c.parts, talkPart_, partAction);
+                if (partAction == 1 && talkPart_ > 0) --talkPart_;
+                if (partAction == 2 && talkPart_ + 1 < (int)c.parts.size()) ++talkPart_;
+                talkRenameOf_.clear();
+            }
         }
+        ImGui::EndChild();
+        ImGui::SameLine(0.0f, em);
+
     }
-    ImGui::EndChild();
-    ImGui::SameLine(0.0f, em);
 
     // --- try it, and how it looks -------------------------------------------
     ImGui::BeginChild("##talk_try", ImVec2(0, body.y));

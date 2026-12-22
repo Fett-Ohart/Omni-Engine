@@ -1249,6 +1249,7 @@ void App::drawUI() {
     litBakerPoll();
     drawLoadingScreenWindow();
     drawConversationsWindow();
+    drawStoryWindow();
     drawCreditsWindow();
     drawAnimEditorWindow();
     drawDebuggerWindow();
@@ -2303,6 +2304,11 @@ void App::drawMainMenus() {
             ImGui::SetTooltip(
                 "What characters say, what the player may answer and what\n"
                 "the game remembers of it. Works on PS2, Xbox and PC.");
+        if (menuact::MenuItem("Story Map...")) showStory_ = true;
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "Conversations and quests as boxes with lines between them,\n"
+                "for a game that keeps its story in files of its own.");
         if (menuact::MenuItem("Credits Editor...")) showCreditsEditor_ = true;
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(
@@ -6550,6 +6556,7 @@ bool* App::showFlagForKey(const std::string& key) {
     if (key == "loading") return &showLoadingEditor_;
     if (key == "credits") return &showCreditsEditor_;
     if (key == "talks") return &showConversations_;
+    if (key == "story") return &showStory_;
     if (key == "disc") return &showDiscLayout_;
     if (key == "anim") return &showAnimEditor_;
     if (key == "tree") return &showTreeGenerator_;
@@ -6598,7 +6605,7 @@ static const char* const kLayoutWindowKeys[] = {
     // leak the note above describes (the Credits Editor stayed open across
     // every layout switch while every other window reset).
     "credits",  "vu",       "chat",     "atlas",    "batches",
-    "weapons",  "talks",
+    "weapons",  "talks",    "story",
     // Project Preferences stopped being a modal in 1.20.0 and became an
     // ordinary window, so it needs the same deterministic open/close every
     // other optional window has.

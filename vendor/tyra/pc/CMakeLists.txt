@@ -85,12 +85,14 @@ if(TYRA_PC_VULKAN)
   set(_shader_common ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_common.glsl
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_style.glsl
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_leaf.glsl
+                     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_window.glsl
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_sea.glsl
+                     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_fur.glsl
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_fade.glsl)
   foreach(_s vk_bag.vert vk_bag.frag vk_sprite.vert vk_sprite.frag vk_full.vert
              vk_full.frag modern_mesh.vert modern_mesh.frag modern_shadow.frag modern_first.frag
              modern_grass.vert modern_grass.frag modern_full.vert
-             modern_sky.frag modern_corner.frag modern_soften.frag modern_bounce.frag modern_tone.frag modern_upscale.frag modern_steady.frag modern_ways.vert modern_ways.frag
+             modern_sky.frag modern_corner.frag modern_air.frag modern_glow.frag modern_soften.frag modern_bounce.frag modern_tone.frag modern_upscale.frag modern_steady.frag modern_between.frag modern_ways.vert modern_ways.frag
              modern_sharpen.frag modern_screen.vert modern_screen.frag)
     string(REPLACE "." "_" _n ${_s})
     set(_out ${CMAKE_BINARY_DIR}/vk-shaders/${_n}.h)
@@ -113,7 +115,7 @@ if(TYRA_PC_VULKAN)
   endforeach()
   file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/vk-shaders/modern_fonts.h CONTENT "${_fonts}")
 else()
-  list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_(platform|modern)_vk\\.cpp$")
+  list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_((platform|modern)_vk|modern_sound|modern_speaker)\\.cpp$")
 endif()
 
 add_library(tyra_pc STATIC ${ENGINE_SOURCES} ${PC_SOURCES} ${VK_SHADER_HEADERS})
@@ -186,6 +188,10 @@ if(TYRA_PC_VULKAN)
   # Sharp Enough's rules, tested without a window.
   add_executable(tyra-pc-test-pace EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/tests/pace.cpp)
   target_include_directories(tyra-pc-test-pace PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  # The mixer of a Modern game, without a sound card.
+  add_executable(tyra-pc-test-sound EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/tests/sound.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/pc_modern_sound.cpp)
+  target_include_directories(tyra-pc-test-sound PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   add_executable(tyra-pc-wander ${CMAKE_CURRENT_SOURCE_DIR}/samples/wander/main.cpp ${BOOT_ANIMATION})
   target_link_libraries(tyra-pc-wander PRIVATE tyra_pc)
   target_include_directories(tyra-pc-wander PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src

@@ -1,0 +1,19 @@
+#version 450
+// The glow round bright things, at a quarter of the size: the picture's four
+// smaller copies, each once more softened, added up.
+layout(set = 0, binding = 0) uniform sampler2D uScene;  // HDR, with mips
+layout(push_constant) uniform P { vec4 size; } p;  // drawn w h, image w h
+layout(location = 0) in vec2 vUV;
+layout(location = 0) out vec4 outColor;
+void main() {
+  vec2 part = p.size.xy / p.size.zw, uv = vUV * part;
+  vec3 glow = vec3(0.0);
+  for (int i = 2; i < 6; i++) {
+    vec2 px = 0.5 / vec2(textureSize(uScene, i));
+    for (int k = 0; k < 4; k++) {
+      vec2 at = uv + px * vec2(k % 2 == 0 ? -1 : 1, k < 2 ? -1 : 1);
+      glow += textureLod(uScene, min(at, max(part - px * 2.0, px)), float(i)).rgb;
+    }
+  }
+  outColor = vec4(glow / 16.0, 1.0);
+}

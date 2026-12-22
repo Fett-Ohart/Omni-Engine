@@ -28,6 +28,14 @@ VkCommandBuffer framePass();
 VkFormat frameColorFormat();
 VkFormat frameDepthFormat();
 void frameSize(int* w, int* h);
+/** Copies what is in the frame so far into an image of the same size and
+ * format, which is left ready for a shader to read. Closes the render pass. */
+void copyFrame(VkImage to);
+/** One more picture on the screen before this frame's own: `make` is called
+ * once, when the frame is finished, with that to read from, and returns an
+ * image of its size ready to copy from, or null for none. While frames ask for
+ * this, frameRate() is that of the frames: half of what is shown. */
+void showBefore(std::function<VkImage(VkCommandBuffer, VkImageView)> make);
 /** 0 .. frameSlots() - 1: which copy of per-frame memory is free to write. */
 int frameSlot();
 constexpr int kFrameSlots = 2;

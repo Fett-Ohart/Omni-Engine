@@ -18,6 +18,7 @@
 #include "aichat.hpp"  // the AI Assistant window's conversation + tool table
 #include "aigen.hpp"
 #include "audiopreview.hpp"
+#include "boxmap.hpp"  // the map of the Conversations window
 #include "camtake.hpp"
 #include "chargen.hpp"
 #include "dronegen.hpp"
@@ -3396,9 +3397,15 @@ private:
     int selectedSplash_ = -1;  // boot splash screen being edited (-1 = none)
 
     // Conversations (Tools > Conversations, docs/conversations.md).
+    bool showStory_ = false;                      // Story Map (story_ui.cpp)
+    std::shared_ptr<struct StoryWindow> story_;
+    void drawStoryWindow();
     bool showConversations_ = false;
     int selectedTalk_ = 0;
     int talkPart_ = 0;                 // the part being written
+    bool talkMap_ = false;             // the parts as boxes with lines (boxmap.hpp)
+    boxmap::State talkMapState_;
+    int talkMapOf_ = -1;               // whose map that is
     std::string talkName_;             // rename field of the "..." popup
     std::string talkPartName_, talkRenameOf_;  // part rename field, and whose it is
     bool talkImport_ = false;          // open the file picker outside the popup

@@ -17,7 +17,9 @@ void main() {
   if (p.material == 2) {
     if (vUV.x < 0.0) farTree(vUV, vNormal);
     else if (leafHole(vUV)) discard;
+    clearView(vWorld);
   } else if (p.material == 0) {
+    if (p.tint.w > 1.5) clearView(vWorld);
     if (texture(uTex, vUV).a < 0.4) discard;
   }
 }

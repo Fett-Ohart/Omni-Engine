@@ -108,7 +108,7 @@ struct LampPass {
     for (auto& n : near) n.clear();
     for (size_t n = 0; n < draws.size(); n++) {
       const Draw& d = draws[n];
-      if (!d.shadow || d.material == Material::Water || d.material == Material::Haze || d.material == Material::Clear ||
+      if (!d.shadow || d.material == Material::Water || d.material == Material::Haze || sheer(d.material) ||
           d.material == Material::Land || d.material == Material::Terrain)
         continue;
       const Mesh& whole = stands[n];

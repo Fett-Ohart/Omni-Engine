@@ -8,6 +8,33 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.31.0
+
+- **Shiny things show the world.** Armour, shields, kettles, wet stone and window panes in a Modern game can show the houses, trees and lights round the player instead of only the sky (`Scene::around`). Off unless a game asks for it.
+- **The last step of a picture costs less.** The glow round bright things, and the light that mist catches from the sun and from lamps, are worked out smaller in a Modern game. The picture is the same, and mist no longer speckles where it meets trees far away.
+- **Skies, reflections and shadows cost less.** On large screens clouds are worked out on fewer dots, a reflection only touches the part of the picture where the water is, and shadows are looked at closely only along their edges. The picture looks the same.
+- **Controllers shake on PC (Linux).** `Pc::shake` drives a controller's heavy and light motor, and `Pc::padKeys(false)` keeps the keyboard out of controller 1, for a game that reads its keys itself. Existing games play as before.
+- **A game can ask which graphics card it has.** `Pc::card` tells its name, its driver, its memory and whether it is a card of its own, for a first guess at settings on PC (Vulkan).
+- **Windows are glass by day.** In a Modern game, windows that glow at night can show a room with curtains and furniture by day, behind glass that mirrors the sky and the street (`Surface::room`). The room costs no triangles. Off unless a game asks for it.
+- **No bush hides the player.** Leaves between the camera and the player thin out in a Modern game (`Scene::clearView`). Off unless a game asks for it.
+- **Rings stop at the shore.** Rings and wakes on the water of a Modern game turn back at banks and walls (`Scene::shore`) instead of running through them.
+- **Boats stay dry.** `Scene::hulls` takes the rim of a boat, and no water shows inside it, however deep it floats or leans.
+- Rings on water, paw prints and other flat cards without a `seed` no longer flicker into one another.
+- **Ground under grass isn't coloured.** With `Scene::depthFirst`, grass is drawn once it is known what stands in front, the nearest patches first, and the land and houses after it: about a fifth less to colour in a meadow, and the same picture.
+- **Simpler shapes on every core.** A Modern game can work out the simpler shapes of its houses while the rest loads (`simplerShape`), and moving water shows simpler shapes sooner.
+- **Bolder days.** A Modern game can ask for a deeper blue sky, stronger sun and darker shade by day (`Scene::vivid`), and for a lighter night where something has to be seen (`Scene::paleNight`). Both are off unless a game asks.
+- **Painted skies.** A Modern game can ask for tall clouds over the horizon, thin ones drawn out by the wind, a rainbow opposite the sun and northern lights at night (`Scene::heaps`, `streaks`, `rainbow`, `aurora`). All are off unless a game asks.
+- **Soft fur.** People and animals near the camera in a Modern game can have hair one sees one by one, combed back and stirred by the wind (`Material::Fur`, `Surface::fur`). Off unless a game asks for it.
+- **Running water.** Brooks, rapids and waterfalls for Modern games (`Material::Stream`): the water is drawn out where it is faster, turns white where it is wild, and frays at its edges.
+- **River banks look wet.** The earth just above a river in a Modern game is darker, and no pale band runs along the water at night any more.
+- **Lakes at any height.** Mountain lakes, ponds and pools in a Modern game mirror the world round them, each at its own height, not only the river or sea.
+- **Sound with a place.** A Modern game can play sounds in full quality from a spot in the world: left and right, duller far off and behind walls, ringing in a cave, with loops, volumes by group, and people whose recorded words go along with them (`Modern::Sound`, docs/modern-sound.md). Off unless a game makes a mixer; the engine's own sound is unchanged.
+- **The painted look, checked.** `tools/pc-style-check.py` holds models and pictures against the measurable rules of docs/pc-style.md: no half metals, no black or white, nothing shiny that shouldn't be.
+- **Story Map.** *Tools > Story Map* shows conversations and quests as boxes with lines between them, for a game that keeps its story in files of its own: pull a line to lead somewhere else, and a running game can show the change at once. *Tools > Conversations* has the same map for the conversations of a project.
+- **Big letters on big screens.** Titles over 90 dots tall came out too small and off their line in a Modern game, as on a 4K screen. They are the right size now.
+- **Flat far trees on every core.** The picture a far tree is swapped for can be painted while the rest loads (`standInPicture`, then `makeStandIn`).
+- **In-between pictures.** A Modern game can show a made-up picture between every two drawn ones: twice as many on the screen for little work. Controls answer a moment later, so it is off unless a game asks for it (`Scene::between`).
+
 ## 2.30.2
 
 - **PS3 games have smoother edges.** Everything is drawn with two samples a pixel (2x anti-aliasing). It takes 14.7 MB of the PS3's graphics memory; how much speed it costs on a real console is not known yet. `-DTYRA_PS3_SMOOTH_EDGES=OFF` leaves it out.
