@@ -2037,7 +2037,9 @@ void render(const Scene& sc) {
     deep.imageView = mirrorDepth.view, deep.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     deep.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, deep.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     VkRenderingInfo pass{VK_STRUCTURE_TYPE_RENDERING_INFO};
-    pass.renderArea.extent = {static_cast<uint32_t>(seenW), static_cast<uint32_t>(seenH)};
+    // All of the picture, not only the part in use: what new memory held would
+    // get into the blurred ones.
+    pass.renderArea.extent = {static_cast<uint32_t>(mirrorW), static_cast<uint32_t>(mirrorH)};
     pass.layerCount = pass.colorAttachmentCount = 1;
     pass.pColorAttachments = &to, pass.pDepthAttachment = &deep;
     vkCmdBeginRendering(cmd, &pass);
