@@ -39,6 +39,11 @@ enum class Material : int {
   Glow,
   Land,  // land that carries them itself: vertex red = path, green = rock
   Haze,  // soft particles, from makeCard() and card(): never solid, no shadow
+  /** A flat mesh that shows what is in front of it, whoever looks included. The
+   * surface decides how: metal 1 is a mirror, metal 0 a polished floor or a
+   * pane; roughness blurs it, a normal picture bends it, the tint colours it.
+   * See Scene::mirrors for how many get this in one picture. */
+  Mirror,
 };
 
 /** What something is made of. Start from surfaceType() ("wood", "iron",
@@ -149,6 +154,15 @@ struct Scene {
   /** Under a roof no snow lies. Boxes: x, z, half width, half depth, turn, and
    * the height of the roof's underside; the nearest 8 are used. */
   std::vector<float> roofs;
+  /** What mirrors and water show. Each one is the world drawn once more, so
+   * only so many get a picture of their own (0..3, the largest on the screen
+   * first); the rest show the sky's colours. */
+  int mirrors = 3;
+  /** Size of the water's picture beside the 3D's, 0 = off. Mirrors, which are
+   * seen sharply and fill less of the screen, get twice as much, up to 1. */
+  float reflections = 0.5F;
+  bool mirrorGrass = false;  // grass in them too
+  float waves = 1.0F;        // 0 = water like a mirror, 1 = a breeze, 2 = a storm
 };
 
 /** What the last measured frame cost. */
@@ -156,8 +170,9 @@ struct Stats {
   float cardMs = 0.0F;  // 0 when the card cannot tell
   float frameMs = 0.0F, processorMs = 0.0F;  // from one picture to the next, and its work
   // Where that time went: shadows, things and land, grass, sky and water,
-  // then glow, colours and scaling up.
-  static constexpr int kSteps = 5;
+  // then glow, colours and scaling up,
+  // and what mirrors and water show, which is drawn after the shadows.
+  static constexpr int kSteps = 6;
   float steps[kSteps] = {};
   float scale = 1.0F;
   int width = 0, height = 0;    // size the 3D was drawn at
@@ -165,6 +180,7 @@ struct Stats {
   int drawn = 0, skipped = 0;   // things in the main view
   int lamps = 0;        // shining in this picture
   int hidden = 0;       // of the skipped, those behind a hill or a wall
+  int mirrors = 0;      // pictures drawn for mirrors and water
   float hideMs = 0.0F;  // the processor's time for finding that out
 };
 

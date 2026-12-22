@@ -191,6 +191,17 @@ validation layers.
   `Scene::cel` for built things, `celPeople`, `celLand` for ground and plants,
   `celSky` (-1 = the same as `cel`). `Scene::ink` draws the outlines, round
   built things only. All 0 = plain painterly light.
+- **Mirrors and water.** A flat mesh drawn with `Material::Mirror` shows the
+  world in front of it, whoever looks included, and so does water at the height
+  `Scene::water`. The surface decides the rest: metal 1 is a mirror, metal 0 a
+  polished floor; roughness blurs it, a normal picture bends it. Water breaks
+  the picture up by `Scene::waves` (0 still, 1 a breeze, 2 a storm). Each of
+  these is the scene drawn once more (`src/pc_modern_mirror.hpp`), so only
+  `Scene::mirrors` of them, the largest on the screen, get a picture; the rest
+  show the sky's colours, as does a mirror seen in a mirror. `reflections` is
+  the size of the pictures (0 = off), `mirrorGrass` adds grass to them, and
+  `Stats::steps[5]` is what they cost. Water at other heights, curved metal and
+  windows show no more than the sky yet.
 - **The time of year.** `Scene::spring`, `autumn`, `bare` and `snow`, each 0 to
   1 and 0 by default: fresher green with more flowers, turning leaves and
   straw, leaves fallen from the trees, and snow on whatever faces up. Nobody
