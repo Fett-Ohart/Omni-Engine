@@ -216,14 +216,20 @@ void lamps(vec3 n, vec3 r, vec3 w, float dark, out vec3 light, out vec3 shine) {
   if (s.cloudColor.w < 0.5) return;
   ivec2 square = ivec2(floor((w.xz - s.lampAt.xy) / 8.0));
   if (any(lessThan(square, ivec2(0))) || any(greaterThanEqual(square, ivec2(64)))) return;
-  uint here = uint(square.y * 64 + square.x) * 2u, first = lampMap.of[here], last = first + lampMap.of[here + 1u];
-  for (uint i = first; i < last; i++) {
+  uint here = uint(square.y * 64 + square.x) * 2u, first = lampMap.of[here], many = lampMap.of[here + 1u];
+  if (many >= 0x80000000u) {  // a crowded square: the list of the block of 2 m this is in
+    vec3 at = vec3(w.xz - s.lampAt.xy - vec2(square) * 8.0, w.y - uintBitsToFloat(lampMap.of[first]));
+    ivec3 part = clamp(ivec3(at * 0.5), ivec3(0), ivec3(3));
+    here = first + 1u + uint(part.z * 16 + part.y * 4 + part.x) * 2u, first = lampMap.of[here], many = lampMap.of[here + 1u];
+  }
+  for (uint i = first; i < first + many; i++) {
     Lamp l = all.lamp[lampMap.of[i]];
     vec3 to = l.at.xyz - w;
     float d2 = dot(to, to), reach = l.at.w * mix(s.darkMore.y, 1.0, dark);
     float fade = clamp(1.0 - d2 / max(reach * reach, 0.0001), 0.0, 1.0);
     if (fade <= 0.0) continue;
     vec2 face = max(vec2(dot(n, to), dot(r, to)) * inversesqrt(d2 + 0.0001) * 0.7 + 0.3, 0.0);
+    if (max(face.x, face.y) <= 0.0) continue;  // turned away: no need to ask for its shadow
     vec3 much = l.color.rgb * (fade * fade / (0.6 + d2 * 0.35));
     if (l.color.w >= 1.0) much *= lampShade(l, n, w);
     light += much * face.x, shine += much * face.y;

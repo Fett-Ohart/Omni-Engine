@@ -166,6 +166,11 @@ struct Scene {
    * 0 = none, and then they cost nothing. While all stands still near a lamp its
    * shadows are kept, else up to `lampSides` sixths of a lamp are drawn a picture. */
   int lampShadows = 0, lampSides = 8;
+  /** Finds out what is in front before anything is coloured: 1 = for things
+   * without holes, 2 = for leaves and cut-out pictures too, 0 = not. The picture
+   * stays the same. Worth it where much stands behind much, or where colouring
+   * is dear (many lamps): it costs every triangle in view a second time. */
+  int depthFirst = 0;
   /** Caves and rooms: balls daylight doesn't get into, softly at the edge, and
    * where lamps shine by day too. x, y, z, reach, how dark 0..1; the nearest 16
    * within 150 m count. Empty costs nothing. */

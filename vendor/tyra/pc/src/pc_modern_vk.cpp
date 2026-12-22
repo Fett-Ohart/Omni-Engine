@@ -31,6 +31,7 @@
 #include "modern_mesh_vert.h"
 #include "modern_screen_frag.h"
 #include "modern_screen_vert.h"
+#include "modern_first_frag.h"
 #include "modern_shadow_frag.h"
 #include "modern_sharpen_frag.h"
 #include "modern_bounce_frag.h"
@@ -44,6 +45,7 @@
 #include "modern_upscale_frag.h"
 #include "pc_vk_internal.hpp"
 #include "pc_modern_hide.hpp"
+#include "pc_modern_holes.hpp"
 #include "pc_modern_lamps.hpp"
 #include "pc_modern_ripples.hpp"
 #include "pc_modern_simpler.hpp"
@@ -174,6 +176,7 @@ struct Tex {
   Img img;
   VkDescriptorSet paint = VK_NULL_HANDLE;  // drawn with nothing but itself
   Span where;  // in picBlocks: a card allows only some thousand pieces of memory
+  bool holes = true;  // may have see-through dots: src/pc_modern_holes.hpp
 };
 // The instances each view can see are picked again every frame and packed into
 // one buffer per frame slot.
@@ -320,6 +323,7 @@ VkDescriptorSet mirrorSet[kFrameSlots][kMirrorPictures];
 constexpr int kMaterials = static_cast<int>(Material::Clear) + 1;
 VkPipeline pMesh[kMaterials], pMeshSeen[kMaterials];  // one for each material
 VkPipeline pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
+VkPipeline pFirst, pFirstHoled;  // the depth alone, see Scene::depthFirst
 VkPipeline pDoor;  // a doorway in the scene
 int width = 0, height = 0, hdrMips = 1;
 VkPipeline pBounce, pSteady, pWays, pShadow, pGrass, pSky, pTone, pToneSmall, pUpscale,
@@ -833,6 +837,7 @@ struct Recipe {
   bool bright = false;    // a picture of light, not of finished colours
   bool close = false;     // drawn however near the eye is
   bool ways = false;      // where things went, for what is seen of them
+  bool unseen = false;    // only the depth is kept
 };
 
 VkPipeline build(const Recipe& r) {
@@ -917,7 +922,7 @@ VkPipeline build(const Recipe& r) {
                           ? VK_COMPARE_OP_LESS_OR_EQUAL
                           : VK_COMPARE_OP_GREATER_OR_EQUAL;
   VkPipelineColorBlendAttachmentState ba{};
-  ba.colorWriteMask = 0xF;
+  ba.colorWriteMask = r.unseen ? 0 : 0xF;
   ba.blendEnable = r.blend;
   // The scene's shader hands over colour times alpha, so it can also only add.
   ba.srcColorBlendFactor = r.into == Recipe::SceneTarget ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
@@ -956,7 +961,7 @@ VkPipeline build(const Recipe& r) {
   VkGraphicsPipelineCreateInfo gi{
       VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
   gi.pNext = &ri;
-  gi.stageCount = 2;
+  gi.stageCount = r.frag ? 2 : 1;
   gi.pStages = st;
   gi.pVertexInputState = &vi;
   gi.pInputAssemblyState = &ia;
@@ -1138,6 +1143,11 @@ void prepare() {
   Tyra::Platform::Pc::doing("building the shaders: shadows, grass, sky");
   pShadow = build({meshV, shadowF, true, true, false, VK_CULL_MODE_NONE,
                    Recipe::ShadowTarget});
+  Recipe first{meshV, VK_NULL_HANDLE, true};
+  first.unseen = true;
+  pFirst = build(first);
+  first.frag = shader(modern_first_frag);
+  pFirstHoled = build(first);
   pGrass = build({grassV, grassF});
   pSky = build({fullV, skyF, false, false});
   pGrassSeen = seen({grassV, grassF});
@@ -1401,6 +1411,7 @@ struct Eye {
   const HidePicture* hidden = nullptr;  // what is behind this is left out
   VkDescriptorSet set = VK_NULL_HANDLE;  // a mirror's own constants, else the picture's
   bool water = true;  // the water's own picture leaves the water out
+  int first = 0;  // Scene::depthFirst
 };
 bool behind(const HidePicture& h, const Group& g, const Mesh& m) {
   const float room = (std::sqrt(dot(m.centre, m.centre)) + m.radius) * g.biggest + 0.5F;
@@ -1466,6 +1477,38 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     float far = 0;
   };
   static std::vector<Kept> kept[4];
+  struct Run {
+    const Mesh* mesh;
+    size_t from, many;  // in the stream
+  };
+  struct Job {
+    VkPipeline want;
+    VkDescriptorSet sets[2];
+    Push push;
+    size_t from, runs;
+  };
+  struct First {
+    bool open;
+    size_t job;
+    Run run;
+  };
+  static std::vector<Run> runs;
+  static std::vector<Job> jobs;
+  static std::vector<First> firsts;
+  runs.clear(), jobs.clear(), firsts.clear();
+  const bool first = eye.first > 0 && cascade < 0 && !water;
+  const auto ready = [&](VkPipeline want, const VkDescriptorSet* sets, const Push& push) {
+    if (want != bound) vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, want), bound = want;
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 0, nullptr);
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
+  };
+  const auto draw = [&](const Run& r) {
+    const VkBuffer bufs[2] = {blocks[r.mesh->v.block].buffer, stream.buf.buffer};
+    const VkDeviceSize offs[2] = {r.mesh->v.at, r.from * sizeof(Instance)};
+    vkCmdBindVertexBuffers(cmd, 0, 2, bufs, offs);
+    vkCmdBindIndexBuffer(cmd, blocks[r.mesh->i.block].buffer, r.mesh->i.at, VK_INDEX_TYPE_UINT32);
+    vkCmdDrawIndexed(cmd, r.mesh->count, static_cast<uint32_t>(r.many), 0, 0, 0);
+  };
   // The nearest first, so that the card needn't colour what gets covered; the
   // ground, which lies under everything, last.
   static std::vector<std::pair<float, size_t>> order;
@@ -1473,9 +1516,20 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
   for (size_t n = 0; n < draws.size(); n++) {
     const Draw& d = draws[n];
     const Group& g = groups[d.instances];
-    const V3 to = sub(g.centre, eye.at);
+    V3 to = sub(g.centre, eye.at);
+    float near = std::sqrt(dot(to, to)) - std::max(g.radius, 0.0F);
+    if (g.radius < 0 && cascade < 0 && !water) {  // a few by themselves: the nearest of them
+      const Mesh& m = meshes[static_cast<size_t>(d.mesh)];
+      near = 1e9F;
+      for (const Instance& at : g.list) {
+        const float* r = at.rows;
+        const V3 c = m.centre;
+        to = {r[0] * c.x + r[1] * c.y + r[2] * c.z + r[3] - eye.at.x, r[4] * c.x + r[5] * c.y + r[6] * c.z + r[7] - eye.at.y, r[8] * c.x + r[9] * c.y + r[10] * c.z + r[11] - eye.at.z};
+        near = std::min(near, std::sqrt(dot(to, to)) - m.radius * std::sqrt(r[0] * r[0] + r[4] * r[4] + r[8] * r[8]));
+      }
+    }
     const bool land = d.material == Material::Land || d.material == Material::Terrain;
-    order.push_back({cascade >= 0 || water ? 0 : land ? 1e9F : d.skin >= 0 ? 0 : std::sqrt(dot(to, to)) - std::max(g.radius, 0.0F), n});
+    order.push_back({cascade >= 0 || water ? 0 : land ? 1e9F : d.skin >= 0 ? 0 : near, n});
   }
   // What is seen through, the furthest first, before smoke and sparks.
   if (water) {
@@ -1578,28 +1632,24 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     }
     if (!total) continue;
     const VkPipeline want = cascade >= 0 ? pShadow : (eye.set ? pMeshSeen : pMesh)[static_cast<int>(d.material)];
-    if (want != bound) {
-      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, want);
-      bound = want;
-    }
     const Surface& look = d.surface >= 0 ? paints[d.surface].s : bare(d.texture < 0);
     const VkDescriptorSet sets[2] = {
         eye.set ? eye.set : sceneSet[slot], (d.material == Material::Land || d.material == Material::Terrain) && d.surface < 0 && d.texture < 0 ? landPaint
                         : d.surface >= 0 ? paints[d.surface].set
                                        : texs[d.texture < 0 ? whiteTex : d.texture].paint};
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2,
-                            sets, 0, nullptr);
     const Push p{d.skin, cascade, static_cast<int>(d.material), d.wind,
                  {look.roughness, look.metal, look.sheen, look.through},
                  {look.bumps, look.brush, look.moss, look.glowing},
                  {look.tint[0], look.tint[1], look.tint[2], look.normal >= 0 ? 1.0F : 0.0F}};
-    vkCmdPushConstants(cmd, layout,
-                       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                       0, sizeof(p), &p);
+    const bool twice = first && d.material != Material::Clear;
+    const int color = d.surface >= 0 ? paints[d.surface].s.color : d.texture;
+    const bool holed = d.material == Material::Leaves || (d.material == Material::Plain && color >= 0 && texs[static_cast<size_t>(color)].holes);
+    if (!twice) ready(want, sets, p);
+    else jobs.push_back({want, {sets[0], sets[1]}, p, runs.size(), 0});
     for (int level = 0; level < 4; level++) {
       if (kept[level].empty()) continue;
       const Mesh& m = meshes[level ? d.lod[level - 1].mesh : d.mesh];
-      const size_t first = streamUsed;
+      const size_t begin = streamUsed;
       if (cascade < 0 && kept[level].size() > 1) std::sort(kept[level].begin(), kept[level].end(), [](const Kept& a, const Kept& c) { return a.far < c.far; });
       if (d.material == Material::Clear) std::reverse(kept[level].begin(), kept[level].end());
       for (const Kept& k : kept[level]) {
@@ -1607,15 +1657,38 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
         out[streamUsed++].tint[3] = k.shown;
       }
       if (!m.count) continue;
-      const VkBuffer bufs[2] = {blocks[m.v.block].buffer, stream.buf.buffer};
-      const VkDeviceSize offs[2] = {m.v.at, first * sizeof(Instance)};
-      vkCmdBindVertexBuffers(cmd, 0, 2, bufs, offs);
-      vkCmdBindIndexBuffer(cmd, blocks[m.i.block].buffer, m.i.at, VK_INDEX_TYPE_UINT32);
-      vkCmdDrawIndexed(cmd, m.count, static_cast<uint32_t>(streamUsed - first),
-                       0, 0, 0);
-      counted.triangles += m.count / 3 * (streamUsed - first);
-      if (cascade < 0 && !water && !eye.set && d.skin >= 0 && all.size() == 1) movers.push_back({n, level ? d.lod[level - 1].mesh : d.mesh, first});
+      const Run all_{&m, begin, streamUsed - begin};
+      if (twice) {
+        runs.push_back(all_), jobs.back().runs++;
+        // Those half faded in or out have holes too.
+        const auto whole_ = [&](const Kept& k) { return k.shown > 0.999F; };
+        for (size_t a = 0; a < kept[level].size();) {
+          size_t e = a + 1;
+          while (e < kept[level].size() && whole_(kept[level][e]) == whole_(kept[level][a])) e++;
+          const bool open = holed || !whole_(kept[level][a]);
+          if (!open || eye.first > 1) firsts.push_back({open, jobs.size() - 1, {&m, begin + a, e - a}});
+          a = e;
+        }
+      } else {
+        draw(all_);
+      }
+      counted.triangles += m.count / 3 * (streamUsed - begin);
+      if (cascade < 0 && !water && !eye.set && d.skin >= 0 && all.size() == 1) movers.push_back({n, level ? d.lod[level - 1].mesh : d.mesh, begin});
     }
+  }
+  if (!first) return;
+  // Those without holes before the others: they hide the most and cost the least.
+  for (const bool open : {false, true}) {
+    size_t last = jobs.size();
+    for (const First& f : firsts) {
+      if (f.open != open) continue;
+      if (f.job != last) ready(open ? pFirstHoled : pFirst, jobs[f.job].sets, jobs[f.job].push), last = f.job;
+      draw(f.run);
+    }
+  }
+  for (const Job& j : jobs) {
+    if (j.runs) ready(j.want, j.sets, j.push);
+    for (size_t k = 0; k < j.runs; k++) draw(runs[j.from + k]);
   }
 }
 
@@ -1947,7 +2020,9 @@ int keep(const Tex& t) {
 
 int makeTexture(int w, int h, const unsigned char* rgba) {
   prepare();
-  return keep(onItsWay(w, h, rgba));
+  Tex t = onItsWay(w, h, rgba);
+  t.holes = holesIn(rgba, static_cast<size_t>(w) * static_cast<size_t>(h));
+  return keep(t);
 }
 
 bool packs() {
@@ -1969,7 +2044,8 @@ Tex packedOnItsWay(int w, int h, int mips, Packed how, const unsigned char* bloc
   VkDeviceSize need = 0;
   for (int m = 0; m < mips; m++) need += packedBytes(std::max(w >> m, 1), std::max(h >> m, 1), block);
   if (bytes < need) return {};
-  const Tex t = roomFor(w, h, mips, format, 0);
+  Tex t = roomFor(w, h, mips, format, 0);
+  t.holes = holesInPacked(blocks, static_cast<size_t>(w / 4) * static_cast<size_t>(h / 4), how == Packed::BC1 ? 1 : how == Packed::BC3 ? 3 : 7);
   const auto [from, at] = onWay(blocks, need);
   picCopies.push_back({from, at, t.img.image, w, h, mips, block});
   return t;
@@ -1999,7 +2075,11 @@ int makePacked(int w, int h, int mips, Packed how, const unsigned char* blocks, 
   return t.img.image ? keep(t) : -1;
 }
 
-void setTexture(int texture, int w, int h, const unsigned char* rgba) { inItsPlace(texture, onItsWay(w, h, rgba)); }
+void setTexture(int texture, int w, int h, const unsigned char* rgba) { 
+  Tex t = onItsWay(w, h, rgba);
+  t.holes = holesIn(rgba, static_cast<size_t>(w) * static_cast<size_t>(h));
+  inItsPlace(texture, t);
+}
 
 bool setPacked(int texture, int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes) {
   const Tex t = packedOnItsWay(w, h, mips, how, blocks, bytes);
@@ -2454,7 +2534,7 @@ void render(const Scene& sc) {
        now.stars);
   const bool hides = sc.hide && sc.cull && !hiding.empty();
   if (hides) drawHidden(sc, b.viewProj);
-  const Eye seen{sidesOf(b.viewProj), eye, sc.detail, sc.cull, std::max(sc.fade, 1e-4F), hides ? &hidden : nullptr};
+  const Eye seen{sidesOf(b.viewProj), eye, sc.detail, sc.cull, std::max(sc.fade, 1e-4F), hides ? &hidden : nullptr, VK_NULL_HANDLE, true, sc.depthFirst};
   // What mirrors and water show. Their pictures follow the 3D's own size.
   chooseMirrors(sc, b.viewProj, seen);
   const float share = std::clamp(sc.reflections, 0.0F, 1.0F);

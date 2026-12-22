@@ -11,6 +11,8 @@ layout(location = 6) in vec4 iRow0;
 layout(location = 7) in vec4 iRow1;
 layout(location = 8) in vec4 iRow2;
 layout(location = 9) in vec4 iTint;
+// Drawn twice with Scene::depthFirst: both times at the very same place.
+invariant gl_Position;
 layout(location = 0) out vec3 vWorld;
 layout(location = 1) out vec3 vNormal;
 layout(location = 2) out vec2 vUV;
