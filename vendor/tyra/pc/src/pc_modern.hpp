@@ -126,6 +126,7 @@ struct Draw {
    * it leads to. Walking through is up to the game. */
   bool through = false;
   float leads[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+  bool around = true;  // part of what Scene::around shows; false for the player, who would hide the rest
 };
 
 /** A moon: where it goes, how it looks and how much light it gives. */
@@ -220,6 +221,11 @@ struct Scene {
    * seen sharply and fill less of the screen, get twice as much, up to 1. */
   float reflections = 0.5F;
   bool mirrorGrass = false;  // grass in them too
+  /** Curved shiny things within some 15 m of the player (armour, a kettle, wet
+   * stone, window panes) show what lies round the player: six sides of so many
+   * dots each, one of them drawn anew with every picture. 0 = off, they show
+   * the sky's colours; 128 is plenty. */
+  int around = 0;
   float waves = 1.0F;        // 0 = water like a mirror, 1 = a breeze, 2 = a storm
   /** A mood: the finished picture's colours, 0..1, go through it. Three rows of
    * red, green, blue and what is added; mood() below makes one. */

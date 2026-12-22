@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.31.0
+
+- **Shiny things show the world.** Armour, shields, kettles, wet stone and window panes in a Modern game can show the houses, trees and lights round the player instead of only the sky (`Scene::around`). Off unless a game asks for it.
+
 ## 2.30.0
 
 - **Pictures on the screen.** A Modern game can lay a picture over its 3D, soft or with every dot a sharp square: maps, portraits, or a small old-console game inside the game.

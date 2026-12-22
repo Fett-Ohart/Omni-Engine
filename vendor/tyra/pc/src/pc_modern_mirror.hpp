@@ -21,6 +21,7 @@ struct MirrorView {
   float plane[4] = {};  // what lies behind it isn't drawn
   float rect[4] = {1, 1, -1, -1};  // the part of the screen it covers, -1..1
   bool water = false, door = false;
+  int side = -1;  // one of the six of Scene::around, see lookRound()
   int w = 1, h = 1;  // dots its picture is drawn with
   size_t draw = 0, instance = 0;  // which mirror, unless it is the water
   float worth = 0;
@@ -213,6 +214,42 @@ void chooseMirrors(const Scene& sc, const M4& viewProj, const Eye& seen) {
     // What stands in the water goes on a little below its surface.
     v.plane[3] += v.water ? 0.04F : -0.004F;
   }
+}
+
+// The picture of all that lies round the player, for curved shiny things: a
+// cube, one side of it new with every picture. It counts once all six are there.
+struct Round {
+  V3 at{};
+  int done = 0, next = 0;
+  float much = 0, before = 0;
+};
+Round allRound;
+
+MirrorView lookRound(const Scene& sc) {
+  // From the middle of the player's body: what is near enough to be the player
+  // isn't drawn, or it would hide everything else.
+  constexpr float kUp = 1.1F, kNear = 0.6F;
+  Round& r = allRound;
+  const V3 at{sc.player[0], sc.player[1] + kUp, sc.player[2]}, went = sub(at, r.at);
+  if (dot(went, went) > 25) r.done = 0, r.much = 0;  // somewhere else all at once
+  r.at = at;
+  MirrorView v;
+  v.side = r.next, r.next = (r.next + 1) % 6;
+  // As the card looks sides up: which way is right, up and forward in each.
+  constexpr float kSides[6][3][3] = {{{0, 0, -1}, {0, 1, 0}, {1, 0, 0}}, {{0, 0, 1}, {0, 1, 0}, {-1, 0, 0}}, {{1, 0, 0}, {0, 0, -1}, {0, 1, 0}},
+                                     {{1, 0, 0}, {0, 0, 1}, {0, -1, 0}}, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}},  {{-1, 0, 0}, {0, 1, 0}, {0, 0, -1}}};
+  const auto& s = kSides[v.side];
+  std::memset(v.viewProj.m, 0, sizeof(v.viewProj.m));
+  constexpr int kRow[3] = {0, 1, 3};
+  for (int k = 0; k < 3; k++) {
+    for (int c = 0; c < 3; c++) v.viewProj.m[c * 4 + kRow[k]] = s[k][c];
+    v.viewProj.m[12 + kRow[k]] = -(s[k][0] * at.x + s[k][1] * at.y + s[k][2] * at.z);
+  }
+  v.viewProj.m[14] = kNear;
+  v.eye = at, v.draw = static_cast<size_t>(-1);
+  v.rect[0] = v.rect[1] = -1, v.rect[2] = v.rect[3] = 1;
+  v.w = v.h = sc.around;
+  return v;
 }
 
 }  // namespace

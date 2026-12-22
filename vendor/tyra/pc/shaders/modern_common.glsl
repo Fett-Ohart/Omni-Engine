@@ -40,6 +40,8 @@ layout(set = SCENE_SET, binding = 0, std140) uniform SceneBlock {
   vec4 wind;       // which way and how hard it blows, and how far it has blown
   vec4 sea;        // modern_sea.glsl: a spot on the line where it begins, and the way out from there
   vec4 seaMore;    // x = how high its waves stand, metres; yz = which way they run
+  vec4 around;     // where the picture of all that lies round was taken; w = how much it counts,
+                   // 0..1, or -1 while drawing that picture
 } s;
 // Drawing what a mirror shows, not what the eye sees.
 layout(constant_id = 0) const bool kMirrored = false;
@@ -65,6 +67,8 @@ layout(set = SCENE_SET, binding = 10) uniform sampler2D uHash;
 layout(set = SCENE_SET, binding = 11) uniform sampler2D uPatches;
 // The shadows of the lamps that matter most, six sides each.
 layout(set = SCENE_SET, binding = 12) uniform sampler2DArrayShadow uLampShade;
+// What lies round the player, for curved shiny things (Scene::around).
+layout(set = SCENE_SET, binding = 13) uniform samplerCube uAround;
 const float kLampNear = 0.08, kLampEdge = 1.03;  // src/pc_modern_lamp_shade.hpp
 #ifndef OWN_PUSH
 layout(push_constant) uniform P {
@@ -240,6 +244,23 @@ void lamps(vec3 n, vec3 r, vec3 w, float dark, out vec3 light, out vec3 shine) {
     light += much * face.x, shine += much * face.y;
   }
 }
+// How far apart two dots next to each other look in a surface: a small round
+// thing shows a lot of the world in a few dots.
+float mirrorSpread = 0.0;
+// What a shiny surface at `w` shows towards `r`, or `sky_` where that isn't known.
+vec3 around(vec3 w, vec3 r, float rough, vec3 sky_) {
+  float much = s.around.w * (1.0 - smoothstep(0.55, 0.85, rough));
+  if (much <= 0.0) return sky_;
+  vec3 from = w - s.around.xyz;
+  much *= 1.0 - smoothstep(12.0, 20.0, length(from));
+  if (much <= 0.0) return sky_;
+  // Taken at one spot, used at others: as if all stood a room's width away,
+  // and the ground where it is.
+  float reach = 8.0;
+  if (r.y < -0.01) reach = clamp((w.y - s.player.y) / -r.y, 0.3, reach);
+  float wide = max(rough * rough * 1.2, mirrorSpread) * float(textureSize(uAround, 0).x) / 1.57;
+  return mix(sky_, textureLod(uAround, from + r * reach, log2(max(wide, 1.0))).rgb, much);
+}
 // What the surface is made of, for shade().
 struct Stuff {
   float rough, metal, sheen, through;
@@ -294,7 +315,7 @@ vec3 shade(vec3 albedo, vec3 n, vec3 w, float shadow, Stuff m) {
   // plain glow as it gets rougher.
   vec3 seen = mix(mix(kNightGround, kDayGround, day) * 1.4, sky(vec3(r.x, abs(r.y), r.z)),
                   smoothstep(-0.25 - m.rough, 0.15 + m.rough, r.y)) * open;
-  seen = mix(seen, ambient * 1.3, m.rough * m.rough);
+  seen = around(w, r, m.rough, mix(seen, ambient * 1.3, m.rough * m.rough));
   return c + f * (s.sunColor.rgb * shine + seen * mix(0.55, 1.0, m.metal) + shineLamps * (1.0 - m.rough));
 }
 vec3 shade(vec3 albedo, vec3 n, vec3 w, float shadow, float through) {
