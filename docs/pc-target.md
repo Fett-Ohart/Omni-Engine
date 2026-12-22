@@ -118,21 +118,33 @@ validation layers.
 - **Drawn size and FSR 1.** `Scene::renderScale` draws the 3D smaller than the
   window; under 1, AMD's FSR 1 (`vendor/ffx-fsr1`) scales it up and sharpens.
   0 = automatic, next.
-- **Sharp Enough.** The automatic size is a port of the Godot plugin of that
-  name ([Sharp-Enough](https://github.com/Fett-Ohart/Sharp-Enough), MIT), in
-  `src/pc_modern_pace.hpp`. It reads the card's own clock, draws the 3D a little
-  smaller when the slowest tenth of the last pictures runs out of time, and
-  larger again after two calm seconds, gliding by 2% at a time so that nobody
-  sees a jump. The 2D over it stays sharp. It leaves the size alone when the
-  processor is what is slow. `Scene::leastScale` (0.75) is the floor,
-  `targetMs` the time to hold (0 = by the frame rate).
-  **A heads-up** goes further: `const int token = M::brace("storm");` before heavy work
-  brings the size down before the first slow picture, `M::release(token)` ends
-  it, and `brace(reason, most, seconds)` ends by itself. During one it may go to
-  `leastBraced` (0.65), stays down between bursts, and it learns how low
-  each reason needs to go; keep that with `bracesLearned()` and
-  `learnBraces()`. `M::paceWords()` is a line for a readout. The plugin's own
-  tests: `cmake --build <folder> --target tyra-pc-test-pace`, then run it.
+- **Sharp Enough.** The automatic size, in `src/pc_modern_pace.hpp`, grew out
+  of the Godot plugin of that name
+  ([Sharp-Enough](https://github.com/Fett-Ohart/Sharp-Enough), MIT). It reads
+  the card's own clock, draws the 3D smaller within a few pictures when the slow
+  ones run out of time, and larger again after a calm second. What fits is
+  worked out from the part of the work that size changes; shadows, which it
+  doesn't, are measured. When only a guess speaks against a larger size it dares
+  one step, and waits longer after each time that was wrong. The size glides by
+  2% a picture, so that nobody sees a jump, and the 2D over it stays sharp. It
+  leaves the size alone when the processor is what is slow. `Scene::leastScale`
+  (0.75) is the floor, `targetMs` the time to hold (0 = by the frame rate).
+  **A heads-up** goes further: `const int token = M::brace("storm");` a quarter to
+  half a second before heavy work brings the size down before the first slow
+  picture, `M::release(token)` ends it, and `brace(reason, most, seconds)` ends
+  by itself. During one it may go to `leastBraced` (0.65) and stays down between
+  bursts. For each reason it learns how many times the usual work it brings, so
+  it holds at any size and on any card; keep that with `bracesLearned()` and
+  `learnBraces()` (lines from before 2.26 are ignored and learned anew).
+  When smaller isn't enough, the far shadows are drawn seldomer and simpler.
+  `M::paceWords()` is a line for a readout. To try other settings:
+  `TYRA_PC_PACE="raiseAt=0.9 window=8"` or `M::tunePace`. Tests: `cmake --build
+  <folder> --target tyra-pc-test-pace`, then run it. Tuned on numbers from a
+  Radeon RX 6800 at 4K and 120 Hz.
+- **Far shadows by turns.** Of the sun's three shadow maps the nearest is drawn
+  with every picture, the two far ones by turns, with the matrix they were drawn
+  with. Everything is drawn at once when the view has moved on too far, the sun
+  jumps or pictures are slow. `Scene::shadowEvery = 1` draws all of them always.
 - **Frame rate and screen.** 60 pictures a second unless the game asks:
   `Pc::frameRate(0)` follows the screen, whatever its rate. The second argument
   is for screens: `Screen::Adaptive` stays a little under the highest rate of a
