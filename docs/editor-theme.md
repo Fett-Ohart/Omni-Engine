@@ -1,18 +1,17 @@
 # The editor's look: themes and the interface font
 
-The editor is built on [Dear ImGui](https://github.com/ocornut/imgui), and for
-a long time it looked exactly like it: the stock `StyleColorsDark()` palette and
-ImGui's built-in bitmap font. Both are now replaced — the editor draws itself
-in its own typeface, Geist, and in one of four themes.
+Omni draws its editor in its own typeface, Lexend, and in one of seven themes;
+it opens in Rune Paw, deep teal with purple highlights. The editor is built on
+[Dear ImGui](https://github.com/ocornut/imgui), but none of its stock look is
+left unless you ask for it.
 
-Nothing here reaches the PS2. This is the editor's own chrome; a game's look is
+Nothing here reaches a game. This is the editor's own chrome; a game's look is
 decided by its assets, its materials and its [ambience](ambient-occlusion.md).
 
-![The same editor panel in the four themes: Graphite (graphite with a blue
-accent), Boot screen (navy with an electric blue), Memory card (violet) and
-ImGui dark (the stock palette). All four share the same rounding, hairline
-borders, spacing and interface font - only the palette
-changes.](img/editor-themes.png)
+![The same editor window in seven themes: Rune Paw
+(teal with purple highlights), Storybook (cream and leaf green), Ember (warm dark brown with orange), Graphite,
+Boot screen, Memory card and ImGui dark. All share the same rounding, borders,
+spacing and interface font - only the colours change.](img/editor-themes.png)
 
 ## Picking a theme
 
@@ -22,10 +21,13 @@ until you confirm it is a theme you cannot choose.
 
 | Theme | What it is |
 |---|---|
-| **Graphite** (default) | Deep graphite panels; four colours do the semantic work — blue as the accent, green for "running", red for "stopped", pink for "live" — rather than a tint over every surface, which is what keeps a full-screen editor calm. (Stored as `faceButtons`, its key before 1.173.0.) |
-| **Boot screen** | The deep navy the console fades up from, with the logo's electric blue. Every surface carries the tint, so it reads as one piece of hardware — at the cost of being less neutral than the graphite. |
-| **Memory card** | The violet of the console's own browser. The most retro of the three, and the only one whose accent is not a blue. |
-| **ImGui dark** | Dear ImGui's stock colours, kept as an escape hatch and as a before/after reference. It still gets the shared style metrics and the interface font — only the palette is stock. |
+| **Rune Paw** (default) | Deep teal panels with purple highlights and the bone yellow of the Rune Paw logo. |
+| **Storybook** | Cream paper, dark brown ink and leaf green. The only light theme. |
+| **Ember** | Warm dark brown with an ember orange. |
+| **Graphite** | Deep graphite panels with a blue accent: the default before 2.24.0. (Stored as `faceButtons`.) |
+| **Boot screen** | The deep navy the console fades up from, with an electric blue. |
+| **Memory card** | The violet of the console's own browser. |
+| **ImGui dark** | Dear ImGui's stock colours, kept as an escape hatch and as a before/after reference. It still gets the shared style metrics and the interface font. |
 
 The choice is **machine-global**, not project data: it lives in `editor.ini`
 next to the UI scale, the navigation scheme and the emulator path, because what
@@ -33,25 +35,45 @@ an editor looks like is a property of the installation and of the person using
 it, not of the game. Opening someone else's project — or joining their
 [session](collaboration.md) — never repaints your editor.
 
-The stored value is the theme's *key* (`faceButtons`, `bootScreen`,
-`memoryCard`, `imguiDark`), so a config written by a newer build that names a
-theme you don't have falls back to the default instead of failing.
+The stored value is the theme's *key* (`runePaw`, `storybook`, `ember`,
+`faceButtons`, `bootScreen`, `memoryCard`, `imguiDark`), so a config written by
+a newer build that names a theme you don't have falls back to the default
+instead of failing. An `editor.ini` from before 2.24.0 that still holds the old
+default (`faceButtons`) moves to Rune Paw once; pick Graphite again to keep it.
+
+## The opening
+
+When the editor starts it plays a seven second opening: paw prints walk in, the
+Rune Paw is stamped, and its ring closes in to become the O of **OMNI**, with a
+credit line to TyraX and Tyra. Any key or a click skips it, and it fades
+into the editor. A project given on the command line opens right after it.
+
+**Edit > Preferences > Appearance** has the switches - play it or not, with or
+without sound - and *Play it now*. They are stored as `opening` and
+`openingSound` in `editor.ini`. The opening never plays during a `--ui-script`
+run, and a computer without a working sound device just plays it silently.
+
+For developers: `src/intro.cpp` draws it every frame as shapes and text, so
+there is no video file; the sound is `resources/boot-logo/omni-opening.wav`.
+Starting the editor with `TYRAX_INTRO_FRAMES=<folder>` writes the opening as
+numbered PNGs at 30 frames a second and closes, which is how the README's
+picture was made. The logo a *game* shows at power-on is a different thing:
+[boot splashes](loading-screens.md).
 
 ## The interface font
 
-The editor draws itself in **Geist**, its own typeface, built into the
-executable (`resources/fonts`, SIL Open Font License 1.1 - see
-THIRD-PARTY-LICENSES.md):
+The editor's fonts are built into the executable (`resources/fonts`, SIL Open
+Font License 1.1 - see THIRD-PARTY-LICENSES.md):
 
-- **Geist** for the interface,
-- **Geist SemiBold** for panel and section titles,
+- **Lexend** for the interface, a face drawn to be easy to read,
+- **Lexend SemiBold** for panel and section titles,
 - **Geist Mono** for numbers, fields that are dragged, logs and code - digits
   that change width while a value is dragged make a field jitter, and a log is
   read in columns.
 
 The same letters on Windows, Linux and macOS, whatever the machine has
-installed. Behind each Geist face the editor merges a **system face as a
-fallback** for the glyphs Geist does not have (the macOS Command sign, some
+installed. Behind each face the editor merges a **system face as a
+fallback** for the glyphs it does not have (the macOS Command sign, some
 arrows, the scripts of a project name in another alphabet): the first one this
 machine has of
 
@@ -78,9 +100,17 @@ A theme is a **palette of eleven colours**; every one of ImGui's ~60 colour
 slots is derived from them (`src/theme.cpp`), and so are the two tones every
 theme needs but none picks — the *ground* (the page pushed towards black) and
 the *field* (between the two). The style *metrics* — rounding, padding,
-border widths, scrollbar size, tree lines — are **shared by all four themes**,
+border widths, scrollbar size, tree lines — are **shared by all seven themes**,
 including the stock one: they are what makes the editor read as one product, and
 a theme is a palette, not a second layout.
+
+**Storybook is a light page**, and three helpers in `theme.hpp` keep code from
+assuming a dark one. `theme::wash(alpha)` is a hover or press wash: white on a
+dark theme, ink on a light one. `theme::legible(colour)` takes a fixed colour
+that means something (a node category, an axis) and darkens it until it can be
+read as text on a light page; on a dark theme it returns it unchanged.
+`theme::offTrack()` is the track of a switch that is off. Use them instead of
+`IM_COL32(255, 255, 255, a)` or a raw pastel.
 
 A few things worth knowing because they are decisions rather than defaults:
 
@@ -142,22 +172,21 @@ A few things worth knowing because they are decisions rather than defaults:
   native title bar* brings the OS title bar back at the next start (editor.ini
   `nativeTitleBar`). Linux always keeps the desktop's own decorations.
 - **The window has a frame: a top bar and a status bar, both on the ground.**
-  The top bar starts with the mark (the "Tx" app icon, "TyraX" and a caret): one button that opens the ten menus as submenus of one popup (F10
+  The top bar starts with the mark (the app icon, "Omni" and a caret): one button that opens the ten menus as submenus of one popup (F10
   and a lone Alt tap open it too). Then a breadcrumb — the project's name (its tooltip is the name, location, terrain
   and target the Project panel used to list; a click opens Project
   Preferences), `/`, and the **scene picker** with a *start* badge on the scene
   the game boots into — and an **N unsaved** marker (undo steps plus
   project-wide edits since the last save) that is also the save button. The
-  room the menus used to take goes to the workspace labels first, then to a
-  search field ("Search objects, assets, commands..." + its keycap) centred in
-  the free space; on a narrow window it shrinks to the magnifier. On the right: the build profile pill, the **PCSX2 | PS2** target
+  workspace tabs sit in the middle of the bar, and a magnifier right of them
+  opens the command palette. On the right: the build profile pill, the **PCSX2 | PS2** target
   switch, Build, a filled **Run** in the target's colour (with the run variants
   under its caret) and Stop. The **status bar** at the bottom carries the
   build state and the LIVE / DBG / LOGIC / SESSION chips on the left, the last
   status message after them, and the scene's object and selection counts and
   the interface scale on the right. Both are drawn in `src/shell_ui.cpp`.
-- **Workspaces and the command palette.** Next to the breadcrumb, four
-  workspaces, each with an icon of what it is for: **Scene** (a cube),
+- **Workspaces and the command palette.** In the middle of the top bar, four
+  workspaces, each with an icon of what it is for and its own colour: **Scene** (a cube),
   **Logic** (a node graph), **Cinema** (a film frame) and **UI & HUD** (a
   screen). Each is one of the project's window
   layouts - Default, Debugger, Director and Menu Designer, found by their
@@ -187,7 +216,8 @@ A few things worth knowing because they are decisions rather than defaults:
   that hides that object in the editor (saved with the object as
   `editorHidden` and undoable; the game still draws it), and ends in a strip of layer chips
   that toggle a layer's editor visibility.
-- **The left rail picks the Project panel's page.** Outliner, Layers, Assets,
+- **The left rail picks the Project panel's page**, and every button on it
+  has its name under the icon. Outliner, Layers, Assets,
   Audio (music and sounds) and Scripts each get the whole panel instead of
   sharing it as a stack of collapsing headers; the Outliner's list takes the
   full height. At the bottom of the rail: the AI Assistant and Project

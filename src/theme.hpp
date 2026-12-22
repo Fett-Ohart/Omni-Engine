@@ -22,7 +22,10 @@ namespace theme {
 // The built-in themes. Values are NOT serialized (the .ini stores `key`), so
 // the order here is free - but `Count` bounds every "for each theme" loop.
 enum class Id {
-    FaceButtons = 0,  // "Graphite": graphite + four semantic colours (key "faceButtons")
+    RunePaw = 0,      // deep teal + violet highlights (Rune Paw Games)
+    Storybook,        // a light page: cream paper, leaf green
+    Ember,            // warm charcoal + lantern orange
+    FaceButtons,      // "Graphite": graphite + four semantic colours (key "faceButtons")
     BootScreen,       // navy-black + an electric blue
     MemoryCard,       // the browser/OSD violet
     ImGuiDark,        // stock ImGui, kept as an escape hatch
@@ -43,7 +46,7 @@ const Info& info(Id id);
 Id fromKey(const std::string& key);
 
 // The theme a fresh installation starts in.
-inline constexpr Id kDefault = Id::FaceButtons;
+inline constexpr Id kDefault = Id::RunePaw;
 
 // What a colour MEANS, for the hand-drawn chrome that cannot go through
 // ImGuiCol_ (the toolbar's vector icons, the LIVE/DBG/session chips, the
@@ -69,6 +72,19 @@ struct Semantics {
     ImVec4 axisZ;
 };
 const Semantics& semantics();
+
+/** A faint wash over whatever is there - hover fills, hairlines: white on a
+ * dark theme, the theme's ink on a light one, where white would not show. */
+ImVec4 wash(float alpha);
+
+/** A fixed text colour (a warning's amber, an error's red) as it can be read on
+ * this theme's page: itself on a dark one, darkened on a light one. New code
+ * asks semantics() instead; this is for colours picked before there was a
+ * light theme. */
+ImVec4 legible(const ImVec4& c);
+
+/** The track of a switch that is off: a step away from the page either way. */
+ImVec4 offTrack();
 
 // The controller drawing's colours (ui::PadDiagram, docs/editor-theme.md
 // "Controller"). The body is semantic - it follows the theme - but the four

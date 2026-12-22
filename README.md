@@ -1,24 +1,44 @@
 <p align="center">
-  <img src="docs/img/omni-banner.gif" alt="TyraX Omni engine logo animation: a white ring draws itself while blue, green and orange dots orbit in and lock into the O of TYRAX OMNI, the letters fly out of the ring, and the line ONE GAME · EVERY MACHINE wipes in. Credit line: built on TyraX by doctorspider42, Tyra engine by h4570." width="100%">
+  <img src="docs/img/omni-opening.gif" alt="Omni's opening: glowing paw prints walk in, a paw with runes on its toes is stamped inside a ring with the words Rune Paw Games, then the ring closes in to become the O of OMNI with a green, an orange and a blue dot. Below it: A Rune Paw Games Engine. Small credit line: Based on TyraX by doctorspider42 and Tyra by h4570." width="100%">
 </p>
 
-<p align="center"><b>One project. PlayStation 2, PC and the original Xbox.</b></p>
-
-> **TyraX Omni** is an independent, multi-platform adaptation of
-> [TyraX](https://github.com/doctorspider42/tyraX) by doctorspider42, itself
-> built on the [Tyra](https://github.com/h4570/tyra) engine by h4570. It keeps
-> everything TyraX does for the PlayStation 2 and adds a native PC target
-> (Linux first, plus Windows and macOS, OpenGL 3.3) and an original Xbox target
-> (nxdk), so one project can ship on several systems. It is not affiliated with
-> or endorsed by the TyraX or Tyra authors. Fixes that only touch the PS2 side
-> are offered back upstream. What changed from TyraX is listed in
-> [docs/omni-changes.md](docs/omni-changes.md). The rest of this README is
-> TyraX's own text, kept as is where it still applies.
-
-## TyraX Omni at a glance
+<p align="center"><b>Make a game once. Play it on PC, PlayStation 2 and the original Xbox.</b></p>
 
 <p align="center">
-  <img src="docs/img/omni-three-systems.png" alt="TyraX Omni on three systems: the showcase example in PCSX2 (PlayStation 2), the same showcase project running natively on Linux (PC), and the Motor District roads example with its cars and traffic driving in xemu (original Xbox)." width="100%">
+  <a href="https://github.com/Fett-Ohart/TyraX-Omni/releases/latest"><img src="https://img.shields.io/github/v/release/Fett-Ohart/TyraX-Omni?style=for-the-badge&label=release&color=6b4fb0&labelColor=0f3f44" alt="Latest release"></a>
+  <a href="https://github.com/Fett-Ohart/TyraX-Omni/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Fett-Ohart/TyraX-Omni/release.yml?branch=main&style=for-the-badge&label=release%20build&labelColor=0f3f44" alt="Release build status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-6b4fb0?style=for-the-badge&labelColor=0f3f44" alt="Apache-2.0 license"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Fett-Ohart/TyraX-Omni/releases/latest"><b>Download</b></a> ·
+  <a href="#quickstart"><b>Quickstart</b></a> ·
+  <a href="#gallery"><b>Gallery</b></a> ·
+  <a href="#what-it-does"><b>Features</b></a> ·
+  <a href="#example-projects"><b>Examples</b></a> ·
+  <a href="docs/README.md"><b>Docs</b></a> ·
+  <a href="CHANGELOG.md"><b>Changelog</b></a>
+</p>
+
+**Omni** is a game engine with its own editor. You build the world by placing
+things in it, wire up what happens in a visual graph, and press one key to play.
+
+<p align="center">
+  <img src="docs/img/omni-editor.png" alt="The Omni editor in its Rune Paw look, deep teal with purple highlights: tabs for Scene, Logic, Cinema and UI & HUD in the middle of the top bar, named buttons down the left side, the list of objects, the 3D view of the Motor District example with a car selected, and the car's properties on the right." width="100%">
+</p>
+
+> **Where it comes from.** Omni (the repository is called TyraX-Omni) is made by
+> Rune Paw Games. It is based on [TyraX](https://github.com/doctorspider42/tyraX) by doctorspider42, which is built
+> on the [Tyra](https://github.com/h4570/tyra) engine by h4570, and it would not
+> exist without their work. It is an independent project, not affiliated with or
+> endorsed by either author. What changed from TyraX is listed in
+> [docs/omni-changes.md](docs/omni-changes.md). Where this page and the guides
+> say *TyraX*, they describe a part Omni shares with it.
+
+## One project, three systems
+
+<p align="center">
+  <img src="docs/img/omni-three-systems.png" alt="Omni on three systems: the showcase example in PCSX2 (PlayStation 2), the same showcase project running natively on Linux (PC), and the Motor District roads example with its cars and traffic driving in xemu (original Xbox)." width="100%">
 </p>
 
 One editor, one project file, three builds:
@@ -33,7 +53,7 @@ What is still missing on PC and Xbox is tracked in [docs/backlog.md](docs/backlo
 
 ### What Omni adds
 
-On top of TyraX's own features (everything below the line), the fork has:
+On top of what it shares with TyraX, Omni has:
 
 - **Every open upstream pull request merged in**, including roads, traffic,
   weather and street lamps ([roads](docs/roads.md), [weather](docs/weather.md)),
@@ -62,64 +82,17 @@ On top of TyraX's own features (everything below the line), the fork has:
 Every change, one row per merged pull request, is listed in
 [docs/omni-changes.md](docs/omni-changes.md).
 
-The banner is TyraX Omni's own engine logo, also meant as the boot animation
-games can show before their menu. Its three dots are plain colours for the
-three systems, not any company's logo. Screenshots on this page come from the
-engine's example projects only.
+Screenshots on this page come from the engine's example projects only.
 
 ---
 
-*Below is TyraX's own README.*
-
-<p align="center">
-  <img src="docs/img/readme-banner.png" alt="TyraX — the 3D editor that makes real PlayStation 2 games. Banner showing the Ravager driving through Motor District at night, captured in PCSX2." width="100%">
-</p>
-
-
-<p align="center">
-  <a href="https://github.com/doctorspider42/tyraX/releases/latest"><img src="https://img.shields.io/github/v/release/doctorspider42/tyraX?style=for-the-badge&label=release&color=26d9ff&labelColor=0b1220" alt="Latest release"></a>
-  <a href="https://github.com/doctorspider42/tyraX/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/doctorspider42/tyraX/release.yml?branch=main&style=for-the-badge&label=release%20build&labelColor=0b1220" alt="Release build status"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/doctorspider42/tyraX?style=for-the-badge&color=26d9ff&labelColor=0b1220" alt="Apache-2.0 license"></a>
-  <br>
-  <img src="https://img.shields.io/badge/target-PlayStation%202-003791?style=for-the-badge&labelColor=0b1220" alt="Target: PlayStation 2">
-  <img src="https://img.shields.io/badge/editor-Windows%20%7C%20Linux%20%7C%20macOS-26d9ff?style=for-the-badge&labelColor=0b1220" alt="Editor: Windows, Linux and macOS">
-  <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?style=for-the-badge&logo=cplusplus&logoColor=white&labelColor=0b1220" alt="C++20">
-  <img src="https://img.shields.io/badge/runs%20on-PCSX2%20%2B%20real%20hardware-26d9ff?style=for-the-badge&labelColor=0b1220" alt="Runs on PCSX2 and real hardware">
-  <br>
-  <a href="https://github.com/doctorspider42/tyraX/stargazers"><img src="https://img.shields.io/github/stars/doctorspider42/tyraX?style=flat-square&logo=github&label=stars&color=26d9ff" alt="GitHub stars"></a>
-  <a href="https://github.com/doctorspider42/tyraX/releases"><img src="https://img.shields.io/github/downloads/doctorspider42/tyraX/total?style=flat-square&label=downloads&color=26d9ff" alt="Total downloads"></a>
-  <a href="https://github.com/doctorspider42/tyraX/commits/main"><img src="https://img.shields.io/github/commit-activity/m/doctorspider42/tyraX?style=flat-square&label=commits&color=26d9ff" alt="Commit activity"></a>
-  <a href="https://github.com/doctorspider42/tyraX/commits/main"><img src="https://img.shields.io/github/last-commit/doctorspider42/tyraX?style=flat-square&color=26d9ff" alt="Last commit"></a>
-  <a href="https://discord.gg/2vgMERQPtz"><img src="https://img.shields.io/badge/Tyra-Discord-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Tyra Discord"></a>
-  <a href="https://github.com/sponsors/doctorspider42"><img src="https://img.shields.io/badge/sponsor-%E2%9D%A4-ea4aaa?style=flat-square&logo=githubsponsors&logoColor=white" alt="Sponsor"></a>
-</p>
-
-<p align="center">
-  <a href="#quickstart"><b>Quickstart</b></a> ·
-  <a href="#gallery"><b>Gallery</b></a> ·
-  <a href="#what-it-does"><b>Features</b></a> ·
-  <a href="#example-projects"><b>Examples</b></a> ·
-  <a href="docs/README.md"><b>Docs</b></a> ·
-  <a href="CHANGELOG.md"><b>Changelog</b></a> ·
-  <a href="#run-on-a-real-ps2"><b>Real PS2</b></a> ·
-  <a href="https://github.com/doctorspider42/tyraX/releases/latest"><b>Download</b></a>
-</p>
-
-<p align="center"><i>Pronounced <b>TIE-raks</b> — /ˈtaɪræks/ (like "tie" + "racks").</i></p>
-
----
-
-**TyraX is a 3D editor that makes real PlayStation 2 games, engine included** —
-based on [Tyra](https://github.com/h4570/tyra).
-
-**TyraX 2.0** combines the redesigned editor, the TyraX2 frame pipeline and
-the latest mainline collision improvements. See the [2.0 integration notes](docs/tyrax-2.0.md).
+## The editor
 
 Sculpt terrain, drop in models and lights, wire the gameplay in a visual flow
 graph — then press **one key** and a PS2 runs your world. PCSX2, or a real
 console over ethernet.
 
-Under the hood TyraX writes the game as ordinary C++ against the engine and
+Under the hood Omni writes the game as ordinary C++ against the engine and
 compiles it with a native PS2DEV + OpenVCL toolchain. Scene object values compile
 once for fast object iteration; game subsystems compile in parallel with an
 automatic CPU job count ([details](docs/native-toolchain.md#parallel-game-compilation)).
@@ -143,7 +116,7 @@ The editor is C++20 + Dear ImGui (docking) + GLFW + OpenGL 3.3, one source tree
 for **Windows, Linux and macOS**.
 
 > [!NOTE]
-> *PlayStation* and the PlayStation button symbols are trademarks of Sony Interactive Entertainment. TyraX is an independent project, not affiliated with or endorsed by Sony.
+> *PlayStation* and the PlayStation button symbols are trademarks of Sony Interactive Entertainment. Omni is an independent project, not affiliated with or endorsed by Sony.
 
 > [!TIP]
 > This file is the map. Every feature has a guide in **[docs/](docs/README.md)** —
@@ -250,30 +223,13 @@ other three are the game's own `--capture-frame`. All are stretched to 4:3.
   </tr>
 </table>
 
-## Why would anyone do this?
-
-I've always loved the PlayStation 2. My impossible dream was to make a game for
-it one day. Even with such amazing tools like PS2SDK and Tyra, it was still a
-little too much. Then one day came the AI. While tinkering with it, I thought:
-"What if it could help me create a bona fide PS2 engine with a real editor? And
-I mean real, like Unity or CryEngine?". It started as a joke... but here we are.
-
-### Whaaaat, it is all AI slop?
-
-Well, if you really have to call it that... but know it will break my heart.
-I've spent countless hours working on this project. Debugging, testing,
-designing, thinking, and asking the right questions. It would never be possible
-for me to create it without the AI. Please give it a chance :)
-
 ## Quickstart
 
 **Just use it:** grab a package from the
-[latest release](https://github.com/doctorspider42/tyraX/releases) — the
+[latest release](https://github.com/Fett-Ohart/TyraX-Omni/releases/latest) — the
 `TyraX-Setup-<version>.exe` installer on Windows, or on Linux the
 `tyrax-<version>-linux-x86_64.tar.gz` (unpack anywhere, no root) or the `.deb` /
-`.rpm`, and on macOS the `tyrax-<version>-macos-<arch>.dmg` (drag TyraX into
-Applications - signed and notarized, and it builds games with no Homebrew or
-Xcode). All of them bring the engine and the PS2 tools with them, and the
+`.rpm`, There is no ready-made macOS download yet; build it from source there. All of them bring the engine and the PS2 tools with them, and the
 editor tells you when a newer build is out — [Installing and
 updating](docs/updates.md). The installer, the tarball and the Mac app update
 themselves; a `.deb` or `.rpm` is your package manager's to update.
@@ -1051,11 +1007,27 @@ architecture guides live under [.claude/skills/](.claude/skills).
   [VS Code extension](docs/vscode-extension.md).
 - Developer architecture guides live under [.claude/skills/](.claude/skills).
 
-## Sponsor
+## How TyraX started
 
-TyraX is free, Apache-2.0 and developed in the open. If it is useful to you,
-the **Sponsor** button at the top of this repository (or
-[github.com/sponsors/doctorspider42](https://github.com/sponsors/doctorspider42))
+In the words of its author, doctorspider42:
+
+> I've always loved the PlayStation 2. My impossible dream was to make a game for
+> it one day. Even with such amazing tools like PS2SDK and Tyra, it was still a
+> little too much. Then one day came the AI. While tinkering with it, I thought:
+> "What if it could help me create a bona fide PS2 engine with a real editor? And
+> I mean real, like Unity or CryEngine?". It started as a joke... but here we are.
+>
+> **Whaaaat, it is all AI slop?**
+>
+> Well, if you really have to call it that... but know it will break my heart.
+> I've spent countless hours working on this project. Debugging, testing,
+> designing, thinking, and asking the right questions. It would never be possible
+> for me to create it without the AI. Please give it a chance :)
+
+## Support the original
+
+Much of what Omni can do on the PlayStation 2 is doctorspider42's work. If it is
+useful to you, [github.com/sponsors/doctorspider42](https://github.com/sponsors/doctorspider42)
 helps keep the PS2 hardware, devkits and test consoles running.
 
 ## Credits
@@ -1160,7 +1132,6 @@ regenerated, so your own credits added to it survive every build.
 ---
 
 <p align="center">
-  <b>Made for the PlayStation 2, in the open.</b><br>
-  <sub>If TyraX made you want to write a PS2 game, a ⭐ helps the next person find it.</sub><br><br>
-  <a href="https://github.com/doctorspider42/tyraX/stargazers"><img src="https://img.shields.io/github/stars/doctorspider42/tyraX?style=social" alt="Star TyraX on GitHub"></a>
+  <b>Omni, a Rune Paw Games engine.</b><br>
+  <sub>Based on TyraX by doctorspider42 and Tyra by h4570.</sub>
 </p>

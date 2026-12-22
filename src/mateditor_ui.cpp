@@ -1844,11 +1844,11 @@ void App::matEdBakeSection(const std::string& entryName,
                           "same bake, bit for bit.");
 
     if (!matBakeMeshError_.empty())
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "%s",
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)), "%s",
                            matBakeMeshError_.c_str());
     const std::string bakeErr = matBaker_.error();
     if (!bakeErr.empty())
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "%s",
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)), "%s",
                            bakeErr.c_str());
     if (matBaker_.running()) {
         ImGui::Spacing();
@@ -2271,7 +2271,7 @@ void App::matEdUvValidateSection(const std::string& entryName) {
             ImGui::SetTooltip("Spacing between charts, in texels at the bake\n"
                               "resolution - keeps bilinear filtering from\n"
                               "bleeding across islands.");
-        ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f),
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.7f, 0.3f, 1.0f)),
                            unwrapAnimated
                                ? "Writes a <model>.uvs sidecar that overrides\n"
                                  "the model's UVs everywhere (previews, bakes,\n"
@@ -2381,7 +2381,7 @@ void App::matEdUvValidateSection(const std::string& entryName) {
     }
     int counts[6] = {0, 0, 0, 0, 0, 0};
     for (const matbake::UvIssue& i : matEdUvIssues_) counts[(int)i.kind]++;
-    ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f),
+    ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.7f, 0.3f, 1.0f)),
                        "%d finding(s): %d overlap, %d out-of-range, %d "
                        "flipped, %d degenerate, %d density",
                        (int)matEdUvIssues_.size(), counts[0], counts[1],

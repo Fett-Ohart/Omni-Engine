@@ -29,6 +29,11 @@ bool writeNew(const fs::path& p, const std::string& text) {
     return (bool)f;
 }
 
+bool plainName(const std::string& folder) {
+    return !folder.empty() && folder.find("..") == std::string::npos && folder.find('/') == std::string::npos &&
+           folder.find('\\') == std::string::npos;
+}
+
 // TYRA_OBJECT_SCRIPT(Name) occurrences, the attach list's textual scan.
 void grabObjectScripts(const std::string& src, std::vector<std::string>& out) {
     static const std::string kMacro = "TYRA_OBJECT_SCRIPT(";
@@ -65,10 +70,13 @@ std::vector<std::string> scriptDirs(const std::string& projectDir) {
     return dirs;
 }
 
-std::vector<Info> list(const std::string& projectDir) {
+std::string offDir(const std::string& projectDir) {
+    return (fs::path(projectDir) / "extensions-off").string();
+}
+
+static std::vector<Info> listIn(const fs::path& root) {
     std::vector<Info> out;
     std::error_code ec;
-    const fs::path root = rootDir(projectDir);
     if (!fs::is_directory(root, ec)) return out;
     for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
         if (!it->is_directory(ec)) continue;
@@ -97,12 +105,29 @@ std::vector<Info> list(const std::string& projectDir) {
                 grabObjectScripts(readAll(f->path()), info.objectScripts);
             } else if (ext == ".flownode") {
                 ++info.flowNodes;
+                info.flowNodeKeys.push_back("custom:" + f->path().stem().string());
             }
         }
         out.push_back(std::move(info));
     }
     std::sort(out.begin(), out.end(), [](const Info& a, const Info& b) { return a.folder < b.folder; });
     return out;
+}
+
+std::vector<Info> list(const std::string& projectDir) { return listIn(rootDir(projectDir)); }
+std::vector<Info> listOff(const std::string& projectDir) { return listIn(offDir(projectDir)); }
+
+std::string setOn(const std::string& projectDir, const std::string& folder, bool on) {
+    if (!plainName(folder)) return "not an extension folder name";
+    const fs::path live = fs::path(rootDir(projectDir)) / folder, off = fs::path(offDir(projectDir)) / folder;
+    const fs::path &from = on ? off : live, &to = on ? live : off;
+    std::error_code ec;
+    if (!fs::is_directory(from, ec)) return "no such extension";
+    if (fs::exists(to, ec)) return "there is already a folder " + to.string();
+    fs::create_directories(to.parent_path(), ec);
+    if (ec) return "cannot create " + to.parent_path().string();
+    fs::rename(from, to, ec);
+    return ec ? "cannot move the folder: " + ec.message() : "";
 }
 
 std::string install(const std::string& projectDir, const std::string& sourceDir,
@@ -118,7 +143,8 @@ std::string install(const std::string& projectDir, const std::string& sourceDir,
         return "the folder is inside this project already";
     const std::string folder = src.filename().string();
     const fs::path dst = fs::path(rootDir(projectDir)) / folder;
-    if (fs::exists(dst, ec)) return "an extension named '" + folder + "' is installed already";
+    if (fs::exists(dst, ec) || fs::exists(fs::path(offDir(projectDir)) / folder, ec))
+        return "an extension named '" + folder + "' is installed already";
     fs::create_directories(dst.parent_path(), ec);
     fs::copy(src, dst, fs::copy_options::recursive, ec);
     if (ec) return "copy failed: " + ec.message();
@@ -208,9 +234,7 @@ std::string scaffold(const std::string& projectDir, const std::string& name) {
 }
 
 std::string remove(const std::string& projectDir, const std::string& folder) {
-    if (folder.empty() || folder.find("..") != std::string::npos ||
-        folder.find('/') != std::string::npos || folder.find('\\') != std::string::npos)
-        return "not an extension folder name";
+    if (!plainName(folder)) return "not an extension folder name";
     std::error_code ec;
     const fs::path dir = fs::path(rootDir(projectDir)) / folder;
     if (!fs::is_directory(dir, ec)) return "no such extension";

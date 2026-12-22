@@ -27,6 +27,7 @@ struct Info {
     int sources = 0;          // .cpp files
     int flowNodes = 0;        // .flownode files
     std::vector<std::string> objectScripts;  // TYRA_OBJECT_SCRIPT classes
+    std::vector<std::string> flowNodeKeys;   // "custom:<file>", as graphs name them
     std::string problem;      // "" = fine; else why it is not usable as is
 };
 
@@ -39,6 +40,14 @@ std::vector<std::string> scriptDirs(const std::string& projectDir);
 
 // Every installed extension, sorted by folder.
 std::vector<Info> list(const std::string& projectDir);
+
+// Those turned off: whole folders in <project>/extensions-off, outside src/, so
+// no build compiles them, on any console.
+std::string offDir(const std::string& projectDir);
+std::vector<Info> listOff(const std::string& projectDir);
+// Moves an extension there or back. "" on success. The caller makes sure
+// nothing in the project still uses one it turns off.
+std::string setOn(const std::string& projectDir, const std::string& folder, bool on);
 
 // Copies `sourceDir` (a folder holding extension.json) into the project.
 // Returns "" on success, else why not - an extension of the same folder name is

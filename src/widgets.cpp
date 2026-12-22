@@ -235,8 +235,7 @@ bool Switch(const char* label, bool* v) {
     ImDrawList* dl = window->DrawList;
     const ImVec2 a(row ? total.Max.x - trackW : pos.x, pos.y + (rowH - trackH) * 0.5f);
     const ImVec2 b(a.x + trackW, a.y + trackH);
-    ImVec4 off = sem.border;
-    off = ImVec4(off.x * 1.25f, off.y * 1.25f, off.z * 1.25f, 1.0f);
+    const ImVec4 off = theme::offTrack();
     ImVec4 on = sem.accent;
     if (mixed) on = sem.textDim;
     ImVec4 track(off.x + (on.x - off.x) * t, off.y + (on.y - off.y) * t, off.z + (on.z - off.z) * t, 1.0f);
@@ -286,8 +285,8 @@ bool Section(const char* label, ImGuiTreeNodeFlags flags) {
         ImGui::Dummy(ImVec2(0.0f, ImGui::GetStyle().ItemSpacing.y * 0.5f));
     }
     ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(1, 1, 1, 0.04f));
-    ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(1, 1, 1, 0.07f));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, theme::wash(0.04f));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, theme::wash(0.07f));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     FontScope bold(gBold);
     const bool open = ImGui::CollapsingHeader(label, flags);
@@ -548,6 +547,12 @@ void DrawGlyph(ImDrawList* dl, Glyph g, ImVec2 c, float size, ImU32 col) {
             dl->AddLine(P(-0.6f, 0.15f), P(0.6f, 0.15f), col, th);
             dl->AddLine(P(-0.35f, 0.9f), P(0.35f, 0.9f), col, th);
             break;
+        case Glyph::Plug:  // two prongs, the body, the cord
+            dl->AddLine(P(-0.35f, -0.95f), P(-0.35f, -0.4f), col, th);
+            dl->AddLine(P(0.35f, -0.95f), P(0.35f, -0.4f), col, th);
+            dl->AddRect(P(-0.7f, -0.4f), P(0.7f, 0.35f), col, s * 0.2f, 0, th);
+            dl->AddLine(P(0.0f, 0.35f), P(0.0f, 0.95f), col, th);
+            break;
         case Glyph::Gear: {
             const float r = s * 0.5f;
             dl->AddCircle(c, r, col, 16, th);
@@ -578,7 +583,7 @@ void OverlayPanel(ImDrawList* dl, ImVec2 min, ImVec2 max) {
     ImVec4 bg = sem.ground;
     bg.w = 0.88f;
     dl->AddRectFilled(min, max, ImGui::GetColorU32(bg), r);
-    dl->AddRect(min, max, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.08f)), r);
+    dl->AddRect(min, max, ImGui::GetColorU32(theme::wash(0.08f)), r);
 }
 
 bool OverlayIconButton(const char* label, Glyph g, float size, bool active, bool enabled,
@@ -594,9 +599,9 @@ bool OverlayIconButton(const char* label, Glyph g, float size, bool active, bool
     if (active)
         dl->AddRectFilled(p, q, ImGui::GetColorU32(sem.accent), r);
     else if (held)
-        dl->AddRectFilled(p, q, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.16f)), r);
+        dl->AddRectFilled(p, q, ImGui::GetColorU32(theme::wash(0.16f)), r);
     else if (t > 0.0f)
-        dl->AddRectFilled(p, q, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.08f * t)), r);
+        dl->AddRectFilled(p, q, ImGui::GetColorU32(theme::wash(0.08f * t)), r);
     const ImU32 ink = !enabled ? fadeCol(sem.textDim, 0.45f)
                       : active ? ImGui::GetColorU32(sem.ground)
                                : ImGui::GetColorU32(sem.text);
@@ -626,9 +631,9 @@ bool OverlayTextButton(const char* label, const char* text, bool active, bool en
     if (active)
         dl->AddRectFilled(p, q, ImGui::GetColorU32(ImVec4(sem.accent.x, sem.accent.y, sem.accent.z, 0.22f)), r);
     if (held)
-        dl->AddRectFilled(p, q, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.16f)), r);
+        dl->AddRectFilled(p, q, ImGui::GetColorU32(theme::wash(0.16f)), r);
     else if (t > 0.0f)
-        dl->AddRectFilled(p, q, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.08f * t)), r);
+        dl->AddRectFilled(p, q, ImGui::GetColorU32(theme::wash(0.08f * t)), r);
     const ImU32 ink = !enabled ? fadeCol(sem.textDim, 0.5f)
                       : active ? ImGui::GetColorU32(sem.text)
                                : fadeCol(sem.text, 0.82f);
@@ -666,7 +671,7 @@ void OverlayGlassPanel(ImDrawList* dl, ImVec2 min, ImVec2 max) {
     ImVec4 tint = sem.ground;
     tint.w = 0.6f;
     dl->AddRectFilled(min, max, ImGui::GetColorU32(tint), r);
-    dl->AddRect(min, max, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.09f)), r);
+    dl->AddRect(min, max, ImGui::GetColorU32(theme::wash(0.09f)), r);
 }
 
 float OverlayMenuButtonWidth(const char* text) {
@@ -686,9 +691,9 @@ bool OverlayMenuButton(const char* label, const char* text, bool active, bool en
     if (active)
         dl->AddRectFilled(p, q, ImGui::GetColorU32(ImVec4(sem.accent.x, sem.accent.y, sem.accent.z, 0.22f)), r);
     if (held)
-        dl->AddRectFilled(p, q, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.16f)), r);
+        dl->AddRectFilled(p, q, ImGui::GetColorU32(theme::wash(0.16f)), r);
     else if (t > 0.0f)
-        dl->AddRectFilled(p, q, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.08f * t)), r);
+        dl->AddRectFilled(p, q, ImGui::GetColorU32(theme::wash(0.08f * t)), r);
     const ImU32 ink = !enabled ? fadeCol(sem.textDim, 0.5f)
                       : active ? ImGui::GetColorU32(sem.text)
                                : fadeCol(sem.text, 0.86f);
@@ -1061,7 +1066,7 @@ bool ColorHex(const char* label, float col[3]) {
 
 bool BeginQuietTabBar(const char* id) {
     ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(1, 1, 1, 0.05f));
+    ImGui::PushStyleColor(ImGuiCol_TabHovered, theme::wash(0.05f));
     ImGui::PushStyleColor(ImGuiCol_TabSelected, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_TabSelectedOverline, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_TabDimmed, ImVec4(0, 0, 0, 0));
@@ -1110,9 +1115,9 @@ bool MoreButton(const char* label, float size) {
     const float r = ImGui::GetStyle().FrameRounding;
     const ImVec2 q(p.x + size, p.y + size);
     if (ImGui::IsItemActive())
-        dl->AddRectFilled(p, q, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.14f)), r);
+        dl->AddRectFilled(p, q, ImGui::GetColorU32(theme::wash(0.14f)), r);
     else if (t > 0.0f)
-        dl->AddRectFilled(p, q, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.08f * t)), r);
+        dl->AddRectFilled(p, q, ImGui::GetColorU32(theme::wash(0.08f * t)), r);
     const float dr = ImMax(1.5f, size * 0.06f), gap = size * 0.2f;
     const ImVec2 c(p.x + size * 0.5f, p.y + size * 0.5f);
     for (int i = -1; i <= 1; ++i)
@@ -1218,8 +1223,8 @@ bool PanelHeaderButton(const char* label, Glyph g, const char* tooltip) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 q(p.x + gSlotSize, p.y + gSlotSize);
     const float r = ImGui::GetStyle().FrameRounding;
-    if (held) dl->AddRectFilled(p, q, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.16f)), r);
-    else if (t > 0.0f) dl->AddRectFilled(p, q, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.08f * t)), r);
+    if (held) dl->AddRectFilled(p, q, ImGui::GetColorU32(theme::wash(0.16f)), r);
+    else if (t > 0.0f) dl->AddRectFilled(p, q, ImGui::GetColorU32(theme::wash(0.08f * t)), r);
     const ImU32 ink = hovered || held ? ImGui::GetColorU32(sem.text) : fadeCol(sem.text, 0.72f);
     DrawGlyph(dl, g, ImVec2(p.x + gSlotSize * 0.5f, p.y + gSlotSize * 0.5f), gSlotSize * 0.46f, ink);
     if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", tooltip);
@@ -1524,8 +1529,7 @@ bool KitSectionSwitch(const char* text, bool* on) {
     reportAs(text, ImGuiItemStatusFlags_Checkable | (*on ? ImGuiItemStatusFlags_Checked : 0));
     const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec4 off = sem.border;
-    off = ImVec4(off.x * 1.25f, off.y * 1.25f, off.z * 1.25f, 1.0f);
+    const ImVec4 off = theme::offTrack();
     dl->AddRectFilled(a, b, ImGui::GetColorU32(*on ? sem.accent : off), trackH * 0.5f);
     const float kr = trackH * 0.5f - IM_TRUNC(trackH * 0.12f) - 0.5f;
     const float kx = *on ? b.x - trackH * 0.5f : a.x + trackH * 0.5f;
@@ -1885,11 +1889,15 @@ bool Choice(const char* id, const char* const* labels, int count, int* cur, floa
         if (on || t > 0.0f)
             dl->AddRectFilled(ImVec2(x, base.y + pad), ImVec2(x + sw, base.y + h - pad),
                               fadeCol(sem.surface, on ? 1.0f : 0.5f * t), ImMax(0.0f, r - pad * 0.5f));
-        const ImVec2 ts = ImGui::CalcTextSize(labels[i], end);
+        // Too narrow for its label: smaller letters first (down to 70%), the
+        // clip only after that.
+        const ImVec2 full = ImGui::CalcTextSize(labels[i], end);
+        const float fit = ImClamp((sw - 4.0f) / ImMax(full.x, 1.0f), 0.7f, 1.0f);
+        const ImVec2 ts(full.x * fit, full.y * fit);
         ImVec4 ink = on ? sem.text : sem.textDim;
         if (!enabled) ink.w *= st.DisabledAlpha;
         ImGui::PushClipRect(ImVec2(x, base.y), ImVec2(x + sw, base.y + h), true);
-        dl->AddText(ImVec2(x + ImMax(2.0f, (sw - ts.x) * 0.5f), base.y + (h - ts.y) * 0.5f),
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * fit, ImVec2(x + ImMax(2.0f, (sw - ts.x) * 0.5f), base.y + (h - ts.y) * 0.5f),
                     ImGui::GetColorU32(ink), labels[i], end);
         ImGui::PopClipRect();
         x += sw;
@@ -2128,8 +2136,7 @@ bool CardHeader(const char* label, const char* sub, bool* on, bool* open, ImU32 
         const float target = *on ? 1.0f : 0.0f, step = ImGui::GetIO().DeltaTime * 10.0f;
         t = t < target ? ImMin(target, t + step) : ImMax(target, t - step);
         store->SetFloat(animId, t);
-        ImVec4 off = sem.border;
-        off = ImVec4(off.x * 1.25f, off.y * 1.25f, off.z * 1.25f, 1.0f);
+        const ImVec4 off = theme::offTrack();
         ImVec4 track(off.x + (sem.accent.x - off.x) * t, off.y + (sem.accent.y - off.y) * t,
                      off.z + (sem.accent.z - off.z) * t, 1.0f);
         if (hov && onEnabled)

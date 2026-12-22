@@ -3244,7 +3244,7 @@ void App::drawCutsceneWindow() {
         const std::string file =
             std::filesystem::path(seqTakePath_).filename().string();
         if (!seqTakeError_.empty()) {
-            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "Failed to load take:");
+            ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)), "Failed to load take:");
             ImGui::TextWrapped("%s", seqTakeError_.c_str());
             ImGui::Separator();
             if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
@@ -3280,7 +3280,7 @@ void App::drawCutsceneWindow() {
                                   "bound shot on the camera lane - so it dollies along\n"
                                   "the path. Two cameras each take their own recording.");
             if (!anyCam)
-                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.6f, 0.3f, 1.0f)),
                                    "Add a Camera entity first (+ Add object >\n"
                                    "Gameplay > Camera), then re-import.");
             ImGui::Separator();
@@ -3360,7 +3360,7 @@ void App::drawCutsceneWindow() {
                         seqTakeStats_.sampleCount, seqTakeStats_.keyCount,
                         seqTakeStats_.duration, seqTakeStats_.fovDeg);
             if (seqTakeStats_.keyCount > 300)
-                ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.7f, 0.3f, 1.0f)),
                                    "That is a lot of keys - the PS2 keyframe table\n"
                                    "grows with every key. Raise the tolerance.");
 

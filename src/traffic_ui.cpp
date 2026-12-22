@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "theme.hpp"
 #include "app.hpp"
 #include "app_internal.hpp"
 
@@ -80,7 +81,7 @@ void App::drawLanesOverlay(ImVec2 imgPos, ImVec2 avail) {
     // the viewport's own buttons covered it.
     ImGui::SetCursorScreenPos(
         ImVec2(pic0.x + scaled(8.0f), pic0.y + ImGui::GetFrameHeightWithSpacing() * 1.5f));
-    ImGui::TextColored(ImVec4(0.55f, 0.75f, 1.0f, 1.0f), "Lanes: %zu lanes, %zu connections, %d dead end(s)%s",
+    ImGui::TextColored(theme::legible(ImVec4(0.55f, 0.75f, 1.0f, 1.0f)), "Lanes: %zu lanes, %zu connections, %d dead end(s)%s",
                        lanesGraph_.lanes.size(), lanesGraph_.conns.size(), lanesGraph_.deadEnds,
                        lanesGraph_.warnings.size() > (size_t)lanesGraph_.deadEnds ? ", see --road-lanes" : "");
 }

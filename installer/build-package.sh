@@ -108,9 +108,9 @@ desktop_entry() {  # desktop_entry <exec path>
     cat <<EOF
 [Desktop Entry]
 Type=Application
-Name=TyraX Omni
-GenericName=PS2 game editor
-Comment=Edit PS2 scenes and flow graphs, then build and run the game
+Name=Omni
+GenericName=Game editor
+Comment=Build scenes and game logic, then run the game
 Exec=$1 %f
 Icon=tyrax-editor
 Terminal=false
@@ -168,11 +168,11 @@ Version: $VERSION
 Section: devel
 Priority: optional
 Architecture: $ARCH_DEB
-Maintainer: doctorspider42 <noreply@github.com>
+Maintainer: Rune Paw Games <noreply@github.com>
 Installed-Size: $INSTALLED_KB
 Depends: libc6, libstdc++6, libgcc-s1, libgl1, libx11-6, libxrandr2, libxinerama1, libxcursor1, libxi6, libxkbcommon0, curl, zenity | kdialog
 Suggests: docker.io | docker-ce, pcsx2
-Homepage: https://github.com/doctorspider42/tyraX
+Homepage: https://github.com/Fett-Ohart/TyraX-Omni
 Description: Editor for the Tyra PlayStation 2 game engine
  TyraX edits 3D scenes and flow graphs and generates a complete PS2 game
  project from them, which it builds in Docker and runs in PCSX2 or on a real
@@ -228,7 +228,7 @@ Version:        $VERSION
 Release:        1
 Summary:        Editor for the Tyra PlayStation 2 game engine
 License:        See /opt/$NAME/LICENSE
-URL:            https://github.com/doctorspider42/tyraX
+URL:            https://github.com/Fett-Ohart/TyraX-Omni
 Source0:        %{name}-%{version}.tar.gz
 Source1:        tyrax-editor.desktop
 Source2:        tyrax-editor.png

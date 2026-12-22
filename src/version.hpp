@@ -5618,8 +5618,13 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 23
+#define TYRAX_VERSION_MINOR 24
 #define TYRAX_VERSION_PATCH 0
+// 2.24.0 (Omni): THE EDITOR'S OWN LOOK (docs/editor-theme.md). Visible name
+// "Omni"; themes storybook (default, light), runePaw, ember; Lexend as the
+// interface font; the opening (src/intro.cpp); the Plugins tab
+// (docs/plugins.md); update::kRepo points at Fett-Ohart/TyraX-Omni. Editor
+// only: no project-format change and no change to generated games.
 // 2.23.0 (TyraX Omni): CLASSIC OR MODERN, PER PROJECT (docs/modern-view.md).
 // ModernView::Look::modern, kept in the project's modern-look.txt and not in
 // the .tyra (no format change; no file = Classic). Modern offers the viewport

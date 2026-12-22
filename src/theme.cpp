@@ -34,6 +34,43 @@ ImVec4 mix(const ImVec4& a, const ImVec4& b, float t) {
 
 ImVec4 fade(const ImVec4& c, float a) { return ImVec4(c.x, c.y, c.z, a); }
 
+// Rune Paw: the studio logo's teal as the ground everything stands on, violet
+// for what is picked, its lime for "running" and its pink for "live".
+constexpr Palette kRunePaw = {
+    /*bg*/ rgb(15, 63, 68),      /*surface*/ rgb(27, 90, 95),
+    /*raised*/ rgb(20, 75, 80),  /*border*/ rgb(42, 111, 115),
+    /*text*/ rgb(234, 247, 244), /*textDim*/ rgb(164, 206, 202),
+    /*accent*/ rgb(200, 158, 255),
+    /*ok*/ rgb(200, 216, 142),
+    /*warn*/ rgb(247, 190, 98),
+    /*danger*/ rgb(255, 122, 126),
+    /*special*/ rgb(255, 128, 178),
+};
+
+// Storybook: the light one. Cream paper, dark brown ink, leaf green.
+constexpr Palette kStorybook = {
+    /*bg*/ rgb(250, 245, 233),   /*surface*/ rgb(235, 226, 206),
+    /*raised*/ rgb(243, 236, 219), /*border*/ rgb(214, 201, 174),
+    /*text*/ rgb(58, 44, 34),    /*textDim*/ rgb(120, 101, 82),
+    /*accent*/ rgb(46, 125, 84),
+    /*ok*/ rgb(46, 125, 84),
+    /*warn*/ rgb(176, 104, 14),
+    /*danger*/ rgb(188, 58, 48),
+    /*special*/ rgb(174, 62, 112),
+};
+
+// Ember: warm charcoal with a lantern's orange.
+constexpr Palette kEmber = {
+    /*bg*/ rgb(34, 30, 28),      /*surface*/ rgb(54, 48, 44),
+    /*raised*/ rgb(43, 38, 35),  /*border*/ rgb(68, 60, 54),
+    /*text*/ rgb(245, 238, 230), /*textDim*/ rgb(172, 158, 145),
+    /*accent*/ rgb(255, 160, 72),
+    /*ok*/ rgb(134, 206, 120),
+    /*warn*/ rgb(250, 208, 92),
+    /*danger*/ rgb(242, 100, 84),
+    /*special*/ rgb(110, 196, 220),
+};
+
 // Graphite: a neutral graphite base and four semantic colours - blue as the
 // accent, green for "running", red for "stopped", pink for "live" - instead
 // of a tint over every panel, which is what keeps a full-screen editor calm.
@@ -74,9 +111,13 @@ constexpr Palette kMemoryCard = {
 
 const Palette& paletteOf(Id id) {
     switch (id) {
+        case Id::Storybook: return kStorybook;
+        case Id::RunePaw: return kRunePaw;
+        case Id::Ember: return kEmber;
         case Id::BootScreen: return kBootScreen;
         case Id::MemoryCard: return kMemoryCard;
-        default: return kFaceButtons;
+        case Id::FaceButtons: return kFaceButtons;
+        default: return kRunePaw;
     }
 }
 
@@ -90,9 +131,16 @@ constexpr ImVec4 kAxisZ = rgb(122, 162, 255);
 // The two derived tones. Ground is what the panels float on (the dockspace
 // host, the gaps between docked panels, the main menu bar); field is the inset
 // fill of value inputs. Both are the page pushed towards black, so a theme
-// never has to pick them - and never picks them out of step with its page.
-ImVec4 groundOf(const Palette& p) { return mix(p.bg, ImVec4(0, 0, 0, 1), 0.55f); }
-ImVec4 fieldOf(const Palette& p) { return mix(p.bg, ImVec4(0, 0, 0, 1), 0.32f); }
+// never has to pick them - and never picks them out of step with its page. On
+// a light page black would be a hole, so the ground is the border's tone and a
+// field is lighter than the paper.
+bool isLight(const ImVec4& c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z > 0.5f; }
+ImVec4 groundOf(const Palette& p) {
+    return isLight(p.bg) ? mix(p.surface, p.border, 0.45f) : mix(p.bg, ImVec4(0, 0, 0, 1), 0.42f);
+}
+ImVec4 fieldOf(const Palette& p) {
+    return isLight(p.bg) ? mix(p.bg, ImVec4(1, 1, 1, 1), 0.65f) : mix(p.bg, ImVec4(0, 0, 0, 1), 0.32f);
+}
 
 Semantics semanticsOf(const Palette& p) {
     return {p.accent,  fade(p.accent, 0.35f), p.ok,      p.warn,
@@ -101,7 +149,7 @@ Semantics semanticsOf(const Palette& p) {
             kAxisX,    kAxisY,                kAxisZ};
 }
 
-Semantics gSemantics = semanticsOf(kFaceButtons);
+Semantics gSemantics = semanticsOf(kRunePaw);
 
 // --- the controller's colours (PadColors) ---------------------------------
 // Graphite and the light page have hand-picked tables (the approved pad
@@ -211,7 +259,7 @@ void applyColors(const Palette& p, ImGuiStyle& s) {
     c[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0);
     // Popups sit ON a window, so they are a step LIGHTER than the page - a
     // menu the same colour as what it covers reads as a hole.
-    c[ImGuiCol_PopupBg] = mix(p.raised, p.surface, 0.45f);  // opaque: menus over the viewport must not show it through
+    c[ImGuiCol_PopupBg] = isLight(p.bg) ? mix(p.bg, ImVec4(1, 1, 1, 1), 0.45f) : mix(p.raised, p.surface, 0.45f);  // opaque: menus over the viewport must not show it through
     c[ImGuiCol_Border] = p.border;
     c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
 
@@ -313,17 +361,17 @@ void applyColors(const Palette& p, ImGuiStyle& s) {
 // runs ScaleAllSizes() over it afterwards.
 void applyMetrics(ImGuiStyle& s) {
     s.WindowPadding = ImVec2(12, 10);
-    s.WindowRounding = 10.0f;
+    s.WindowRounding = 14.0f;
     s.WindowBorderSize = 1.0f;
     s.WindowTitleAlign = ImVec2(0.0f, 0.5f);
-    s.ChildRounding = 8.0f;
+    s.ChildRounding = 12.0f;
     s.ChildBorderSize = 1.0f;
-    s.PopupRounding = 8.0f;
+    s.PopupRounding = 12.0f;
     s.PopupBorderSize = 1.0f;
     // 8x6 around the 15 px face = a ~27 px field: tall enough to hit and to
     // read a number in, the size every modern inspector settled on.
     s.FramePadding = ImVec2(8, 6);
-    s.FrameRounding = 6.0f;
+    s.FrameRounding = 9.0f;
     // A hairline around every frame is most of what separates "themed ImGui"
     // from "an application": it gives inputs an edge the fill alone does not.
     s.FrameBorderSize = 1.0f;
@@ -333,9 +381,9 @@ void applyMetrics(ImGuiStyle& s) {
     s.ScrollbarSize = 10.0f;
     s.ScrollbarRounding = 5.0f;
     s.GrabMinSize = 12.0f;
-    s.GrabRounding = 4.0f;
+    s.GrabRounding = 8.0f;
     s.ImageRounding = 4.0f;
-    s.TabRounding = 6.0f;
+    s.TabRounding = 9.0f;
     s.TabBorderSize = 0.0f;
     // Pills: no line under the strip, no accent overline (the filled pill says
     // which tab is in front), inset 3 px top and bottom.
@@ -347,14 +395,14 @@ void applyMetrics(ImGuiStyle& s) {
     // an in-tree ImGui patch) - the look of the tool designs' sliders.
     // DragFloat fields keep the framed look: they are numbers, not ranges.
     s.SliderThinTrack = 4.0f;
-    s.MenuItemRounding = 5.0f;
+    s.MenuItemRounding = 8.0f;
     // The gap between docked panels. Wide enough to read as a gap (the panels
     // become separate cards on the ground colour - pushDockspaceColors) and to
     // grab for resizing; ImGui draws it with the dockspace host's WindowBg.
-    s.DockingSeparatorSize = 6.0f;
+    s.DockingSeparatorSize = 8.0f;
     // ...and each docked panel a rounded card of its own (an in-tree ImGui
     // patch: vendor/imgui-tyrax/TYRAX-PATCHES.md).
-    s.DockNodeRounding = 8.0f;
+    s.DockNodeRounding = 14.0f;
     s.SeparatorTextBorderSize = 1.0f;
     s.SeparatorTextPadding = ImVec2(16, 4);
     s.DisabledAlpha = 0.50f;
@@ -369,6 +417,12 @@ void applyMetrics(ImGuiStyle& s) {
 
 const Info& info(Id id) {
     static const Info kInfos[(int)Id::Count] = {
+        {"runePaw", "Rune Paw",
+         "Deep teal with violet highlights, after the studio's logo."},
+        {"storybook", "Storybook",
+         "A light page: cream paper, dark ink and leaf green."},
+        {"ember", "Ember",
+         "Warm charcoal with a lantern's orange."},
         {"faceButtons", "Graphite",
          "Neutral graphite with four semantic colours: blue accent, green for "
          "running, red for stopped."},
@@ -376,8 +430,8 @@ const Info& info(Id id) {
          "The navy the console fades up from, with an electric blue on every "
          "surface."},
         {"memoryCard", "Memory card",
-         "The violet of the console's own browser - the most retro of the "
-         "three."},
+         "The violet of the console's own browser - very "
+         "retro."},
         {"imguiDark", "ImGui dark",
          "Dear ImGui's stock colours, kept for comparison and for anyone who "
          "prefers them."},
@@ -393,6 +447,25 @@ Id fromKey(const std::string& key) {
 }
 
 const Semantics& semantics() { return gSemantics; }
+
+ImVec4 legible(const ImVec4& c) {
+    if (!isLight(gSemantics.ground)) return c;
+    const float lum = 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+    const float k = lum > 0.30f ? 0.30f / lum : 1.0f;
+    return ImVec4(c.x * k, c.y * k, c.z * k, c.w);
+}
+
+ImVec4 offTrack() {
+    const ImVec4& b = gSemantics.border;
+    const float k = isLight(gSemantics.ground) ? 0.80f : 1.25f;
+    return ImVec4(b.x * k, b.y * k, b.z * k, 1.0f);
+}
+
+ImVec4 wash(float a) {
+    // Ink on paper needs a little more than light on dark to read the same.
+    const ImVec4& t = gSemantics.text;
+    return isLight(gSemantics.ground) ? ImVec4(t.x, t.y, t.z, a * 1.3f) : ImVec4(1, 1, 1, a);
+}
 
 const PadColors& padColors() { return gPad; }
 
@@ -417,8 +490,9 @@ void apply(Id id, ImGuiStyle& style) {
 
 void applyImNodes() {
     const Semantics& sm = gSemantics;
+    const bool light = isLight(sm.surface);
     ImU32* c = ImNodes::GetStyle().Colors;
-    const ImVec4 nodeBg = mix(sm.surface, ImVec4(0, 0, 0, 1), 0.15f);
+    const ImVec4 nodeBg = light ? sm.field : mix(sm.surface, ImVec4(0, 0, 0, 1), 0.15f);
     c[ImNodesCol_NodeBackground] = ImGui::ColorConvertFloat4ToU32(nodeBg);
     c[ImNodesCol_NodeBackgroundHovered] =
         ImGui::ColorConvertFloat4ToU32(mix(nodeBg, sm.accent, 0.12f));
@@ -427,7 +501,7 @@ void applyImNodes() {
     c[ImNodesCol_NodeOutline] = ImGui::ColorConvertFloat4ToU32(sm.border);
     // The canvas is DARKER than a window: the graph is a surface you look
     // into, and the nodes have to sit on top of something.
-    const ImVec4 grid = mix(sm.surface, ImVec4(0, 0, 0, 1), 0.62f);
+    const ImVec4 grid = light ? sm.surface : mix(sm.surface, ImVec4(0, 0, 0, 1), 0.62f);
     c[ImNodesCol_GridBackground] = ImGui::ColorConvertFloat4ToU32(grid);
     c[ImNodesCol_GridLine] =
         ImGui::ColorConvertFloat4ToU32(mix(grid, sm.border, 0.55f));
