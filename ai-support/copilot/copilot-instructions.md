@@ -125,6 +125,8 @@ The editor executable on this machine: `{TYRAX_EXE}`
 - `--apply-graph <projectDir> <object> <graph.json> [scene] [--append]` -
   validate + write a graph
 - `--ai-graph <projectDir> <object> <prompt|file> [scene] [--backend claude|copilot|openai] [--model m] [--thinking]` - AI graph generation
+- `--talk <projectDir> <name> [file.txt]` - print a conversation as text, or replace/create it
+  from a file
 - `--refresh-gen <projectDir>` - regenerate game sources without building
 - `--export-iso <projectDir>` - write the bootable `<name>.iso` from an already-built `bin/`
   (fast codegen check; dangling references appear as `unknown ...` comments in

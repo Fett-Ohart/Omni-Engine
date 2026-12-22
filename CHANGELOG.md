@@ -8,6 +8,15 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.27.0
+
+- **Conversations are built in, for PS2, Xbox and PC.** *Tools > Conversations* writes what a character says and what the player can answer, with **Try it** beside it. Pick one for an object in *Properties > Gameplay*, walk up and press USE. No script and no plugin is needed ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/conversations.md)).
+- **People remember.** Lines and answers can depend on saved values and World Facts, and change them: somebody greets you differently the second time, or sells you an apple for a coin.
+- **Voice recordings.** Any line can carry a recording, and the character's mouth moves with it. Lines without one stay text.
+- **Three flow nodes** (*Start Conversation*, *End Conversation*, *On Conversation Ended*), and a text form for writing conversations in any text editor.
+- **A new example, conversations**: a small village with a shop, a gate that opens for an apple, and a boy who does not talk to strangers.
+- Projects without conversations are built exactly as before.
+
 ## 2.26.1
 
 - **Grime, injuries and a shower wash no longer slow a character down when memory is nearly full (PS2).** Overlays now take only the memory they need, and when memory runs short the engine frees just what is missing instead of throwing away all its recorded drawing and starting over. In the shower test (PCSX2) a 10,500-triangle hero went from 39 to 17 ms a frame with grime and injuries, and from 58 to 19 ms with blood running.

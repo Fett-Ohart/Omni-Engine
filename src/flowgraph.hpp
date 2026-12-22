@@ -125,6 +125,7 @@ enum class FlowParamKind {
     SoundBankName,  // name of a Project::soundBanks entry
     AreaName,   // name of a PrimitiveType::Area object in the scene
     SequenceName,  // name of a Project::sequences entry (Cutscene Director)
+    ConversationName,  // name of a Project::conversations entry
     CreditsName,   // name of a Project::credits roll (Tools > Credits Editor)
     HudTextName,  // name of a Project::hudTexts entry (baked text sprite)
     HudBarName,   // name of a Project::hudBars entry (a live bar)
@@ -1770,6 +1771,25 @@ inline const std::vector<FlowNodeType>& flowNodeTypes() {
                  "was skipped or was stopped by a node. Its bool output is "
                  "\"credits are rolling right now\"."},
 
+        // Conversations (docs/conversations.md).
+        {.key = "StartConversation", .title = "Start Conversation", .category = "Scene",
+         .strKind = FlowParamKind::ConversationName,
+         .strTip = "The conversation from Tools > Conversations.",
+         .idIn = true, .idOut = true,
+         .desc = "Starts a conversation, replacing one on screen. The target "
+                 "object is the character who talks: it turns to the player and "
+                 "moves its mouth. For \"walk up and press USE\" no node is "
+                 "needed - pick the conversation in the character's Properties."},
+        {.key = "EndConversation", .title = "End Conversation", .category = "Scene",
+         .desc = "Ends the conversation on screen now."},
+        {.key = "OnConversationEnd", .title = "On Conversation Ended",
+         .category = "Triggers", .trigger = true,
+         .strKind = FlowParamKind::ConversationName,
+         .strTip = "Only this conversation; empty = any of them.",
+         .boolOut = true,
+         .desc = "Fires when a conversation ends. Its bool output is \"a "
+                 "conversation is on screen right now\"."},
+
         // HUD (all HUD images at once; the USE prompt is unaffected)
         {.key = "SetHudVisible", .title = "Set HUD Visible", .category = "HUD",
          .execInCount = 3, .execInLabels = {"show", "hide", "toggle"},
@@ -3070,6 +3090,7 @@ inline const char* flowStrLabel(const FlowNodeType& t) {
         case FlowParamKind::AmbienceName: return "Preset";
         case FlowParamKind::SequenceName: return "Sequence";
         case FlowParamKind::CreditsName: return "Credits";
+        case FlowParamKind::ConversationName: return "Conversation";
         case FlowParamKind::MenuName: return "Menu";
         case FlowParamKind::HudTextName: return "Text";
         case FlowParamKind::HudBarName: return "Bar";

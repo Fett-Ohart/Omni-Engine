@@ -91,6 +91,7 @@ that only touch the PS2 side are offered back upstream.
 | 79 | The front page shows Omni moving: a village in the Modern look, day turning to night, house insides, Motor District and Aster, with a short list of reasons to use it | Docs (no engine change) |
 | 81 | The front page: a new village walk, and a courtyard of detailed models with frame rates measured on an RX 6800 at 4K | Docs (no engine change) |
 | 82 | The front page clips saved again without blocky leftovers | Docs (no engine change) |
+| 83 | Conversations: *Tools > Conversations* (parts, answers, conditions on saved values and World Facts, voice recordings, Try it), a *Conversation* choice in Properties, three flow nodes, `--talk`, and `examples/conversations`. The player is generated game code, only in projects that have one, so it runs on PS2, Xbox and PC. 2.27.0 | Editor, codegen (no engine change) |
 
 ## Platform rule
 
