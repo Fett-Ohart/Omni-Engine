@@ -102,3 +102,16 @@ endforeach()
 add_executable(omni-ps3-party samples/party/main.cpp ${PARTY_DATA})
 target_link_libraries(omni-ps3-party PRIVATE ps3_gpu)
 ps3_program(omni-ps3-party "")
+
+# --- the engine (docs/ps3-target.md, "The engine"): needs ps2sdk's headers
+# (types only, as on PC) and libpng + zlib sources, which tools/ps3/setup.sh
+# fetches. Without them only the samples above the engine are built.
+set(TYRA_PS2SDK_SRC "" CACHE PATH "ps2sdk source checkout (headers only)")
+set(TYRA_PS3_PNG "" CACHE PATH "libpng source checkout")
+set(TYRA_PS3_ZLIB "" CACHE PATH "zlib source checkout")
+if(TYRA_PS2SDK_SRC AND TYRA_PS3_PNG AND TYRA_PS3_ZLIB)
+  include(engine.cmake)
+else()
+  message(STATUS "PS3: TYRA_PS2SDK_SRC, TYRA_PS3_PNG or TYRA_PS3_ZLIB not set: "
+                 "the cube and the party only, no engine")
+endif()

@@ -46,6 +46,12 @@ std::string root(int port) {
   // The Xbox's disc is read-only: saves live on its hard disk, under the
   // title's folder in E:\UDATA (mounted by xbox_system.cpp).
   std::string r = env && *env ? env : "E:\\UDATA\\54595258";
+#elif defined(TYRA_PS3)
+  // Next to the game's files (ps3/src/ps3_system.cpp): the hard disk for an
+  // installed game. TODO: the system's own save folders, for a game on a disc.
+  char here[1024] = "";
+  getcwd(here, sizeof(here));
+  std::string r = std::string(here) + "pc-memcard";
 #else
   std::string r = env && *env ? env : "pc-memcard";
 #endif

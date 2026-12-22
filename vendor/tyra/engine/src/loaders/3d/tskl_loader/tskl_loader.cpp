@@ -17,6 +17,7 @@
 
 #include "debug/debug.hpp"
 #include "file/file_utils.hpp"
+#include "platform/file_order.hpp"
 
 namespace Tyra {
 
@@ -76,11 +77,17 @@ struct Reader {
     }
     return true;
   }
-  bool u32le(u32* dst) { return bytes(dst, 4); }
-  bool f32le(float* dst) { return bytes(dst, 4); }
+  /** `count` floats or ints. */
+  bool numbers(void* dst, size_t count) {
+    if (!bytes(dst, count * 4)) return false;
+    Platform::fromFile4(dst, count);
+    return true;
+  }
+  bool u32le(u32* dst) { return numbers(dst, 1); }
+  bool f32le(float* dst) { return numbers(dst, 1); }
   bool floats(std::vector<float>* dst, size_t count) {
     dst->resize(count);
-    return count == 0 || bytes(dst->data(), count * sizeof(float));
+    return count == 0 || numbers(dst->data(), count);
   }
   bool fixedString(std::string* dst, size_t size) {
     std::string raw(size, '\0');
@@ -147,10 +154,10 @@ std::unique_ptr<SkelModel> parse(Reader& in, const std::string& relativePath) {
     SkelNode& node = model->nodes[i];
     u32 parent = 0, flags = 0;
     if (!in.u32le(&parent) || !in.u32le(&flags) ||
-        !in.bytes(node.t, sizeof(node.t)) ||
-        !in.bytes(node.r, sizeof(node.r)) ||
-        !in.bytes(node.s, sizeof(node.s)) ||
-        !in.bytes(node.matrix.data, sizeof(float) * 16))
+        !in.numbers(node.t, sizeof(node.t) / 4) ||
+        !in.numbers(node.r, sizeof(node.r) / 4) ||
+        !in.numbers(node.s, sizeof(node.s) / 4) ||
+        !in.numbers(node.matrix.data, 16))
       return nullptr;
     node.parent = (s32)parent;
     node.hasMatrix = flags & 1 ? 1 : 0;
@@ -185,7 +192,7 @@ std::unique_ptr<SkelModel> parse(Reader& in, const std::string& relativePath) {
   for (u32 i = 0; i < paletteCount; i++) {
     SkelJoint& joint = model->palette[i];
     if (!in.u32le(&joint.node) ||
-        !in.bytes(joint.ibm.data, sizeof(float) * 16))
+        !in.numbers(joint.ibm.data, 16))
       return nullptr;
     if (joint.node >= nodeCount) return nullptr;
   }
@@ -212,6 +219,7 @@ std::unique_ptr<SkelModel> parse(Reader& in, const std::string& relativePath) {
         channel.quat.resize((size_t)keyCount * 4);
         if (!in.bytes(channel.quat.data(), channel.quat.size() * 2))
           return nullptr;
+        Platform::fromFile2(channel.quat.data(), channel.quat.size());
       } else {
         if (!in.floats(&channel.vec, (size_t)keyCount * 3)) return nullptr;
       }
@@ -231,7 +239,7 @@ std::unique_ptr<SkelModel> parse(Reader& in, const std::string& relativePath) {
     SkelPart part;
     if (!in.fixedString(&part.name, 32) ||
         !in.fixedString(&part.texturePath, 64) ||
-        !in.bytes(part.color, sizeof(part.color)) ||
+        !in.numbers(part.color, sizeof(part.color) / 4) ||
         !in.u32le(&part.vertexCount) || part.vertexCount == 0) {
       TYRA_WARN("TsklLoader: bad part in ", relativePath.c_str());
       return nullptr;

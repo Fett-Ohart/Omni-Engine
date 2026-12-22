@@ -18,6 +18,7 @@
 #include "debug/debug.hpp"
 #include "file/file_utils.hpp"
 #include "math/vec4.hpp"
+#include "platform/file_order.hpp"
 
 namespace Tyra {
 
@@ -48,8 +49,14 @@ struct Reader {
     left -= n;
     return true;
   }
-  bool u32le(u32* dst) { return bytes(dst, 4); }
-  bool f32le(float* dst) { return bytes(dst, 4); }
+  /** `count` floats or ints. */
+  bool numbers(void* dst, size_t count) {
+    if (!bytes(dst, count * 4)) return false;
+    Platform::fromFile4(dst, count);
+    return true;
+  }
+  bool u32le(u32* dst) { return numbers(dst, 1); }
+  bool f32le(float* dst) { return numbers(dst, 1); }
   bool fixedString(std::string* dst, size_t size) {
     if (size > left) return false;
     size_t len = 0;
@@ -118,7 +125,7 @@ std::unique_ptr<TanmModel> TanmLoader::load(const std::string& relativePath) {
     float color[4];
     u32 vertexCount = 0;
     if (!in.fixedString(&material->name, 32) || !in.fixedString(&texture, 64) ||
-        !in.bytes(color, sizeof(color)) || !in.u32le(&vertexCount) ||
+        !in.numbers(color, 4) || !in.u32le(&vertexCount) ||
         vertexCount == 0) {
       TYRA_WARN("TanmLoader: bad material in ", relativePath.c_str());
       return nullptr;
@@ -135,7 +142,7 @@ std::unique_ptr<TanmModel> TanmLoader::load(const std::string& relativePath) {
     std::vector<float> uv;
     if (!texture.empty()) {
       uv.resize((size_t)vertexCount * 2);
-      if (!in.bytes(uv.data(), uv.size() * sizeof(float))) {
+      if (!in.numbers(uv.data(), uv.size())) {
         TYRA_WARN("TanmLoader: truncated uvs in ", relativePath.c_str());
         return nullptr;
       }
@@ -151,7 +158,7 @@ std::unique_ptr<TanmModel> TanmLoader::load(const std::string& relativePath) {
       frame->count = vertexCount;
 
       frame->vertices = new Vec4[vertexCount];
-      if (!in.bytes(raw.data(), raw.size() * sizeof(float))) {
+      if (!in.numbers(raw.data(), raw.size())) {
         TYRA_WARN("TanmLoader: truncated frames in ", relativePath.c_str());
         return nullptr;
       }
@@ -160,7 +167,7 @@ std::unique_ptr<TanmModel> TanmLoader::load(const std::string& relativePath) {
                                1.0F);
 
       frame->normals = new Vec4[vertexCount];
-      if (!in.bytes(raw.data(), raw.size() * sizeof(float))) {
+      if (!in.numbers(raw.data(), raw.size())) {
         TYRA_WARN("TanmLoader: truncated normals in ", relativePath.c_str());
         return nullptr;
       }

@@ -1,0 +1,561 @@
+/*
+# TyraX PS3 target - the engine's drawing hooks (platform/pc.hpp) on the RSX
+# (docs/ps3-target.md).
+# Licensed under Apache License 2.0
+#
+# The RSX is a programmable chip of the PC's own kind, so this follows
+# vendor/tyra/pc/src/pc_platform.cpp step by step: the same uniforms, the same
+# stencil shadow mask, the same blends. What differs is how the chip likes to
+# be fed: a program for each kind of bag instead of one with switches, and
+# vertices written into memory the chip reads (ps3_gpu.hpp, stream()).
+*/
+
+#include "platform/billboard_expand.hpp"
+#include "platform/pc.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "ps3_gpu.hpp"
+
+#include "renderer/core/renderer_core.hpp"
+#include "renderer/core/paths/path1/vif1_queue.hpp"
+#include "renderer/core/2d/sprite/sprite.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_bag.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_info_bag.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_color_bag.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_lighting_bag.hpp"
+#include "renderer/3d/pipeline/static/core/bag/stapip_texture_bag.hpp"
+#include "renderer/core/texture/models/texture.hpp"
+#include "renderer/core/texture/texture_data.hpp"
+
+extern int tyraPcHardwareShadow;  // ps3_system.cpp
+
+extern "C" {
+extern const u8 ps3_bag_color_vpo[], ps3_bag_color_lights_vpo[],
+    ps3_bag_lit_vpo[], ps3_bag_env_vpo[], ps3_sprite_vpo[];
+extern const u8 ps3_textured_fpo[], ps3_plain_fpo[], ps3_sprite_fpo[];
+}
+
+namespace Tyra {
+namespace Platform {
+namespace Pc {
+namespace {
+
+using TyraPs3::gpu;
+
+// --- programs: one for each kind of bag, with and without a texture ---
+enum Kind { Colour, ColourLights, Lit, Env, kKinds };
+struct BagProgram {
+  TyraPs3::Program p;
+  const rsxProgramConst *model, *viewProj, *scale, *fog, *fogColor;
+  const rsxProgramConst *dirs[3], *cols[4], *spot[15], *envRight, *envUp;
+};
+BagProgram programs[kKinds][2];
+TyraPs3::Program spriteProgram;
+const rsxProgramConst* spriteColor = nullptr;
+TyraPs3::TextureImage white;
+
+void loadPrograms() {
+  const u8* vps[kKinds] = {ps3_bag_color_vpo, ps3_bag_color_lights_vpo,
+                           ps3_bag_lit_vpo, ps3_bag_env_vpo};
+  char name[32];
+  for (int k = 0; k < kKinds; k++)
+    for (int t = 0; t < 2; t++) {
+      BagProgram& b = programs[k][t];
+      b.p.load(vps[k], t ? ps3_textured_fpo : ps3_plain_fpo);
+      b.model = b.p.uniform("uModel");
+      b.viewProj = b.p.uniform("uViewProj");
+      b.scale = b.p.uniform("uScale");
+      b.fog = b.p.uniform("uFog");
+      b.fogColor = b.p.uniform("uFogColor");
+      b.envRight = b.p.uniform("uEnvRight");
+      b.envUp = b.p.uniform("uEnvUp");
+      auto array = [&](const char* of, const rsxProgramConst** to, int n) {
+        for (int i = 0; i < n; i++) {
+          std::snprintf(name, sizeof(name), "%s[%d]", of, i);
+          to[i] = b.p.uniform(name);
+        }
+      };
+      array("uLightDirs", b.dirs, 3);
+      array("uLightCols", b.cols, 4);
+      array("uSpot", b.spot, 15);
+    }
+  spriteProgram.load(ps3_sprite_vpo, ps3_sprite_fpo);
+  spriteColor = spriteProgram.uniform("uColor");
+  u8 all[4 * 4 * 4];
+  std::memset(all, 255, sizeof(all));
+  TyraPs3::makeTexture(white, all, 4, 4, false);
+}
+
+// Cg takes matrices row by row, the engine keeps them column by column.
+void setMatrix(const BagProgram& b, const rsxProgramConst* u, const M4x4& m) {
+  float r[16];
+  for (int y = 0; y < 4; y++)
+    for (int x = 0; x < 4; x++) r[y * 4 + x] = m.data[x * 4 + y];
+  b.p.set(u, r);
+}
+
+// --- render targets: an image for each PS2 VRAM address ---
+struct RenderTarget {
+  TyraPs3::Surface surface;
+  TyraPs3::TextureImage image;
+};
+std::unordered_map<unsigned int, RenderTarget> renderTargets;
+std::unordered_map<const Texture*, unsigned int> shownTargets;
+int targetSize = 0;
+
+std::unordered_map<const Texture*, TyraPs3::TextureImage> textures;
+
+enum class MaskMode { Colour, Convex, Count };
+MaskMode maskMode = MaskMode::Colour;
+
+constexpr u32 kAllColour = GCM_COLOR_MASK_R | GCM_COLOR_MASK_G |
+                           GCM_COLOR_MASK_B | GCM_COLOR_MASK_A;
+
+void stencil(bool on, u32 mask = 0, u32 func = GCM_ALWAYS, u32 ref = 0,
+             u32 test = 0xFF, u32 pass = GCM_KEEP) {
+  rsxSetStencilTestEnable(gpu(), on ? GCM_TRUE : GCM_FALSE);
+  if (!on) return;
+  rsxSetStencilMask(gpu(), mask);
+  rsxSetStencilFunc(gpu(), func, ref, test);
+  rsxSetStencilOp(gpu(), GCM_KEEP, GCM_KEEP, pass);
+}
+
+// The PC's applyMaskState: bit 7 of the stencil is the shadow, bits 0-6 the
+// volume count.
+void applyMaskState(const StaPipBag* bag) {
+  const PipelineInfoBag* info = bag->info;
+  if (maskMode == MaskMode::Convex) {
+    float a = 128.0F;
+    if (bag->color && bag->color->single) a = bag->color->single->a;
+    else if (bag->color && bag->color->many) a = bag->color->many[0].a;
+    rsxSetColorMask(gpu(), 0);
+    stencil(true, 0x80, GCM_ALWAYS, a >= 64.0F ? 0x80 : 0, 0xFF, GCM_REPLACE);
+    return;
+  }
+  if (maskMode == MaskMode::Count) {
+    const bool down = info && info->subtractiveBlendFix != 0;
+    rsxSetColorMask(gpu(), 0);
+    stencil(true, 0x7F, GCM_ALWAYS, 0, 0xFF,
+            down ? GCM_DECR_WRAP : GCM_INCR_WRAP);
+    return;
+  }
+  rsxSetColorMask(gpu(), kAllColour);
+  if (info && info->dateLit)
+    stencil(true, 0, GCM_EQUAL, 0, 0x80);  // only where no shadow fell
+  else
+    stencil(false);
+}
+
+// The PS2 pixel formats as RGBA8, the GS's alpha 128 as 255 (pc_platform.cpp).
+void toRgba(const Texture* tex, std::vector<u8>& out) {
+  const TextureData* d = tex->core;
+  const int count = d->width * d->height;
+  out.assign(static_cast<size_t>(count) * 4, 255);
+  auto alpha = [](u8 a) -> u8 {
+    return a >= 128 ? 255 : static_cast<u8>(a * 2);
+  };
+  const u8* src = d->data;
+  const u8* clut = tex->clut ? tex->clut->data : nullptr;
+  for (int i = 0; i < count; i++) {
+    u8* o = &out[static_cast<size_t>(i) * 4];
+    const u8* c = nullptr;
+    if (d->bpp == bpp32) {
+      c = src + i * 4;
+    } else if (d->bpp == bpp24) {
+      std::memcpy(o, src + i * 3, 3);
+      continue;
+    } else if (clut && (d->bpp == bpp8 || d->bpp == bpp4)) {
+      int index = d->bpp == bpp8 ? src[i]
+                                 : ((i & 1) ? src[i / 2] >> 4 : src[i / 2] & 15);
+      // The GS's CSM1 order swaps the middle two groups of 8 in every 32.
+      if (d->bpp == bpp8 && (index & 0x18) == 0x08) index += 8;
+      else if (d->bpp == bpp8 && (index & 0x18) == 0x10) index -= 8;
+      c = clut + index * 4;
+    }
+    if (!c) continue;
+    o[0] = c[0];
+    o[1] = c[1];
+    o[2] = c[2];
+    o[3] = alpha(c[3]);
+  }
+}
+
+const TyraPs3::TextureImage& textureFor(Texture* tex, bool mipmaps) {
+  auto shown = shownTargets.find(tex);
+  if (shown != shownTargets.end()) {
+    auto t = renderTargets.find(shown->second);
+    if (t != renderTargets.end()) return t->second.image;
+  }
+  auto it = textures.find(tex);
+  if (it != textures.end()) return it->second.memory ? it->second : white;
+  TyraPs3::TextureImage image;
+  if (tex->core && tex->core->data) {
+    static std::vector<u8> rgba;  // kept: a scene loads many in a row
+    toRgba(tex, rgba);
+    TyraPs3::makeTexture(image, rgba.data(), tex->core->width,
+                         tex->core->height, mipmaps);
+  }
+  const auto& kept = textures[tex] = image;
+  return kept.memory ? kept : white;
+}
+
+void bind(Texture* tex, bool mipmaps) {
+  const auto& image = textureFor(tex, mipmaps);
+  const texwrap_t* w = tex->getWrapSettings();
+  auto clamp = [](unsigned char m) { return m == Clamp || m == RegionClamp; };
+  // The RSX repeats only swizzled (power of two) images.
+  TyraPs3::bindTexture(0, image, image.linear || clamp(w->horizontal),
+                       image.linear || clamp(w->vertical));
+}
+
+// Vertices for the RSX; false when the frame's vertex memory is used up.
+bool upload(int attribute, const void* data, u32 count) {
+  u32 offset = 0;
+  void* to = TyraPs3::stream(count * 16, &offset);
+  if (!to) return false;
+  std::memcpy(to, data, static_cast<size_t>(count) * 16);
+  TyraPs3::bindVec4(attribute, offset);
+  return true;
+}
+
+void restore() {
+  rsxSetColorMask(gpu(), kAllColour);
+  stencil(false);
+}
+
+}  // namespace
+
+float initWindow(RendererCore*) {
+  if (!tyraPcHardwareShadow) return 1.0F;
+  static bool open = false;
+  if (!open) {
+    open = true;
+    TyraPs3::openScreen();
+    loadPrograms();
+    TyraPs3::beginScreen(0, 0, 0);
+  }
+  return TyraPs3::screenAspect();
+}
+
+void beginFrame(RendererCore*, const Color& clear) {
+  TyraPs3::beginScreen(clear.r, clear.g, clear.b);
+}
+
+void endFrame(RendererCore*) {
+  Vif1Queue::beforeForeignWork();
+  TyraPs3::present();
+  if (!TyraPs3::running()) std::exit(0);
+}
+
+void beginTarget(Texture* target, unsigned int address,
+                 unsigned int shownAddress, int size, const Color& clear,
+                 bool doClear) {
+  Vif1Queue::beforeForeignWork();
+  RenderTarget& t = renderTargets[address];
+  if (t.surface.width != size) {
+    TyraPs3::freeTexture(t.image);
+    const u32 pitch = static_cast<u32>(size) * 4;
+    // Colour, then depth and stencil behind it, in one piece.
+    void* memory = rsxMemalign(128, pitch * size * 2);
+    if (!memory) {
+      std::printf("TyraX PS3: no memory for a %d render target\n", size);
+      renderTargets.erase(address);
+      return;
+    }
+    u32 offset = 0;
+    rsxAddressToOffset(memory, &offset);
+    t.surface = {offset, offset + pitch * size, pitch, pitch, size, size};
+    t.image.memory = memory;
+    t.image.offset = offset;
+    t.image.width = t.image.height = size;
+    t.image.linear = true;
+  }
+  if (target) shownTargets[target] = shownAddress;
+  TyraPs3::setSurface(t.surface);
+  targetSize = size;
+  if (doClear)
+    TyraPs3::clearSurface(clear.r, clear.g, clear.b,
+                          clear.a >= 128.0F ? 255.0F : clear.a * 2.0F, true,
+                          true, true, 0xFF);
+}
+
+void endTarget() {
+  Vif1Queue::beforeForeignWork();
+  TyraPs3::setSurface(TyraPs3::backBuffer());
+  // The image is sampled next: nothing old may stay in the texture cache.
+  rsxInvalidateTextureCache(gpu(), GCM_INVALIDATE_TEXTURE);
+  targetSize = 0;
+}
+
+void showTarget(Texture* target, unsigned int shownAddress) {
+  if (target) shownTargets[target] = shownAddress;
+}
+
+void forgetTexture(const Texture* texture) {
+  auto it = textures.find(texture);
+  if (it != textures.end()) {
+    TyraPs3::freeTexture(it->second);
+    textures.erase(it);
+  }
+  shownTargets.erase(texture);
+}
+
+void alphaMask(AlphaMaskStep step) {
+  Vif1Queue::beforeForeignWork();
+  switch (step) {
+    case AlphaMaskStep::Begin:
+    case AlphaMaskStep::MaskClear:
+      TyraPs3::clearSurface(0, 0, 0, 0, false, false, true, 0x80);
+      if (step == AlphaMaskStep::Begin) maskMode = MaskMode::Convex;
+      break;
+    case AlphaMaskStep::BeginKeep:
+      maskMode = MaskMode::Convex;
+      break;
+    case AlphaMaskStep::CountBegin:
+      TyraPs3::clearSurface(0, 0, 0, 0, false, false, true, 0x7F);
+      maskMode = MaskMode::Count;
+      break;
+    case AlphaMaskStep::CountResolve: {
+      // count != 0 -> set the mask bit, over the whole screen.
+      static const float all[3][4] = {{-1, -1, 0, 0}, {3, -1, 0, 0}, {-1, 3, 0, 0}};
+      static const float none[4] = {0, 0, 0, 0};
+      spriteProgram.use();
+      spriteProgram.set(spriteColor, none);
+      TyraPs3::bindTexture(0, white, true, true);
+      TyraPs3::unbind(GCM_VERTEX_ATTRIB_COLOR0);
+      TyraPs3::unbind(GCM_VERTEX_ATTRIB_NORMAL);
+      TyraPs3::unbind(GCM_VERTEX_ATTRIB_TEX0);
+      rsxSetColorMask(gpu(), 0);
+      rsxSetDepthTestEnable(gpu(), GCM_FALSE);
+      rsxSetDepthWriteEnable(gpu(), GCM_FALSE);
+      rsxSetAlphaTestEnable(gpu(), GCM_FALSE);
+      rsxSetBlendEnable(gpu(), GCM_FALSE);
+      stencil(true, 0x80, GCM_NOTEQUAL, 0x80, 0x7F, GCM_REPLACE);
+      if (upload(GCM_VERTEX_ATTRIB_POS, all, 3)) {
+        rsxInvalidateVertexCache(gpu());
+        rsxDrawVertexArray(gpu(), GCM_TYPE_TRIANGLES, 0, 3);
+      }
+      maskMode = MaskMode::Colour;
+      break;
+    }
+    case AlphaMaskStep::End:
+    case AlphaMaskStep::CountAbort:
+      maskMode = MaskMode::Colour;
+      break;
+  }
+  restore();
+}
+
+void drawStaticBag(RendererCore* core, const StaPipBag* bag,
+                   const RendererCoreSpotLight* const* lights,
+                   unsigned int lightCount) {
+  static Platform::BillboardExpander billboards;
+  bag = billboards.expand(bag);
+  if (!bag || bag->count == 0 || !bag->vertices) return;
+  gcmContextData* g = gpu();
+
+  const bool textured =
+      bag->texture && bag->texture->coordinates && bag->texture->texture;
+  const bool env = textured && bag->texture->coordinatesAreNormals;
+  const bool lit = !env && bag->lighting && bag->lighting->normals &&
+                   bag->lighting->dirLights;
+
+  // Dynamic lights, in world space (pc_platform.cpp, drawStaticBag).
+  float spot[15][4] = {};
+  unsigned int n = 0;
+  for (unsigned int i = 0; !env && !lit && i < lightCount && n < 5; i++) {
+    const RendererCoreSpotLight& l = *lights[i];
+    if (!l.enabled || l.range <= 0.0F) continue;
+    const float range2 = l.range * l.range;
+    float* o = spot[n * 3];
+    o[0] = l.position.x; o[1] = l.position.y; o[2] = l.position.z;
+    if (l.point) {
+      o[3] = 1.0e4F / range2;
+      o[7] = -1.0F;
+    } else {
+      const float cos2 = l.cosCutoff * l.cosCutoff;
+      constexpr float kFullBrightAt = 0.18F;
+      const float cone = range2 * kFullBrightAt * kFullBrightAt * (1.0F - cos2);
+      o[3] = cone > 1e-10F ? l.softness / cone : 0.0F;
+      o[4] = l.direction.x; o[5] = l.direction.y; o[6] = l.direction.z;
+      o[7] = cos2;
+    }
+    o[8] = l.color.r; o[9] = l.color.g; o[10] = l.color.b;
+    o[11] = 1.0F / range2;
+    n++;
+  }
+
+  const Kind kind = env ? Env : lit ? Lit : n ? ColourLights : Colour;
+  const BagProgram& b = programs[kind][textured ? 1 : 0];
+  b.p.use();
+
+  const auto& settings = core->getSettings();
+  const float projection = settings.getProjectionScale();
+  float scale[4] = {projection / settings.getRasterWidthF() *
+                        settings.getWindowAspect() / TyraPs3::screenAspect(),
+                    -projection / settings.getRasterHeightF(), 1.0F, 1.0F};
+  if (targetSize > 0) {
+    // The RSX keeps the top row first, as the PS2 does: no turning over.
+    scale[0] = projection / static_cast<float>(targetSize);
+    scale[1] = -scale[0];
+  }
+  b.p.set(b.scale, scale);
+  setMatrix(b, b.viewProj, core->renderer3D.getViewProj());
+  static const M4x4 identity = M4x4::Identity;
+  setMatrix(b, b.model,
+            bag->info && bag->info->model ? *bag->info->model : identity);
+
+  if (!upload(GCM_VERTEX_ATTRIB_POS, bag->vertices, bag->count)) return;
+
+  if (lit) {
+    TyraPs3::unbind(GCM_VERTEX_ATTRIB_COLOR0);
+    if (!upload(GCM_VERTEX_ATTRIB_NORMAL, bag->lighting->normals, bag->count))
+      return;
+    Vec4* dirs = bag->lighting->dirLights->getLightDirections();
+    Vec4* cols = bag->lighting->dirLights->getLightColors();
+    for (int i = 0; i < 3; i++) b.p.set(b.dirs[i], dirs[i].xyzw);
+    for (int i = 0; i < 3; i++) b.p.set(b.cols[i], cols[i].xyzw);
+    const float ambient[4] = {
+        cols[3].x, cols[3].y, cols[3].z,
+        bag->lighting->dirLights->signedSH ? -1.0F : 0.0F};
+    b.p.set(b.cols[3], ambient);
+  } else {
+    TyraPs3::unbind(GCM_VERTEX_ATTRIB_NORMAL);
+    if (bag->color && bag->color->many) {
+      if (!upload(GCM_VERTEX_ATTRIB_COLOR0, bag->color->many, bag->count))
+        return;
+    } else {
+      // One colour for the bag: an attribute without an array keeps a value.
+      const Color c = bag->color && bag->color->single
+                          ? *bag->color->single
+                          : Color(128.0F, 128.0F, 128.0F, 128.0F);
+      const float v[4] = {c.r, c.g, c.b, c.a};
+      TyraPs3::unbind(GCM_VERTEX_ATTRIB_COLOR0);
+      rsxDrawVertex4f(g, GCM_VERTEX_ATTRIB_COLOR0, v);
+    }
+  }
+  for (unsigned int i = 0; n && i < 15; i++) b.p.set(b.spot[i], spot[i]);
+
+  if (textured) {
+    if (!upload(GCM_VERTEX_ATTRIB_TEX0, bag->texture->coordinates, bag->count))
+      return;
+    bind(bag->texture->texture, true);
+    if (env) {
+      b.p.set(b.envRight, bag->texture->envRight.xyzw);
+      b.p.set(b.envUp, bag->texture->envUp.xyzw);
+    }
+  } else {
+    TyraPs3::unbind(GCM_VERTEX_ATTRIB_TEX0);
+  }
+
+  const auto& fog = core->fog;
+  const bool fogged = fog.enabled && !(bag->info && bag->info->fogDisabled);
+  const float fogv[4] = {fogged ? fog.scale : 0.0F,
+                         fogged ? fog.offset : -1.0F, 0.0F, 0.0F};
+  b.p.set(b.fog, fogv);
+  const float fogc[4] = {fog.color.r / 255.0F, fog.color.g / 255.0F,
+                         fog.color.b / 255.0F, 0.0F};
+  b.p.set(b.fogColor, fogc);
+
+  applyMaskState(bag);
+
+  const auto zType = bag->info ? bag->info->zTestType : PipelineZTest_Standard;
+  rsxSetDepthTestEnable(g, zType == PipelineZTest_AllPass ? GCM_FALSE : GCM_TRUE);
+  rsxSetDepthFunc(g, GCM_LEQUAL);
+  // As OpenGL does it: without the depth test nothing writes depth either.
+  rsxSetDepthWriteEnable(g, zType == PipelineZTest_Standard ? GCM_TRUE : GCM_FALSE);
+  // The GS's alpha test: a pixel whose alpha rounds to 0 of 128 is not there.
+  rsxSetAlphaTestEnable(g, zType == PipelineZTest_Standard ? GCM_TRUE : GCM_FALSE);
+  rsxSetAlphaFunc(g, GCM_GEQUAL, 2);
+
+  const u8 addFix = bag->info ? bag->info->additiveBlendFix : 0;
+  const u8 subFix = bag->info ? bag->info->subtractiveBlendFix : 0;
+  if (addFix || subFix) {
+    const u32 fix = (addFix ? addFix : subFix) * 255U / 128U;
+    rsxSetBlendEnable(g, GCM_TRUE);
+    rsxSetBlendColor(g, (fix > 255 ? 255 : fix) << 24, 0);
+    rsxSetBlendFunc(g, GCM_CONSTANT_ALPHA, GCM_ONE, GCM_CONSTANT_ALPHA, GCM_ONE);
+    const u16 how = addFix ? GCM_FUNC_ADD : GCM_FUNC_REVERSE_SUBTRACT;
+    rsxSetBlendEquation(g, how, how);
+  } else if (!bag->info || bag->info->blendingEnabled) {
+    rsxSetBlendEnable(g, GCM_TRUE);
+    rsxSetBlendEquation(g, GCM_FUNC_ADD, GCM_FUNC_ADD);
+    rsxSetBlendFunc(g, GCM_SRC_ALPHA, GCM_ONE_MINUS_SRC_ALPHA, GCM_SRC_ALPHA,
+                    GCM_ONE_MINUS_SRC_ALPHA);
+  } else {
+    rsxSetBlendEnable(g, GCM_FALSE);
+  }
+  rsxInvalidateVertexCache(g);
+  rsxDrawVertexArray(g, bag->stripped ? GCM_TYPE_TRIANGLE_STRIP
+                                      : GCM_TYPE_TRIANGLES,
+                     0, bag->count);
+}
+
+// Not drawn on the PS3 yet (docs/ps3-target.md, "Status").
+void postFx(RendererCore*, const RendererCorePostFx&, int) {}
+
+void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
+  Vif1Queue::beforeForeignWork();
+  gcmContextData* g = gpu();
+  const auto& settings = core->getSettings();
+  const float texW = static_cast<float>(texture->getWidth());
+  const float texH = static_cast<float>(texture->getHeight());
+  const bool repeat = sprite.mode == MODE_REPEAT;
+  const float sizeX = repeat ? sprite.size.x : texW;
+  const float sizeY = repeat ? sprite.size.y : texH;
+  float s0 = sprite.offset.x, s1 = sizeX + sprite.offset.x;
+  float t0 = sprite.offset.y, t1 = sizeY + sprite.offset.y;
+  if (sprite.flipHorizontal) std::swap(s0, s1);
+  if (sprite.flipVertical) std::swap(t0, t1);
+  s0 /= texW; s1 /= texW; t0 /= texH; t1 /= texH;
+  float x0 = sprite.position.x, y0 = sprite.position.y;
+  float x1 = x0 + (sprite.drawSize.x > 0.0F ? sprite.drawSize.x
+                                            : sprite.size.x * sprite.scale);
+  float y1 = y0 + (sprite.drawSize.y > 0.0F ? sprite.drawSize.y
+                                            : sprite.size.y * sprite.scale);
+  const float toX = 2.0F / settings.getWidth(), toY = 2.0F / settings.getHeight();
+  x0 = x0 * toX - 1.0F;
+  x1 = x1 * toX - 1.0F;
+  y0 = 1.0F - y0 * toY;
+  y1 = 1.0F - y1 * toY;
+  const float quad[6][4] = {{x0, y0, s0, t0}, {x1, y0, s1, t0},
+                            {x0, y1, s0, t1}, {x1, y0, s1, t0},
+                            {x1, y1, s1, t1}, {x0, y1, s0, t1}};
+  spriteProgram.use();
+  const float colour[4] = {sprite.color.r * 2.0F / 255.0F,
+                           sprite.color.g * 2.0F / 255.0F,
+                           sprite.color.b * 2.0F / 255.0F,
+                           sprite.color.a * 2.0F / 255.0F};
+  spriteProgram.set(spriteColor, colour);
+  bind(texture, false);
+  TyraPs3::unbind(GCM_VERTEX_ATTRIB_COLOR0);
+  TyraPs3::unbind(GCM_VERTEX_ATTRIB_NORMAL);
+  TyraPs3::unbind(GCM_VERTEX_ATTRIB_TEX0);
+  if (!upload(GCM_VERTEX_ATTRIB_POS, quad, 6)) return;
+  restore();
+  rsxSetDepthTestEnable(g, GCM_FALSE);
+  rsxSetDepthWriteEnable(g, GCM_FALSE);
+  rsxSetAlphaTestEnable(g, GCM_FALSE);
+  rsxSetBlendEnable(g, GCM_TRUE);
+  rsxSetBlendEquation(g, GCM_FUNC_ADD, GCM_FUNC_ADD);
+  const u16 over = sprite.additive ? GCM_ONE : GCM_ONE_MINUS_SRC_ALPHA;
+  rsxSetBlendFunc(g, GCM_SRC_ALPHA, over, GCM_SRC_ALPHA, over);
+  rsxInvalidateVertexCache(g);
+  rsxDrawVertexArray(g, GCM_TYPE_TRIANGLES, 0, 6);
+}
+
+}  // namespace Pc
+}  // namespace Platform
+}  // namespace Tyra
+
+// The devkit's picture grab (pc_platform.cpp has the PC's): not on PS3 yet.
+int ps2_screenshot(void*, unsigned int, unsigned int, unsigned int,
+                   unsigned int, unsigned int, unsigned int) {
+  return 0;
+}
