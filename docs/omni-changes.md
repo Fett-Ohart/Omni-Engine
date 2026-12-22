@@ -82,6 +82,7 @@ that only touch the PS2 side are offered back upstream.
 | 69 | Release workflow: the macOS jobs are `continue-on-error`, so a GitHub runner shortage on macOS arm64 ("job was not acquired") no longer turns the run red; `docs/updates.md` gains "When a release run is red" with every cause seen so far and its fix | CI, docs (no engine change) |
 | 70 | Classic or Modern, an engine choice per project (Classic for every existing one): the Vulkan 1.3 backend and the modern draw path of the PC target (`TYRA_PC_VULKAN`, off by default), the modern look in the editor's viewport, the editor's own name and icon, and a fix for the PC build freezing when sound starts. 2.23.0 | PC target, editor (no engine change) |
 | 71 | Release workflow: a push no longer builds for macOS (the variable `MACOS_BUILDS` or a run by hand does), so GitHub's Mac shortage stops sending "run failed" e-mails. Modern path: no outline on what is seen through water, `keepEscape()` | CI, PC target (no engine change) |
+| 76 | Skin overlays when memory is nearly full: smaller grime and damage arrays, a wash on the VU1 skin step, and the baked stream trims instead of clearing itself (grime and injuries 39 to 17 ms, wash 72 to 22 ms in the shower test) | PS2 speed-up (engine machine code changes in the baked stream) |
 
 ## Platform rule
 

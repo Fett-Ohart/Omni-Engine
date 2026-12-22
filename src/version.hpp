@@ -1,5 +1,7 @@
 #pragma once
 
+// 2.25.1: skin overlays under memory pressure and washes on VU1 (note beside the version below).
+
 // 2.1.2: qualified spatial collision filtering, shared SAT/CCD projections,
 // cached geometry/world queries and complete contact coverage.
 
@@ -5619,7 +5621,11 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 23
-#define TYRAX_VERSION_PATCH 0
+// 2.25.1 (docs/skin-overlays.md, docs/vu1-skinning.md): grime/damage arrays are sized to
+// what shows and given back at level 0, a wash front rides the VU1 skin step (its band
+// draws at half the grime level), and the baked stream trims what is missing under heap
+// pressure instead of clearing itself (it refilled and cleared again for ever).
+#define TYRAX_VERSION_PATCH 1
 // 2.23.0 (TyraX Omni): CLASSIC OR MODERN, PER PROJECT (docs/modern-view.md).
 // ModernView::Look::modern, kept in the project's modern-look.txt and not in
 // the .tyra (no format change; no file = Classic). Modern offers the viewport

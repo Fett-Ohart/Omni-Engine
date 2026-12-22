@@ -8,6 +8,11 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.25.1
+
+- **Grime, injuries and a shower wash no longer slow a character down when memory is nearly full (PS2).** Overlays now take only the memory they need, and when memory runs short the engine frees just what is missing instead of throwing away all its recorded drawing and starting over. In the shower test (PCSX2) a 10,500-triangle hero went from 39 to 17 ms a frame with grime and injuries, and from 58 to 19 ms with blood running.
+- **Washing grime off is drawn the fast way too**: 72 to 22 ms a frame in the same test. The wash line now fades by thinning the grime out instead of by a soft edge.
+
 ## 2.23.0
 
 - **Choose an engine for each project: Classic or Modern.** Classic is everything as it was, and every existing project stays Classic. Modern adds a second way of drawing for PC games, on Vulkan: sun shadows, grass, water, night lamps, light per pixel. Pick it in the *New Project* window or under *Project > Preferences > Picture > Engine*. PS2 and Xbox builds are the same either way.

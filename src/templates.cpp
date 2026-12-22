@@ -2004,7 +2004,7 @@ class TerrainGame : public Tyra::Game {
       // skin stream (one entry per corner of cpos, bind-pose positions in
       // cpos) and the skin bag both compact passes draw through.
       std::vector<Tyra::StaPipSkinVertex> cskin;
-      std::unique_ptr<Tyra::StaPipSkinBag> cskinBag;
+      std::unique_ptr<Tyra::StaPipSkinBag> cskinBag, eskinBag;
       const Tyra::Vec4* stsFor = nullptr;  // the array the water UVs came from
     };
     struct SkinOverlay {
@@ -2320,6 +2320,7 @@ class TerrainGame : public Tyra::Game {
   SkinOvTex* skinOvWater(const char* path);
   void syncSkinOverlays(int i);
   void renderSkinOverlays(int i, int p, bool truth);
+  void releaseCompactOverlay(ObjectGeometry::SkinOvPart& sp);
   void compactSkinOverlay(ObjectGeometry::SkinOvPart& sp, const SkinOvTex& tex,
                           ObjectGeometry::AnimPart& ap, int stage, float wash,
                           const float lum[3]);
@@ -4740,7 +4741,7 @@ class TerrainGame : public Tyra::Game {
       // skin stream (one entry per corner of cpos, bind-pose positions in
       // cpos) and the skin bag both compact passes draw through.
       std::vector<Tyra::StaPipSkinVertex> cskin;
-      std::unique_ptr<Tyra::StaPipSkinBag> cskinBag;
+      std::unique_ptr<Tyra::StaPipSkinBag> cskinBag, eskinBag;
       const Tyra::Vec4* stsFor = nullptr;  // the array the water UVs came from
     };
     struct SkinOverlay {
@@ -5056,6 +5057,7 @@ class TerrainGame : public Tyra::Game {
   SkinOvTex* skinOvWater(const char* path);
   void syncSkinOverlays(int i);
   void renderSkinOverlays(int i, int p, bool truth);
+  void releaseCompactOverlay(ObjectGeometry::SkinOvPart& sp);
   void compactSkinOverlay(ObjectGeometry::SkinOvPart& sp, const SkinOvTex& tex,
                           ObjectGeometry::AnimPart& ap, int stage, float wash,
                           const float lum[3]);
