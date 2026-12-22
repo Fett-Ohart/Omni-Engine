@@ -644,7 +644,7 @@ int App::run(const std::string& initialProjectDir) {
     // the installed .desktop files, and it looks exactly once, at map time.
     // No-op on Windows (the icon is a resource inside the .exe).
     platform::installDesktopEntry(
-        kAppId, "TyraX", "Edit PS2 scenes and flow graphs, then build and run the game",
+        kAppId, "TyraX Omni", "Edit PS2 scenes and flow graphs, then build and run the game",
         appicon::kIconPng, appicon::kIconPngSize);
 
     if (!glfwInit()) return 1;
@@ -669,7 +669,7 @@ int App::run(const std::string& initialProjectDir) {
     // the editor version from the start: updateWindowTitle() short-circuits
     // while nothing it watches has changed, so the welcome screen would
     // otherwise keep a bare "TyraX" until the first project is opened.
-    const std::string initialTitle = std::string("TyraX ") + version::kEditorVersion;
+    const std::string initialTitle = std::string("TyraX Omni ") + version::kEditorVersion;
     window_ = glfwCreateWindow(1600, 900, initialTitle.c_str(), nullptr, nullptr);
     if (window_) platform::setDialogOwner(window_);
     if (!window_) {
@@ -1168,6 +1168,7 @@ void App::drawUI() {
     drawRail();
     drawCommandPalette();
     drawViewportWindow();
+    drawModernPanel(modernPos_, modernSize_);
     drawProjectWindow();
     drawPropertiesWindow();
     drawFlowGraphWindow();
@@ -1700,6 +1701,14 @@ void App::drawMainMenus() {
                     saveGlobalConfig();
                 }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", it.help);
+            }
+            // Only in a project whose engine is Modern (Project > Preferences).
+            if (modernOffered()) {
+                if (menuact::MenuItem("Modern look", nullptr, modern_.look.on && !viewportPs2_, true))
+                    setModernLook(!modern_.look.on || viewportPs2_);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("The scene as a modern PC game would show it: sun shadows,\n"
+                                      "grass, water. Editing works the same.");
             }
             if (viewportPs2_ && hasProject_) {
                 const Viewport::Ps2Output o = ps2ViewportOutput();
@@ -2293,13 +2302,13 @@ void App::drawMainMenus() {
     // whether there is a newer one, are questions somebody has on the
     // welcome screen too (docs/updates.md).
     if (menuact::BeginMenu("Help")) {
-        menuact::MenuItem(("TyraX " + std::string(version::kEditorVersion)).c_str(),
+        menuact::MenuItem(("TyraX Omni " + std::string(version::kEditorVersion)).c_str(),
                         nullptr, false, false);
         // Trademark notice: the editor names the console it builds for and
         // draws its pad's buttons where they ARE buttons (Remote Pad, input
         // prompts) - say whose marks those are.
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + scaled(300.0f));
-        ImGui::TextDisabled("%s", "\"PlayStation\" and the PlayStation button symbols are trademarks of Sony Interactive Entertainment. TyraX is an independent project, not affiliated with or endorsed by Sony.");
+        ImGui::TextDisabled("%s", "\"PlayStation\" and the PlayStation button symbols are trademarks of Sony Interactive Entertainment. TyraX Omni is an independent project, not affiliated with or endorsed by Sony.");
         ImGui::PopTextWrapPos();
         ImGui::Separator();
         const bool updateBusy = updateChecking_ || updateDownloading_;
@@ -3397,16 +3406,16 @@ void App::drawWelcomeScreen() {
         int verKind = 4;
         const bool newer = update::isNewer(updateRelease_);
         if (updateChecking_)
-            std::snprintf(ver, sizeof(ver), "TyraX %s - checking for updates", version::kEditorVersion);
+            std::snprintf(ver, sizeof(ver), "TyraX Omni %s - checking for updates", version::kEditorVersion);
         else if (newer) {
-            std::snprintf(ver, sizeof(ver), "TyraX %s - %s available", version::kEditorVersion,
+            std::snprintf(ver, sizeof(ver), "TyraX Omni %s - %s available", version::kEditorVersion,
                           updateRelease_.version.c_str());
             verKind = 1;
         } else if (!updateRelease_.version.empty() && updateError_.empty()) {
-            std::snprintf(ver, sizeof(ver), "TyraX %s - up to date", version::kEditorVersion);
+            std::snprintf(ver, sizeof(ver), "TyraX Omni %s - up to date", version::kEditorVersion);
             verKind = 0;
         } else
-            std::snprintf(ver, sizeof(ver), "TyraX %s", version::kEditorVersion);
+            std::snprintf(ver, sizeof(ver), "TyraX Omni %s", version::kEditorVersion);
         if (ui::StatusChip("Version##welcome_chip", ver, verKind)) {
             if (newer) openUpdatePopup_ = true;
             else startUpdateCheck(true);
@@ -3469,7 +3478,7 @@ void App::drawWelcomeScreen() {
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextUnformatted(
         "\"PlayStation\" and the PlayStation button symbols are trademarks of Sony Interactive "
-        "Entertainment. TyraX is an independent project, not affiliated with or endorsed by Sony.");
+        "Entertainment. TyraX Omni is an independent project, not affiliated with or endorsed by Sony.");
     ImGui::PopTextWrapPos();
     ImGui::PopFont();
     ImGui::PopStyleColor();
@@ -3862,6 +3871,9 @@ void App::drawViewportWindow() {
         viewport_.setRoadJunctions(project_.active().roadJunctions);
         uint32_t tex = viewport_.render((int)avail.x, (int)avail.y, renderObjects,
                                         renderSel, renderPrimary);
+        // The modern look's picture of the same view takes its place; what is
+        // drawn over it (gizmos, brush ring, cards) is the same.
+        tex = modernFrame(tex, avail, renderObjects);
         // The overlay cards' frosted backdrop (ui::OverlayGlassPanel): a small
         // blurred copy of this very image, 0 when the panel is too small.
         const uint32_t blurTex = viewport_.blurBackdrop(tex, (int)avail.x, (int)avail.y);
@@ -3997,6 +4009,9 @@ void App::drawViewportWindow() {
             }
             dl->PopClipRect();
         }
+
+        modernPos_ = imgPos, modernSize_ = avail;
+        modernOverlay(imgPos, avail, renderObjects);
 
         // TV safe-area guides, over the image like the cutscene bars.
         drawSafeAreaOverlay(imgPos, avail);
@@ -5279,11 +5294,14 @@ void App::drawViewportWindow() {
             const Viewport::Ps2Output po = ps2ViewportOutput();
             char gsTxt[32];
             std::snprintf(gsTxt, sizeof(gsTxt), "%dx%d", po.bufW, po.bufH);
-            const char* outNames[] = {"Editor", "As PS2"};
+            const char* outNames[] = {"Editor", "As PS2", "Modern"};
+            // Modern: only in a project that chose that engine.
+            const int nOut = modernOffered() ? 3 : 2;
             ImFont* gsFont = ui::monoFont() ? ui::monoFont() : ImGui::GetFont();
             const float gsW =
                 gsFont->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, 0.0f, gsTxt).x + scaled(10.0f);
             const float outW = ui::OverlayTextWidth(outNames[0]) + ui::OverlayTextWidth(outNames[1]) +
+                               (nOut > 2 ? ui::OverlayTextWidth(outNames[2]) : 0.0f) +
                                gsW + ovPad * 2.0f;
             const float readoutX = imgPos.x + viewportGearSpan();
             float outX = imgPos.x + avail.x - ovMargin - outW;
@@ -5407,16 +5425,19 @@ void App::drawViewportWindow() {
                     "you docked the panel.",
                     "What the console draws: the scene at the GS framebuffer\n"
                     "size of Preferences > Picture mode, fitted into the TV's\n"
-                    "4:3 / 16:9 picture (also the gear's \"PS2 output (GS)\")."};
-                for (int i = 0; i < 2; ++i) {
+                    "4:3 / 16:9 picture (also the gear's \"PS2 output (GS)\").",
+                    "The scene as a modern PC game would show it: sun shadows,\n"
+                    "grass, water. Editing works the same."};
+                const int outNow = viewportPs2_ ? 1 : modern_.look.on ? 2 : 0;
+                for (int i = 0; i < nOut; ++i) {
                     ImGui::SetCursorScreenPos(ImVec2(x, c0.y + ovPad));
                     x += ui::OverlayTextWidth(outNames[i]);
-                    if (ui::OverlayTextButton(outNames[i], outNames[i], viewportPs2_ == (i == 1)) &&
-                        viewportPs2_ != (i == 1)) {
+                    if (ui::OverlayTextButton(outNames[i], outNames[i], outNow == i) && outNow != i) {
                         viewportPs2_ = i == 1;
                         saveGlobalConfig();
+                        setModernLook(i == 2);
                     }
-                    uiscript::markLastItemChecked(viewportPs2_ == (i == 1));
+                    uiscript::markLastItemChecked(outNow == i);
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kOutTips[i]);
                 }
                 ImVec4 gc = theme::semantics().textDim;
@@ -7131,7 +7152,7 @@ void App::updateWindowTitle() {
     titleShowsDirty_ = dirty_;
     titleShowsJoined_ = joined;
     titleName_ = project_.name;
-    std::string title = std::string("TyraX ") + version::kEditorVersion;
+    std::string title = std::string("TyraX Omni ") + version::kEditorVersion;
     if (hasProject_)
         title += " - " + project_.name + (joined ? " [joined]" : "") +
                  (dirty_ ? " *" : "");
@@ -9422,6 +9443,8 @@ void App::attachProject() {
         session_.close();
         statusMessage_ = "Session closed";
     }
+
+    modern_.loadLook(project_.dir);
 
     // Emulator path and PS2 IP are machine-global editor settings (editor.ini),
     // not project data - the .tyra neither carries nor reads them. Feed the
@@ -18563,6 +18586,15 @@ void App::drawNewProjectModal() {
     }
 
     ImGui::Dummy(ImVec2(0, scaled(6)));
+    ui::Caption("Engine");
+    {
+        static const char* const kEngines[] = {"Classic", "Modern"};
+        rowCaption("Look");
+        ui::Segmented("##np_engine", kEngines, 2, &newEngine_);
+        dimAtColumn(engineHint(newEngine_ == 1));
+    }
+
+    ImGui::Dummy(ImVec2(0, scaled(6)));
     ui::Caption("World");
     {
         ui::InspectorRows rows(scaled(90), scaled(120));
@@ -18636,7 +18668,7 @@ void App::drawNewProjectModal() {
     ImGui::Dummy(ImVec2(0, scaled(4)));
     if (ui::Section("AI coding assistants", ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::PushStyleColor(ImGuiCol_Text, sem.textDim);
-        ImGui::TextUnformatted("Adds guidance files so an assistant opened in the project knows how a TyraX "
+        ImGui::TextUnformatted("Adds guidance files so an assistant opened in the project knows how a TyraX Omni "
                                "game is built.");
         ImGui::PopStyleColor();
         // Chips keep the old checkbox labels (the --ui-script names).
@@ -18703,6 +18735,7 @@ void App::drawNewProjectModal() {
             hasProject_ = true;
             applyProjectToViewport();
             attachProject();  // resets dirty + window title
+            setProjectEngine(newEngine_ == 1);
             rememberRecentProject(project_.dir);
             ImGui::CloseCurrentPopup();
         } else {
@@ -19683,6 +19716,7 @@ static const PrefIndexEntry kPrefIndex[] = {
     {"Stick response curves", "Game", "Controls", "stickCurveL,stickCurveR,stickExpL,stickExpR", true,
      "input exponent exponential s-curve"},
 
+    {"Engine", "Picture", "Picture", "", false, "classic modern look vulkan pc"},
     {"TV region", "Picture", "Picture", "videoSystem", false, "target system NTSC PAL video signal"},
     {"Picture mode", "Picture", "Picture", "displayMode", false,
      "display mode interlaced progressive 480p 1080i field rendering 576i"},
@@ -20514,6 +20548,21 @@ void App::drawPreferencesWindow() {
 
     if (prefsCat_ == "Picture") {
     pageHeader();
+    {
+        // Kept in modern-look.txt, not in the project file: an older editor
+        // opens the project all the same.
+        static const char* const kEngines[] = {"Classic", "Modern"};
+        int engine = modern_.look.modern ? 1 : 0;
+        if (segRow("Engine", kEngines, 2, &engine)) setProjectEngine(engine == 1);
+        prefHelp(
+            "Classic is the engine as it always was: PS2, Xbox and PC, the same\n"
+            "picture on all three. Modern adds a second way of drawing for PC\n"
+            "games: sun shadows, grass, water, light per pixel (docs/modern-view.md).\n"
+            "Switching changes nothing in the scenes, and the PS2 and Xbox builds\n"
+            "are the same either way.");
+        prefHint(engineHint(engine == 1));
+        prefRow("Engine");
+    }
     int videoSys = prefSettings_.videoSystem == "pal"    ? 2
                    : prefSettings_.videoSystem == "ntsc" ? 1
                                                          : 0;
@@ -22266,7 +22315,7 @@ void App::drawEditorPreferencesModal() {
         ImGui::EndDisabled();
         if (needsRestart) {
             ImGui::SameLine();
-            ui::Badge("Restart TyraX to apply", 1);
+            ui::Badge("Restart TyraX Omni to apply", 1);
         }
         rowDesc(platform::titleBarMergeSupported()
                     ? "Off: the system title bar is part of the editor's top bar. On: the OS draws its own."
@@ -22790,7 +22839,7 @@ void App::drawEditorPreferencesModal() {
     if (show(6, "Check for updates at startup", "update version release github skip")) {
         rowStart("At startup");
         if (ui::Switch("Check for updates at startup", &globalUpdateCheck_)) saveGlobalConfig();
-        rowDesc("Asks GitHub once, at startup, and says something only when there is a newer TyraX. Off: "
+        rowDesc("Asks GitHub once, at startup, and says something only when there is a newer TyraX Omni. Off: "
                 "nothing leaves this machine on its own.");
         rowStart("Now");
         ImGui::BeginDisabled(updateChecking_ || updateDownloading_);

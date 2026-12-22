@@ -5,6 +5,10 @@ This guide says what stops a modern, high-poly 3D asset from loading in the
 which order to lift them. It is written for an experiment: one big model on a
 modern PC, with the PS2 build left exactly as it is.
 
+The second draw path it asks for now exists, on Vulkan: see
+[the Vulkan build](pc-target.md#the-vulkan-build). This page stays as the record
+of why, and still holds for the OpenGL build.
+
 **Short version.** The graphics card is not the limit. The PC target feeds it
 PS2-shaped data: textures of 512 pixels at most, one texture per surface,
 light worked out per vertex, no index buffers, and every vertex sent again on

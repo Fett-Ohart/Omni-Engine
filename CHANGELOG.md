@@ -8,6 +8,13 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.23.0
+
+- **Choose an engine for each project: Classic or Modern.** Classic is everything as it was, and every existing project stays Classic. Modern adds a second way of drawing for PC games, on Vulkan: sun shadows, grass, water, night lamps, light per pixel. Pick it in the *New Project* window or under *Project > Preferences > Picture > Engine*. PS2 and Xbox builds are the same either way.
+- **See the modern look while you edit (Linux).** In a Modern project the viewport can show the scene with it, next to *Editor* and *As PS2*, and **Walk around here** lets you walk through it. It needs a small extra program that you build yourself for now, see `docs/modern-view.md`.
+- **The PC build no longer freezes when sound starts** on Linux desktops with PulseAudio or PipeWire.
+- The editor shows its own name, TyraX Omni, and has its own icon.
+
 ## 2.22.0
 
 - **The TyraX logo at power-on is now animated, with sound.** The old still logo is replaced by the TyraX Omni logo: a ring draws, three dots orbit in and lock into the O with a deep cinematic hit, and the letters fly out, over 4.1 s with fades. START or X skips it. It plays on PS2, PC and Xbox, and *Tools > Loading Screens > TyraX logo* still switches it off. See `docs/loading-screens.md`, "The TyraX logo".

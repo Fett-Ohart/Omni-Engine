@@ -32,6 +32,14 @@
 // GCC's unused-parameter noise is the point of a stub file.
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+// ps2sdk's v2.0.0 takes these plain, later ones const: whichever it is here.
+template <class F> struct StartOf;
+template <class R, class Q, class C, class P, class L> struct StartOf<R (*)(Q, C, P, L)> {
+  using Prim = P;
+  using Color = L;
+};
+using PrimStart = StartOf<decltype(&draw_prim_start)>;
+
 extern "C" {
 
 void FlushCache(s32 operation) {}
@@ -78,7 +86,7 @@ qword_t *draw_finish(qword_t *q) { return q; }
 qword_t *draw_framebuffer(qword_t *q, int context, framebuffer_t *frame) { return q; }
 unsigned char draw_log2(unsigned int x) { unsigned char r = 0; while (x > 1) { x >>= 1; r++; } return r; }
 qword_t *draw_prim_end(qword_t *q,int nreg, u64 reglist) { return q; }
-qword_t *draw_prim_start(qword_t *q, int context, const prim_t *prim, const color_t *color) { return q; }
+qword_t *draw_prim_start(qword_t *q, int context, PrimStart::Prim prim, PrimStart::Color color) { return q; }
 qword_t *draw_primitive_xyoffset(qword_t *q, int context, float x, float y) { return q; }
 qword_t *draw_rect_textured(qword_t *q, int context, texrect_t *rect) { return q; }
 qword_t *draw_setup_environment(qword_t *q, int context, framebuffer_t *frame, zbuffer_t *z) { return q; }

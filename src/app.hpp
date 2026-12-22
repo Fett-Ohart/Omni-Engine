@@ -69,6 +69,7 @@
 #include "update.hpp"  // update::Release member (the update check's answer)
 #include "savebake.hpp"
 #include "viewport.hpp"
+#include "modernview.hpp"
 
 struct GLFWwindow;
 namespace menuact {
@@ -344,6 +345,18 @@ private:
     Viewport::Ps2Output ps2ViewportOutput() const;
     // Draws the overlay over the viewport image. `pos`/`size` are the image rect.
     void drawSafeAreaOverlay(const ImVec2& pos, const ImVec2& size);
+    // The modern look (modernview_ui.cpp, docs/modern-view.md).
+    ModernView modern_;
+    bool modernShown_ = false;  // this frame's image is the modern one
+    bool modernPossible() const;
+    bool modernOffered() const;  // a Modern project, and an editor that can show it
+    void setProjectEngine(bool modern);
+    static const char* engineHint(bool modern);
+    void setModernLook(bool on);
+    uint32_t modernFrame(uint32_t editorTex, const ImVec2& avail, const std::vector<SceneObject>& objects);
+    void modernOverlay(const ImVec2& pos, const ImVec2& avail, const std::vector<SceneObject>& objects);
+    ImVec2 modernPos_, modernSize_;  // where the image is, for the panel
+    void drawModernPanel(const ImVec2& pos, const ImVec2& avail);
     // The gear button + its popup, drawn at the left end of the viewport's
     // bottom button row. Returns true when the cursor is over it, so a click
     // there does not fall through to the scene the way the axis gizmo's veto
@@ -4008,6 +4021,7 @@ private:
     // is what "a new project" has always meant, and it is what the presets
     // below stand on.
     bool newTerrain_ = true;
+    int newEngine_ = 0;  // 0 Classic, 1 Modern
     // Index into kNewPresets (app.cpp): FPP / Third person / Empty. Starts on
     // FPP - the walk-around-a-world preset is what most projects want first,
     // and an empty scene is a deliberate choice rather than a default.

@@ -112,12 +112,12 @@ void App::updateTick() {
             return;
         }
         if (!update::isNewer(updateRelease_)) {
-            updateStatus_ = std::string("TyraX ") + version::kEditorVersion +
+            updateStatus_ = std::string("TyraX Omni ") + version::kEditorVersion +
                             " is the latest version.";
             if (updateManual_) openUpdatePopup_ = true;
             return;
         }
-        updateStatus_ = "TyraX " + updateRelease_.version + " is available.";
+        updateStatus_ = "TyraX Omni " + updateRelease_.version + " is available.";
         // The skip only silences the AUTOMATIC check: somebody who asks from
         // the menu is asking about this version too.
         if (!updateManual_ && updateRelease_.version == globalUpdateSkip_) return;
@@ -364,8 +364,8 @@ void App::drawUpdateModal() {
             ui::FontScope bold(ui::boldFont());
             ImGui::PushFont(nullptr, fs * 1.2f);
             ImGui::TextUnformatted(failed ? "Could not check for updates"
-                                   : full ? "A new TyraX is ready"
-                                          : "TyraX is up to date");
+                                   : full ? "A new TyraX Omni is ready"
+                                          : "TyraX Omni is up to date");
             ImGui::PopFont();
         }
         if (full) {
@@ -443,7 +443,7 @@ void App::drawUpdateModal() {
             } else if (updateRelease_.assetUrl.empty()) {
                 ImGui::TextUnformatted("This release has no package for this system - download it from GitHub.");
             } else {
-                std::string msg = "TyraX closes, installs the update and reopens.";
+                std::string msg = "TyraX Omni closes, installs the update and reopens.";
                 const int unsaved = hasProject_ ? unsavedEditCount() : 0;
                 if (hasProject_ && (unsaved > 0 || dirty_))
                     msg += " You have " + (unsaved > 0 ? std::to_string(unsaved) : std::string("some")) +

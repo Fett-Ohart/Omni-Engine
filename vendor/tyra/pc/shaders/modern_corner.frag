@@ -1,0 +1,63 @@
+#version 450
+// At half size, from the depth alone: how shut in a place is (red), and how
+// much sky lies between it and the sun on the picture (green). Speckled, to be
+// smoothed by modern_soften.frag.
+layout(set = 0, binding = 0) uniform sampler2D uDepth;
+layout(push_constant) uniform P {
+  vec4 size;  // drawn w h, image w h
+  vec4 lens;  // tan of half the view, across and up; near edge; rays 0..1
+  vec4 sun;   // where it is on the picture, 0..1; its strength
+} p;
+layout(location = 0) in vec2 vUV;
+layout(location = 0) out vec4 outColor;
+float depth(vec2 uv) { return textureLod(uDepth, clamp(uv, vec2(0.0), vec2(1.0)) * p.size.xy / p.size.zw, 0.0).r; }
+vec3 place(vec2 uv, float d) {
+  float z = p.lens.z / max(d, 1e-7);
+  return vec3((uv.x * 2.0 - 1.0) * p.lens.x * z, (1.0 - uv.y * 2.0) * p.lens.y * z, -z);
+}
+void main() {
+  vec2 px = 1.0 / p.size.xy;
+  float d = depth(vUV);
+  // One of sixteen turns, the same in every 4x4 square.
+  vec2 cell = mod(floor(gl_FragCoord.xy), 4.0);
+  float turn = fract((cell.x * 4.0 + cell.y) * 0.4375 + cell.y * 0.1875);
+  float rays = 0.0;
+  if (p.sun.z > 0.0) {
+    vec2 to = p.sun.xy - vUV;
+    to *= min(1.0, 0.55 / max(length(to), 1e-4));
+    float sum = 0.0;
+    for (int i = 0; i < 14; i++) {
+      float t = (float(i) + turn) / 14.0;
+      vec2 at = vUV + to * t;
+      float in_ = step(0.0, min(min(at.x, at.y), min(1.0 - at.x, 1.0 - at.y)));
+      sum += step(depth(at), 1e-5) * in_ * (1.0 - t * 0.5);
+    }
+    float near = 1.0 - smoothstep(0.0, 0.95, distance(p.sun.xy, vUV));
+    rays = sum / 10.5 * near * near * p.sun.z;
+  }
+  if (d < 1e-5) {
+    outColor = vec4(1.0, rays, 0.0, 1.0);
+    return;
+  }
+  vec3 at = place(vUV, d);
+  // The surface's way, from whichever neighbours lie on it too.
+  float dl = depth(vUV - vec2(px.x, 0)), dr = depth(vUV + vec2(px.x, 0)), du = depth(vUV - vec2(0, px.y)), dd = depth(vUV + vec2(0, px.y));
+  vec3 a = abs(dl - d) < abs(dr - d) ? at - place(vUV - vec2(px.x, 0), dl) : place(vUV + vec2(px.x, 0), dr) - at;
+  vec3 b = abs(du - d) < abs(dd - d) ? place(vUV - vec2(0, px.y), du) - at : at - place(vUV + vec2(0, px.y), dd);
+  vec3 n = normalize(cross(a, b));
+  float z = -at.z, reach = clamp(0.40 + z * 0.018, 0.4, 3.5);
+  float wide = min(reach / (z * p.lens.y) * 0.5, 0.16);  // in picture heights
+  float shut = 0.0;
+  const int kTaps = 12;
+  for (int i = 0; i < kTaps; i++) {
+    float r = (float(i) + 0.5) / float(kTaps), w = float(i) * 2.3999632 + turn * 6.2832;
+    vec2 uv = vUV + vec2(cos(w) * p.size.y / p.size.x, sin(w)) * r * wide;
+    float q = depth(uv);
+    if (q < 1e-5) continue;
+    vec3 v = place(uv, q) - at;
+    float far = dot(v, v), up = dot(v, n);
+    float in_ = max(1.0 - far / (reach * reach), 0.0);
+    shut += in_ * in_ * max(up - 0.012 * z * 0.25 - 0.012, 0.0) / (sqrt(far) + 0.02);
+  }
+  outColor = vec4(clamp(1.0 - shut * 2.6 / float(kTaps), 0.0, 1.0), rays, 0.0, 1.0);
+}

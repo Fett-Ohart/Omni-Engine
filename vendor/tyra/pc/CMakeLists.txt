@@ -72,7 +72,50 @@ list(FILTER ENGINE_SOURCES EXCLUDE REGEX "/src/file/disc_map\\.cpp$")
 list(FILTER ENGINE_SOURCES EXCLUDE REGEX "/src/renderer/rt/vu0_raytracer\\.cpp$")
 file(GLOB PC_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
 
-add_library(tyra_pc STATIC ${ENGINE_SOURCES} ${PC_SOURCES})
+# --- the drawing backend: OpenGL 3.3 (pc_platform.cpp), or Vulkan 1.3
+# (pc_platform_vk.cpp) with -DTYRA_PC_VULKAN=ON. Vulkan needs its headers and
+# loader, and glslangValidator to compile shaders/vk_* into headers.
+option(TYRA_PC_VULKAN "Draw with Vulkan 1.3 instead of OpenGL 3.3" OFF)
+set(VK_SHADER_HEADERS "")
+if(TYRA_PC_VULKAN)
+  find_package(Vulkan REQUIRED)
+  find_program(GLSLANG_VALIDATOR glslangValidator REQUIRED)
+  list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_platform\\.cpp$")
+  file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/vk-shaders)
+  set(_shader_common ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_common.glsl
+                     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_style.glsl
+                     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_leaf.glsl
+                     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_fade.glsl)
+  foreach(_s vk_bag.vert vk_bag.frag vk_sprite.vert vk_sprite.frag vk_full.vert
+             vk_full.frag modern_mesh.vert modern_mesh.frag modern_shadow.frag
+             modern_grass.vert modern_grass.frag modern_full.vert
+             modern_sky.frag modern_corner.frag modern_soften.frag modern_tone.frag modern_upscale.frag
+             modern_sharpen.frag modern_screen.vert modern_screen.frag)
+    string(REPLACE "." "_" _n ${_s})
+    set(_out ${CMAKE_BINARY_DIR}/vk-shaders/${_n}.h)
+    set(_in ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${_s})
+    add_custom_command(OUTPUT ${_out} DEPENDS ${_in} ${_shader_common}
+      COMMAND ${GLSLANG_VALIDATOR} -V --quiet -I${TYRAX_DIR}/vendor/ffx-fsr1 --vn ${_n} -o ${_out} ${_in})
+    list(APPEND VK_SHADER_HEADERS ${_out})
+  endforeach()
+  # The screen's fonts, as bytes in a header.
+  set(_fonts "")
+  foreach(_f plain:Geist-Regular bold:Geist-SemiBold)
+    string(REPLACE ":" ";" _f ${_f})
+    list(GET _f 0 _n)
+    list(GET _f 1 _file)
+    set(_file ${TYRAX_DIR}/resources/fonts/${_file}.ttf)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_file})
+    file(READ ${_file} _hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _hex "${_hex}")
+    string(APPEND _fonts "static const unsigned char modern_font_${_n}[] = {${_hex}};\n")
+  endforeach()
+  file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/vk-shaders/modern_fonts.h CONTENT "${_fonts}")
+else()
+  list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_(platform|modern)_vk\\.cpp$")
+endif()
+
+add_library(tyra_pc STATIC ${ENGINE_SOURCES} ${PC_SOURCES} ${VK_SHADER_HEADERS})
 target_compile_definitions(tyra_pc PUBLIC TYRA_PC=1)
 target_include_directories(tyra_pc PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/shim
@@ -90,6 +133,10 @@ target_include_directories(tyra_pc PRIVATE ${TYRAX_DIR}/vendor/stb ${TYRAX_DIR}/
 target_compile_options(tyra_pc PUBLIC -fpermissive -w)
 find_package(Threads REQUIRED)
 target_link_libraries(tyra_pc PUBLIC glfw PNG::PNG Threads::Threads ${CMAKE_DL_LIBS})
+if(TYRA_PC_VULKAN)
+  target_include_directories(tyra_pc PRIVATE ${CMAKE_BINARY_DIR}/vk-shaders)
+  target_link_libraries(tyra_pc PUBLIC Vulkan::Vulkan)
+endif()
 
 # --- samples ---
 # A PC game reads its files from the working directory, like a PS2 game reads
@@ -100,6 +147,42 @@ add_custom_command(TARGET tyra-pc-hello POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory
           ${CMAKE_CURRENT_SOURCE_DIR}/samples/hello/res
           $<TARGET_FILE_DIR:tyra-pc-hello>/hello-res)
+
+# The modern draw path's sample (Vulkan only, src/pc_modern.hpp).
+if(TYRA_PC_VULKAN)
+  # The TyraX Omni start animation, linked in (samples/common/boot_animation.hpp).
+  set(BOOT_ANIMATION ${CMAKE_CURRENT_SOURCE_DIR}/samples/common/boot_animation.cpp)
+  set(_logo ${TYRAX_DIR}/resources/boot-logo/tyrax-omni)
+  set_source_files_properties(${BOOT_ANIMATION} PROPERTIES
+    COMPILE_DEFINITIONS "BOOT_LOGO_ANIM_PATH=\"${_logo}.tflip\";BOOT_LOGO_SOUND_PATH=\"${_logo}.wav\""
+    OBJECT_DEPENDS "${_logo}.tflip;${_logo}.wav")
+  add_executable(tyra-pc-wander ${CMAKE_CURRENT_SOURCE_DIR}/samples/wander/main.cpp ${BOOT_ANIMATION})
+  target_link_libraries(tyra-pc-wander PRIVATE tyra_pc)
+  target_include_directories(tyra-pc-wander PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${TYRAX_DIR}/vendor/cgltf ${TYRAX_DIR}/vendor/stb)
+  # The editor's modern view (docs/modern-view.md) and its village pieces.
+  foreach(_t modernview:main makepieces:make_pieces)
+    string(REPLACE ":" ";" _t ${_t})
+    list(GET _t 0 _n)
+    list(GET _t 1 _f)
+    add_executable(tyra-pc-${_n} ${CMAKE_CURRENT_SOURCE_DIR}/samples/modernview/${_f}.cpp)
+    target_link_libraries(tyra-pc-${_n} PRIVATE tyra_pc)
+    target_include_directories(tyra-pc-${_n} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+      ${TYRAX_DIR}/vendor/cgltf ${TYRAX_DIR}/vendor/stb)
+  endforeach()
+  # A game of its own on the modern path, kept in another folder or repository:
+  # its CMakeLists.txt is read here and links tyra_pc (docs/pc-target.md). A
+  # target rpg_logic in it plays the scene's logic blocks in the walking window
+  # (samples/modernview/blocks.hpp); without one they stay still there.
+  set(TYRA_PC_APP "" CACHE PATH "A folder with a CMakeLists.txt to build against tyra_pc")
+  if(TYRA_PC_APP)
+    add_subdirectory(${TYRA_PC_APP} ${CMAKE_BINARY_DIR}/app)
+  endif()
+  if(TARGET rpg_logic)
+    target_link_libraries(tyra-pc-modernview PRIVATE rpg_logic)
+    target_compile_definitions(tyra-pc-modernview PRIVATE WITH_LOGIC)
+  endif()
+endif()
 
 # --- a game the editor generated ---
 # -DTYRA_PC_GAME=<project dir> builds that project's src/ (minus the host-only

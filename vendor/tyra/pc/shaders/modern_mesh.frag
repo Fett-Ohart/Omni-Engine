@@ -1,0 +1,176 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "modern_common.glsl"
+#include "modern_leaf.glsl"
+#include "modern_fade.glsl"
+layout(set = 1, binding = 0) uniform sampler2D uTex;
+layout(set = 1, binding = 1) uniform sampler2D uNormal;
+layout(set = 1, binding = 2) uniform sampler2D uRough;
+layout(set = 1, binding = 3) uniform sampler2D uGlow;
+layout(location = 0) in vec3 vWorld;
+layout(location = 1) in vec3 vNormal;
+layout(location = 2) in vec2 vUV;
+layout(location = 3) in vec4 vColor;
+layout(location = 0) out vec4 outColor;
+
+// A repeating picture at two sizes, so that the eye finds no pattern.
+vec3 paint(sampler2D from, vec2 at, float mixed) {
+  vec3 a = texture(from, at).rgb, b = texture(from, mat2(0.80, 0.60, -0.60, 0.80) * at * 0.37 + 0.31).rgb;
+  // Drawn things have plain colour, with little more than a hint of the picture.
+  return mix(mix(a, b, mixed) * 2.0, vec3(1.0), drawn() * 0.80);
+}
+// The land's paint: turf (uTex), rock (uNormal) and earth (uRough).
+vec3 terrain(vec3 w, inout vec3 n, float path, float bare) {
+  float big = fbm(w.xz * 0.035), small = mix(fbm(w.xz * 0.9), 0.5 + 0.5 * (fbm(w.xz * 0.35) - 0.5), drawn()), away = distance(w, s.eye.xyz);
+  float blend = smoothstep(0.35, 0.65, noise(w.xz * 0.11));
+  vec3 grass = grassTint(w.xz) * mix(paint(uTex, w.xz * 0.5, blend * 0.6), vec3(1.0), smoothstep(60.0, 260.0, away) * 0.6);
+  grass *= 1.0 + 0.16 * gust(w.xz) * smoothstep(8.0, 40.0, away);
+  float steep = smoothstep(0.82, 0.68, n.y + (small - 0.5) * 0.14);
+  steep = max(steep, smoothstep(0.35, 0.65, bare + (small - 0.5) * 0.35));
+  vec3 rock = vec3(0.0);
+  if (steep > 0.0) {
+    vec3 k = pow(abs(n), vec3(5.0));
+    k /= k.x + k.y + k.z;
+    // Bigger blocks far away, or a mountain turns to gravel.
+    float size = away > 220.0 ? 0.035 : 0.16;
+    float near = smoothstep(160.0, 220.0, away) * (away > 220.0 ? 0.0 : 1.0);
+    vec3 p = vec3(w.x, -w.y, w.z);
+    vec3 face = (paint(uNormal, p.zy * size, 0.25) * k.x + paint(uNormal, p.xy * size, 0.25) * k.z + paint(uNormal, p.xz * size, 0.25) * k.y);
+    if (near > 0.0) face = mix(face, paint(uNormal, (k.x > k.z ? p.zy : p.xy) * 0.035, 0.25), near);
+    vec3 layer = mix(vec3(0.44, 0.41, 0.36), vec3(0.60, 0.55, 0.46), noise(vec2(w.y * 0.30 + small * 1.4, big * 3.0)));
+    rock = layer * face;
+    // Moss and turf on whatever lies flat enough.
+    rock = mix(rock, grassTint(w.xz) * 0.92, smoothstep(0.62, 0.80, n.y + (face.g - 1.0) * 0.18) * 0.65);
+  }
+  vec3 earth = paint(uRough, w.xz * 0.5, blend * 0.5);
+  vec3 dirt = mix(vec3(0.47, 0.37, 0.24), vec3(0.60, 0.50, 0.35), small) * earth;
+  vec3 sand = mix(vec3(0.64, 0.57, 0.41), vec3(0.74, 0.67, 0.50), small) * mix(earth, vec3(1.0), 0.5);
+  vec3 c = mix(grass, rock, steep);
+  c = mix(c, vec3(0.86, 0.89, 0.93),
+          smoothstep(88.0, 104.0, w.y + small * 14.0) * smoothstep(0.55, 0.75, n.y));
+  c = mix(c, sand, smoothstep(0.60, 0.0, w.y - s.sunDir.w + (small - 0.5) * 0.5));
+  float soft = mix(0.15, 0.03, drawn());
+  float way = smoothstep(0.5 - soft, 0.5 + soft, path + (small - 0.5) * 0.35 + (earth.g - 1.0) * 0.12);
+  // Old flagstones along the busier stretches, sunk in and grown over.
+  float laid = way > 0.0 && away < 140.0 ? smoothstep(0.46, 0.56, noise(w.xz * 0.045 + 5.0)) * smoothstep(0.45, 0.8, path) : 0.0;
+  if (laid > 0.0) {
+    vec2 q = w.xz * vec2(1.25, 1.6) + 0.35 * vec2(noise(w.xz * 1.3), noise(w.xz * 1.3 + 9.0)), cell = floor(q);
+    float one = 9.0, two = 9.0;
+    vec2 mine = vec2(0.0);
+    for (int j = -1; j <= 1; j++)
+      for (int i = -1; i <= 1; i++) {
+        vec2 k = cell + vec2(i, j), d = q - k - 0.2 - 0.6 * vec2(hash(k), hash(k + 7.7));
+        float far = dot(d, d);
+        if (far < one) two = one, one = far, mine = k;
+        else two = min(two, far);
+      }
+    float gap = sqrt(two) - sqrt(one), kept = step(0.22, hash(mine + 3.3) + (laid - 1.0));
+    float stone = smoothstep(0.07, 0.13, gap + (small - 0.5) * 0.05) * kept * smoothstep(140.0, 90.0, away);
+    vec3 slab = mix(vec3(0.52, 0.48, 0.41), vec3(0.68, 0.62, 0.51), hash(mine)) * mix(vec3(1.0), paint(uNormal, w.xz * 0.35, 0.3), 0.55);
+    // Dark along the lower edge, light on the upper: it stands up a little.
+    slab *= 0.82 + 0.30 * smoothstep(0.10, 0.30, gap);
+    dirt = mix(mix(dirt * 0.86, grass, laid * 0.55), slab, stone);
+  }
+  return mix(c, dirt, way);
+}
+
+// The normal picture's bumps, without tangents in the mesh: the directions the
+// picture runs in are worked out from how it changes across the screen.
+vec3 bumped(vec3 n, vec3 w, vec2 uv) {
+  vec3 dx = dFdx(w), dy = dFdy(w);
+  vec2 ux = dFdx(uv), uy = dFdy(uv);
+  vec3 a = cross(dy, n), b = cross(n, dx);
+  vec3 t = a * ux.x + b * uy.x, u = a * ux.y + b * uy.y;
+  float big = max(dot(t, t), dot(u, u));
+  if (big < 1e-20) return n;
+  vec3 k = texture(uNormal, uv).xyz * 2.0 - 1.0;
+  k.xy *= p.more.x;
+  // glTF's green points up the picture, against the way v counts.
+  return normalize(mat3(t * inversesqrt(big), -u * inversesqrt(big), n) * k);
+}
+
+void main() {
+  // Trees sway in the wind, so their trunks count as plants.
+  if (p.skin >= 0) celNow = s.cel.y;
+  else if ((p.material == 0 && p.wind == 0.0) || p.material == 4) celNow = s.cel.x;
+  fade(vColor.a);
+  vec3 n = normalize(vNormal);
+  vec3 view = normalize(s.eye.xyz - vWorld);
+  if (p.material == 3) {  // water
+    if (vColor.g > 0.5) {  // something dark just under the surface, soft towards its rim
+      outColor = vec4(air(vec3(0.004, 0.030, 0.045), vWorld), 0.62 * smoothstep(0.0, 0.8, vColor.b));
+      return;
+    }
+    float t = s.eye.w;
+    vec2 q = vWorld.xz;
+    float e = 0.08;
+    vec2 flow = vec2(t * 0.15, t * 0.7);
+    float h0 = fbm(q * 0.55 + flow) + 0.5 * fbm(q * 1.7 - flow * 0.8);
+    float hx = fbm((q + vec2(e, 0)) * 0.55 + flow) + 0.5 * fbm((q + vec2(e, 0)) * 1.7 - flow * 0.8);
+    float hz = fbm((q + vec2(0, e)) * 0.55 + flow) + 0.5 * fbm((q + vec2(0, e)) * 1.7 - flow * 0.8);
+    float fade = 1.0 / (1.0 + distance(vWorld, s.eye.xyz) * 0.02);
+    n = normalize(vec3((h0 - hx) / e * 0.16 * fade, 1.0, (h0 - hz) / e * 0.16 * fade));
+    float depth = max(vWorld.y - ground(vWorld.xz).x, 0.0);
+    // Past the ground picture the mesh says how deep it is.
+    vec2 off = abs(vWorld.xz - s.player.xz);
+    if (max(off.x, off.y) > s.world.x * 0.46 || depth > 500.0) depth = vColor.r * 8.0;
+    float shadow = sunlight(vWorld, vec3(0, 1, 0));
+    vec3 body = mix(vec3(0.10, 0.42, 0.40), vec3(0.02, 0.13, 0.19), smoothstep(0.2, 2.2, depth));
+    body *= mix(0.05, 0.45, s.world.z) + 0.75 * shadow * min(s.sunColor.g * 0.5, 1.0);
+    vec3 r = reflect(-view, n);
+    r.y = abs(r.y);
+    float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0);
+    vec3 c = mix(body, sky(r), f);
+    c += s.sunColor.rgb * pow(max(dot(r, s.sunDir.xyz), 0.0), 350.0) * 3.0 * shadow;
+    float foam = smoothstep(0.42, 0.05, depth + (fbm(q * 2.2 + flow) - 0.5) * 0.45);
+    c = mix(c, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), foam * 0.75);
+    outColor = vec4(air(c, vWorld), clamp(0.35 + depth * 0.8 + foam, 0.0, 0.97));
+    return;
+  }
+  float flat_ = drawn();
+  vec4 base = texture(uTex, vUV);
+  if (flat_ > 0.0 && p.material == 0) base.rgb = mix(base.rgb, texture(uTex, vUV, 3.0).rgb, p.skin < 0 ? flat_ * 0.7 : 0.0);
+  vec3 albedo = linear(base.rgb * vColor.rgb * p.tint.rgb);
+  Stuff m = Stuff(1.0, 0.0, 0.0, 0.0);
+  vec3 glow = vec3(0.0);
+  if (p.material == 1) {
+    albedo = linear(terrain(vWorld, n, ground(vWorld.xz).z, ground(vWorld.xz).w));
+  } else if (p.material == 5) {
+    albedo = linear(terrain(vWorld, n, vColor.r, vColor.g));
+  } else if (p.material == 2) {
+    if (leafHole(vUV)) discard;
+    m.through = 0.45;
+    albedo *= mix(0.85 + 0.3 * hash(floor(vUV)), 1.0, flat_ * 0.8);
+  } else if (p.material == 4) {
+    outColor = vec4(air(albedo * mix(5.5, 3.2, s.world.z), vWorld), 1.0);
+    return;
+  } else {
+    if (base.a < 0.4) discard;
+    vec3 orm = texture(uRough, vUV).rgb;
+    m = Stuff(clamp(orm.g * p.look.x, 0.05, 1.0), orm.b * p.look.y, p.look.z, p.look.w);
+    albedo *= mix(0.55, 1.0, orm.r);
+    if (p.tint.w > 0.5) n = normalize(mix(bumped(n, vWorld, vUV), n, flat_ * 0.6));
+    if (!gl_FrontFacing) n = -n;
+    if (p.more.w > 0.0) glow = linear(texture(uGlow, vUV).rgb * p.tint.rgb) * p.more.w * mix(1.8, 1.0, s.world.z);
+    vec3 a = abs(n);
+    vec2 q = a.y > 0.6 ? vWorld.xz : a.x > a.z ? vWorld.zy : vWorld.xy;
+    // Brush-like unevenness on plain-coloured things, so they aren't flat.
+    if (p.more.y > 0.0)
+{
+      float uneven = 0.62 + 0.42 * fbm(q * 5.0) + 0.34 * fbm(q * 0.8);
+      // Drawn: a few patches with an edge to them, like wear painted on.
+      float worn = fbm(q * vec2(1.1, 1.9) + 3.0);
+      uneven = mix(uneven, 1.03 - 0.10 * smoothstep(0.55, 0.57, worn) - 0.10 * smoothstep(0.64, 0.66, worn), flat_);
+      albedo *= mix(1.0, uneven, p.more.y);
+    }
+    // Moss and damp creep up from the ground.
+    if (p.more.z > 0.0) {
+      float up = vWorld.y - ground(vWorld.xz).x;
+      float damp = smoothstep(0.9, 0.0, up + (fbm(q * 2.1) - 0.5) * 1.6) * (1.0 - a.y * 0.5);
+      if (up > -0.5) albedo = mix(albedo, vec3(0.055, 0.085, 0.022), damp * 0.7 * p.more.z);
+    }
+  }
+  float shadow = sunlight(vWorld, n);
+  // Alpha: may be given an outline (modern_tone.frag).
+  outColor = vec4(air(shade(albedo, n, vWorld, shadow, m) + glow, vWorld), p.material == 0 && celNow > 0.6 ? 1.0 : 0.0);
+}

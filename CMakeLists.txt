@@ -350,6 +350,9 @@ add_executable(tyrax-editor
     src/matbake.cpp
     src/modelao.cpp
     src/modelimport.cpp
+    src/modernview.cpp
+    src/villagestarter.cpp
+    src/modernview_ui.cpp
     src/modelimport_ui.cpp
     src/objparser.cpp
     src/occlusionbake.cpp

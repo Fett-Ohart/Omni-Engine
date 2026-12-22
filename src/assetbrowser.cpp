@@ -503,8 +503,8 @@ void App::rebuildAssetUsage() {
         if (!s.soundPath.empty()) note(s.soundPath, 1, "boot splash \"" + s.name + "\" (sound)");
     }
     if (project_.settings.showEngineLogo) {  // written by the editor (src/boot_logo.cpp)
-        note(bootlogo::kAnimPath, 2, "the TyraX logo (animation)");
-        note(bootlogo::kSoundPath, 1, "the TyraX logo (sound)");
+        note(bootlogo::kAnimPath, 2, "the TyraX Omni logo (animation)");
+        note(bootlogo::kSoundPath, 1, "the TyraX Omni logo (sound)");
     }
     for (const CreditsRoll& r : project_.credits) {
         noteHud(r.bgImage, "credits backdrop \"" + r.name + "\"");

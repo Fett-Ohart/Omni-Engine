@@ -1,0 +1,201 @@
+#include "modern_style.glsl"
+layout(set = 0, binding = 0, std140) uniform SceneBlock {
+  mat4 viewProj;
+  mat4 invViewProj;
+  mat4 shadow[3];
+  vec4 eye;        // xyz, time
+  vec4 sunDir;     // xyz towards the sun, height of the water
+  vec4 sunColor;   // w: how clouded the sky is, 0..1
+  vec4 skyTop;     // w: shift of the ground picture, metres
+  vec4 skyHorizon;
+  vec4 cascade;    // far edge of each shadow map, in metres from the eye
+  vec4 player;     // xyz, grass radius
+  vec4 world;      // ground size in metres, blades a side, daylight 0..1, stars 0..1
+  vec4 cloudColor; // lit side; w = lamps in use
+  vec4 discDir;    // the sun or moon seen in the sky; w = 1 for the moon
+  vec4 lamp[8];    // xyz, reach in metres
+  // Where daylight doesn't come: caves, rooms. Balls, and how dark each is.
+  vec4 dark[16];   // xyz, reach in metres
+  vec4 darkHow[4]; // 0..1, four to a vector
+  vec4 darkMore;   // x = balls in use, y = how far lamps shine outside them, 0..1
+  // How cel shaded each kind is: built things, people, land and plants, sky.
+  vec4 cel;
+} s;
+layout(set = 0, binding = 1) uniform sampler2DArrayShadow uShadow;
+layout(set = 0, binding = 2) uniform sampler2D uGround;
+layout(set = 0, binding = 3, std140) uniform Skins { mat4 joint[1000]; } skins;
+layout(push_constant) uniform P {
+  int skin;      // first joint, or -1
+  int cascade;   // shadow map being drawn, or -1
+  int material;
+  float wind;
+  vec4 look;  // roughness, metal, sheen, light through
+  vec4 more;  // bumps, brush, moss, glowing
+  vec4 tint;  // w: has a normal picture
+} p;
+
+float hash(vec2 v) {
+  vec3 q = fract(vec3(v.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+float noise(vec2 v) {
+  vec2 i = floor(v), f = fract(v);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
+             mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+float fbm(vec2 v) {
+  float a = 0.5, r = 0.0;
+  for (int i = 0; i < 4; i++) {
+    r += a * noise(v);
+    v = mat2(1.6, 1.2, -1.2, 1.6) * v;
+    a *= 0.5;
+  }
+  return r;
+}
+vec4 ground(vec2 xz) { return textureLod(uGround, (xz + s.skyTop.w) / s.world.x, 0.0); }
+// Never below 0: at a triangle's rim, values can run past its corners.
+vec3 linear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
+
+vec3 sky(vec3 d) {
+  float h = max(d.y, 0.0);
+  vec3 c = mix(s.skyHorizon.rgb, s.skyTop.rgb, pow(h, 0.45));
+  float sun = max(dot(d, s.sunDir.xyz), 0.0);
+  c += s.sunColor.rgb * (0.10 * pow(sun, 8.0) + 0.25 * pow(sun, 90.0));
+  return c;
+}
+
+// The shade of drifting clouds, where the sun's light passes their height.
+float clouded(vec3 w) {
+  vec2 at = w.xz + s.sunDir.xz * (420.0 - w.y) / max(s.sunDir.y, 0.25);
+  float n = noise(at * 0.0031 + s.eye.w * vec2(0.010, 0.006)) * 0.68 + noise(at * 0.0093 + s.eye.w * vec2(0.014, 0.004)) * 0.32;
+  return mix(1.0, mix(0.34, 1.0, smoothstep(0.66, 0.52, n)), (1.0 - s.sunColor.w) * s.world.z);
+}
+// Bands of wind running over the grass: 0 still, 1 a gust.
+float gust(vec2 xz) {
+  float t = s.eye.w;
+  float wide = noise(xz * 0.045 - vec2(0.9, 0.5) * t * 0.33), fine = noise(xz * vec2(0.16, 0.13) - vec2(0.9, 0.5) * t * 1.1);
+  return smoothstep(0.35, 0.85, wide * 0.65 + fine * 0.35);
+}
+// How far the cel shading is past soft: flat colour, tones with an edge.
+float celNow = s.cel.z;  // land and plants, unless a shader says otherwise
+float drawn() { return smoothstep(0.55, 1.0, celNow); }
+vec3 grassTint(vec2 xz) {
+  float big = fbm(xz * 0.021), mid = noise(xz * 0.27);
+  float k = clamp(big * 1.15 - 0.08 + (mid - 0.5) * 0.35, 0.0, 1.0);
+  // Drawn: three greens, in patches with an edge.
+  k = mix(k, 0.30 + 0.28 * smoothstep(0.40, 0.42, k) + 0.28 * smoothstep(0.56, 0.58, k), drawn());
+  return mix(kGrassDeep, kGrassBright, k);
+}
+
+float sunlight(vec3 w, vec3 n) {
+  float dist = distance(w, s.eye.xyz);
+  int c = dist < s.cascade.x ? 0 : dist < s.cascade.y ? 1 : 2;
+  if (dist > s.cascade.z) return clouded(w);
+  vec4 q = s.shadow[c] * vec4(w + n * (0.04 + 0.12 * float(c)), 1.0);
+  vec2 uv = q.xy * 0.5 + 0.5;
+  float sum = 0.0;
+  for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++)
+      sum += texture(uShadow, vec4(uv + vec2(x, y) * 1.2 / 2048.0, float(c),
+                                   q.z - 0.0006 * float(c + 1)));
+  float lit = sum / 9.0;
+  return mix(lit, 1.0, smoothstep(s.cascade.z * 0.85, s.cascade.z, dist)) * clouded(w);
+}
+
+// Light and air shared by everything: a soft two-tone sun (a painted look,
+// not a photographed one), sky light from above, a warm bounce from below.
+// How much of the daylight is kept out of a spot, 0..1.
+float darkness(vec3 w) {
+  int n = int(s.darkMore.x);
+  if (n == 0) return 0.0;
+  float open = 1.0;
+  for (int i = 0; i < n; i++) {
+    vec3 to = s.dark[i].xyz - w;
+    float part = dot(to, to) / (s.dark[i].w * s.dark[i].w);
+    if (part < 1.0) open *= 1.0 - s.darkHow[i >> 2][i & 3] * smoothstep(1.0, 0.64, part);
+  }
+  return 1.0 - open;
+}
+// Warm light from the nearest windows and lanterns, at night and in the dark.
+vec3 lamps(vec3 n, vec3 w, float dark) {
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < int(s.cloudColor.w); i++) {
+    vec3 to = s.lamp[i].xyz - w;
+    float d2 = dot(to, to), reach = s.lamp[i].w * mix(s.darkMore.y, 1.0, dark);
+    float fade = clamp(1.0 - d2 / max(reach * reach, 0.0001), 0.0, 1.0);
+    if (fade <= 0.0) continue;
+    float face = dot(n, to) * inversesqrt(d2 + 0.0001) * 0.7 + 0.3;
+    sum += fade * fade / (0.6 + d2 * 0.35) * max(face, 0.0);
+  }
+  return sum * vec3(2.6, 1.45, 0.60);
+}
+// What the surface is made of, for shade().
+struct Stuff {
+  float rough, metal, sheen, through;
+};
+const Stuff kChalk = Stuff(1.0, 0.0, 0.0, 0.0);
+
+float m_rim(Stuff m) { return m.through > 0.0 ? 0.0 : 1.0; }
+vec3 shade(vec3 albedo, vec3 n, vec3 w, float shadow, Stuff m) {
+  float dark = darkness(w), open = mix(1.0, 0.03, dark);
+  shadow *= open;
+  vec3 v = normalize(s.eye.xyz - w);
+  float d = dot(n, s.sunDir.xyz), cel = celNow;
+  // The edges of cast shadows are drawn as well.
+  shadow = mix(shadow, smoothstep(0.30, 0.62, shadow), cel);
+  vec2 edge = mix(kEdge, kCelEdge, cel);
+  float flat_ = drawn();
+  float lit = mix(max(d, 0.0), smoothstep(edge.x, edge.y, d) * mix(1.0, 0.86 + 0.14 * smoothstep(0.55, 0.62, d), cel), mix(kPainted, 1.0, cel)) * shadow;
+  // Full cel shading has three plain tones: shade, half light and light.
+  float tones = (0.58 * smoothstep(0.07, 0.10, d) + 0.42 * smoothstep(0.40, 0.43, d)) * smoothstep(0.42, 0.52, shadow);
+  lit = mix(lit, tones, flat_);
+  lit += m.through * max(-d, 0.0) * shadow * (1.0 - flat_);
+  float day = s.world.z, up = n.y * 0.5 + 0.5;
+  // Drawn shade is flat: what faces down takes one tone, what faces up another.
+  up = mix(up, 0.30 + 0.55 * smoothstep(0.38, 0.50, up), cel * 0.6);
+  vec3 ambient = mix(mix(kNightGround, kDayGround, day),
+                     s.skyTop.rgb * 0.62 + mix(kNightSky, kDaySky, day), up);
+  // And one cool colour for all shade, so that it reads as a shape.
+  ambient = mix(ambient, mix(kNightSky, kCelShade, day) * (0.90 + 0.16 * smoothstep(0.38, 0.42, n.y * 0.5 + 0.5)), flat_);
+  ambient *= open;
+  float facing = clamp(dot(n, v), 0.0, 1.0);
+  float rim = mix(pow(1.0 - facing, 4.0), smoothstep(0.62, 0.74, 1.0 - facing) * 0.55, cel) * (kRim + m.sheen) * (0.35 + 0.65 * shadow);
+  rim = mix(rim, smoothstep(0.70, 0.73, 1.0 - facing) * 0.5 * step(0.07, d) * shadow * m_rim(m), flat_);
+  vec3 c = albedo * (1.0 - m.metal) * (s.sunColor.rgb * lit + ambient + lamps(n, w, dark)) +
+           rim * open * albedo * s.skyHorizon.rgb;
+  if (m.rough > 0.97) return c;
+  // The highlight: a real one in size and place, with a drawn edge.
+  vec3 h = normalize(v + s.sunDir.xyz), r = reflect(-v, n);
+  float a = max(m.rough * m.rough, 0.02), nh = max(dot(n, h), 0.0);
+  float q = nh * nh * (a * a - 1.0) + 1.0;
+  float shine = min(a * a / (3.1416 * q * q), 40.0) * max(d, 0.0) * shadow;
+  float peak = min(1.0 / (3.1416 * a * a), 40.0);
+  shine = mix(shine, peak * 0.6 * smoothstep(0.25, 0.45, shine / peak) * step(0.0, d) * shadow, kPainted * 0.6);
+  vec3 f0 = mix(vec3(0.04), albedo, m.metal);
+  vec3 f = f0 + (max(vec3(1.0 - m.rough), f0) - f0) * pow(1.0 - facing, 5.0);
+  // What it mirrors: the sky above, the ground's warmth below; blurred to a
+  // plain glow as it gets rougher.
+  vec3 seen = mix(mix(kNightGround, kDayGround, day) * 1.4, sky(vec3(r.x, abs(r.y), r.z)),
+                  smoothstep(-0.25 - m.rough, 0.15 + m.rough, r.y)) * open;
+  seen = mix(seen, ambient * 1.3, m.rough * m.rough);
+  return c + f * (s.sunColor.rgb * shine + seen * mix(0.55, 1.0, m.metal) + lamps(r, w, dark) * (1.0 - m.rough));
+}
+vec3 shade(vec3 albedo, vec3 n, vec3 w, float shadow, float through) {
+  return shade(albedo, n, w, shadow, Stuff(1.0, 0.0, 0.0, through));
+}
+// Air between the eye and a thing: it takes the red out first, so far hills
+// turn blue, and glows towards the sun. A thin mist lies in the low places.
+vec3 air(vec3 c, vec3 w) {
+  vec3 d = w - s.eye.xyz;
+  float dist = length(d), clouds = s.sunColor.w;
+  vec3 dir = d / max(dist, 0.001);
+  vec3 left = exp(-dist * vec3(0.00062, 0.00078, 0.00100) * (1.0 + 1.6 * clouds));
+  vec3 low = sky(normalize(vec3(dir.x, 0.04, dir.z)));
+  vec3 blue = mix(low, s.skyTop.rgb * 0.95 + low * 0.16, 0.80 * (1.0 - clouds) * s.world.z);
+  c = c * left + blue * (1.0 - left);
+  float thick = 0.0011 * exp(-max(min(w.y, s.eye.y) - s.sunDir.w, 0.0) / 14.0);
+  float mist = 1.0 - exp(-max(dist - 25.0, 0.0) * thick);
+  return mix(c, low, mist * 0.6);
+}

@@ -45,6 +45,7 @@
 #include "vehcheck.hpp"
 #include "vucap.hpp"
 #include "vuasm.hpp"
+#include "villagestarter.hpp"
 #include "vugen.hpp"
 #include "vushader.hpp"
 #include "vusim.hpp"
@@ -5906,6 +5907,15 @@ int main(int argc, char** argv) {
                      std::strcmp(argv[1], "--new-extension") == 0 ||
                      std::strcmp(argv[1], "--install-extension") == 0))
         return extensionsFromCli(argc, argv);
+    if (argc > 1 && std::strcmp(argv[1], "--new-village") == 0) {
+        if (argc != 5) {
+            std::fprintf(stderr, "usage: tyrax-editor --new-village <name> <parentDir> <piecesDir>\n");
+            return 2;
+        }
+        const std::string err = makeVillageProject(argv[2], argv[3], argv[4]);
+        if (!err.empty()) std::fprintf(stderr, "error: %s\n", err.c_str());
+        return err.empty() ? 0 : 1;
+    }
     if (argc > 1 && std::strcmp(argv[1], "--road-lanes") == 0)
         return roadLanesFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--dump-graph") == 0)
@@ -5951,6 +5961,9 @@ int main(int argc, char** argv) {
             "tyrax-editor [projectDir]                 open the GUI\n"
             "  --new <name> <parentDir> [w] [d] [empty|fpp|thirdperson] "
             "[unitsPerMeter] [--no-terrain]\n"
+            "  --new-village <name> <parentDir> <piecesDir>\n"
+            "                                          a village to edit in the modern "
+            "look (docs/modern-view.md)\n"
             "  --build <projectDir> [--run | --run-ps2 [ip]] [--rebuild] [--docker]\n"
             "  --export-fdvdb <projectDir> [--fdvdb-dir <dir>]\n"
             "                                          disc that boots on a "

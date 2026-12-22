@@ -14,6 +14,23 @@ namespace Pc {
 /** The game window, or nullptr before RendererCore::init opened it. */
 GLFWwindow* window();
 
+/** Vulkan build, TYRA_PC_HIDDEN=1: the program draws for another one (the
+ * editor's modern view) and its window never shows. hiddenSize sets the size
+ * of the next frames; grabFrame copies the last finished frame, RGBA8, top row
+ * first, once endFrame returned. */
+void hiddenSize(int width, int height);
+void grabFrame(unsigned char* rgba);
+
+/** Vulkan build: says in the log what is being done, with the time since the
+ * start. When no picture has come for TYRA_PC_PATIENCE seconds (60; 0 = wait
+ * for ever), the program names the last thing it was doing and stops, instead
+ * of leaving a frozen screen. */
+void doing(const char* what);
+
+/** Vulkan build: megabytes of graphics memory in use and allowed, -1 when the
+ * driver won't tell. */
+void graphicsMemory(float* used, float* most);
+
 /** Soak runs (pc_soak.cpp, docs/soak-runs.md): called once per presented
  * frame from endFrame - the watchdog's tick and the per-minute summary. */
 void soakFrame();

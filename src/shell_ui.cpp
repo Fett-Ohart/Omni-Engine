@@ -71,10 +71,10 @@ void App::drawLogoMenu() {
     const float padX = scaled(6.0f);
     ImFont* face = ui::boldFont() ? ui::boldFont() : ImGui::GetFont();
     const float fs = ImGui::GetFontSize();
-    const float tyraW = face->CalcTextSizeA(fs, FLT_MAX, 0.0f, "Tyra").x;
-    const float xW = face->CalcTextSizeA(fs, FLT_MAX, 0.0f, "X").x;
+    const float nameW = face->CalcTextSizeA(fs, FLT_MAX, 0.0f, "TyraX ").x;
+    const float omniW = face->CalcTextSizeA(fs, FLT_MAX, 0.0f, "Omni").x;
     const float caretW = h * 0.36f;
-    const float w = padX + mark + scaled(8.0f) + tyraW + xW + scaled(6.0f) + caretW + padX;
+    const float w = padX + mark + scaled(8.0f) + nameW + omniW + scaled(6.0f) + caretW + padX;
     const char* popupId = "##tyrax_menu";
 
     // Keyboard: F10 (unless the Live Debugger has it - pause/step) or a lone
@@ -117,16 +117,16 @@ void App::drawLogoMenu() {
     if (logoMenuOpen_ || t > 0.0f)
         dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h),
                           ImGui::GetColorU32(ImGuiCol_ButtonHovered, logoMenuOpen_ ? 1.0f : t), st.FrameRounding);
-    // The "Tx" mark - the app icon itself (resources/icon.png).
+    // The Omni ring - the app icon itself (resources/icon.png).
     if (const unsigned int icon = appIconTexture())
         dl->AddImage((ImTextureID)(intptr_t)icon, ImVec2(p.x + padX, p.y + (h - mark) * 0.5f),
                      ImVec2(p.x + padX + mark, p.y + (h + mark) * 0.5f));
     float x = p.x + padX + mark + scaled(8.0f);
     const float ty = p.y + (h - fs) * 0.5f;
-    dl->AddText(face, fs, ImVec2(x, ty), col(sem.text), "Tyra");
-    x += tyraW;
-    dl->AddText(face, fs, ImVec2(x, ty), col(sem.accent), "X");
-    x += xW + scaled(6.0f);
+    dl->AddText(face, fs, ImVec2(x, ty), col(sem.text), "TyraX ");
+    x += nameW;
+    dl->AddText(face, fs, ImVec2(x, ty), col(sem.accent), "Omni");
+    x += omniW + scaled(6.0f);
     caret(dl, x + caretW * 0.5f, p.y + h * 0.5f, caretW * 0.32f, col(sem.textDim));
     if (hovered && !logoMenuOpen_)
         ImGui::SetTooltip("Menu: File, Edit, View, Layout, Scene, Project, Build, Session, Tools, Help (F10)");

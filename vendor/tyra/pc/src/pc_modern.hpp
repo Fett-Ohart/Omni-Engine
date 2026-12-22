@@ -1,0 +1,179 @@
+/*
+# TyraX PC target - the modern draw path (Vulkan build only): indexed meshes
+# kept on the graphics card, light worked out per pixel, sun shadows, HDR with
+# tone mapping, 4x anti-aliasing. It stands beside the PS2-look path
+# (platform/pc.hpp), which still draws the HUD over it.
+# Licensed under Apache License 2.0
+#
+# Metres, Y up. Matrices are column-major.
+*/
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace Tyra {
+namespace Platform {
+namespace Modern {
+
+struct Vertex {
+  float pos[3];
+  float normal[3];
+  float uv[2];
+  uint8_t color[4];   // multiplies the texture, display (sRGB) values
+  uint8_t joints[4];
+  uint8_t weights[4];  // sum 255
+};
+
+struct Instance {
+  float rows[12];  // the top three rows of the model matrix
+  float tint[4];
+};
+
+enum class Material : int {
+  Plain,
+  Terrain,  // land that reads path and rock from the ground picture
+  Leaves,
+  Water,  // vertex red = depth / 8 m, used beyond the ground picture
+  Glow,
+  Land,  // land that carries them itself: vertex red = path, green = rock
+};
+
+/** What something is made of. Start from surfaceType() ("wood", "iron",
+ * "fur"...), so everything called wood looks like the same wood, then set the
+ * pictures. See docs/pc-style.md. */
+struct Surface {
+  int color = -1, normal = -1;  // from makeTexture
+  int rough = -1;  // glTF's: green = roughness, blue = metal, red = soft shade
+  int glow = -1;
+  float tint[3] = {1, 1, 1};
+  float roughness = 0.85F;  // 0 mirror, 1 chalk
+  float metal = 0.0F;
+  float sheen = 0.0F;    // light caught by fuzz at the edges: fur, wool
+  float through = 0.0F;  // light coming through thin parts: ears, petals
+  float glowing = 0.0F;  // gives light of its own
+  float bumps = 1.0F;    // strength of the normal picture
+  float brush = 0.0F;    // painted unevenness, for plain-coloured things
+  float moss = 0.0F;     // moss and damp creeping up from the ground
+};
+
+struct Draw {
+  int mesh = -1;
+  int texture = -1;  // -1 = plain white
+  int instances = -1;  // from makeInstances
+  int surface = -1;    // from makeSurface; replaces `texture`
+  Material material = Material::Plain;
+  int skin = -1;  // from addSkin, this frame
+  bool shadow = true;
+  float wind = 0.0F;
+  // Simpler stand-ins from these distances on (metres, 0 = none), and the
+  // distance past which nothing is drawn, for a thing of size 1: twice the
+  // size counts from twice as far. Both come in gradually, over the last fifth
+  // of the way there. Shadows use the next one early.
+  struct Lod {
+    int mesh = -1;
+    float from = 0.0F;
+  } lod[3];
+  float gone = 0.0F;
+};
+
+struct Scene {
+  float eye[3], look[3];
+  float fovY = 0.9F;
+  float time = 0.0F;
+  float player[3] = {0, 0, 0};
+  float grassRadius = 45.0F;
+  int grassBlades = 120000;  // 0 = no grass
+  /** Hour of the day, 0..24: places the sun or moon and colours the light. */
+  float hour = 15.0F;
+  float clouds = 0.0F;  // 0 = fair weather, 1 = a low grey sky and no sun
+  float water = 0.35F;  // height of the water: the ground turns to sand there
+  std::vector<float> lamps;  // x, y, z, reach: lit at night, nearest 8 used
+  /** Caves and rooms: balls daylight doesn't get into, softly at the edge, and
+   * where lamps shine by day too. x, y, z, reach, how dark 0..1; the nearest 16
+   * within 150 m count. Empty costs nothing. */
+  std::vector<float> dark;
+  /** Size the 3D is drawn at, as a part of the window: 0 = automatic, holding
+   * targetMs on the graphics card. Under 1 it is scaled up with FSR 1. */
+  float renderScale = 1.0F;
+  float targetMs = 13.0F;
+  float leastScale = 0.5F;
+  float detail = 1.0F;  // multiplies every lod and gone distance
+  bool cull = true;     // off: draw everything, everywhere (to compare)
+  /** Cel shading: 0 = soft light, 1 = light and shade with a drawn edge. */
+  float cel = 0.6F;
+  // Others that may differ from the built things; -1 = the same.
+  float celPeople = -1.0F;  // whoever moves with a skeleton
+  float celLand = -1.0F;    // grass, ground, trees, water
+  float celSky = -1.0F;     // clouds
+  float ink = 0.0F;      // thin drawn outlines, 0..1; not on grass and leaves
+  float corners = 1.0F;  // soft shade where things meet, 0..1
+  float rays = 1.0F;     // sunlight streaming past trees and roofs, 0..1
+  float fade = 0.22F;   // the part of a distance spent changing; 0 = at once
+};
+
+/** What the last measured frame cost. */
+struct Stats {
+  float cardMs = 0.0F;  // 0 when the card cannot tell
+  // Where that time went: shadows, things and land, grass, sky and water,
+  // then glow, colours and scaling up.
+  static constexpr int kSteps = 5;
+  float steps[kSteps] = {};
+  float scale = 1.0F;
+  int width = 0, height = 0;    // size the 3D was drawn at
+  size_t triangles = 0, blades = 0;  // sent to the card, shadows included
+  int drawn = 0, skipped = 0;   // things in the main view
+};
+
+/** Meshes go to the graphics card with the next picture, without a pause, so
+ * they may be made and freed while playing. */
+int makeMesh(const std::vector<Vertex>& v, const std::vector<uint32_t>& i);
+void freeMesh(int mesh);
+int makeTexture(int w, int h, const unsigned char* rgba);
+/** The house materials by name; an unknown name gives plain paint. */
+Surface surfaceType(const std::string& name);
+const std::vector<std::string>& surfaceTypes();
+int makeSurface(const Surface& s);
+int makeInstances(const std::vector<Instance>& list);
+void freeInstances(int instances);
+/** Changing the world while it runs (the editor's modern view): new content
+ * for an id made above. */
+void setMesh(int mesh, const std::vector<Vertex>& v,
+             const std::vector<uint32_t>& i);
+void setInstances(int instances, const std::vector<Instance>& list);
+/** Overwrites instance `index` for the frame being built. */
+void moveInstance(int instances, int index, const Instance& value);
+/** size x size texels over worldSize metres centred on the origin: height,
+ * grass density 0..1, path 0..1, bare rock 0..1. Terrain, water and grass read
+ * it. May be called again. */
+void setGround(int size, float worldSize, const std::vector<float>& rgba);
+/** The same for a world with no end: a picture of size x size texels, one a
+ * metre apart times `spacing`, that repeats. Fill in squares as they load with
+ * updateGround; texel (x, z) stands at x * spacing, z * spacing metres, and
+ * takes the place of whatever is `size` texels away. */
+void setGroundRolling(int size, float spacing);
+void updateGround(int x, int z, int w, int h, const std::vector<float>& rgba);
+
+/** Joint matrices (column-major 4x4) for one character this frame. */
+int addSkin(const float* matrices, int joints);
+void add(const Draw& draw);
+const Stats& stats();
+/** Flat things over the picture for this frame, in pixels from the top left, the
+ * later ones on top. Colours are red, green, blue and how solid, 0..1. */
+void text(const std::string& words, float x, float y, float px, const float rgba[4], bool bold = false);
+float textWidth(const std::string& words, float px, bool bold = false);
+/** A box with round corners. */
+void panel(float x, float y, float w, float h, float round, const float rgba[4]);
+/** Part of a ring: 0 is straight up, 1 once round, clockwise. */
+void ring(float cx, float cy, float inner, float outer, float from, float to, const float rgba[4]);
+/** Any shape whose whole rim can be seen from cx, cy: x, y, x, y... */
+void blob(const std::vector<float>& rim, float cx, float cy, const float rgba[4]);
+/** Lines of plain text on a dark plate. */
+void label(const std::string& text, float x, float y, float size);
+/** Draws everything added since the last call, under the engine's 2D. */
+void render(const Scene& scene);
+
+}  // namespace Modern
+}  // namespace Platform
+}  // namespace Tyra
