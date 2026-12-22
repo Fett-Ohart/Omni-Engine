@@ -20,7 +20,7 @@ The numbers live in two files, so that changing one changes the whole world:
 
 4. Everything is made of something on the list: painted, wood, polished,
    stone, plaster, thatch, iron, steel, gold, cloth, leather, fur, feathers,
-   skin, horn, eye, gem, glazed, food, wet. Need another? Add a line, don't
+   skin, horn, eye, gem, glazed, glass, food, wet. Need another? Add a line, don't
    make a one-off.
 5. Rough and soft unless there is a reason. Only metal, water, glass, gems,
    eyes, glaze and wet things may shine.

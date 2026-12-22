@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <thread>
 #include <utility>
 
 #include "modern_full_vert.h"
@@ -246,7 +247,7 @@ uint64_t pictureNo = 0;
 bool ready = false;
 bool sceneSetsReady = false;
 VkDescriptorPool pool;
-Img hashes;  // see makeHashes()
+Img hashes, patches;  // see makeHashes() and makePatches()
 VkDescriptorSetLayout sceneLayout, texLayout, paintLayout;
 VkPipelineLayout layout, toneLayout;
 VkSampler texSampler, shadowSampler, groundSampler, rollSampler, toneSampler, pointSampler;
@@ -314,7 +315,7 @@ VkImageView mirrorTop[kMirrorPictures];
 int mirrorW = 0, mirrorH = 0, mirrorMips = 1, mirrorPics = 0;
 Buf mirrorBuf[kFrameSlots][kMirrorPictures];
 VkDescriptorSet mirrorSet[kFrameSlots][kMirrorPictures];
-constexpr int kMaterials = static_cast<int>(Material::Mirror) + 1;
+constexpr int kMaterials = static_cast<int>(Material::Clear) + 1;
 VkPipeline pMesh[kMaterials], pMeshSeen[kMaterials];  // one for each material
 VkPipeline pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
 VkPipeline pDoor;  // a doorway in the scene
@@ -601,7 +602,10 @@ void nextPicture() {
     if (g.tex.where.block >= 0) {
       PicBlock& b = picBlocks[static_cast<size_t>(g.tex.where.block)];
       giveBack(b.room, g.tex.where);
-      if (b.room.size() == 1 && b.room.begin()->second >= kPicBlock) {  // empty: the memory goes back
+      // Empty: the memory goes back, except for two spare ones. Asking the
+      // card for a block takes long enough to be seen.
+      const auto empty = [](const PicBlock& q) { return q.memory && q.room.size() == 1 && q.room.begin()->second >= kPicBlock; };
+      if (empty(b) && std::count_if(picBlocks.begin(), picBlocks.end(), empty) > 2) {
         vkFreeMemory(device(), b.memory, nullptr);
         b = PicBlock{};
       }
@@ -706,6 +710,39 @@ Img makeHashes() {
     at[static_cast<size_t>(k)] = part((x + y) * z);
   }
   return uploadImage(kSide, kSide, 1, VK_FORMAT_R32_SFLOAT, at.data(), at.size() * sizeof(float));
+}
+
+// fbm() in modern_common.glsl made up beforehand: kPatchCells of its cells a
+// side, repeating. Each finer layer is turned and scaled so that whole cells
+// stay whole and the picture's edges meet.
+Img makePatches() {
+  constexpr int kSide = 2048, kPatchCells = 64;
+  static const int turn[4][2] = {{1, 0}, {2, 1}, {4, 2}, {8, 4}};
+  std::vector<float> hash(kPatchCells * kPatchCells * 4);
+  uint32_t roll = 0x9E3779B9;
+  for (float& h : hash) roll ^= roll << 13, roll ^= roll >> 17, roll ^= roll << 5, h = static_cast<float>(roll >> 8) / 16777216.0F;
+  std::vector<unsigned char> at(kSide * kSide);
+  const auto rows = [&](int from, int to) {
+    for (int y = from; y < to; y++)
+      for (int x = 0; x < kSide; x++) {
+        const float u = (static_cast<float>(x) + 0.5F) * kPatchCells / kSide, v = (static_cast<float>(y) + 0.5F) * kPatchCells / kSide;
+        float sum = 0, part = 0.5F;
+        for (int k = 0; k < 4; k++, part *= 0.5F) {
+          const float a = static_cast<float>(turn[k][0]) * u + static_cast<float>(turn[k][1]) * v + 0.37F * static_cast<float>(k);
+          const float b = static_cast<float>(turn[k][0]) * v - static_cast<float>(turn[k][1]) * u + 0.61F * static_cast<float>(k);
+          const int i = static_cast<int>(std::floor(a)), j = static_cast<int>(std::floor(b));
+          float f = a - static_cast<float>(i), g = b - static_cast<float>(j);
+          f = f * f * (3 - 2 * f), g = g * g * (3 - 2 * g);
+          const auto h = [&](int p, int q) { return hash[static_cast<size_t>(((q & (kPatchCells - 1)) * kPatchCells + (p & (kPatchCells - 1))) * 4 + k)]; };
+          sum += part * ((h(i, j) * (1 - f) + h(i + 1, j) * f) * (1 - g) + (h(i, j + 1) * (1 - f) + h(i + 1, j + 1) * f) * g);
+        }
+        at[static_cast<size_t>(y * kSide + x)] = static_cast<unsigned char>(sum * 255 + 0.5F);
+      }
+  };
+  std::vector<std::thread> hands;
+  for (int k = 0; k < 4; k++) hands.emplace_back(rows, kSide / 4 * k, kSide / 4 * (k + 1));
+  for (std::thread& t : hands) t.join();
+  return uploadImage(kSide, kSide, 12, VK_FORMAT_R8_UNORM, at.data(), at.size());
 }
 
 VkDescriptorPool makePool() {
@@ -964,7 +1001,7 @@ void prepare() {
   if ((msaa != 2 && msaa != 4 && msaa != 8) || !(can & msaa)) msaa = 1;
 
   pool = makePool();
-  constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kSceneBindings = kHashAt + 1;
+  constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kPatchesAt = kHashAt + 1, kSceneBindings = kPatchesAt + 1;
   VkDescriptorSetLayoutBinding b[kSceneBindings]{};
   for (uint32_t i = 0; i < kSceneBindings; i++) {
     b[i].binding = i;
@@ -1039,7 +1076,8 @@ void prepare() {
     vi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, i, 1};
     check(vkCreateImageView(device(), &vi, nullptr, &shadowLayer[i]), "view");
   }
-  hashes = makeHashes();
+  hashes = makeHashes(), patches = makePatches();
+  const VkSampler rolling = makeSampler(VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, 1, false, true);
   const VkSampler nearest = makeSampler(VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT, 1, false, false);
   for (int i = 0; i < kFrameSlots; i++) {
     sceneBuf[i] = hostBuf(sizeof(SceneBlock), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
@@ -1048,6 +1086,7 @@ void prepare() {
     bindImage(sceneSet[i], 1, shadowSampler, shadowMap.view,
               VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     bindImage(sceneSet[i], kHashAt, nearest, hashes.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    bindImage(sceneSet[i], kPatchesAt, rolling, patches.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     give(jointBuf[i], sceneSet[i], 3, nullptr, 0), give(lampBuf[i], sceneSet[i], 4, nullptr, 0), give(lampMap[i], sceneSet[i], 5, nullptr, 0), give(rippleBuf[i], sceneSet[i], 6, nullptr, 0);
   }
   toneSet = newSet(texLayout);
@@ -1088,7 +1127,7 @@ void prepare() {
   pDoor = build(door);
   const auto seen = [](Recipe r) { return r.mirrored = true, build(r); };
   for (int i = 0; i < kMaterials; i++) {
-    const bool clear = i == static_cast<int>(Material::Water) || i == static_cast<int>(Material::Haze);
+    const bool clear = i == static_cast<int>(Material::Water) || i == static_cast<int>(Material::Haze) || i == static_cast<int>(Material::Clear);
     Recipe r{meshV, meshF, true, !clear, clear};
     r.material = i;
     pMesh[i] = build(r), pMeshSeen[i] = seen(r);
@@ -1147,6 +1186,7 @@ void prepare() {
       mirrorSet[i][k] = newSet(sceneLayout);
       bindBuffer(mirrorSet[i][k], 0, mirrorBuf[i][k].buffer, sizeof(SceneBlock));
       bindImage(mirrorSet[i][k], kHashAt, nearest, hashes.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+      bindImage(mirrorSet[i][k], kPatchesAt, rolling, patches.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
       for (uint32_t q = 0; q < kMirrorPictures; q++) {  // no mirrors in mirrors
         const auto set = k == 0 ? sceneSet[i] : VK_NULL_HANDLE;
         for (VkDescriptorSet s : {mirrorSet[i][k], set})
@@ -1434,10 +1474,25 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     const bool land = d.material == Material::Land || d.material == Material::Terrain;
     order.push_back({cascade >= 0 || water ? 0 : land ? 1e9F : d.skin >= 0 ? 0 : std::sqrt(dot(to, to)) - std::max(g.radius, 0.0F), n});
   }
+  // What is seen through, the furthest first, before smoke and sparks.
+  if (water) {
+    const auto rank = [](const auto& a) {
+      const Material m = draws[a.second].material;
+      return m == Material::Haze ? 1e9F : m == Material::Clear ? 1e8F - a.first : -1.0F;
+    };
+    for (auto& a : order)
+      if (draws[a.second].material == Material::Clear) {
+        const Group& g = groups[draws[a.second].instances];
+        const V3 to = sub(g.centre, eye.at);
+        a.first = std::sqrt(dot(to, to));
+      }
+    if (std::any_of(order.begin(), order.end(), [](const auto& a) { return draws[a.second].material == Material::Clear; }))
+      std::stable_sort(order.begin(), order.end(), [&](const auto& a, const auto& c) { return rank(a) < rank(c); });
+  }
   if (cascade < 0 && !water && eye.cull) std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& c) { return a.first < c.first; });
   for (const auto& [away, n] : order) {
     const Draw& d = draws[n];
-    const bool isWater = d.material == Material::Water || d.material == Material::Haze;
+    const bool isWater = d.material == Material::Water || d.material == Material::Haze || d.material == Material::Clear;
     if (cascade >= 0 ? (!d.shadow || isWater) : isWater != water || d.material == Material::Mirror) continue;
     if (!eye.water && d.material == Material::Water) continue;
     const Mesh& whole = stands[n];
@@ -1543,6 +1598,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       const Mesh& m = meshes[level ? d.lod[level - 1].mesh : d.mesh];
       const size_t first = streamUsed;
       if (cascade < 0 && kept[level].size() > 1) std::sort(kept[level].begin(), kept[level].end(), [](const Kept& a, const Kept& c) { return a.far < c.far; });
+      if (d.material == Material::Clear) std::reverse(kept[level].begin(), kept[level].end());
       for (const Kept& k : kept[level]) {
         out[streamUsed] = *k.at;
         out[streamUsed++].tint[3] = k.shown;
@@ -1884,27 +1940,36 @@ int makeTexture(int w, int h, const unsigned char* rgba) {
   return keep(onItsWay(w, h, rgba));
 }
 
-int makePacked(int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes) {
-  prepare();
+bool packs() {
+  static const bool can = [] {
+    prepare();
+    VkPhysicalDeviceFeatures f;
+    vkGetPhysicalDeviceFeatures(physicalDevice(), &f);
+    return f.textureCompressionBC == VK_TRUE;
+  }();
+  return can;
+}
+
+namespace {
+// No image in it: this card can't, or something about it is not right.
+Tex packedOnItsWay(int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes) {
   const VkFormat format = how == Packed::BC1 ? VK_FORMAT_BC1_RGBA_UNORM_BLOCK : how == Packed::BC3 ? VK_FORMAT_BC3_UNORM_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
-  VkPhysicalDeviceFeatures can;
-  vkGetPhysicalDeviceFeatures(physicalDevice(), &can);
   const int block = how == Packed::BC1 ? 8 : 16;
-  if (!can.textureCompressionBC || w < 1 || h < 1 || w % 4 || h % 4 || mips < 1 || (std::max(w, h) >> (mips - 1)) < 1) return -1;
+  if (!packs() || w < 1 || h < 1 || w % 4 || h % 4 || mips < 1 || (std::max(w, h) >> (mips - 1)) < 1) return {};
   VkDeviceSize need = 0;
   for (int m = 0; m < mips; m++) need += packedBytes(std::max(w >> m, 1), std::max(h >> m, 1), block);
-  if (bytes < need) return -1;
+  if (bytes < need) return {};
   const Tex t = roomFor(w, h, mips, format, 0);
   const auto [from, at] = onWay(blocks, need);
   picCopies.push_back({from, at, t.img.image, w, h, mips, block});
-  return keep(t);
+  return t;
 }
 
-void setTexture(int texture, int w, int h, const unsigned char* rgba) {
+void inItsPlace(int texture, const Tex& now) {
   Tex& was = texs[static_cast<size_t>(texture)];
   std::erase_if(picCopies, [&](const PicCopy& p) { return p.to == was.img.image; });
   going.push_back({pictureNo + kFrameSlots, was});
-  was = onItsWay(w, h, rgba);
+  was = now;
   Surface own;
   own.color = texture;
   was.paint = paintSet(own);
@@ -1915,6 +1980,21 @@ void setTexture(int texture, int w, int h, const unsigned char* rgba) {
   }
   if (!pictureNo) sendNow();
   else sendIfMuch();
+}
+}  // namespace
+
+int makePacked(int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes) {
+  prepare();
+  const Tex t = packedOnItsWay(w, h, mips, how, blocks, bytes);
+  return t.img.image ? keep(t) : -1;
+}
+
+void setTexture(int texture, int w, int h, const unsigned char* rgba) { inItsPlace(texture, onItsWay(w, h, rgba)); }
+
+bool setPacked(int texture, int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes) {
+  const Tex t = packedOnItsWay(w, h, mips, how, blocks, bytes);
+  if (!t.img.image) return false;
+  return inItsPlace(texture, t), true;
 }
 
 void freeTexture(int texture) {

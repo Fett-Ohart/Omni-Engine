@@ -56,6 +56,8 @@ layout(set = 0, binding = 9) uniform sampler2D uMirror2;
 // hash() of 256 x 256 whole places, repeating: noise() reads the four round a
 // spot at once, for a tenth of the work of making them up.
 layout(set = 0, binding = 10) uniform sampler2D uHash;
+// fbm() made up beforehand, 64 cells a side, repeating (makePatches()).
+layout(set = 0, binding = 11) uniform sampler2D uPatches;
 #ifndef OWN_PUSH
 layout(push_constant) uniform P {
   int skin;      // first joint, or -1
@@ -89,6 +91,11 @@ float fbm(vec2 v) {
   }
   return r;
 }
+// The same kind of pattern as fbm(), looked up: a fraction of the work, and it
+// goes plain where it gets too fine to see. For colours. What needs a slope
+// (waves) or is seen very large (clouds) takes fbm().
+float patchy(vec2 v) { return texture(uPatches, v / 64.0).r; }
+float patchyLod(vec2 v) { return textureLod(uPatches, v / 64.0, 0.0).r; }
 vec4 ground(vec2 xz) { return textureLod(uGround, (xz + s.skyTop.w) / s.world.x, 0.0); }
 // Never below 0: at a triangle's rim, values can run past its corners.
 vec3 linear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
@@ -117,7 +124,7 @@ float gust(vec2 xz) {
 float celNow = s.cel.z;  // land and plants, unless a shader says otherwise
 float drawn() { return smoothstep(0.55, 1.0, celNow); }
 vec3 grassTint(vec2 xz) {
-  float big = fbm(xz * 0.021), mid = noise(xz * 0.27);
+  float big = patchyLod(xz * 0.021), mid = noise(xz * 0.27);
   float k = clamp(big * 1.15 - 0.08 + (mid - 0.5) * 0.35, 0.0, 1.0);
   // Drawn: three greens, in patches with an edge.
   k = mix(k, 0.30 + 0.28 * smoothstep(0.40, 0.42, k) + 0.28 * smoothstep(0.56, 0.58, k), drawn());

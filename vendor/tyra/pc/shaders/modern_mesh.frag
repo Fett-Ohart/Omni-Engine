@@ -41,10 +41,10 @@ vec3 paint(sampler2D from, vec2 at, float mixed) {
 }
 // The land's paint: turf (uTex), rock (uNormal) and earth (uRough).
 vec3 terrain(vec3 w, inout vec3 n, float path, float bare) {
-  float big = fbm(w.xz * 0.035), away = distance(w, s.eye.xyz);
+  float big = patchy(w.xz * 0.035), away = distance(w, s.eye.xyz);
   // Only the one of the two that is wanted, unless it is half and half.
-  float flat_ = drawn(), small = flat_ < 1.0 ? fbm(w.xz * 0.9) : 0.0;
-  if (flat_ > 0.0) small = mix(small, 0.5 + 0.5 * (fbm(w.xz * 0.35) - 0.5), flat_);
+  float flat_ = drawn(), small = flat_ < 1.0 ? patchy(w.xz * 0.9) : 0.0;
+  if (flat_ > 0.0) small = mix(small, 0.5 + 0.5 * (patchy(w.xz * 0.35) - 0.5), flat_);
   float blend = smoothstep(0.35, 0.65, noise(w.xz * 0.11));
   vec3 grass = grassTint(w.xz) * mix(paint(uTex, w.xz * 0.5, blend * 0.6), vec3(1.0), smoothstep(60.0, 260.0, away) * 0.6);
   if (away > 8.0) grass *= 1.0 + 0.16 * gust(w.xz) * smoothstep(8.0, 40.0, away);
@@ -246,7 +246,7 @@ void main() {
     }
     vec3 c = mix(body, seen, f);
     c += s.sunColor.rgb * pow(max(dot(r, s.sunDir.xyz), 0.0), 350.0) * 3.0 * shadow;
-    float foam = smoothstep(0.42, 0.05, depth + (fbm(q * 2.2 + flow) - 0.5) * 0.45);
+    float foam = smoothstep(0.42, 0.05, depth + (patchy(q * 2.2 + flow) - 0.5) * 0.45);
     c = mix(c, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), foam * 0.75);
     float thick = clamp(0.35 + depth * 0.8 + foam, 0.0, 0.97);
     outColor = vec4(air(c, vWorld) * thick, thick);
@@ -289,7 +289,7 @@ void main() {
     outColor = vec4(air(albedo * mix(5.5, 3.2, s.world.z), vWorld), 1.0);
     return;
   } else {
-    if (base.a < 0.4) discard;
+    if (base.a < (MATERIAL == 8 ? 0.004 : 0.4)) discard;
     vec3 orm = texture(uRough, vUV).rgb;
     m = Stuff(clamp(orm.g * p.look.x, 0.05, 1.0), orm.b * p.look.y, p.look.z, p.look.w);
     albedo *= mix(0.55, 1.0, orm.r);
@@ -300,9 +300,9 @@ void main() {
     vec2 q = a.y > 0.6 ? vWorld.xz : a.x > a.z ? vWorld.zy : vWorld.xy;
     // Brush-like unevenness on plain-coloured things, so they aren't flat.
     if (p.more.y > 0.0) {
-      float uneven = flat_ < 1.0 ? 0.62 + 0.42 * fbm(q * 5.0) + 0.34 * fbm(q * 0.8) : 0.0;
+      float uneven = flat_ < 1.0 ? 0.62 + 0.42 * patchy(q * 5.0) + 0.34 * patchy(q * 0.8) : 0.0;
       if (flat_ > 0.0) {  // Drawn: a few patches with an edge to them, like wear painted on.
-        float worn = fbm(q * vec2(1.1, 1.9) + 3.0);
+        float worn = patchy(q * vec2(1.1, 1.9) + 3.0);
         uneven = mix(uneven, 1.03 - 0.10 * smoothstep(0.55, 0.57, worn) - 0.10 * smoothstep(0.64, 0.66, worn), flat_);
       }
       albedo *= mix(1.0, uneven, p.more.y);
@@ -310,8 +310,8 @@ void main() {
     // Moss and damp creep up from the ground.
     if (p.more.z > 0.0) {
       float up = vWorld.y - ground(vWorld.xz).x;
-      // fbm() stays between 0 and 1, so higher than 1.7 there is none.
-      float damp = up > -0.5 && up < 1.75 ? smoothstep(0.9, 0.0, up + (fbm(q * 2.1) - 0.5) * 1.6) * (1.0 - a.y * 0.5) : 0.0;
+      // patchy() stays between 0 and 1, so higher than 1.7 there is none.
+      float damp = up > -0.5 && up < 1.75 ? smoothstep(0.9, 0.0, up + (patchy(q * 2.1) - 0.5) * 1.6) * (1.0 - a.y * 0.5) : 0.0;
       if (damp > 0.0) albedo = mix(albedo, vec3(0.055, 0.085, 0.022), damp * 0.7 * p.more.z);
     }
   }
@@ -329,7 +329,7 @@ void main() {
     float open = s.darkMore.z * (1.0 - darkness(vWorld)) * smoothstep(-0.3, 0.6, n.y) * (1.0 - snowOn(vWorld, n));
     float soaks = MATERIAL == 1 || MATERIAL == 5 ? 0.30 : 0.45;
     if ((MATERIAL == 1 || MATERIAL == 5) && n.y > 0.97) {
-      float path = MATERIAL == 5 ? vColor.r : ground(vWorld.xz).z, low = fbm(vWorld.xz * 0.45 + 17.0);
+      float path = MATERIAL == 5 ? vColor.r : ground(vWorld.xz).z, low = patchy(vWorld.xz * 0.45 + 17.0);
       float pool = smoothstep(0.56, 0.60, low + 0.10 * path) * smoothstep(0.25, 0.7, path) * smoothstep(0.3, 0.9, open) * smoothstep(0.97, 0.99, n.y);
       if (pool > 0.0) n = normalize(mix(n, vec3(0.0, 1.0, 0.0), pool)), albedo *= 1.0 - 0.45 * pool, m.rough = mix(m.rough, 0.06, pool);
     }
@@ -340,8 +340,12 @@ void main() {
     outColor = vec4(mirrored(int(-p.more.w) - 1, vec2(0.0), 0.0), 0.0);
     return;
   }
-  // A flat stand-in must not stand in its own shadow: look past it to the sun.
-  float shadow = sunlight(MATERIAL == 2 && vUV.x < 0.0 ? vWorld + s.sunDir.xyz * 4.0 : vWorld, n);
+  // What faces away from the sun is in its own shade: no need to look it up.
+  // Not what light comes through, nor glass, which may flash. And a flat
+  // stand-in must not stand in its own shadow: look past it to the sun.
+  float shadow = MATERIAL != 8 && m.through <= 0.0 && dot(n, s.sunDir.xyz) < -0.06
+                     ? 0.0
+                     : sunlight(MATERIAL == 2 && vUV.x < 0.0 ? vWorld + s.sunDir.xyz * 4.0 : vWorld, n);
   if (MATERIAL == 7 && p.more.w > 0.0) {  // a mirror with a picture of its own
     vec3 even = normalize(vNormal);
     vec2 at = mirrorShift(n, gl_FrontFacing ? even : -even) * 0.5;
@@ -350,6 +354,21 @@ void main() {
     vec3 f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0);
     vec3 under = m.metal < 1.0 ? air(shade(albedo, n, vWorld, shadow, Stuff(1.0, 0.0, m.sheen, 0.0)), vWorld) * (1.0 - m.metal) : vec3(0.0);
     outColor = vec4(mix(under, seen, f), 0.0);
+    return;
+  }
+  if (MATERIAL == 8) {
+    // How much of it hides what is behind; the shine lies on top of that.
+    float there = base.a * (1.0 - p.look.w), clean = step(0.001, p.look.w);
+    vec3 r = reflect(-view, n);
+    float dark = darkness(vWorld), f = clean * (0.06 + 0.94 * pow(1.0 - abs(dot(n, view)), 5.0)) * (1.0 - m.rough);
+    vec3 seen = mix(mix(kNightGround, kDayGround, s.world.z) * 1.2, sky(vec3(r.x, abs(r.y), r.z)), smoothstep(-0.05, 0.12, r.y)) * mix(1.0, 0.03, dark);
+    // Clouds drift by in it.
+    if (r.y > 0.02 && f > 0.0) seen *= 0.80 + 0.45 * fbm(r.xz / (r.y + 0.25) * 1.6 + s.eye.w * 0.01) * s.world.z;
+    // Two panes never hang quite straight: the sun flashes wide and soft.
+    float flash = pow(max(dot(r, s.sunDir.xyz), 0.0), mix(900.0, 40.0, m.rough)) * mix(9.0, 0.6, m.rough) * shadow * clean;
+    vec3 c = air(shade(albedo, n, vWorld, shadow, Stuff(1.0, 0.0, 0.0, 0.0)) + glow, vWorld) * there * (1.0 - f);
+    c += seen * f + clean * (s.sunColor.rgb * flash + lamps(r, vWorld, dark) * 0.12 * (1.0 - m.rough));
+    outColor = vec4(c, 1.0 - (1.0 - there) * (1.0 - f));
     return;
   }
   // Alpha: may be given an outline (modern_tone.frag).

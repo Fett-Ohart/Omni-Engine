@@ -146,7 +146,8 @@ validation layers.
 - **Packed pictures.** `M::makePacked(w, h, mips, M::Packed::BC7, blocks, bytes)`
   takes what a `.dds` file holds after its header, the largest size first. 265
   pictures up to 4096 wide load in a few seconds that way. It answers -1 on a
-  card without them (phones), so keep a plain one for that case.
+  card without them (phones; `M::packs()` tells beforehand), so keep a plain one
+  for that case. `setPacked` puts one in the place of another, as `setTexture`.
 - **A pipeline for each material.** `kMaterial` in `modern_common.glsl` leaves out
   of the big mesh shader what a material doesn't need; use `MATERIAL` there, not
   `p.material`. `noise()` reads its random numbers from a small picture
@@ -218,6 +219,16 @@ validation layers.
   the names for `surfaceType("wood")` live in `src/pc_style.hpp`, and
   `makeSurface` adds pictures for colour, bumps, roughness/metal and glow.
   [The painterly rules](pc-style.md) say which numbers to stay inside.
+- **Patterns.** In the shaders `patchy()` is `fbm()` made up beforehand, for a
+  fraction of the work: take it for colours, and `fbm()` for waves and clouds.
+- **Glass.** `Material::Clear` is seen through: panes, bottles, lamp covers.
+  `surfaceType("glass")` is clear; less `Surface::through` makes it milky, the
+  tint colours what isn't clear. It catches the sky, passing clouds, the sun and
+  lamps, more the flatter one looks at it. With `through` 0 the picture's alpha
+  says what is there, with soft edges: stains on a wall, lace, a torn poster.
+  Clear things are drawn the furthest first, one draw after the other, never
+  hide anything behind them and throw no shadow. What stands opposite isn't seen
+  in them: that takes `Material::Mirror`.
 - **Flat stand-ins for far trees.** `makeStandIn` (`pc_modern_stand.hpp`) draws
   a tree from eight sides while loading and gives a card of two triangles that
   turns to the eye, or to the sun for its shadow. Make it the last `Draw::lod`
