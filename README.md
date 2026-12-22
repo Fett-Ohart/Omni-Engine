@@ -71,7 +71,7 @@ things in it, wire up what happens in a visual graph, and press one key to play.
 </table>
 
 **A street in the Modern look**, by morning and by evening, not retouched. Drawn by a test build of the
-next Omni version, which adds the see-through glass in the lamps and windows.
+next Omni version, which adds see-through glass and lamps that throw shadows.
 
 <sub>Scene: [Amazon Lumberyard Bistro](https://developer.nvidia.com/orca/amazon-lumberyard-bistro), Open Research Content Archive (ORCA), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: our own light and camera. The street was made by others and isn't part of a Rune Paw game. What is ours is the engine that draws it.</sub>
 
