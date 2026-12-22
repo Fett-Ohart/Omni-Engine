@@ -94,6 +94,16 @@ struct LampPass {
     return true;
   }
 
+  // Long and thin, whatever its length: a street lamp's post with its head.
+  static bool slim(const Instance& at, const Mesh& m) {
+    const float* r = at.rows;
+    const float half[3] = {m.half.x, m.half.y, m.half.z};
+    float side[3];
+    for (int k = 0; k < 3; k++) side[k] = 2 * half[k] * std::sqrt(r[k] * r[k] + r[k + 4] * r[k + 4] + r[k + 8] * r[k + 8]);
+    std::sort(side, side + 3);
+    return side[1] < 1.6F && side[2] < 12;
+  }
+
   void gather(uint64_t picture) {
     for (auto& n : near) n.clear();
     for (size_t n = 0; n < draws.size(); n++) {
@@ -125,8 +135,8 @@ struct LampPass {
           const V3 to{one.ball[0] - s.at[0], one.ball[1] - s.at[1], one.ball[2] - s.at[2]};
           const float far = s.reach + one.ball[3], away = dot(to, to);
           if (away >= far * far) continue;
-          // A lantern is not in the way of its own light.
-          if (d.skin < 0 && one.ball[3] < 1.5F && holds(at, whole, s.at)) continue;
+          // A lantern is not in the way of its own light, nor is its post.
+          if (d.skin < 0 && (one.ball[3] < 1.5F || slim(at, whole)) && holds(at, whole, s.at)) continue;
           if (!one.print) {
             // Simpler shapes will do, and for bodies, which move all the time,
             // simpler ones still.
