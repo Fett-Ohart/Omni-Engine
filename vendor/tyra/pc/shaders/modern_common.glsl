@@ -61,6 +61,7 @@ layout(set = 0, binding = 11) uniform sampler2D uPatches;
 // The shadows of the lamps that matter most, six sides each.
 layout(set = 0, binding = 12) uniform sampler2DArrayShadow uLampShade;
 const float kLampNear = 0.08, kLampEdge = 1.03;  // src/pc_modern_lamp_shade.hpp
+#ifndef OWN_PUSH
 layout(push_constant) uniform P {
   int skin;      // first joint, or -1
   int cascade;   // shadow map being drawn, or -1
@@ -71,6 +72,7 @@ layout(push_constant) uniform P {
   vec4 tint;  // w: has a normal picture
 } p;
 #define MATERIAL (kMaterial >= 0 ? kMaterial : p.material)
+#endif
 
 float hash(vec2 v) {
   vec3 q = fract(vec3(v.xyx) * 0.1031);

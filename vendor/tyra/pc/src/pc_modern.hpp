@@ -224,6 +224,11 @@ struct Scene {
   float bounce = 0.0F;
   /** Fast turns and runs smear what is further off than `player`, 0..1. */
   float motion = 0.0F;
+  /** When the 3D is drawn smaller than the window: put the big picture together
+   * from the last few small ones, each seen from a slightly other spot and
+   * carried along with the camera and `player`, instead of from this one alone.
+   * Much closer to a full-size picture, for about the same work. */
+  bool steady = false;
   /** Hot air: x, y, z, size in metres of fires it trembles over, the nearest 8;
    * and how much it trembles far off over hot ground, 0..1. */
   std::vector<float> hot;
