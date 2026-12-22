@@ -342,6 +342,9 @@ validation layers.
   goes soft, and what is sharp keeps a clean edge. `Scene::flare` lets the sun
   play in the lens while nothing stands before it. All three are off by default
   and then cost nothing.
+- **River banks.** Land up to half a metre above `Scene::water` is sand and earth,
+  darkest where the water keeps it wet. The thin wash along the edge fades with
+  the daylight.
 - **The sea.** `Scene::sea` turns the water beyond a line on the map (a point
   and the way out) into a sea: rolling waves that come in sets, stand up in the
   shallows, break and leave a lace of foam, over sand that stays wet as far as

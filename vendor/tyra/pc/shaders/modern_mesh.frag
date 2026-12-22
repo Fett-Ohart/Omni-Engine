@@ -78,6 +78,9 @@ vec3 terrain(vec3 w, inout vec3 n, float path, float bare) {
     sand *= mix(vec3(0.74, 0.72, 0.71), vec3(1.10, 1.08, 1.02), smoothstep(0.08, 0.32, over / max(s.seaMore.x, 0.5) + (small - 0.5) * 0.12));
     over -= 0.9 * smoothstep(0.0, 60.0, seaOut(w.xz));
   }
+  // A river's bank is dark where the water keeps it wet, in patches, or by
+  // moonlight all of it would shine like a road.
+  else sand *= mix(vec3(0.58, 0.56, 0.53), vec3(1.0), smoothstep(0.05, 0.55, over + (small - 0.5) * 0.45));
   c = mix(c, sand, smoothstep(0.60, 0.0, over + (small - 0.5) * 0.5));
   float soft = mix(0.15, 0.03, drawn());
   float way = smoothstep(0.5 - soft, 0.5 + soft, path + (small - 0.5) * 0.35 + (earth.g - 1.0) * 0.12);
@@ -282,6 +285,8 @@ void main() {
       float holes = patchy(q * 5.3 - flow * 0.6 + lace) * 0.6 + patchy(q * 11.0 + flow) * 0.4;
       foam *= mix(1.0, smoothstep(0.32, 0.66, holes + foam * 0.16), 0.85 * smoothstep(110.0, 25.0, away));
     }
+    // A river's edge is a thin wash, not surf: by night it is barely seen.
+    else foam *= mix(0.30, 1.0, s.world.z);
     c = mix(c, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), foam * 0.75);
     float thick = clamp(0.35 + depth * 0.8 + foam, 0.0, 0.97);
     outColor = vec4(air(c, vWorld) * thick, thick);
