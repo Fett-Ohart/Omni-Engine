@@ -278,6 +278,21 @@ validation layers.
   full-size picture than FSR 1, standing (27.7 against 27.0 dB) and turning
   (27.2 against 27.0). Things without joints that move, and grass in the wind,
   are not followed and get a little softer.
+- **In-between pictures.** `Scene::between` shows a made-up picture between
+  every two drawn ones (`modern_between.frag`, `pc_modern_between.hpp`): each
+  spot stands half way along the way it went, by the camera's movement and
+  `modern_ways`. What the game lays over the 3D is laid over it as well, not
+  made up. The game then draws at half the screen's rate at most, and
+  `Pc::frameRate()` and Sharp Enough go by that. The two pictures reach the
+  screen in a queue, so the window waits for the screen whatever `Pc::Screen`
+  says. The drawn picture comes one step of the screen later than without, so
+  what the hand does is seen later too. Below half the screen's rate the steps
+  get uneven. Transparent things, sparks and things without joints that move
+  are not followed and look double. `Stats::betweenMs` is what it takes.
+  To judge it: `TYRA_PC_BETWEEN_CHECK=1` with `TYRA_PC_SCREENSHOT=p%.png@60`
+  makes pictures of moments that were drawn too, `p00012-before.png` for
+  `p00011.png`. Running and turning in the RPG's village they came out at 30.7
+  dB, against 22.9 for the picture before shown twice.
 - **Light that lives.** `Scene::bounce` lets lit walls and ground shine back on
   what is beside them, from the picture itself; `Scene::adjust` dazzles for a
   moment after a dark place (it always settles on the painted look);

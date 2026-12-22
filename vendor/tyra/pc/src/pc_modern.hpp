@@ -251,6 +251,13 @@ struct Scene {
    * carried along with the camera and `player`, instead of from this one alone.
    * Much closer to a full-size picture, for about the same work. */
   bool steady = false;
+  /** Shows a made-up picture between every two drawn ones, half way along
+   * everything's movement: twice the pictures for little work, but each drawn
+   * one comes half a picture later, so what the hand does is seen later too.
+   * Best where the game already draws some 50 a second or more. The game then
+   * draws at half the screen's rate at most (Pc::frameRate() says so), and the
+   * window waits for the screen, whatever Pc::Screen it asked for. */
+  bool between = false;
   /** Hot air: x, y, z, size in metres of fires it trembles over, the nearest 8;
    * and how much it trembles far off over hot ground, 0..1. */
   std::vector<float> hot;
@@ -301,6 +308,7 @@ struct Stats {
   // and what mirrors and water show, which is drawn after the shadows.
   static constexpr int kSteps = 6;
   float steps[kSteps] = {};
+  float betweenMs = 0.0F;  // the made-up picture (Scene::between), in cardMs too
   float scale = 1.0F;
   int width = 0, height = 0;    // size the 3D was drawn at
   size_t triangles = 0, blades = 0;  // sent to the card, shadows included

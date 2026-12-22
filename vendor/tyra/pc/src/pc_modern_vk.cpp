@@ -36,6 +36,7 @@
 #include "modern_shadow_frag.h"
 #include "modern_sharpen_frag.h"
 #include "modern_air_frag.h"
+#include "modern_between_frag.h"
 #include "modern_bounce_frag.h"
 #include "modern_steady_frag.h"
 #include "modern_ways_frag.h"
@@ -837,6 +838,9 @@ VkShaderModule shader(const uint32_t (&code)[N]) {
   return m;
 }
 
+void view(VkCommandBuffer cmd, int w, int h, bool flip);
+#include "pc_modern_between.hpp"
+
 struct Recipe {
   VkShaderModule vert, frag;
   bool meshInput = false;
@@ -1135,6 +1139,7 @@ void prepare() {
     qi.queryCount = kMarks * kFrameSlots;
     check(vkCreateQueryPool(device(), &qi, nullptr, &clock_), "clock");
   }
+  makeBetween();
 
   const VkShaderModule meshV = shader(modern_mesh_vert),
                        meshF = shader(modern_mesh_frag),
@@ -1216,6 +1221,10 @@ void prepare() {
        VK_CULL_MODE_NONE, Recipe::PictureTarget});
   make(pSteady, {fullV, shader(modern_steady_frag), false, false, false,
        VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
+  layout = betweenPipe;
+  make(pBetween, {fullV, shader(modern_between_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::PictureTarget});
+  layout = toneLayout;
   make(pSharpen, {fullV, shader(modern_sharpen_frag), false, false, false,
        VK_CULL_MODE_NONE, Recipe::FrameTarget});
   make(pScreen, {shader(modern_screen_vert), shader(modern_screen_frag), false,
@@ -1268,6 +1277,7 @@ void sizeTargets() {
   drop(small);
   for (Img& im : kept) drop(im);
   drop(ways);
+  dropBetween();
   keptThere = false;
   drop(big);
   width = w;
@@ -1282,7 +1292,7 @@ void sizeTargets() {
                     VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
                     VK_IMAGE_ASPECT_DEPTH_BIT);
   flatDepth = makeImg(w, h, 1, 1, VK_SAMPLE_COUNT_1_BIT, kDepth,
-                      VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                      VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                       VK_IMAGE_ASPECT_DEPTH_BIT);
   for (Img* im : {&corner, &soft})
     *im = makeImg(static_cast<uint32_t>(std::max(w / 2, 1)), static_cast<uint32_t>(std::max(h / 2, 1)), 1, 1, VK_SAMPLE_COUNT_1_BIT, im == &corner ? kHdr : kPicture,
@@ -2517,7 +2527,8 @@ void render(const Scene& sc) {
         vkGetQueryPoolResults(device(), clock_, slot * kMarks, kMarks, sizeof(t), t, 8,
                               VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
       const auto ms = [&](uint64_t a, uint64_t b) { return static_cast<float>(static_cast<double>(b - a) * clockStep * 1e-6); };
-      shown.cardMs = ms(t[0], t[kMarks - 1]);
+      shown.betweenMs = betweenTook(slot);
+      shown.cardMs = ms(t[0], t[kMarks - 1]) + shown.betweenMs;
       constexpr int order[Stats::kSteps] = {0, 5, 1, 2, 3, 4};  // mirrors come second
       for (uint32_t k = 0; k < Stats::kSteps; k++) shown.steps[order[k]] = ms(t[k], t[k + 1]);
     }
@@ -2600,6 +2611,8 @@ void render(const Scene& sc) {
   const M4 straight = mul(proj, looks);
   // Each picture from a slightly other spot inside its dots, evenly spread.
   const bool steady = sc.steady && scale < 1.0F;
+  const bool follow = steady || sc.between;  // asks which way bodies went
+  const bool aside = sc.between && setAside();
   float shift[2] = {0, 0};
   if (steady) {
     static uint32_t turn = 0;
@@ -2752,7 +2765,7 @@ void render(const Scene& sc) {
   }
   std::memcpy(sceneBuf[slot].map, &b, sizeof(b));
   const int nowJoints = static_cast<int>(joints.size() / 16);
-  if (steady) joints.insert(joints.end(), stoodJoints.begin(), stoodJoints.end());
+  if (follow) joints.insert(joints.end(), stoodJoints.begin(), stoodJoints.end());
   give(jointBuf[slot], sceneSet[slot], 3, joints.data(), joints.size() * 4);
   joints.resize(static_cast<size_t>(nowJoints) * 16);
   movers.clear();
@@ -2957,7 +2970,7 @@ void render(const Scene& sc) {
   vkCmdEndRendering(cmd);
   // Which way moving bodies went, where one sees them. Everything else stands
   // still: how far that went follows from the camera alone.
-  if (steady) {
+  if (follow && !aside) {
     barrier(cmd, flatDepth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     barrier(cmd, ways.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, kColor);
     VkRenderingAttachmentInfo to{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}, deep{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -3010,10 +3023,10 @@ void render(const Scene& sc) {
     vkCmdEndRendering(cmd);
     barrier(cmd, ways.image, VK_IMAGE_ASPECT_COLOR_BIT, kColor, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     stood = std::move(now_), stoodJoints = joints;
-  } else {
+  } else if (!aside) {
     stood.clear(), stoodJoints.clear();
   }
-  lastStraight = straight;
+  if (!aside) lastStraight = straight;
   mark(cmd);
 
   // --- glow and tone mapping, into the engine's frame
@@ -3193,6 +3206,8 @@ void render(const Scene& sc) {
     fullScreen(pTone, toneSet, sizes);
   }
   keptThere = steady;
+  if (sc.between && !aside) keepPlain(slot, drawW, drawH, straight, follows), cmd = framePass();
+  else if (!aside) plainThere = false;
   mark(cmd);
   if (!screenList.empty()) {
     Stream& t = screenBuf[slot];
@@ -3238,6 +3253,7 @@ void render(const Scene& sc) {
     screenList.clear(), screenBatches.clear();
   }
   counted.cardMs = shown.cardMs, counted.frameMs = shown.frameMs, counted.processorMs = shown.processorMs;
+  counted.betweenMs = shown.betweenMs;
   std::copy(shown.steps, shown.steps + Stats::kSteps, counted.steps);
   shown = counted;
   draws.clear();

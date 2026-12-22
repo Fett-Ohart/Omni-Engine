@@ -148,7 +148,7 @@ struct Frame {
   VkCommandPool pool = VK_NULL_HANDLE;
   VkCommandBuffer cmd = VK_NULL_HANDLE;
   VkFence fence = VK_NULL_HANDLE;
-  VkSemaphore acquired = VK_NULL_HANDLE;
+  VkSemaphore acquired[2] = {};  // the second for a picture shown before the frame's own
   std::vector<Chunk> chunks;
   size_t chunk = 0;
   VkDeviceSize used = 0;
@@ -189,6 +189,9 @@ std::chrono::steady_clock::time_point nextFrame;
 float rateAsked = 60;  // 0 = the screen's
 Pc::Screen screenWay = Pc::Screen::Steady;
 bool screenChanged = false;
+// Modern path: makes a picture to show before the frame's own (Vk::showBefore).
+std::function<VkImage(VkCommandBuffer, VkImageView)> makeBefore;
+bool doubled = false;  // the frames of late asked for one
 double waiting = 0, waitedLast = 0;  // milliseconds
 
 // Counts the time until its end as waiting.
@@ -735,7 +738,7 @@ void makeFixedObjects() {
     fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
     check(vkCreateFence(device, &fi, nullptr, &f.fence), "fence");
     VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    check(vkCreateSemaphore(device, &si, nullptr, &f.acquired), "semaphore");
+    for (auto& s : f.acquired) check(vkCreateSemaphore(device, &si, nullptr, &s), "semaphore");
   }
 }
 
@@ -757,7 +760,9 @@ void makeTarget(Target& t, int w, int h) {
 VkPresentModeKHR presentWay() {
   // Every driver has FIFO. An adaptive screen follows FIFO as long as the game
   // is slower than it.
-  const std::vector<VkPresentModeKHR> want = screenWay == Pc::Screen::Late ? std::vector{VK_PRESENT_MODE_FIFO_RELAXED_KHR}
+  // Two pictures handed over at once only come out one by one if they queue.
+  const std::vector<VkPresentModeKHR> want = doubled ? std::vector<VkPresentModeKHR>{}
+                                             : screenWay == Pc::Screen::Late ? std::vector{VK_PRESENT_MODE_FIFO_RELAXED_KHR}
                                              : screenWay == Pc::Screen::Free ? std::vector{VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR}
                                                                              : std::vector<VkPresentModeKHR>{};
   uint32_t n = 0;
@@ -799,7 +804,7 @@ void makeSwapchain() {
     }
   VkSwapchainCreateInfoKHR si{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
   si.surface = surface;
-  si.minImageCount = caps.minImageCount + 1;
+  si.minImageCount = caps.minImageCount + (doubled ? 2 : 1);
   if (caps.maxImageCount && si.minImageCount > caps.maxImageCount)
     si.minImageCount = caps.maxImageCount;
   si.imageFormat = format.format;
@@ -1088,8 +1093,9 @@ void clearStencil(uint32_t mask) {
   stencilPass(s);
 }
 
-// Copies the last finished frame to the CPU as RGBA, top row first.
-std::vector<unsigned char> readMain() {
+// Copies the last finished frame to the CPU as RGBA, top row first; or an
+// image like it that is ready to copy from.
+std::vector<unsigned char> readMain(VkImage other = VK_NULL_HANDLE) {
   const VkDeviceSize size =
       static_cast<VkDeviceSize>(mainTarget.w) * mainTarget.h * 4;
   VkBuffer buffer;
@@ -1103,7 +1109,7 @@ std::vector<unsigned char> readMain() {
     c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     c.imageExtent = {static_cast<uint32_t>(mainTarget.w),
                      static_cast<uint32_t>(mainTarget.h), 1};
-    vkCmdCopyImageToBuffer(cmd, mainTarget.color.image,
+    vkCmdCopyImageToBuffer(cmd, other ? other : mainTarget.color.image,
                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &c);
   });
   std::vector<unsigned char> px(size);
@@ -1113,12 +1119,12 @@ std::vector<unsigned char> readMain() {
   return px;
 }
 
-void writeScreenshot() {
-  const auto px = readMain();
+void writeScreenshot(VkImage before = VK_NULL_HANDLE) {
+  const auto px = readMain(before);
   std::string name = screenshotPath;
   if (const auto at = name.find('%'); at != std::string::npos) {
-    char number[16];
-    std::snprintf(number, sizeof number, "%05d", static_cast<int>(frameNo));
+    char number[24];
+    std::snprintf(number, sizeof number, before ? "%05d-before" : "%05d", static_cast<int>(frameNo));
     name = name.substr(0, at) + number + name.substr(at + 1);
   }
   stbi_write_png(name.c_str(), mainTarget.w, mainTarget.h, 4,
@@ -1146,63 +1152,74 @@ void submitFrame() {
   Frame& f = frames[frameIndex];
   startRendering();  // a frame with nothing in it still gets its clear
   stopRendering();
+  VkImage before = VK_NULL_HANDLE;
+  const bool asked = makeBefore != nullptr;
+  if (asked) {
+    moveColor(f.cmd, mainTarget.color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    before = std::exchange(makeBefore, nullptr)(f.cmd, mainTarget.color.view);
+  }
   moveColor(f.cmd, mainTarget.color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-  uint32_t image = 0;
-  bool shown = false;
+  screenChanged |= std::exchange(doubled, asked) != asked;
   if (std::exchange(screenChanged, false) && swapchain) {
     vkDeviceWaitIdle(device);
     makeSwapchain();
   }
-  if (swapchain && swapExtent.width && swapExtent.height) {
+  // What goes to the screen, in this order: the made-up picture, the frame.
+  const VkImage from[2] = {before ? before : mainTarget.color.image, mainTarget.color.image};
+  const uint32_t want = before ? 2 : 1;
+  uint32_t image[2] = {0, 0}, shown = 0;
+  while (shown < want && swapchain && swapExtent.width && swapExtent.height) {
     const Waits counts;
     VkResult r = vkAcquireNextImageKHR(device, swapchain, kScreenWait,
-                                       f.acquired, VK_NULL_HANDLE, &image);
-    if (r == VK_ERROR_OUT_OF_DATE_KHR) {
+                                       f.acquired[shown], VK_NULL_HANDLE, &image[shown]);
+    if (r == VK_ERROR_OUT_OF_DATE_KHR && !shown) {
       vkDeviceWaitIdle(device);
       makeSwapchain();
       if (swapExtent.width && swapExtent.height)
-        r = vkAcquireNextImageKHR(device, swapchain, kScreenWait, f.acquired,
-                                  VK_NULL_HANDLE, &image);
+        r = vkAcquireNextImageKHR(device, swapchain, kScreenWait, f.acquired[shown],
+                                  VK_NULL_HANDLE, &image[shown]);
     }
-    shown = r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) break;
+    shown++;
   }
-  if (shown) {
-    transition(f.cmd, swapImages[image], VK_IMAGE_ASPECT_COLOR_BIT,
+  for (uint32_t k = 0; k < shown; k++) {
+    transition(f.cmd, swapImages[image[k]], VK_IMAGE_ASPECT_COLOR_BIT,
                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkImageBlit b{};
     b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     b.srcOffsets[1] = {mainTarget.w, mainTarget.h, 1};
     b.dstOffsets[1] = {static_cast<int>(swapExtent.width),
                        static_cast<int>(swapExtent.height), 1};
-    vkCmdBlitImage(f.cmd, mainTarget.color.image,
-                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, swapImages[image],
+    vkCmdBlitImage(f.cmd, from[want - shown + k],  // room for one only: the frame
+                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, swapImages[image[k]],
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
                    VK_FILTER_LINEAR);
-    transition(f.cmd, swapImages[image], VK_IMAGE_ASPECT_COLOR_BIT,
+    transition(f.cmd, swapImages[image[k]], VK_IMAGE_ASPECT_COLOR_BIT,
                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
   }
   check(vkEndCommandBuffer(f.cmd), "vkEndCommandBuffer");
   recording = false;
   vkResetFences(device, 1, &f.fence);
-  const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+  const VkPipelineStageFlags stage[2] = {VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
+  const VkSemaphore ready[2] = {shown > 0 ? presentReady[image[0]] : VK_NULL_HANDLE,
+                                shown > 1 ? presentReady[image[1]] : VK_NULL_HANDLE};
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   si.commandBufferCount = 1;
   si.pCommandBuffers = &f.cmd;
-  if (shown) {
-    si.waitSemaphoreCount = si.signalSemaphoreCount = 1;
-    si.pWaitSemaphores = &f.acquired;
-    si.pWaitDstStageMask = &stage;
-    si.pSignalSemaphores = &presentReady[image];
-  }
+  si.waitSemaphoreCount = si.signalSemaphoreCount = shown;
+  si.pWaitSemaphores = f.acquired;
+  si.pWaitDstStageMask = stage;
+  si.pSignalSemaphores = ready;
   check(vkQueueSubmit(queue, 1, &si, f.fence), "vkQueueSubmit");
-  if (shown) {
+  bool renew = false;
+  for (uint32_t k = 0; k < shown; k++) {
     VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     pi.waitSemaphoreCount = 1;
-    pi.pWaitSemaphores = &presentReady[image];
+    pi.pWaitSemaphores = &ready[k];
     pi.swapchainCount = 1;
     pi.pSwapchains = &swapchain;
-    pi.pImageIndices = &image;
+    pi.pImageIndices = &image[k];
     const VkResult r = [&] {
       const Waits counts;
       return vkQueuePresentKHR(queue, &pi);
@@ -1212,13 +1229,17 @@ void submitFrame() {
     int w = 0, h = 0;
     glfwGetFramebufferSize(gWindow, &w, &h);
     if (r == VK_ERROR_OUT_OF_DATE_KHR ||
-        (r == VK_SUBOPTIMAL_KHR && (w != static_cast<int>(swapExtent.width) || h != static_cast<int>(swapExtent.height)))) {
-      vkDeviceWaitIdle(device);
-      makeSwapchain();
-    } else if (r != VK_SUBOPTIMAL_KHR) {
+        (r == VK_SUBOPTIMAL_KHR && (w != static_cast<int>(swapExtent.width) || h != static_cast<int>(swapExtent.height))))
+      renew = true;
+    else if (r != VK_SUBOPTIMAL_KHR)
       check(r, "vkQueuePresentKHR");
-    }
   }
+  if (renew) {
+    vkDeviceWaitIdle(device);
+    makeSwapchain();
+  }
+  // The made-up pictures of a series of screenshots: p00012-before.png.
+  if (before && screenshotFrame >= 0 && frameNo <= screenshotFrame && screenshotPath.find('%') != std::string::npos) writeScreenshot(before);
   frameIndex = (frameIndex + 1) % kFrames;
   mainShown = true;
 }
@@ -1255,7 +1276,8 @@ float frameRate() {
     }
   }
   if (screenWay == Screen::Adaptive) screen -= screen * screen / 3600;  // 120 -> 116, 60 -> 59
-  return rateAsked <= 0 ? screen : screenWay == Screen::Adaptive ? std::min(rateAsked, screen) : rateAsked;
+  if (doubled) screen /= 2;  // every second picture is made up
+  return rateAsked <= 0 ? screen : screenWay == Screen::Adaptive || doubled ? std::min(rateAsked, screen) : rateAsked;
 }
 float waited() { return static_cast<float>(waitedLast); }
 
@@ -1437,9 +1459,9 @@ void endFrame(RendererCore* core) {
   // 60 Hz like an NTSC PS2, unless the game asked otherwise; a game's own timing
   // assumes this rate. At the screen's own rate the screen itself keeps time.
   static float rate = 60;
-  if (rateAsked == 60 && screenWay != Pc::Screen::Adaptive) rate = 60;
+  if (rateAsked == 60 && screenWay != Pc::Screen::Adaptive && !doubled) rate = 60;
   else if (frameNo % 60 == 1) rate = Pc::frameRate();  // the window may change screens
-  const bool screenKeeps = rateAsked <= 0 && swapchain && (screenWay == Pc::Screen::Steady || screenWay == Pc::Screen::Late);
+  const bool screenKeeps = (rateAsked <= 0 || (doubled && rate < rateAsked)) && swapchain && (doubled ? screenWay != Pc::Screen::Adaptive : screenWay == Pc::Screen::Steady || screenWay == Pc::Screen::Late);
   nextFrame += std::chrono::nanoseconds(screenKeeps ? 0 : static_cast<int64_t>(1e9 / rate));
   const auto now = std::chrono::steady_clock::now();
   if (nextFrame > now) {
@@ -1793,6 +1815,17 @@ void frameSize(int* w, int* h) {
   *w = mainTarget.w;
   *h = mainTarget.h;
 }
+void copyFrame(VkImage to) {
+  VkCommandBuffer cmd = outsidePass();
+  moveColor(cmd, mainTarget.color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  transition(cmd, to, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  VkImageCopy c{};
+  c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  c.extent = {static_cast<uint32_t>(mainTarget.w), static_cast<uint32_t>(mainTarget.h), 1};
+  vkCmdCopyImage(cmd, mainTarget.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+  transition(cmd, to, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+}
+void showBefore(std::function<VkImage(VkCommandBuffer, VkImageView)> make) { makeBefore = std::move(make); }
 int frameSlot() {
   commands();  // waits until the GPU is done with this slot
   return frameIndex;
