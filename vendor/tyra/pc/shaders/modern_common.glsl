@@ -43,6 +43,7 @@ layout(set = SCENE_SET, binding = 0, std140) uniform SceneBlock {
   vec4 around;     // where the picture of all that lies round was taken; w = how much it counts,
                    // 0..1, or -1 while drawing that picture
   vec4 paint;      // of the sky: clouds in heaps, in streaks, a rainbow, northern lights
+  vec4 waterAt;    // how high the water of each of the pictures in mirrorSize stands
 } s;
 // Drawing what a mirror shows, not what the eye sees.
 layout(constant_id = 0) const bool kMirrored = false;
