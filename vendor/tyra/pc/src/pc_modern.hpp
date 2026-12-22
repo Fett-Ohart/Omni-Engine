@@ -38,6 +38,12 @@ enum class Material : int {
   Water,  // vertex red = depth / 8 m, used beyond the ground picture
   Glow,
   Land,  // land that carries them itself: vertex red = path, green = rock
+  Haze,  // soft particles, from makeCard() and card(): never solid, no shadow
+  /** A flat mesh that shows what is in front of it, whoever looks included. The
+   * surface decides how: metal 1 is a mirror, metal 0 a polished floor or a
+   * pane; roughness blurs it, a normal picture bends it, the tint colours it.
+   * See Scene::mirrors for how many get this in one picture. */
+  Mirror,
 };
 
 /** What something is made of. Start from surfaceType() ("wood", "iron",
@@ -57,6 +63,31 @@ struct Surface {
   float brush = 0.0F;    // painted unevenness, for plain-coloured things
   float moss = 0.0F;     // moss and damp creeping up from the ground
 };
+
+/** A flat card for one particle: smoke, a spark, a drop. Put it in instances
+ * of the mesh from makeCard(), drawn with Material::Haze, the furthest first.
+ * right, up: half its width and half its height, as the camera sees it. */
+struct Card {
+  enum Look { Drop, Puff, Flame, Spark, Bubble } look = Puff;
+  float at[3], right[3], up[3];
+  float color[3] = {1, 1, 1}, opacity = 1;
+  float seed = 0;        // 0..1: no two puffs alike
+  bool shining = false;  // adds its light instead of covering what is behind
+};
+int makeCard();
+inline Instance card(const Card& c) {
+  Instance i;
+  for (int k = 0; k < 3; k++) {
+    i.rows[k * 4] = c.right[k], i.rows[k * 4 + 1] = c.up[k], i.rows[k * 4 + 3] = c.at[k];
+    i.tint[k] = c.color[k];
+  }
+  // The card is flat, so its third direction is free to carry the rest.
+  i.rows[2] = c.opacity;
+  i.rows[6] = static_cast<float>(c.look) + (c.seed < 0 ? 0 : c.seed > 0.99F ? 0.99F : c.seed);
+  i.rows[10] = c.shining ? 1.0F : 0.0F;
+  i.tint[3] = 1;
+  return i;
+}
 
 struct Draw {
   int mesh = -1;
@@ -78,6 +109,16 @@ struct Draw {
   float gone = 0.0F;
 };
 
+/** A moon: where it goes, how it looks and how much light it gives. */
+struct Moon {
+  float size = 1.0F;    // 1 = as wide as the one moon of old, about 4 degrees
+  float behind = 0.0F;  // hours it rises after sunset; below 0 = before it
+  float lean = 0.45F;   // how far its road leans from straight overhead, 0..1
+  float full = 1.0F;    // 0 = new, 0.5 = half, 1 = full
+  float color[3] = {1.0F, 1.03F, 1.07F};
+  float light = 1.0F;   // 1 = as the one moon; it shrinks with `full` by itself
+};
+
 struct Scene {
   float eye[3], look[3];
   float fovY = 0.9F;
@@ -87,19 +128,39 @@ struct Scene {
   int grassBlades = 120000;  // 0 = no grass
   /** Hour of the day, 0..24: places the sun or moon and colours the light. */
   float hour = 15.0F;
+  /** The first throws the shadows, the second only light. More are not drawn.
+   * Empty = one full moon that rises at sunset. */
+  std::vector<Moon> moons;
+  /** 0 = a dark night, 1 = a sky so full of stars that one can walk by it. */
+  float starlight = 0.0F;
   float clouds = 0.0F;  // 0 = fair weather, 1 = a low grey sky and no sun
+  /** Fog lying on the land: 0 = none, 1 = one sees some 25 metres. It thins out
+   * going up, so from a mountain one looks over it. */
+  float mist = 0.0F;
+  float wet = 0.0F;     // 1 = rained on: darker, shining, puddles on level ground
+  /** Which way the wind blows, x and z, 1 long for a fresh breeze and up to 2
+   * for a storm. `blown` = metres it has gone since the start, x and z: add
+   * wind * 7 * seconds to it with every picture. Both 0 = the wind of old. */
+  float wind[2] = {0, 0}, blown[2] = {0, 0};
   float water = 0.35F;  // height of the water: the ground turns to sand there
-  std::vector<float> lamps;  // x, y, z, reach: lit at night, nearest 8 used
+  /** x, y, z, reach: lit at night. As many as you like; those within 250 m
+   * shine, and what costs is how many overlap in one spot. */
+  std::vector<float> lamps;
+  std::vector<float> lampColors;  // red, green, blue a lamp; those without: candlelight, 2.6 1.45 0.6
   /** Caves and rooms: balls daylight doesn't get into, softly at the edge, and
    * where lamps shine by day too. x, y, z, reach, how dark 0..1; the nearest 16
    * within 150 m count. Empty costs nothing. */
   std::vector<float> dark;
   /** Size the 3D is drawn at, as a part of the window: 0 = automatic, holding
-   * targetMs on the graphics card. Under 1 it is scaled up with FSR 1. */
+   * the frame rate (Sharp Enough, below). Under 1 it is scaled up with FSR 1;
+   * the 2D over it always stays sharp. */
   float renderScale = 1.0F;
-  float targetMs = 13.0F;
-  float leastScale = 0.5F;
+  float targetMs = 0.0F;  // time a picture may take; 0 = by Pc::frameRate()
+  float leastScale = 0.75F, leastBraced = 0.65F;  // every day, in a heads-up
   float detail = 1.0F;  // multiplies every lod and gone distance
+  /** The two far sun shadow maps are drawn anew every so many pictures, by
+   * turns: 0 = every second one, seldomer while the card is short of time. */
+  int shadowEvery = 0;
   bool cull = true;     // off: draw everything, everywhere (to compare)
   /** Cel shading: 0 = soft light, 1 = light and shade with a drawn edge. */
   float cel = 0.6F;
@@ -111,26 +172,81 @@ struct Scene {
   float corners = 1.0F;  // soft shade where things meet, 0..1
   float rays = 1.0F;     // sunlight streaming past trees and roofs, 0..1
   float fade = 0.22F;   // the part of a distance spent changing; 0 = at once
+  bool hide = true;     // leave out what is behind the shapes given to hide()
+  /** The time of year, each 0..1 and all 0 by default: fresh green and more
+   * flowers, turning leaves and straw, leaves fallen from the trees, and snow
+   * lying on whatever faces up (nobody with a skeleton is snowed in). */
+  float spring = 0.0F, autumn = 0.0F, bare = 0.0F, snow = 0.0F;
+  /** Under a roof no snow lies and nothing gets wet. Boxes: x, z, half width, half depth, turn, and
+   * the height of the roof's underside; the nearest 8 are used. */
+  std::vector<float> roofs;
+  /** What mirrors and water show. Each one is the world drawn once more, so
+   * only so many get a picture of their own (0..3, the largest on the screen
+   * first); the rest show the sky's colours. */
+  int mirrors = 3;
+  /** Size of the water's picture beside the 3D's, 0 = off. Mirrors, which are
+   * seen sharply and fill less of the screen, get twice as much, up to 1. */
+  float reflections = 0.5F;
+  bool mirrorGrass = false;  // grass in them too
+  float waves = 1.0F;        // 0 = water like a mirror, 1 = a breeze, 2 = a storm
+  /** A mood: the finished picture's colours, 0..1, go through it. Three rows of
+   * red, green, blue and what is added; mood() below makes one. */
+  float grade[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+  /** Blurs what is nearer and further than `focus` metres, 0..1: photos, talks. */
+  float focus = 5.0F, blur = 0.0F;
+  float flare = 0.0F;  // the sun's light playing in the lens, 0..1
 };
+/** Colours for Scene::grade. Apply one after another with then(). */
+struct Mood {
+  float m[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+  Mood then(const Mood& next) const;
+  Mood part(float how) const;  // 0 = none of it, 1 = all
+};
+/** Tint (1, 1, 1 = none), saturation (0 = grey, 1 = as it is), contrast (the same). */
+Mood mood(float red, float green, float blue, float saturation = 1.0F, float contrast = 1.0F);
+/** Moves colours that somebody can't tell apart to ones they can: 1 = red looks
+ * dark, 2 = red and green look alike, 3 = blue and yellow. `strong` 0..1. */
+Mood tellApart(int kind, float strong = 1.0F);
+/** Everything flat drawn from here on goes through this too. Stays until changed. */
+void screenMood(const Mood& m);
 
 /** What the last measured frame cost. */
 struct Stats {
   float cardMs = 0.0F;  // 0 when the card cannot tell
+  float frameMs = 0.0F, processorMs = 0.0F;  // from one picture to the next, and its work
   // Where that time went: shadows, things and land, grass, sky and water,
-  // then glow, colours and scaling up.
-  static constexpr int kSteps = 5;
+  // then glow, colours and scaling up,
+  // and what mirrors and water show, which is drawn after the shadows.
+  static constexpr int kSteps = 6;
   float steps[kSteps] = {};
   float scale = 1.0F;
   int width = 0, height = 0;    // size the 3D was drawn at
   size_t triangles = 0, blades = 0;  // sent to the card, shadows included
   int drawn = 0, skipped = 0;   // things in the main view
+  int lamps = 0;        // shining in this picture
+  int hidden = 0;       // of the skipped, those behind a hill or a wall
+  int mirrors = 0;      // pictures drawn for mirrors and water
+  float hideMs = 0.0F;  // the processor's time for finding that out
 };
 
 /** Meshes go to the graphics card with the next picture, without a pause, so
  * they may be made and freed while playing. */
 int makeMesh(const std::vector<Vertex>& v, const std::vector<uint32_t>& i);
 void freeMesh(int mesh);
+/** The same shape with about `part` of its triangles, for Draw::lod: seams of
+ * the pictures, plain colours and joints stay right. It stops early where the
+ * surface would move by more than `most` of the mesh's size. A second of work
+ * for a million triangles: do it while loading. -1 when little would be saved,
+ * or in a build without vendor/meshoptimizer. */
+int makeSimpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most = 0.05F);
+/** Nothing waits for the card: the picture travels with the next render(). */
 int makeTexture(int w, int h, const unsigned char* rgba);
+/** Another picture in its place, for everything that shows it: a small one first,
+ * then the sharp one when somebody comes near. */
+void setTexture(int texture, int w, int h, const unsigned char* rgba);
+/** For what is far behind. First let go of the surfaces that use it. */
+void freeTexture(int texture);
+void freeSurface(int surface);
 /** The house materials by name; an unknown name gives plain paint. */
 Surface surfaceType(const std::string& name);
 const std::vector<std::string>& surfaceTypes();
@@ -158,6 +274,14 @@ void updateGround(int x, int z, int w, int h, const std::vector<float>& rgba);
 /** Joint matrices (column-major 4x4) for one character this frame. */
 int addSkin(const float* matrices, int joints);
 void add(const Draw& draw);
+/** A simple shape that hides what is behind it: a hill as a few large
+ * triangles, a house as a box. It is never seen itself and must stay inside
+ * the thing it stands for, or that thing's surroundings vanish too early.
+ * points: x, y, z... Nothing is hidden by a house one can see into. */
+int makeHider(const std::vector<float>& points, const std::vector<uint32_t>& triangles);
+void freeHider(int hider);
+/** Hides with it this frame, wherever `instances` stand. */
+void hide(int hider, int instances);
 const Stats& stats();
 /** Flat things over the picture for this frame, in pixels from the top left, the
  * later ones on top. Colours are red, green, blue and how solid, 0..1. */
@@ -171,6 +295,31 @@ void ring(float cx, float cy, float inner, float outer, float from, float to, co
 void blob(const std::vector<float>& rim, float cx, float cy, const float rgba[4]);
 /** Lines of plain text on a dark plate. */
 void label(const std::string& text, float x, float y, float size);
+/** Sharp Enough: with Scene::renderScale 0 the 3D is drawn a little smaller
+ * while the graphics card is short of time, and larger again when there is
+ * room. A heads-up tells it that something heavy is about to start (a storm, a
+ * great spell, an AI at work), so that it goes down before the first slow
+ * picture instead of after it, and stays down until `release`:
+ *
+ *   const int token = M::brace("storm");
+ *   ...
+ *   M::release(token);
+ *
+ * It learns how low each reason needs to go. `most` caps the size by hand,
+ * `seconds` ends it by itself. Keep what it learned with the game's settings:
+ * bracesLearned gives lines of text, learnBraces takes them back. */
+int brace(const std::string& reason, float most = -1.0F, float seconds = -1.0F);
+void release(int token);
+void releaseBraces();
+std::string bracesLearned();
+void learnBraces(const std::string& lines);
+/** What it is doing, in a line for a readout. */
+std::string paceWords();
+/** Starts Sharp Enough afresh with other settings, by the names in
+ * pc_modern_pace.hpp: "raiseAt=0.9 settle=6". The environment's TYRA_PC_PACE
+ * takes the same words. What it learned is forgotten: learnBraces after it. */
+void tunePace(const std::string& settings);
+
 /** Draws everything added since the last call, under the engine's 2D. */
 void render(const Scene& scene);
 

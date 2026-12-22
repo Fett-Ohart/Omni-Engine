@@ -451,6 +451,7 @@ installer/macos/__pycache__/
 !tools/verify-body-pair-grid.cpp
 !tools/verify-collision-codegen.py
 !tools/verify-world-grid.cpp
+!tools/verify-hide-picture.cpp
 
 # Disposable worktrees, helper builds and test outputs.
 /.tmp/

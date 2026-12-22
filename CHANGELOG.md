@@ -8,6 +8,18 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.28.0
+
+- **Sharp Enough is part of the Modern engine.** A PC game draws its 3D a little smaller while the graphics card is short of time and sharp again when there is room; menus and text always stay sharp. It acts within a few pictures and learns how heavy each kind of moment is. A game can give a heads-up before something heavy starts, so the picture is ready before the first slow moment, and it learns how much each kind needs ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/pc-target.md)).
+- **Shadows cost less.** Far shadows are drawn by turns instead of with every picture; nothing looks different.
+- **The world costs the graphics card less.** Land, houses and water are coloured with much less work and look the same.
+- **More than 60 pictures a second.** A Modern game may follow the screen's own rate, with a setting for screens with adaptive sync.
+- **Real reflections.** In a Modern game a mirror shows the world in front of it, your own character included, and so does water: clear when it is still, broken up and blurry when it is wavy. Bronze and polished stone show it softly. A game can turn it down or off.
+- **Seasons.** A Modern game can turn the year with four dials: fresh spring green with more flowers, autumn leaves, bare trees, and snow that lies on the ground and roofs but not under them.
+- **Nights full of stars**, with up to two moons that wax and wane. Any number of lamps, each in its own colour, and crowds of any size.
+- **Weather and moods.** Low fog, wet ground with puddles, wind with a direction, colour moods, help for colour-blind players, a blurred background and lens flare. All are off until a game turns them on.
+- Everything here is for Modern games on PC. PS2, Xbox and Classic projects are built as before.
+
 ## 2.27.0
 
 - **Conversations are built in, for PS2, Xbox and PC.** *Tools > Conversations* writes what a character says and what the player can answer, with **Try it** beside it. Pick one for an object in *Properties > Gameplay*, walk up and press USE. No script and no plugin is needed ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/conversations.md)).

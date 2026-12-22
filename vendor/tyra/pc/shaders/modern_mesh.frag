@@ -13,6 +13,14 @@ layout(location = 2) in vec2 vUV;
 layout(location = 3) in vec4 vColor;
 layout(location = 0) out vec4 outColor;
 
+// The world as a mirror or the water shows it, `shift` screens beside the spot
+// being drawn. lod: how blurred.
+vec3 mirrored(int which, vec2 shift, float lod) {
+  vec4 size = s.mirrorSize[which];
+  vec2 uv = clamp(gl_FragCoord.xy * size.xy + shift * size.zw, vec2(0.002), size.zw);
+  lod = min(lod, s.mirrorMore.z);
+  return which == 0 ? textureLod(uMirror0, uv, lod).rgb : which == 1 ? textureLod(uMirror1, uv, lod).rgb : textureLod(uMirror2, uv, lod).rgb;
+}
 // A repeating picture at two sizes, so that the eye finds no pattern.
 vec3 paint(sampler2D from, vec2 at, float mixed) {
   vec3 a = texture(from, at).rgb, b = texture(from, mat2(0.80, 0.60, -0.60, 0.80) * at * 0.37 + 0.31).rgb;
@@ -21,10 +29,13 @@ vec3 paint(sampler2D from, vec2 at, float mixed) {
 }
 // The land's paint: turf (uTex), rock (uNormal) and earth (uRough).
 vec3 terrain(vec3 w, inout vec3 n, float path, float bare) {
-  float big = fbm(w.xz * 0.035), small = mix(fbm(w.xz * 0.9), 0.5 + 0.5 * (fbm(w.xz * 0.35) - 0.5), drawn()), away = distance(w, s.eye.xyz);
+  float big = fbm(w.xz * 0.035), away = distance(w, s.eye.xyz);
+  // Only the one of the two that is wanted, unless it is half and half.
+  float flat_ = drawn(), small = flat_ < 1.0 ? fbm(w.xz * 0.9) : 0.0;
+  if (flat_ > 0.0) small = mix(small, 0.5 + 0.5 * (fbm(w.xz * 0.35) - 0.5), flat_);
   float blend = smoothstep(0.35, 0.65, noise(w.xz * 0.11));
   vec3 grass = grassTint(w.xz) * mix(paint(uTex, w.xz * 0.5, blend * 0.6), vec3(1.0), smoothstep(60.0, 260.0, away) * 0.6);
-  grass *= 1.0 + 0.16 * gust(w.xz) * smoothstep(8.0, 40.0, away);
+  if (away > 8.0) grass *= 1.0 + 0.16 * gust(w.xz) * smoothstep(8.0, 40.0, away);
   float steep = smoothstep(0.82, 0.68, n.y + (small - 0.5) * 0.14);
   steep = max(steep, smoothstep(0.35, 0.65, bare + (small - 0.5) * 0.35));
   vec3 rock = vec3(0.0);
@@ -89,16 +100,53 @@ vec3 bumped(vec3 n, vec3 w, vec2 uv) {
   return normalize(mat3(t * inversesqrt(big), -u * inversesqrt(big), n) * k);
 }
 
+// Colour times how much it covers, and how much it covers.
+vec4 haze(vec2 q, float opacity, float which, bool shining, vec3 view) {
+  float r = length(q), a = 0.0, light = 1.0, seed = fract(which) * 40.0;
+  int look = int(which);
+  if (look == 0) {  // a drop: darker at the rim, so it shows in front of white too
+    a = (1.0 - smoothstep(0.75, 1.0, r)) * mix(0.95, 0.6, r);
+    light = mix(1.0, 0.45, smoothstep(0.3, 0.9, r));
+  } else if (look == 1) {  // a puff with a ragged, slowly turning edge
+    float turn = s.eye.w * 0.25 + seed;
+    vec2 t = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * q;
+    float lumps = fbm(t * 1.7 + seed);
+    a = smoothstep(1.0, 0.15, r + (0.5 - lumps) * 0.75) * (1.0 - smoothstep(0.8, 1.0, r));
+    light = 0.82 + 0.36 * lumps;
+  } else if (look == 2) {  // a flame: wide below, licking up
+    vec2 t = vec2(q.x * mix(1.5, 2.6, q.y * 0.5 + 0.5) + 0.25 * sin(q.y * 4.0 + seed + s.eye.w * 7.0) * (q.y * 0.5 + 0.5), q.y * 0.95 + 0.05);
+    a = 1.0 - smoothstep(0.35, 0.95, length(t));
+    light = 0.7 + 0.9 * a;
+  } else if (look == 3) {
+    a = 0.4 * pow(max(1.0 - r, 0.0), 2.0) + 1.0 - smoothstep(0.18, 0.42, r);
+  } else {  // a bubble: its skin, and a glint
+    a = smoothstep(0.55, 0.9, r) * (1.0 - smoothstep(0.92, 1.0, r)) * 0.8 + 0.06 * step(r, 0.92) + 1.0 - smoothstep(0.05, 0.2, length(q - vec2(-0.35, 0.38)));
+  }
+  a = clamp(a, 0.0, 1.0) * opacity;
+  if (a < 0.002) discard;
+  vec3 c = linear(vColor.rgb) * light;
+  if (shining) return vec4(c * a * mix(4.0, 2.2, s.world.z), 0.0);
+  vec3 n = normalize(view + vec3(0.0, 1.0, 0.0));
+  c = shade(c, n, vWorld, sunlight(vWorld, n), Stuff(1.0, 0.0, 0.0, 0.35));
+  return vec4(air(c, vWorld) * a, a);
+}
+
 void main() {
+  if (kMirrored && dot(s.clip, vec4(vWorld, 1.0)) < 0.0) discard;
   // Trees sway in the wind, so their trunks count as plants.
   if (p.skin >= 0) celNow = s.cel.y;
-  else if ((p.material == 0 && p.wind == 0.0) || p.material == 4) celNow = s.cel.x;
+  else if ((MATERIAL == 0 && p.wind == 0.0) || MATERIAL == 4 || MATERIAL == 7) celNow = s.cel.x;
   fade(vColor.a);
-  vec3 n = normalize(vNormal);
   vec3 view = normalize(s.eye.xyz - vWorld);
-  if (p.material == 3) {  // water
+  if (MATERIAL == 6) {  // one particle, see Card in pc_modern.hpp
+    outColor = haze(vUV * 2.0 - 1.0, vNormal.x, vNormal.y, vNormal.z > 0.5, view);
+    return;
+  }
+  vec3 n = normalize(vNormal);
+  if (MATERIAL == 3) {  // water
     if (vColor.g > 0.5) {  // something dark just under the surface, soft towards its rim
-      outColor = vec4(air(vec3(0.004, 0.030, 0.045), vWorld), 0.62 * smoothstep(0.0, 0.8, vColor.b));
+      float deep = 0.62 * smoothstep(0.0, 0.8, vColor.b);
+      outColor = vec4(air(vec3(0.004, 0.030, 0.045), vWorld) * deep, deep);
       return;
     }
     float t = s.eye.w;
@@ -109,7 +157,8 @@ void main() {
     float hx = fbm((q + vec2(e, 0)) * 0.55 + flow) + 0.5 * fbm((q + vec2(e, 0)) * 1.7 - flow * 0.8);
     float hz = fbm((q + vec2(0, e)) * 0.55 + flow) + 0.5 * fbm((q + vec2(0, e)) * 1.7 - flow * 0.8);
     float fade = 1.0 / (1.0 + distance(vWorld, s.eye.xyz) * 0.02);
-    n = normalize(vec3((h0 - hx) / e * 0.16 * fade, 1.0, (h0 - hz) / e * 0.16 * fade));
+    fade *= 0.16 * s.mirrorMore.y;
+    n = normalize(vec3((h0 - hx) / e * fade, 1.0, (h0 - hz) / e * fade));
     float depth = max(vWorld.y - ground(vWorld.xz).x, 0.0);
     // Past the ground picture the mesh says how deep it is.
     vec2 off = abs(vWorld.xz - s.player.xz);
@@ -120,28 +169,51 @@ void main() {
     vec3 r = reflect(-view, n);
     r.y = abs(r.y);
     float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0);
-    vec3 c = mix(body, sky(r), f);
+    vec3 seen = sky(r);
+    if (s.mirrorMore.x >= 0.0) {
+      // What stands over the water, broken up by the waves: they stretch it
+      // towards the eye, and the higher they are the less of it is left.
+      int which = int(s.mirrorMore.x);
+      float rough = s.mirrorMore.y;
+      vec2 at = mirrorShift(n, vec3(0, 1, 0)) * 0.35;
+      seen = vec3(0.0);
+      for (int k = -2; k <= 2; k++) seen += mirrored(which, at + vec2(0.0, float(k) * 0.006 * rough), rough * 1.4) * (3.0 - abs(float(k)));
+      seen /= 9.0;
+      // Clearer than real water, which shows little from above.
+      f = 0.06 + 0.94 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 3.2);
+    }
+    vec3 c = mix(body, seen, f);
     c += s.sunColor.rgb * pow(max(dot(r, s.sunDir.xyz), 0.0), 350.0) * 3.0 * shadow;
     float foam = smoothstep(0.42, 0.05, depth + (fbm(q * 2.2 + flow) - 0.5) * 0.45);
     c = mix(c, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), foam * 0.75);
-    outColor = vec4(air(c, vWorld), clamp(0.35 + depth * 0.8 + foam, 0.0, 0.97));
+    float thick = clamp(0.35 + depth * 0.8 + foam, 0.0, 0.97);
+    outColor = vec4(air(c, vWorld) * thick, thick);
     return;
   }
   float flat_ = drawn();
   vec4 base = texture(uTex, vUV);
-  if (flat_ > 0.0 && p.material == 0) base.rgb = mix(base.rgb, texture(uTex, vUV, 3.0).rgb, p.skin < 0 ? flat_ * 0.7 : 0.0);
-  vec3 albedo = linear(base.rgb * vColor.rgb * p.tint.rgb);
+  if (flat_ > 0.0 && MATERIAL == 0) base.rgb = mix(base.rgb, texture(uTex, vUV, 3.0).rgb, p.skin < 0 ? flat_ * 0.7 : 0.0);
+  vec3 albedo = linear(base.rgb * min(vColor.rgb, 1.0) * p.tint.rgb);
   Stuff m = Stuff(1.0, 0.0, 0.0, 0.0);
   vec3 glow = vec3(0.0);
-  if (p.material == 1) {
+  if (MATERIAL == 1) {
     albedo = linear(terrain(vWorld, n, ground(vWorld.xz).z, ground(vWorld.xz).w));
-  } else if (p.material == 5) {
+  } else if (MATERIAL == 5) {
     albedo = linear(terrain(vWorld, n, vColor.r, vColor.g));
-  } else if (p.material == 2) {
+  } else if (MATERIAL == 2) {
     if (leafHole(vUV)) discard;
     m.through = 0.45;
     albedo *= mix(0.85 + 0.3 * hash(floor(vUV)), 1.0, flat_ * 0.8);
-  } else if (p.material == 4) {
+    albedo *= mix(vec3(1.0), vec3(1.02, 1.18, 0.80), s.season.x);
+    float year = max(s.season.y, s.season.z);
+    if (year > 0.0) {
+      // Trees turn one by one, and on each some leaves before the others.
+      float own = noise(vWorld.xz * 0.09 + 11.0), turn = clamp(year * 1.9 - own * 0.6 - hash(floor(vUV) + 5.1) * 0.35, 0.0, 1.0);
+      float hue = clamp(noise(vWorld.xz * 0.055) * 1.5 - 0.35 + (hash(floor(vUV) + 8.8) - 0.5) * 0.35, 0.0, 1.0);
+      vec3 leaf = mix(mix(kLeafFirst, kLeafThen, smoothstep(0.0, 0.5, hue)), kLeafLast, smoothstep(0.5, 1.0, hue));
+      albedo = mix(albedo, linear(leaf) * clamp(dot(albedo, vec3(0.25, 0.65, 0.10)) / 0.16, 0.6, 1.4), turn);
+    }
+  } else if (MATERIAL == 4) {
     outColor = vec4(air(albedo * mix(5.5, 3.2, s.world.z), vWorld), 1.0);
     return;
   } else {
@@ -151,26 +223,59 @@ void main() {
     albedo *= mix(0.55, 1.0, orm.r);
     if (p.tint.w > 0.5) n = normalize(mix(bumped(n, vWorld, vUV), n, flat_ * 0.6));
     if (!gl_FrontFacing) n = -n;
-    if (p.more.w > 0.0) glow = linear(texture(uGlow, vUV).rgb * p.tint.rgb) * p.more.w * mix(1.8, 1.0, s.world.z);
+    if (p.more.w > 0.0 && MATERIAL != 7) glow = linear(texture(uGlow, vUV).rgb * p.tint.rgb) * p.more.w * mix(1.8, 1.0, s.world.z);
     vec3 a = abs(n);
     vec2 q = a.y > 0.6 ? vWorld.xz : a.x > a.z ? vWorld.zy : vWorld.xy;
     // Brush-like unevenness on plain-coloured things, so they aren't flat.
-    if (p.more.y > 0.0)
-{
-      float uneven = 0.62 + 0.42 * fbm(q * 5.0) + 0.34 * fbm(q * 0.8);
-      // Drawn: a few patches with an edge to them, like wear painted on.
-      float worn = fbm(q * vec2(1.1, 1.9) + 3.0);
-      uneven = mix(uneven, 1.03 - 0.10 * smoothstep(0.55, 0.57, worn) - 0.10 * smoothstep(0.64, 0.66, worn), flat_);
+    if (p.more.y > 0.0) {
+      float uneven = flat_ < 1.0 ? 0.62 + 0.42 * fbm(q * 5.0) + 0.34 * fbm(q * 0.8) : 0.0;
+      if (flat_ > 0.0) {  // Drawn: a few patches with an edge to them, like wear painted on.
+        float worn = fbm(q * vec2(1.1, 1.9) + 3.0);
+        uneven = mix(uneven, 1.03 - 0.10 * smoothstep(0.55, 0.57, worn) - 0.10 * smoothstep(0.64, 0.66, worn), flat_);
+      }
       albedo *= mix(1.0, uneven, p.more.y);
     }
     // Moss and damp creep up from the ground.
     if (p.more.z > 0.0) {
       float up = vWorld.y - ground(vWorld.xz).x;
-      float damp = smoothstep(0.9, 0.0, up + (fbm(q * 2.1) - 0.5) * 1.6) * (1.0 - a.y * 0.5);
-      if (up > -0.5) albedo = mix(albedo, vec3(0.055, 0.085, 0.022), damp * 0.7 * p.more.z);
+      // fbm() stays between 0 and 1, so higher than 1.7 there is none.
+      float damp = up > -0.5 && up < 1.75 ? smoothstep(0.9, 0.0, up + (fbm(q * 2.1) - 0.5) * 1.6) * (1.0 - a.y * 0.5) : 0.0;
+      if (damp > 0.0) albedo = mix(albedo, vec3(0.055, 0.085, 0.022), damp * 0.7 * p.more.z);
     }
   }
+  if (p.skin < 0 && s.season.w > 0.0) {
+    float lies = snowOn(vWorld, n);
+    // Where people walk it is thin and trodden.
+    if (MATERIAL == 5) lies *= 1.0 - 0.55 * smoothstep(0.35, 0.75, vColor.r);
+    if (MATERIAL == 1) lies *= 1.0 - 0.55 * smoothstep(0.35, 0.75, ground(vWorld.xz).z);
+    albedo = mix(albedo, linear(kSnow * (0.93 + 0.12 * noise(vWorld.xz * 0.35))), lies);
+    m = Stuff(mix(m.rough, 1.0, lies), m.metal * (1.0 - lies), m.sheen, m.through * (1.0 - 0.7 * lies));
+    glow *= 1.0 - lies;
+  }
+  // Rain makes everything darker and smoother, and lies in the hollows.
+  if (s.darkMore.z > 0.0 && p.skin < 0 && MATERIAL != 2 && outside(vWorld)) {
+    float open = s.darkMore.z * (1.0 - darkness(vWorld)) * smoothstep(-0.3, 0.6, n.y) * (1.0 - snowOn(vWorld, n));
+    float soaks = MATERIAL == 1 || MATERIAL == 5 ? 0.30 : 0.45;
+    if ((MATERIAL == 1 || MATERIAL == 5) && n.y > 0.97) {
+      float path = MATERIAL == 5 ? vColor.r : ground(vWorld.xz).z, low = fbm(vWorld.xz * 0.45 + 17.0);
+      float pool = smoothstep(0.56, 0.60, low + 0.10 * path) * smoothstep(0.25, 0.7, path) * smoothstep(0.3, 0.9, open) * smoothstep(0.97, 0.99, n.y);
+      if (pool > 0.0) n = normalize(mix(n, vec3(0.0, 1.0, 0.0), pool)), albedo *= 1.0 - 0.45 * pool, m.rough = mix(m.rough, 0.06, pool);
+    }
+    albedo *= 1.0 - soaks * open;
+    if (MATERIAL != 1 && MATERIAL != 5) m.rough = mix(m.rough, min(m.rough, 0.38), open);
+  }
   float shadow = sunlight(vWorld, n);
+  if (MATERIAL == 7 && p.more.w > 0.0) {  // a mirror with a picture of its own
+    vec3 even = normalize(vNormal);
+    vec2 at = mirrorShift(n, gl_FrontFacing ? even : -even) * 0.5;
+    vec3 seen = mirrored(int(p.more.w) - 1, at, m.rough * 5.0 - 0.25);
+    vec3 f0 = mix(vec3(0.05), albedo, m.metal);
+    vec3 f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0);
+    vec3 under = m.metal < 1.0 ? air(shade(albedo, n, vWorld, shadow, Stuff(1.0, 0.0, m.sheen, 0.0)), vWorld) * (1.0 - m.metal) : vec3(0.0);
+    outColor = vec4(mix(under, seen, f), 0.0);
+    return;
+  }
   // Alpha: may be given an outline (modern_tone.frag).
-  outColor = vec4(air(shade(albedo, n, vWorld, shadow, m) + glow, vWorld), p.material == 0 && celNow > 0.6 ? 1.0 : 0.0);
+  outColor = vec4(air(shade(albedo, n, vWorld, shadow, m) + glow, vWorld), MATERIAL == 0 && celNow > 0.6 ? 1.0 : 0.0);
+  if (s.skyHorizon.w > 0.0) outColor.a *= 1.0 - 0.5 * fog(distance(vWorld, s.eye.xyz), vWorld.y - s.eye.y);
 }

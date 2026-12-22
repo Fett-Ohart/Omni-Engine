@@ -5620,8 +5620,12 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 27
+#define TYRAX_VERSION_MINOR 28
 #define TYRAX_VERSION_PATCH 0
+// 2.28.0 (Omni): the Modern path (docs/pc-target.md): Sharp Enough built in,
+// any frame rate and adaptive sync, reflections, the time of year, weather,
+// stars and moons, any number of lamps, and a pipeline for each material.
+// Classic, PS2 and Xbox are untouched.
 // 2.27.0 (Omni): conversations (docs/conversations.md, format 150): Tools >
 // Conversations, an object's Conversation, three flow nodes, --talk, the
 // conversations example. Generated code of projects without one is unchanged.

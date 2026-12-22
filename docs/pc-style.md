@@ -31,7 +31,9 @@ The numbers live in two files, so that changing one changes the whole world:
 7. No black and no white: every channel's darkest tenth stays above 12 of 255
    and its brightest tenth below 245.
 8. No light painted in. Shadows come from the sun, so a model must look flat
-   and even when nothing lights it.
+   and even when nothing lights it. No season either: leaves and grass are
+   painted in summer green without snow, and the time of year
+   (`Scene::spring`, `autumn`, `bare`, `snow`) tints them while drawing.
 9. Big shapes first. Broad strokes of a few near colours; fine grain belongs
    in the bump picture, and little of it.
 
