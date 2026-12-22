@@ -68,7 +68,11 @@ struct Surface {
  * of the mesh from makeCard(), drawn with Material::Haze, the furthest first.
  * right, up: half its width and half its height, as the camera sees it. */
 struct Card {
-  enum Look { Drop, Puff, Flame, Spark, Bubble } look = Puff;
+  /** Print is a paw pressed into snow, sand or mud: lay it flat on the ground,
+   * up = the way the toes point. Ripple is a ring on water, flat too. Leaf and
+   * Wing may be turned any way: a leaf from stem to tip along up, a wing from
+   * the body outwards along right. */
+  enum Look { Drop, Puff, Flame, Spark, Bubble, Print, Ripple, Leaf, Wing } look = Puff;
   float at[3], right[3], up[3];
   float color[3] = {1, 1, 1}, opacity = 1;
   float seed = 0;        // 0..1: no two puffs alike

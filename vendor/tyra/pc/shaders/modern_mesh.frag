@@ -97,10 +97,58 @@ vec3 bumped(vec3 n, vec3 w, vec2 uv) {
   return normalize(mat3(t * inversesqrt(big), -u * inversesqrt(big), n) * k);
 }
 
+// How deep a paw presses, 0..1: the ball, and four toes in front of it.
+float paw(vec2 q) {
+  float d = 1.0 - smoothstep(0.55, 1.0, length((q + vec2(0.0, 0.30)) / vec2(0.52, 0.46)));
+  for (int k = 0; k < 4; k++) {
+    float side = float(k) - 1.5;
+    d = max(d, 1.0 - smoothstep(0.45, 1.0, length((q - vec2(side * 0.36, 0.52 - 0.14 * side * side)) / vec2(0.17, 0.25))));
+  }
+  return d;
+}
+
+// Flat things that lie or fly any way round.
+vec4 flatThing(vec2 q, float opacity, int look, float seed, vec3 view) {
+  // The directions the card's own two ways run in, as in bumped().
+  vec3 dx = dFdx(vWorld), dy = dFdy(vWorld);
+  vec2 qx = dFdx(q), qy = dFdy(q);
+  float turned = qx.x * qy.y - qx.y * qy.x;
+  vec3 t = (dx * qy.y - dy * qx.y) / turned, u = (dy * qx.x - dx * qy.x) / turned, n = normalize(cross(t, u));
+  if (dot(n, view) < 0.0) n = -n;
+  vec3 c = linear(vColor.rgb);
+  float a = 0.0, r = length(q), through = 0.0;
+  if (look == 5) {
+    float e = 0.06, in_ = paw(q), rim = paw(q * 0.86) * (1.0 - in_);
+    vec2 slope = vec2(paw(q + vec2(e, 0.0)) - paw(q - vec2(e, 0.0)), paw(q + vec2(0.0, e)) - paw(q - vec2(0.0, e)));
+    n = normalize(n + (normalize(t) * slope.x + normalize(u) * slope.y) * 1.6);
+    c *= 1.0 - 0.60 * in_ + 0.12 * rim;  // less of the sky gets down there
+    a = max(in_, rim * 0.6);
+  } else if (look == 6) {
+    a = smoothstep(0.16, 0.0, abs(r - 0.84)) + 0.55 * smoothstep(0.12, 0.0, abs(r - 0.50));
+  } else if (look == 7) {
+    float wide = 0.46 * pow(max(1.0 - q.y * q.y, 0.0), 0.8) * (1.0 - 0.25 * q.y);
+    a = step(abs(q.x), wide) + step(abs(q.x), 0.05) * step(q.y, -0.7);
+    c *= 0.80 + 0.35 * smoothstep(0.03, 0.10, abs(q.x)) * (0.75 + 0.5 * fract(abs(q.x) * 3.0 - q.y * 3.0 + seed));
+    through = 0.7;
+  } else {
+    // Two lobes from the body outwards, dark along the edge.
+    float up = length((q - vec2(0.05, 0.38)) / vec2(0.92, 0.58)), down = length((q - vec2(-0.20, -0.42)) / vec2(0.70, 0.55)), w = min(up, down);
+    a = step(w, 1.0);
+    c *= mix(1.0, 0.12, smoothstep(0.70, 0.86, w));
+    c = mix(c, vec3(0.9), 0.7 * smoothstep(0.16, 0.10, length(q - vec2(0.42, 0.52))));
+    through = 0.6;
+  }
+  a = clamp(a, 0.0, 1.0) * opacity;
+  if (a < 0.01) discard;
+  c = shade(c, n, vWorld, sunlight(vWorld, n), Stuff(look == 6 ? 0.2 : 0.9, 0.0, 0.0, through));
+  return vec4(air(c, vWorld) * a, a);
+}
+
 // Colour times how much it covers, and how much it covers.
 vec4 haze(vec2 q, float opacity, float which, bool shining, vec3 view) {
   float r = length(q), a = 0.0, light = 1.0, seed = fract(which) * 40.0;
   int look = int(which);
+  if (look > 4) return flatThing(q, opacity, look, seed, view);
   if (look == 0) {  // a drop: darker at the rim, so it shows in front of white too
     a = (1.0 - smoothstep(0.75, 1.0, r)) * mix(0.95, 0.6, r);
     light = mix(1.0, 0.45, smoothstep(0.3, 0.9, r));
