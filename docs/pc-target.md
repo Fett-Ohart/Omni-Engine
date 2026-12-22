@@ -191,7 +191,7 @@ validation layers.
   (48 MB on the card once any are asked for). A side is drawn anew only when
   something in it moved, at most `Scene::lampSides` a picture, and shadows come
   and go softly as one walks past more lamps than that. Land casts none, and a
-  lantern isn't in the way of its own light; a spot is a flame, so put the lamp
+  lantern or lamp post isn't in the way of its own light; a spot is a flame, so put the lamp
   where the flame is. `Stats::lampShadows` and `lampSides` tell what was done.
   Which and when: `src/pc_modern_lamp_shade.hpp` (test:
   `tools/verify-lamp-shade.cpp`); drawing them: `src/pc_modern_lamp_pass.hpp`.
