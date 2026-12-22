@@ -14,6 +14,10 @@ namespace Pc {
 /** The game window, or nullptr before RendererCore::init opened it. */
 GLFWwindow* window();
 
+/** Vulkan build: Escape no longer ends the program by itself, for a game that
+ * has menus to close and a save to write first. */
+void keepEscape();
+
 /** Vulkan build, TYRA_PC_HIDDEN=1: the program draws for another one (the
  * editor's modern view) and its window never shows. hiddenSize sets the size
  * of the next frames; grabFrame copies the last finished frame, RGBA8, top row
