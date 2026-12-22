@@ -2844,13 +2844,17 @@ void TerrainGame::updateAndRenderAnimObjects() {
     // VU1 skinning (docs/vu1-skinning.md): the EE evaluates the pose (the
     // bone palette) and VU1 bends the bind-pose vertices while it draws them.
     // Skin overlays ride the same skin step (bind-pose arrays + the part's
-    // skin stream); the EE skin stays for whatever still reads skinned
-    // vertices on the EE - a grime wash front (per-vertex alpha) and the
+    // skin stream), a wash front too (its band draws at half the grime level
+    // instead of a per-vertex alpha, which the skin step cannot carry). The EE
+    // skin stays for whatever still reads skinned vertices on the EE - a wash
+    // of an overlay without a reveal order (a non-palette texture) and the
     // raytraced mirror's triangle proxies - and on PC and Xbox, where
     // canSkinOnVU1 is false.
     bool ovWashing = false;
     for (int s = 0; g.skinOvAny && s < 2; ++s)
-      ovWashing = ovWashing || (o.skinOv[s].level > 0.0F &&
+      ovWashing = ovWashing || (g.skinOv[s].tex != nullptr &&
+                                g.skinOv[s].tex->order.empty() &&
+                                o.skinOv[s].level > 0.0F &&
                                 o.skinOv[s].wash >= 0.0F && o.skinOv[s].wash < 1.0F);
     bool vuSkin = kVu1Skinning && !ovWashing &&
                   stapip.core.canSkinOnVU1() && ownerInst->vu1Supported();
@@ -3109,6 +3113,23 @@ void TerrainGame::syncSkinOverlays(int i) {
   }
 }
 
+// Hands a grime/damage overlay's compacted arrays back to the heap, with the
+// baked draw made from them. The last frames' packets may still read them.
+void TerrainGame::releaseCompactOverlay(ObjectGeometry::SkinOvPart& sp) {
+  if (sp.cpos.capacity() == 0 && sp.cskin.capacity() == 0) return;
+  Tyra::Vif1Queue::drain();
+  if (sp.cpos.size() > 0) stapip.core.dropBaked(sp.cpos.data());
+  if (sp.cpos.size() > sp.cfull) stapip.core.dropBaked(sp.cpos.data() + sp.cfull);
+  BagArray<Vec4> p, u;
+  BagArray<Color> c;
+  p.swap(sp.cpos);
+  u.swap(sp.cuv);
+  c.swap(sp.ccol);
+  std::vector<Tyra::StaPipSkinVertex>().swap(sp.cskin);
+  sp.cfull = 0;
+  sp.setKey = 0xFFFFFFFFu;  // the next use builds the set again
+}
+
 // Rebuilds a grime/damage overlay's compacted triangle list when the skin,
 // the level stage or the wash moved (otherwise the arrays - and their stamps,
 // so the baked command cache - stay as they are).
@@ -3199,20 +3220,34 @@ void TerrainGame::compactSkinOverlay(ObjectGeometry::SkinOvPart& sp, const SkinO
     ne += c == 2;
   }
   const u32 n = nf + ne;
+  // the band starts where the full run ends, so its array moves with every
+  // step of the wash: drop the draw baked from the old place
+  if (sp.cpos.size() > sp.cfull) stapip.core.dropBaked(sp.cpos.data() + sp.cfull);
   sp.cfull = nf * 3;
-  // Full capacity once: the arrays never move, so the baked draw cache keeps
-  // one entry per bag and refreshes it, instead of collecting a dead entry
-  // (and its arena) for every new pointer while the wash line moves.
-  if (sp.cpos.capacity() < count) {
-    sp.cpos.reserve(count);
-    sp.cuv.reserve(count);
-    sp.ccol.reserve(count);
+  // Room for what shows plus half again, and never less than before: the
+  // arrays move only a few times while a level climbs, so the baked draw cache
+  // keeps one entry per bag and refreshes it. Room for the WHOLE part cost
+  // 64 bytes a corner in each slot - 0.9 MB for a 14 000-corner body under a
+  // few scratches - and pushed the baked cache out of RAM. A washing overlay
+  // only shrinks, so the wash never moves them.
+  if (sp.cpos.capacity() < n * 3 || (vs && sp.cskin.capacity() < n * 3)) {
+    releaseCompactOverlay(sp);
+    sp.setKey = key;
+    sp.cfull = nf * 3;
+    u32 room = (n * 9 / 2 + 767u) / 768u * 768u;
+    room = room < count ? room : count;
+    sp.cpos.reserve(room);
+    sp.cuv.reserve(room);
+    if (vs) sp.cskin.reserve(room);
   }
-  if (vs && sp.cskin.capacity() < count) sp.cskin.reserve(count);
+  if (ne > 0 && !vs && sp.ccol.capacity() < n * 3) {  // the band's alphas (EE skin)
+    Tyra::Vif1Queue::drain();
+    sp.ccol.reserve(n * 3);
+  }
   sp.cskin.resize(vs ? n * 3 : 0);
   sp.cpos.resize(n * 3);
   sp.cuv.resize(n * 3);
-  sp.ccol.resize(ne * 3);
+  sp.ccol.resize(vs ? 0 : ne * 3);
   if (n == 0) {
     sp.cbbox = ++g_bboxStamp;
     return;
@@ -3232,7 +3267,7 @@ void TerrainGame::compactSkinOverlay(ObjectGeometry::SkinOvPart& sp, const SkinO
     }
     o += 3;
   }
-  if (ne) {
+  if (ne && !vs) {
     auto C = sp.ccol.span(0, ne * 3);
     u32 o = 0;
     for (u32 t = 0; t < tris; ++t) {
@@ -3270,8 +3305,8 @@ void TerrainGame::renderSkinOverlays(int i, int p, bool truth) {
   // VU1-skinned part (docs/vu1-skinning.md): verts are its bind pose, and
   // every pass draws through the same skin step so it lands on the body
   const StaPipSkinBag* const vs = ap.bag->skin;
-  StaPipBag* draw[4];
-  bool compact[4] = {false, false, false, false};
+  StaPipBag* draw[5];  // two bags each for grime and damage in a wash, water
+  bool compact[5] = {false, false, false, false, false};
   int draws = 0;
   u32 pinKey = count * 64u;
   for (int s = 0; s < 3; ++s) {
@@ -3279,8 +3314,12 @@ void TerrainGame::renderSkinOverlays(int i, int p, bool truth) {
     const RuntimeObject::SkinOverlayReq& r = o.skinOv[s];
     const bool water = s == 2;
     if (water ? (ov.water == nullptr || o.skinWet <= 0.0F)
-              : (ov.tex == nullptr || ov.tex->base == nullptr || r.level <= 0.0F))
+              : (ov.tex == nullptr || ov.tex->base == nullptr || r.level <= 0.0F)) {
+      if (!water && !truth)  // clean again: its arrays are dead weight
+        for (ObjectGeometry::SkinOvPart& sp : ov.parts)
+          if (sp.part == p) releaseCompactOverlay(sp);
       continue;
+    }
     for (ObjectGeometry::SkinOvPart& sp : ov.parts) {
       if (sp.part != p) continue;
       // Truth views draw through their own bag and colour: a main-view draw
@@ -3373,7 +3412,7 @@ void TerrainGame::renderSkinOverlays(int i, int p, bool truth) {
             StaPipBag& eb = truth ? *sp.etruthBag : *sp.ebag;
             StaPipColorBag& ec = truth ? *sp.etruthColorBag : *sp.ecolorBag;
             eb.info = b.info;
-            eb.skin = nullptr;  // a wash front keeps the whole object on the EE
+            eb.skin = nullptr;
             eb.lighting = nullptr;
             eb.texture = sp.etexBag.get();
             eb.color = &ec;
@@ -3383,7 +3422,25 @@ void TerrainGame::renderSkinOverlays(int i, int p, bool truth) {
             eb.bboxVersion = sp.cbbox;
             sp.cuv.bindFrom(sp.etexBag, sp.cfull);
             ec.single = &tint;
-            sp.ccol.bind(&ec);
+            if (vs && sp.cskin.size() == sp.cpos.size()) {
+              // VU1 skin: one colour a bag, so the line fades by the reveal
+              // order instead - half the level, the grime thins out first
+              if (!sp.eskinBag) sp.eskinBag.reset(new StaPipSkinBag());
+              StaPipSkinBag& k = *sp.eskinBag;
+              k.stream = sp.cskin.data() + sp.cfull;
+              k.palette = vs->palette;
+              k.boneCount = vs->boneCount;
+              k.bounds = vs->bounds;
+              k.packageBounds = nullptr;
+              eb.skin = &k;
+              sp.etexBag->texture = ov.tex->stages[st / 2];
+              ec.many = nullptr;
+              ec.contentVersion = nullptr;
+            } else if (vs) {
+              continue;
+            } else {
+              sp.ccol.bind(&ec);
+            }
             draw[draws] = &eb;
             compact[draws++] = true;
           }
