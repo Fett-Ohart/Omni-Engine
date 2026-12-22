@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -25,7 +26,7 @@ class Ripples {
   // the heights in metres, row by row.
   std::vector<float> out = {0, 0, kCell, 0};
 
-  void pass(float time, const float* player, const std::vector<Scene::Stir>& stirs) {
+  void pass(float time, const float* player, const std::vector<Scene::Stir>& stirs, const std::function<bool(float, float)>& shore = {}) {
     const float dt = std::clamp(time - then, 0.0F, 0.1F);
     then = time;
     if (stirs.empty() && !moving) return;
@@ -34,6 +35,7 @@ class Ripples {
       if (s.falls && bobs.size() < 200) bobs.push_back({s, 0});
     if (now.empty()) now.assign(kSide * kSide, 0), was = now;
     follow(player);
+    ashore(shore);
     // The push is spread over the steps of this picture.
     left += dt;
     int steps = static_cast<int>(left / kStep);
@@ -50,6 +52,7 @@ class Ripples {
       float most = 0;
       for (float h : now) most = std::max(most, std::fabs(h));
       moving = most > 0.0004F || !stirs.empty() || !bobs.empty();
+      if (!moving) wet.clear();  // the land may change until it is needed again
       if (!moving) std::fill(now.begin(), now.end(), 0.0F), was = now;
     }
     out.resize(moving ? 4 + now.size() : 4);
@@ -68,9 +71,46 @@ class Ripples {
   int atX = 0, atZ = 0;  // its first corner, in cells
   float then = 0, left = 0;
   bool moving = false;
+  // Where land is, two cells at a time, finer than any bank is drawn.
+  static constexpr int kSpots = kSide / 2, kAsk = 400;  // asked in one picture, at most
+  std::vector<float> wet;  // 1 = water, or not asked yet; empty where nobody says
+  std::vector<char> asked;
+  std::vector<int> nearest;  // all spots, from the player outward
+  size_t next = 0;
+  int wetX = 0, wetZ = 0;  // the first corner `wet` is for
+
+  // The game may need a while for each spot, so a few are asked at a time. The
+  // nearest come first: that is faster than any ring.
+  void ashore(const std::function<bool(float, float)>& shore) {
+    if (!shore) return wet.clear();
+    if (nearest.empty()) {
+      for (int k = 0; k < kSpots * kSpots; k++) nearest.push_back(k);
+      const auto far = [](int k) { const int x = 2 * (k % kSpots) + 1 - kSpots, z = 2 * (k / kSpots) + 1 - kSpots; return x * x + z * z; };
+      std::stable_sort(nearest.begin(), nearest.end(), [&](int a, int b) { return far(a) < far(b); });
+    }
+    if (wet.empty() || wetX != atX || wetZ != atZ) {
+      std::vector<float> to(kSide * kSide, 1.0F);
+      std::vector<char> had(kSpots * kSpots, 0);
+      const int dx = (atX - wetX) / 2, dz = (atZ - wetZ) / 2;
+      for (int j = std::max(0, -dz); !wet.empty() && j < std::min(kSpots, kSpots - dz); j++)
+        for (int i = std::max(0, -dx); i < std::min(kSpots, kSpots - dx); i++)
+          if (asked[static_cast<size_t>((j + dz) * kSpots + i + dx)]) had[static_cast<size_t>(j * kSpots + i)] = 1, mark(to, i, j, wet[static_cast<size_t>(2 * (j + dz) * kSide + 2 * (i + dx))]);
+      wet.swap(to), asked.swap(had), wetX = atX, wetZ = atZ, next = 0;
+    }
+    for (int n = 0; n < kAsk && next < nearest.size(); next++) {
+      const int k = nearest[next], i = k % kSpots, j = k / kSpots;
+      if (asked[static_cast<size_t>(k)]) continue;
+      const bool land = shore((static_cast<float>(atX + 2 * i) + 0.5F) * kCell, (static_cast<float>(atZ + 2 * j) + 0.5F) * kCell);
+      asked[static_cast<size_t>(k)] = 1, n++, mark(wet, i, j, land ? 0.0F : 1.0F);
+    }
+  }
+  static void mark(std::vector<float>& on, int i, int j, float is) {
+    for (int k : {0, 1, kSide, kSide + 1}) on[static_cast<size_t>(2 * j * kSide + 2 * i + k)] = is;
+  }
 
   void follow(const float* player) {
-    const int x = static_cast<int>(std::floor(player[0] / kCell)) - kSide / 2, z = static_cast<int>(std::floor(player[2] / kCell)) - kSide / 2;
+    // Even, so that the spots of ashore() stay the same ones.
+    const int x = 2 * static_cast<int>(std::floor(player[0] / kCell / 2)) - kSide / 2, z = 2 * static_cast<int>(std::floor(player[2] / kCell / 2)) - kSide / 2;
     // In leaps of some cells, so that it isn't copied with every picture.
     if (std::abs(x - atX) < 16 && std::abs(z - atZ) < 16) return;
     const int dx = x - atX, dz = z - atZ;
@@ -110,6 +150,17 @@ class Ripples {
       }
     }
     now.swap(was);
+    if (wet.empty()) return;
+    // A bank throws a ring back, though weaker: what stands on land follows
+    // the water beside it, and so nothing pulls the water at its rim.
+    for (int j = 1; j < kSide - 1; j++)
+      for (int i = 1; i < kSide - 1; i++) {
+        const size_t k = static_cast<size_t>(j * kSide + i);
+        if (wet[k] > 0) continue;
+        const float beside = wet[k - 1] + wet[k + 1] + wet[k - kSide] + wet[k + kSide];
+        now[k] = beside > 0 ? 0.85F * (wet[k - 1] * now[k - 1] + wet[k + 1] * now[k + 1] + wet[k - kSide] * now[k - kSide] + wet[k + kSide] * now[k + kSide]) / beside : 0.0F;
+        was[k] = now[k];
+      }
   }
 };
 

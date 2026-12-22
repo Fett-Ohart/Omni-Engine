@@ -421,6 +421,8 @@ validation layers.
   is, and its rim at eight ribs from stern to bow. Water seen through that
   opening isn't drawn, so nothing has to float higher than it should. Only what
   is seen: how the boat rides the waves is up to the game.
+- **Shores.** `Scene::shore` says where land stands in the water; rings and
+  wakes turn back there, a little weaker, instead of running through.
 - **Moving water.** Name what touches the water in `Scene::stirs` (where, how
   wide, how hard): what `falls` in makes ring after ring, what pushes with every
   picture gets a wake. A square of 36 metres round the player really moves

@@ -9,6 +9,7 @@
 */
 #pragma once
 
+#include <functional>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -312,6 +313,11 @@ struct Scene {
     bool falls = true;
   };
   std::vector<Stir> stirs;
+  /** Says whether land or a wall stands in the water at x, z: rings turn back
+   * there instead of running through. Asked once for every spot that comes
+   * near the player while the water moves, so what moves by itself doesn't
+   * belong in it. Empty = open water everywhere. */
+  std::function<bool(float x, float z)> shore;
   /** Open sea at the height of `water`, from a line on to the horizon: its waves
    * rise and fall, turn to the shore where it gets shallow, break there and run
    * up the beach. It goes by the ground picture (setGround), so the land may dip

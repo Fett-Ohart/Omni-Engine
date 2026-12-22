@@ -2750,7 +2750,7 @@ void render(const Scene& sc) {
   give(lampBuf[slot], sceneSet[slot], 4, lamps.all.data(), lamps.all.size() * 4);
   give(lampMap[slot], sceneSet[slot], 5, lamps.map.data(), lamps.map.size() * 4);
   static Ripples ripples;
-  ripples.pass(sc.time, sc.player, sc.stirs);
+  ripples.pass(sc.time, sc.player, sc.stirs, sc.shore);
   give(rippleBuf[slot], sceneSet[slot], 6, ripples.out.data(), ripples.out.size() * 4);
   set4(b.lampAt, lamps.x, lamps.z, 0, 0);
   set4(b.cloud, now.cloud[0], now.cloud[1], now.cloud[2], static_cast<float>(counted.lamps));

@@ -16,6 +16,7 @@ under it as that release's notes, and the release's own page carries the date.
 - **Controllers shake on PC (Linux).** `Pc::shake` drives a controller's heavy and light motor, and `Pc::padKeys(false)` keeps the keyboard out of controller 1, for a game that reads its keys itself. Existing games play as before.
 - **Windows are glass by day.** In a Modern game, windows that glow at night can show a room with curtains and furniture by day, behind glass that mirrors the sky and the street (`Surface::room`). The room costs no triangles. Off unless a game asks for it.
 - **No bush hides the player.** Leaves between the camera and the player thin out in a Modern game (`Scene::clearView`). Off unless a game asks for it.
+- **Rings stop at the shore.** Rings and wakes on the water of a Modern game turn back at banks and walls (`Scene::shore`) instead of running through them.
 - **Boats stay dry.** `Scene::hulls` takes the rim of a boat, and no water shows inside it, however deep it floats or leans.
 - Rings on water, paw prints and other flat cards without a `seed` no longer flicker into one another.
 - **Ground under grass isn't coloured.** With `Scene::depthFirst`, grass is drawn once it is known what stands in front, the nearest patches first, and the land and houses after it: about a fifth less to colour in a meadow, and the same picture.
