@@ -158,6 +158,11 @@ validation layers.
 - **Day and night.** `Scene::hour` places the sun or moon and colours sky,
   light, fog and water. `Scene::lamps` lights the nearest eight at night;
   lamps cast no shadows.
+- **Fog, rain and wind.** `Scene::mist` lays fog on the land, thick at the
+  water and thin above, so a mountain stands out of it. `Scene::wet` darkens
+  and polishes what faces up and leaves puddles on paths; under `Scene::roofs`
+  and in dark places it stays dry. `Scene::wind` and `Scene::blown` turn and
+  strengthen the wind in grass and trees. All 0 = as before.
 - **`tyra-pc-wander`** is its sample: walk a character round a village. Put
   `hero_walk.glb` and `hero_idle.glb` in the working directory for a rigged
   character. `WANDER_AT="x,z,yaw,pitch"`, `WANDER_DEMO=1`, `WANDER_STEP`

@@ -27,6 +27,7 @@ void main() {
                  abs(depth(uv - vec2(0, px.y)) + depth(uv + vec2(0, px.y)) - 2.0 * d);
     float line = smoothstep(0.025, 0.09, bend / max(d, 1e-6));
     line *= smoothstep(0.0011, 0.0035, d) * p.how.z;  // gone by 90 m
+    line *= clamp(seen.a * 2.0 - 1.0, 0.0, 1.0);  // and in fog
     c *= mix(vec3(1.0), vec3(0.12, 0.09, 0.10), line);
   }
   vec3 glow = vec3(0.0);

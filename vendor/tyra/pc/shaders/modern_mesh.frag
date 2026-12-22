@@ -225,7 +225,20 @@ void main() {
     m = Stuff(mix(m.rough, 1.0, lies), m.metal * (1.0 - lies), m.sheen, m.through * (1.0 - 0.7 * lies));
     glow *= 1.0 - lies;
   }
+  // Rain makes everything darker and smoother, and lies in the hollows.
+  if (s.darkMore.z > 0.0 && p.skin < 0 && p.material != 2 && outside(vWorld)) {
+    float open = s.darkMore.z * (1.0 - darkness(vWorld)) * smoothstep(-0.3, 0.6, n.y) * (1.0 - snowOn(vWorld, n));
+    float soaks = p.material == 1 || p.material == 5 ? 0.30 : 0.45;
+    if (p.material == 1 && n.y > 0.97) {
+      float path = ground(vWorld.xz).z, low = fbm(vWorld.xz * 0.45 + 17.0);
+      float pool = smoothstep(0.56, 0.60, low + 0.10 * path) * smoothstep(0.25, 0.7, path) * smoothstep(0.3, 0.9, open) * smoothstep(0.97, 0.99, n.y);
+      if (pool > 0.0) n = normalize(mix(n, vec3(0.0, 1.0, 0.0), pool)), albedo *= 1.0 - 0.45 * pool, m.rough = mix(m.rough, 0.06, pool);
+    }
+    albedo *= 1.0 - soaks * open;
+    if (p.material != 1 && p.material != 5) m.rough = mix(m.rough, min(m.rough, 0.38), open);
+  }
   float shadow = sunlight(vWorld, n);
   // Alpha: may be given an outline (modern_tone.frag).
   outColor = vec4(air(shade(albedo, n, vWorld, shadow, m) + glow, vWorld), p.material == 0 && celNow > 0.6 ? 1.0 : 0.0);
+  if (s.skyHorizon.w > 0.0) outColor.a *= 1.0 - 0.5 * fog(distance(vWorld, s.eye.xyz), vWorld.y - s.eye.y);
 }

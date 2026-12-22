@@ -31,7 +31,9 @@ void main() {
     float t = s.eye.w;
     float amount = p.wind * aPos.y * 0.012;
     w.xz += amount * vec2(sin(t * 1.3 + w.x * 0.15) + 0.5 * sin(t * 3.1 + w.z),
-                          cos(t * 1.1 + w.z * 0.17) + 0.5 * sin(t * 2.7 + w.x));
+                          cos(t * 1.1 + w.z * 0.17) + 0.5 * sin(t * 2.7 + w.x)) * (0.5 + 0.5 * length(s.wind.xy));
+    // Hard wind holds it over to one side.
+    w.xz += amount * 2.0 * s.wind.xy * max(length(s.wind.xy) - 1.0, 0.0);
   }
   vNormal = vec3(dot(iRow0.xyz, n), dot(iRow1.xyz, n), dot(iRow2.xyz, n));
   vWorld = w;
