@@ -38,6 +38,7 @@ enum class Material : int {
   Water,  // vertex red = depth / 8 m, used beyond the ground picture
   Glow,
   Land,  // land that carries them itself: vertex red = path, green = rock
+  Haze,  // soft particles, from makeCard() and card(): never solid, no shadow
 };
 
 /** What something is made of. Start from surfaceType() ("wood", "iron",
@@ -57,6 +58,31 @@ struct Surface {
   float brush = 0.0F;    // painted unevenness, for plain-coloured things
   float moss = 0.0F;     // moss and damp creeping up from the ground
 };
+
+/** A flat card for one particle: smoke, a spark, a drop. Put it in instances
+ * of the mesh from makeCard(), drawn with Material::Haze, the furthest first.
+ * right, up: half its width and half its height, as the camera sees it. */
+struct Card {
+  enum Look { Drop, Puff, Flame, Spark, Bubble } look = Puff;
+  float at[3], right[3], up[3];
+  float color[3] = {1, 1, 1}, opacity = 1;
+  float seed = 0;        // 0..1: no two puffs alike
+  bool shining = false;  // adds its light instead of covering what is behind
+};
+int makeCard();
+inline Instance card(const Card& c) {
+  Instance i;
+  for (int k = 0; k < 3; k++) {
+    i.rows[k * 4] = c.right[k], i.rows[k * 4 + 1] = c.up[k], i.rows[k * 4 + 3] = c.at[k];
+    i.tint[k] = c.color[k];
+  }
+  // The card is flat, so its third direction is free to carry the rest.
+  i.rows[2] = c.opacity;
+  i.rows[6] = static_cast<float>(c.look) + (c.seed < 0 ? 0 : c.seed > 0.99F ? 0.99F : c.seed);
+  i.rows[10] = c.shining ? 1.0F : 0.0F;
+  i.tint[3] = 1;
+  return i;
+}
 
 struct Draw {
   int mesh = -1;

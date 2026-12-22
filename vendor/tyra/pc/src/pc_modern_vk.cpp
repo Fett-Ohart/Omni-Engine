@@ -620,10 +620,13 @@ VkPipeline build(const Recipe& r) {
   VkPipelineColorBlendAttachmentState ba{};
   ba.colorWriteMask = 0xF;
   ba.blendEnable = r.blend;
-  ba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+  // The scene's shader hands over colour times alpha, so it can also only add.
+  ba.srcColorBlendFactor = r.into == Recipe::SceneTarget ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
   ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-  // In the scene, alpha says what gets an outline: nothing seen through water.
-  ba.srcAlphaBlendFactor = ba.dstAlphaBlendFactor = r.into == Recipe::SceneTarget ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE;
+  // In the scene, alpha says what gets an outline: nothing seen through deep
+  // water or thick smoke.
+  ba.srcAlphaBlendFactor = r.into == Recipe::SceneTarget ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE;
+  ba.dstAlphaBlendFactor = r.into == Recipe::SceneTarget ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
   VkPipelineColorBlendStateCreateInfo cb{
       VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
   cb.attachmentCount = r.into == Recipe::ShadowTarget ? 0 : 1;
@@ -1052,7 +1055,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
   };
   static std::vector<Kept> kept[4];
   for (const Draw& d : draws) {
-    const bool isWater = d.material == Material::Water;
+    const bool isWater = d.material == Material::Water || d.material == Material::Haze;
     if (cascade >= 0 ? (!d.shadow || isWater) : isWater != water) continue;
     const Mesh& whole = meshes[d.mesh];
     const Group& group = groups[d.instances];
@@ -1242,6 +1245,17 @@ VkDescriptorSet paintSet(const Surface& p) {
 }
 }  // namespace
 
+int makeCard() {
+  std::vector<Vertex> v(4);
+  for (int k = 0; k < 4; k++) {
+    v[k] = {};
+    v[k].uv[0] = k == 1 || k == 2 ? 1.0F : 0.0F, v[k].uv[1] = k > 1 ? 1.0F : 0.0F;
+    v[k].pos[0] = v[k].uv[0] * 2 - 1, v[k].pos[1] = v[k].uv[1] * 2 - 1;
+    v[k].normal[2] = 1;
+    std::memset(v[k].color, 255, 4);
+  }
+  return makeMesh(v, {0, 1, 2, 0, 2, 3});
+}
 int makeMesh(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   if (!freeMeshes.empty()) {
     const int m = freeMeshes.back();

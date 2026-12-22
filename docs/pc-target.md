@@ -142,6 +142,10 @@ validation layers.
   the names for `surfaceType("wood")` live in `src/pc_style.hpp`, and
   `makeSurface` adds pictures for colour, bumps, roughness/metal and glow.
   [The painterly rules](pc-style.md) say which numbers to stay inside.
+- **Soft particles.** `Material::Haze` draws smoke, sparks, drops, flames and
+  bubbles as cards that never write depth: one mesh from `makeCard()`, one
+  instance from `card()` for each, the furthest first. Smoke is lit like
+  everything else; `shining` ones only add their light.
 - **Land that loads as you go.** `Material::Land` meshes read a ground picture
   that rolls with the player (`setGroundRolling`, `updateGround`), and meshes
   can come and go (`freeMesh`, `freeInstances`) without a pause.

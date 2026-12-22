@@ -89,16 +89,52 @@ vec3 bumped(vec3 n, vec3 w, vec2 uv) {
   return normalize(mat3(t * inversesqrt(big), -u * inversesqrt(big), n) * k);
 }
 
+// Colour times how much it covers, and how much it covers.
+vec4 haze(vec2 q, float opacity, float which, bool shining, vec3 view) {
+  float r = length(q), a = 0.0, light = 1.0, seed = fract(which) * 40.0;
+  int look = int(which);
+  if (look == 0) {  // a drop: darker at the rim, so it shows in front of white too
+    a = (1.0 - smoothstep(0.75, 1.0, r)) * mix(0.95, 0.6, r);
+    light = mix(1.0, 0.45, smoothstep(0.3, 0.9, r));
+  } else if (look == 1) {  // a puff with a ragged, slowly turning edge
+    float turn = s.eye.w * 0.25 + seed;
+    vec2 t = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * q;
+    float lumps = fbm(t * 1.7 + seed);
+    a = smoothstep(1.0, 0.15, r + (0.5 - lumps) * 0.75) * (1.0 - smoothstep(0.8, 1.0, r));
+    light = 0.82 + 0.36 * lumps;
+  } else if (look == 2) {  // a flame: wide below, licking up
+    vec2 t = vec2(q.x * mix(1.5, 2.6, q.y * 0.5 + 0.5) + 0.25 * sin(q.y * 4.0 + seed + s.eye.w * 7.0) * (q.y * 0.5 + 0.5), q.y * 0.95 + 0.05);
+    a = 1.0 - smoothstep(0.35, 0.95, length(t));
+    light = 0.7 + 0.9 * a;
+  } else if (look == 3) {
+    a = 0.4 * pow(max(1.0 - r, 0.0), 2.0) + 1.0 - smoothstep(0.18, 0.42, r);
+  } else {  // a bubble: its skin, and a glint
+    a = smoothstep(0.55, 0.9, r) * (1.0 - smoothstep(0.92, 1.0, r)) * 0.8 + 0.06 * step(r, 0.92) + 1.0 - smoothstep(0.05, 0.2, length(q - vec2(-0.35, 0.38)));
+  }
+  a = clamp(a, 0.0, 1.0) * opacity;
+  if (a < 0.002) discard;
+  vec3 c = linear(vColor.rgb) * light;
+  if (shining) return vec4(c * a * mix(4.0, 2.2, s.world.z), 0.0);
+  vec3 n = normalize(view + vec3(0.0, 1.0, 0.0));
+  c = shade(c, n, vWorld, sunlight(vWorld, n), Stuff(1.0, 0.0, 0.0, 0.35));
+  return vec4(air(c, vWorld) * a, a);
+}
+
 void main() {
   // Trees sway in the wind, so their trunks count as plants.
   if (p.skin >= 0) celNow = s.cel.y;
   else if ((p.material == 0 && p.wind == 0.0) || p.material == 4) celNow = s.cel.x;
   fade(vColor.a);
-  vec3 n = normalize(vNormal);
   vec3 view = normalize(s.eye.xyz - vWorld);
+  if (p.material == 6) {  // one particle, see Card in pc_modern.hpp
+    outColor = haze(vUV * 2.0 - 1.0, vNormal.x, vNormal.y, vNormal.z > 0.5, view);
+    return;
+  }
+  vec3 n = normalize(vNormal);
   if (p.material == 3) {  // water
     if (vColor.g > 0.5) {  // something dark just under the surface, soft towards its rim
-      outColor = vec4(air(vec3(0.004, 0.030, 0.045), vWorld), 0.62 * smoothstep(0.0, 0.8, vColor.b));
+      float deep = 0.62 * smoothstep(0.0, 0.8, vColor.b);
+      outColor = vec4(air(vec3(0.004, 0.030, 0.045), vWorld) * deep, deep);
       return;
     }
     float t = s.eye.w;
@@ -124,7 +160,8 @@ void main() {
     c += s.sunColor.rgb * pow(max(dot(r, s.sunDir.xyz), 0.0), 350.0) * 3.0 * shadow;
     float foam = smoothstep(0.42, 0.05, depth + (fbm(q * 2.2 + flow) - 0.5) * 0.45);
     c = mix(c, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), foam * 0.75);
-    outColor = vec4(air(c, vWorld), clamp(0.35 + depth * 0.8 + foam, 0.0, 0.97));
+    float thick = clamp(0.35 + depth * 0.8 + foam, 0.0, 0.97);
+    outColor = vec4(air(c, vWorld) * thick, thick);
     return;
   }
   float flat_ = drawn();
