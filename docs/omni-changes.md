@@ -108,6 +108,7 @@ that only touch the PS2 side are offered back upstream.
 | 97 | The raytraced mirror traces its reflection off the PS2 too: `vu0_raytracer_pc.cpp` follows the VU0 kernel's rules in plain C++ instead of painting the sky. 2.29.4 | PC, Xbox and PS3 targets |
 | 98 | 2.30.0, Modern path only, all off or unchanged by default unless said: shadows of lamps (`Scene::lampShadows`), see-through glass (`Material::Clear`), packed pictures (`makePacked`: BC1, BC3, BC7), `Scene::depthFirst` (what is in front first), lamps kept by blocks of 2 m where they crowd, water mirrored only where it shows, patterns looked up instead of worked out; what each view shows is chosen on several cores | PC target |
 | 99 | The front page: new speeds for the detailed street, with 2.30.0 | Docs (no engine change) |
+| 100 | The full-screen effects (bloom, colour grading, grain, motion blur, depth of field, god rays, heat haze) are drawn on PS3, and on PC with OpenGL for a project that turns them on (*Screen effects on PC*, off by default): one shared list, `pc_postfx.hpp`. *Build for PS3* also makes a `.pkg`. 2.30.1 | PC and PS3 targets, editor |
 
 ## Platform rule
 
