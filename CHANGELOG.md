@@ -8,6 +8,11 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.25.0
+
+- **Sharp Enough is part of the Modern engine.** A PC game draws its 3D a little smaller while the graphics card is short of time and sharp again when there is room; menus and text always stay sharp. A game can give a heads-up before something heavy starts, so the picture is ready before the first slow moment, and it learns how much each kind needs ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/pc-target.md)).
+- **More than 60 pictures a second.** A Modern game may follow the screen's own rate, with a setting for screens with adaptive sync.
+
 ## 2.24.1
 
 - **Xbox games start again.** Since 2.23.0 an Xbox build stayed on a black screen when its sound started. PS2 and PC builds are not affected. Build the game again to get the fix.

@@ -10,8 +10,12 @@
 
 #include "pc_internal.hpp"
 #include "pc_modern.hpp"
+#include "pc_modern_pace.hpp"
+
+#include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -218,8 +222,7 @@ constexpr uint32_t kMarks = Stats::kSteps + 1;
 bool clockUsed[kFrameSlots] = {};
 float clockStep = 0;  // nanoseconds a tick, 0 = the card has no clock
 Stats counted, shown;
-float autoScale = 1.0F, meanMs = 0.0F;
-int sinceChange = 0;
+Pace pace;
 Stream screenBuf[kFrameSlots];
 std::map<int, VkDescriptorSet> screenSets;  // by texture
 VkImageView hdrTop;
@@ -1414,6 +1417,44 @@ int addSkin(const float* matrices, int count) {
 
 const Stats& stats() { return shown; }
 
+namespace {
+double seconds() {
+  static const auto start = std::chrono::steady_clock::now();
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+// The size for this picture (Sharp Enough, pc_modern_pace.hpp).
+float sizeFor(const Scene& sc) {
+  static double last = -1;
+  const double now = seconds();
+  const float frame = last < 0 ? 0 : static_cast<float>((now - last) * 1000);
+  last = now;
+  shown.frameMs = frame, shown.processorMs = std::max(0.0F, frame - Tyra::Platform::Pc::waited());
+  if (sc.renderScale > 0) return sc.renderScale;
+  static int seen = 0;
+  if (seen++ % 30 == 0) pace.budget = sc.targetMs > 0 ? sc.targetMs : 1000 / Tyra::Platform::Pc::frameRate();
+  pace.least = std::clamp(sc.leastScale, 0.25F, 1.0F), pace.leastBraced = std::clamp(sc.leastBraced, 0.25F, pace.least);
+  // Times from a window nobody sees mean nothing.
+  if (glfwGetWindowAttrib(Tyra::Platform::Pc::window(), GLFW_ICONIFIED)) pace.forget(now);
+  else if (frame > 0) pace.sample(frame, shown.cardMs, shown.processorMs, now);
+  return pace.evaluate(now);
+}
+}  // namespace
+
+int brace(const std::string& reason, float most, float forSeconds) { return pace.brace(reason, most, forSeconds, seconds()); }
+void release(int token) { pace.release(token); }
+void releaseBraces() { pace.releaseAll(); }
+std::string bracesLearned() { return pace.remembered(); }
+void learnBraces(const std::string& lines) { pace.remember(lines); }
+std::string paceWords() {
+  static const char* const limits[] = {"not known", "nothing", "graphics card", "processor"};
+  char t[200];
+  std::snprintf(t, sizeof t, "Sharp Enough: %.0f%%, aims at %.0f a second, held back by: %s", shown.scale * 100, 1000 / pace.budget, limits[static_cast<int>(pace.limit)]);
+  std::string s = t;
+  const auto why = pace.reasons();
+  for (size_t k = 0; k < why.size(); k++) s += (k ? ", " : "; heads-up: ") + why[k];
+  return s;
+}
+
 void add(const Draw& draw) { draws.push_back(draw); }
 
 void render(const Scene& sc) {
@@ -1445,21 +1486,7 @@ void render(const Scene& sc) {
       vkCmdWriteTimestamp2(to, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, clock_, slot * kMarks + marks++);
   };
   mark(cmd);
-  // Automatic size: hold the card's time, changing seldom and in small steps.
-  float scale = sc.renderScale;
-  if (scale <= 0) {
-    if (shown.cardMs > 0) {
-      meanMs = meanMs > 0 ? meanMs + (shown.cardMs - meanMs) * 0.15F : shown.cardMs;
-      if (++sinceChange > 15 && (meanMs > sc.targetMs * 1.08F ||
-                                 (meanMs < sc.targetMs * 0.80F && autoScale < 1.0F))) {
-        const float want = std::sqrt(sc.targetMs * 0.94F / meanMs);
-        autoScale *= std::clamp(want, 0.80F, 1.08F);
-        sinceChange = 0;
-      }
-    }
-    autoScale = std::clamp(autoScale, sc.leastScale, 1.0F);
-    scale = autoScale;
-  }
+  float scale = sizeFor(sc);
   scale = std::clamp(scale, 0.25F, 1.0F);
   if (scale > 0.97F) scale = 1.0F;
   const int drawW = std::max(static_cast<int>(static_cast<float>(width) * scale), 16);
@@ -1772,7 +1799,7 @@ void render(const Scene& sc) {
     view(cmd, width, height, true);
     screenList.clear(), screenBatches.clear();
   }
-  counted.cardMs = shown.cardMs;
+  counted.cardMs = shown.cardMs, counted.frameMs = shown.frameMs, counted.processorMs = shown.processorMs;
   std::copy(shown.steps, shown.steps + Stats::kSteps, counted.steps);
   shown = counted;
   draws.clear();

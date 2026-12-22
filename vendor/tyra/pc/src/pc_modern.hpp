@@ -121,10 +121,11 @@ struct Scene {
    * within 150 m count. Empty costs nothing. */
   std::vector<float> dark;
   /** Size the 3D is drawn at, as a part of the window: 0 = automatic, holding
-   * targetMs on the graphics card. Under 1 it is scaled up with FSR 1. */
+   * the frame rate (Sharp Enough, below). Under 1 it is scaled up with FSR 1;
+   * the 2D over it always stays sharp. */
   float renderScale = 1.0F;
-  float targetMs = 13.0F;
-  float leastScale = 0.5F;
+  float targetMs = 0.0F;  // time a picture may take; 0 = by Pc::frameRate()
+  float leastScale = 0.75F, leastBraced = 0.65F;  // every day, in a heads-up
   float detail = 1.0F;  // multiplies every lod and gone distance
   bool cull = true;     // off: draw everything, everywhere (to compare)
   /** Cel shading: 0 = soft light, 1 = light and shade with a drawn edge. */
@@ -142,6 +143,7 @@ struct Scene {
 /** What the last measured frame cost. */
 struct Stats {
   float cardMs = 0.0F;  // 0 when the card cannot tell
+  float frameMs = 0.0F, processorMs = 0.0F;  // from one picture to the next, and its work
   // Where that time went: shadows, things and land, grass, sky and water,
   // then glow, colours and scaling up.
   static constexpr int kSteps = 5;
@@ -197,6 +199,27 @@ void ring(float cx, float cy, float inner, float outer, float from, float to, co
 void blob(const std::vector<float>& rim, float cx, float cy, const float rgba[4]);
 /** Lines of plain text on a dark plate. */
 void label(const std::string& text, float x, float y, float size);
+/** Sharp Enough: with Scene::renderScale 0 the 3D is drawn a little smaller
+ * while the graphics card is short of time, and larger again when there is
+ * room. A heads-up tells it that something heavy is about to start (a storm, a
+ * great spell, an AI at work), so that it goes down before the first slow
+ * picture instead of after it, and stays down until `release`:
+ *
+ *   const int token = M::brace("storm");
+ *   ...
+ *   M::release(token);
+ *
+ * It learns how low each reason needs to go. `most` caps the size by hand,
+ * `seconds` ends it by itself. Keep what it learned with the game's settings:
+ * bracesLearned gives lines of text, learnBraces takes them back. */
+int brace(const std::string& reason, float most = -1.0F, float seconds = -1.0F);
+void release(int token);
+void releaseBraces();
+std::string bracesLearned();
+void learnBraces(const std::string& lines);
+/** What it is doing, in a line for a readout. */
+std::string paceWords();
+
 /** Draws everything added since the last call, under the engine's 2D. */
 void render(const Scene& scene);
 

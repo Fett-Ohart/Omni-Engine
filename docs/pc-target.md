@@ -117,8 +117,29 @@ validation layers.
   depth buffer yet, so use one or the other for the 3D of a scene.
 - **Drawn size and FSR 1.** `Scene::renderScale` draws the 3D smaller than the
   window; under 1, AMD's FSR 1 (`vendor/ffx-fsr1`) scales it up and sharpens.
-  0 = automatic: the size moves to hold `targetMs`, read from the card's own
-  clock. It cannot help when the processor is what is slow.
+  0 = automatic, next.
+- **Sharp Enough.** The automatic size is a port of the Godot plugin of that
+  name ([Sharp-Enough](https://github.com/Fett-Ohart/Sharp-Enough), MIT), in
+  `src/pc_modern_pace.hpp`. It reads the card's own clock, draws the 3D a little
+  smaller when the slowest tenth of the last pictures runs out of time, and
+  larger again after two calm seconds, gliding by 2% at a time so that nobody
+  sees a jump. The 2D over it stays sharp. It leaves the size alone when the
+  processor is what is slow. `Scene::leastScale` (0.75) is the floor,
+  `targetMs` the time to hold (0 = by the frame rate).
+  **A heads-up** goes further: `const int token = M::brace("storm");` before heavy work
+  brings the size down before the first slow picture, `M::release(token)` ends
+  it, and `brace(reason, most, seconds)` ends by itself. During one it may go to
+  `leastBraced` (0.65), stays down between bursts, and it learns how low
+  each reason needs to go; keep that with `bracesLearned()` and
+  `learnBraces()`. `M::paceWords()` is a line for a readout. The plugin's own
+  tests: `cmake --build <folder> --target tyra-pc-test-pace`, then run it.
+- **Frame rate and screen.** 60 pictures a second unless the game asks:
+  `Pc::frameRate(0)` follows the screen, whatever its rate. The second argument
+  is for screens: `Screen::Adaptive` stays a little under the highest rate of a
+  screen with FreeSync or G-Sync, where it follows the game (the driver and the
+  desktop must have it switched on); `Late` shows a late picture at once,
+  `Free` never waits. Only for games that measure their own time: the PS2-style
+  ones count on 60. Not tried on an adaptive screen yet.
 - **Culling and simpler stand-ins.** `Draw::lod` names up to three simpler
   meshes with the distance each takes over, `Draw::gone` where a thing stops
   being drawn; far shadows use the next simpler one early. Grass is left out by

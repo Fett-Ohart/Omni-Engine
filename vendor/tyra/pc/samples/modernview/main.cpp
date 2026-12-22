@@ -534,7 +534,7 @@ class Viewer : public Tyra::Game {
     s.hour = control->hour;
     s.lamps = world.lamps;
     s.grassBlades = static_cast<int>(160000 * control->grass);
-    s.renderScale = 0;
+    s.renderScale = 0, s.targetMs = 13, s.leastScale = s.leastBraced = 0.5F;
     if (walking) {
       walk(dt, s);
     } else {

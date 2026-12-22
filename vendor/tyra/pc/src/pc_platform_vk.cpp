@@ -185,6 +185,16 @@ int frameNo = 0;
 int screenshotFrame = -1;
 std::string screenshotPath;
 std::chrono::steady_clock::time_point nextFrame;
+float rateAsked = 60;  // 0 = the screen's
+Pc::Screen screenWay = Pc::Screen::Steady;
+bool screenChanged = false;
+double waiting = 0, waitedLast = 0;  // milliseconds
+
+// Counts the time until its end as waiting.
+struct Waits {
+  std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
+  ~Waits() { waiting += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count(); }
+};
 
 int envInt(const char* name, int fallback) {
   const char* v = std::getenv(name);
@@ -586,6 +596,7 @@ void watch() {
 
 // Waits for the card, but not for ever.
 void waitFor(VkFence fence) {
+  const Waits counts;
   const VkResult r = vkWaitForFences(device, 1, &fence, VK_TRUE, 30'000'000'000ULL);
   if (r == VK_TIMEOUT) die("the graphics card didn't finish a picture in 30 seconds", r);
   check(r, r == VK_ERROR_DEVICE_LOST ? "the graphics card stopped working on a picture" : "waiting for the graphics card");
@@ -740,6 +751,21 @@ void makeTarget(Target& t, int w, int h) {
   t.clear = {{0.0F, 0.0F, 0.0F, 1.0F}};
 }
 
+VkPresentModeKHR presentWay() {
+  // Every driver has FIFO. An adaptive screen follows FIFO as long as the game
+  // is slower than it.
+  const std::vector<VkPresentModeKHR> want = screenWay == Pc::Screen::Late ? std::vector{VK_PRESENT_MODE_FIFO_RELAXED_KHR}
+                                             : screenWay == Pc::Screen::Free ? std::vector{VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR}
+                                                                             : std::vector<VkPresentModeKHR>{};
+  uint32_t n = 0;
+  vkGetPhysicalDeviceSurfacePresentModesKHR(gpu, surface, &n, nullptr);
+  std::vector<VkPresentModeKHR> has(n);
+  vkGetPhysicalDeviceSurfacePresentModesKHR(gpu, surface, &n, has.data());
+  for (VkPresentModeKHR w : want)
+    if (std::find(has.begin(), has.end(), w) != has.end()) return w;
+  return VK_PRESENT_MODE_FIFO_KHR;
+}
+
 void makeSwapchain() {
   VkSurfaceCapabilitiesKHR caps;
   check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu, surface, &caps),
@@ -782,7 +808,7 @@ void makeSwapchain() {
   si.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
   if (!(caps.supportedCompositeAlpha & si.compositeAlpha))
     si.compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
-  si.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+  si.presentMode = presentWay();
   si.clipped = VK_TRUE;
   si.oldSwapchain = swapchain;
   VkSwapchainKHR made;
@@ -1103,7 +1129,12 @@ void submitFrame() {
   moveColor(f.cmd, mainTarget.color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   uint32_t image = 0;
   bool shown = false;
+  if (std::exchange(screenChanged, false) && swapchain) {
+    vkDeviceWaitIdle(device);
+    makeSwapchain();
+  }
   if (swapchain && swapExtent.width && swapExtent.height) {
+    const Waits counts;
     VkResult r = vkAcquireNextImageKHR(device, swapchain, kScreenWait,
                                        f.acquired, VK_NULL_HANDLE, &image);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
@@ -1152,7 +1183,10 @@ void submitFrame() {
     pi.swapchainCount = 1;
     pi.pSwapchains = &swapchain;
     pi.pImageIndices = &image;
-    const VkResult r = vkQueuePresentKHR(queue, &pi);
+    const VkResult r = [&] {
+      const Waits counts;
+      return vkQueuePresentKHR(queue, &pi);
+    }();
     // "Suboptimal" may stay so, on a rotated or scaled screen: only a new size
     // is worth a new set of images.
     int w = 0, h = 0;
@@ -1177,6 +1211,33 @@ void submitFrame() {
 
 GLFWwindow* window() { return gWindow; }
 void keepEscape() { escapeKept = true; }
+
+void frameRate(float most, Screen how) {
+  screenChanged |= how != screenWay;
+  rateAsked = std::max(0.0F, most), screenWay = how;
+}
+float frameRate() {
+  float screen = 60;
+  // The one the window's middle is on.
+  int x = 0, y = 0, w = 0, h = 0, n = 0;
+  glfwGetWindowPos(gWindow, &x, &y);
+  glfwGetWindowSize(gWindow, &w, &h);
+  GLFWmonitor** all = glfwGetMonitors(&n);
+  for (int k = 0; k < n; k++) {
+    int mx = 0, my = 0;
+    glfwGetMonitorPos(all[k], &mx, &my);
+    const GLFWvidmode* m = glfwGetVideoMode(all[k]);
+    if (!m || m->refreshRate < 20) continue;
+    if (k == 0) screen = static_cast<float>(m->refreshRate);
+    if (x + w / 2 >= mx && x + w / 2 < mx + m->width && y + h / 2 >= my && y + h / 2 < my + m->height) {
+      screen = static_cast<float>(m->refreshRate);
+      break;
+    }
+  }
+  if (screenWay == Screen::Adaptive) screen -= screen * screen / 3600;  // 120 -> 116, 60 -> 59
+  return rateAsked <= 0 ? screen : screenWay == Screen::Adaptive ? std::min(rateAsked, screen) : rateAsked;
+}
+float waited() { return static_cast<float>(waitedLast); }
 
 void hiddenSize(int w, int h) { hiddenW = w, hiddenH = h; }
 
@@ -1343,13 +1404,21 @@ void endFrame(RendererCore*) {
   if (glfwWindowShouldClose(gWindow) ||
       (!escapeKept && glfwGetKey(gWindow, GLFW_KEY_ESCAPE) == GLFW_PRESS))
     quit();
-  // 60 Hz like an NTSC PS2; a game's own timing assumes this rate.
-  nextFrame += std::chrono::microseconds(16667);
+  // 60 Hz like an NTSC PS2, unless the game asked otherwise; a game's own timing
+  // assumes this rate. At the screen's own rate the screen itself keeps time.
+  static float rate = 60;
+  if (rateAsked == 60 && screenWay != Pc::Screen::Adaptive) rate = 60;
+  else if (frameNo % 60 == 1) rate = Pc::frameRate();  // the window may change screens
+  const bool screenKeeps = rateAsked <= 0 && swapchain && (screenWay == Pc::Screen::Steady || screenWay == Pc::Screen::Late);
+  nextFrame += std::chrono::nanoseconds(screenKeeps ? 0 : static_cast<int64_t>(1e9 / rate));
   const auto now = std::chrono::steady_clock::now();
-  if (nextFrame > now)
+  if (nextFrame > now) {
+    const Waits counts;
     std::this_thread::sleep_until(nextFrame);
-  else
+  } else {
     nextFrame = now;
+  }
+  waitedLast = std::exchange(waiting, 0);
 }
 
 namespace {
