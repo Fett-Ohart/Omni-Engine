@@ -165,6 +165,7 @@ struct Mesh {
   V3 half{0, 0, 0};    // and a box, which fits closer
   bool flat = false;   // all of it faces one way, so it can be a mirror
   V3 facing{0, 1, 0};
+  std::vector<std::pair<V3, V3>> parts;  // of a level sheet, such as water: boxes round pieces of it, middle and half
   int balls = -1;      // for a body with joints: see Balls
 };
 // What hangs on each joint, as balls: where they are in a pose, the body is.
@@ -325,7 +326,7 @@ VkDescriptorSet mirrorSet[kFrameSlots][kMirrorPictures];
 constexpr int kMaterials = static_cast<int>(Material::Clear) + 1;
 VkPipeline pMesh[kMaterials], pMeshSeen[kMaterials];  // one for each material
 VkPipeline pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
-VkPipeline pFirst, pFirstHoled;  // the depth alone, see Scene::depthFirst
+VkPipeline pFirst, pFirstHoled, pFirstSeen;  // the depth alone, see Scene::depthFirst
 VkPipeline pDoor;  // a doorway in the scene
 int width = 0, height = 0, hdrMips = 1;
 VkPipeline pBounce, pSteady, pWays, pShadow, pGrass, pSky, pTone, pToneSmall, pUpscale,
@@ -1157,7 +1158,7 @@ void prepare() {
   first.unseen = true;
   make(pFirst, first);
   first.frag = shader(modern_first_frag);
-  make(pFirstHoled, first);
+  make(pFirstHoled, first), make(pFirstSeen, seen(first));
   make(pGrass, {grassV, grassF});
   make(pSky, {fullV, skyF, false, false});
   make(pGrassSeen, seen({grassV, grassF}));
@@ -1758,7 +1759,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     size_t last = jobs.size();
     for (const First& f : firsts) {
       if (f.open != open) continue;
-      if (f.job != last) ready(open ? pFirstHoled : pFirst, jobs[f.job].sets, jobs[f.job].push), last = f.job;
+      if (f.job != last) ready(eye.set ? pFirstSeen : open ? pFirstHoled : pFirst, jobs[f.job].sets, jobs[f.job].push), last = f.job;
       draw(f.run);
     }
   }
@@ -1986,6 +1987,7 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
     m.facing = {v[0].normal[0], v[0].normal[1], v[0].normal[2]};
     m.flat = true;
     for (const Vertex& q : v) m.flat = m.flat && dot(m.facing, {q.normal[0], q.normal[1], q.normal[2]}) > 0.9999F * dot(m.facing, m.facing);
+    if (m.flat && m.facing.y > 0.99F && m.half.y < 0.01F && m.radius > 4) m.parts = partsOf(m, v, i);
   }
   m.balls = ballsOf(v);
   return m;
@@ -2700,7 +2702,7 @@ void render(const Scene& sc) {
   // Simpler shapes will do in a mirror.
   for (size_t k = 0; k < mirrorViews.size(); k++) {
     const MirrorView& v = mirrorViews[k];
-    newLook(-1, {sidesOf(v), v.eye, sc.detail * (v.door ? 1.0F : 0.6F), sc.cull, std::max(sc.fade, 1e-4F), nullptr, mirrorSet[slot][k], !v.water});
+    newLook(-1, {sidesOf(v), v.eye, sc.detail * (v.door ? 1.0F : 0.6F), sc.cull, std::max(sc.fade, 1e-4F), nullptr, mirrorSet[slot][k], !v.water, sc.depthFirst});
   }
   const size_t mainLook = looksNow;
   newLook(-1, seen);
@@ -3044,7 +3046,7 @@ void render(const Scene& sc) {
     }
     sunU = u, sunV = v;
     sunThere = at[3] > 0.05F && isDay && std::max({-u, u - 1, -v, v - 1}) < 0 ? 1 - std::min(sc.clouds, 1.0F) : 0.0F;
-    const float lens[8] = {tanY * aspect, tanY, nearAt, rays, u, v, rays, std::clamp(sc.beams, 0.0F, 4.0F)};
+    const float lens[8] = {tanY * aspect, tanY, nearAt, std::clamp(sc.corners, 0.0F, 1.0F), u, v, rays, std::clamp(sc.beams, 0.0F, 4.0F)};
     const int halfW = std::max(width / 2, 1), halfH = std::max(height / 2, 1);
     const int partW = std::clamp(drawW / 2, 1, halfW), partH = std::clamp(drawH / 2, 1, halfH);
     extra = lens;

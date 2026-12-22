@@ -12,6 +12,7 @@ layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec2 vUV;
 layout(location = 3) in vec4 vColor;
 void main() {
+  if (kMirrored && dot(s.clip, vec4(vWorld, 1.0)) < 0.0) discard;
   fade(vColor.a);
   if (p.material == 2) {
     if (vUV.x < 0.0) farTree(vUV, vNormal);

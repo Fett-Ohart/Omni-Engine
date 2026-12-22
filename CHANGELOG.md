@@ -21,6 +21,8 @@ under it as that release's notes, and the release's own page carries the date.
 - **Ready-packed pictures.** A Modern game can hand over pictures as the blocks a `.dds` file holds (BC1, BC3, BC7), with their smaller sizes: a quarter of the graphics memory or less, and nothing to work out while loading.
 - **Streets full of lamps cost less.** Where many lamps hang together, each spot now asks only the few that really reach it.
 - **Nothing is coloured twice.** A Modern game can have the card find out first what is in front (`Scene::depthFirst`), so what stands behind is never coloured. The picture stays exactly the same.
+- **Reflections cost less.** Water is mirrored only in the part of the screen where it can be seen, instead of wherever a river's sheet lies, and what stands behind something in it is no longer coloured. The picture is the same.
+- Turning off the soft shade in corners now saves its time too; before, it was worked out and not shown.
 - Everything here is for Modern games on PC. PS2, Xbox and Classic projects are
   built as before.
 

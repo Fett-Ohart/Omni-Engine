@@ -10,7 +10,7 @@
 layout(set = 0, binding = 0) uniform sampler2D uDepth;
 layout(push_constant) uniform P {
   vec4 size;  // drawn w h, image w h
-  vec4 lens;  // tan of half the view, across and up; near edge; rays 0..1
+  vec4 lens;  // tan of half the view, across and up; near edge; shade in corners 0..1
   vec4 sun;   // where it is on the picture, 0..1; its strength; how much air catches light
 } p;
 layout(location = 0) in vec2 vUV;
@@ -79,7 +79,7 @@ void main() {
     float near = 1.0 - smoothstep(0.0, 0.95, distance(p.sun.xy, vUV));
     rays = sum / 10.5 * near * near * p.sun.z;
   }
-  if (d < 1e-5) {
+  if (d < 1e-5 || p.lens.w <= 0.0) {  // sky, or nobody will show it
     outColor = vec4(1.0, rays, air_);
     return;
   }
