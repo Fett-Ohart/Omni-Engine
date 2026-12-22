@@ -700,11 +700,16 @@ void StaPipBakedStreams::onFrameEnd() {
 
   // Sample outside the draw loop. Under pressure, give gameplay first use of
   // the heap, while retiring streams normally so recorded DMA can finish.
+  // Only as much as is missing goes back. Emptying the cache instead made the
+  // next frames bake it full again, straight into the next emptying: a scene a
+  // few hundred KB short rebuilt every stream, for ever. allocateArena leaves
+  // kBakedPressureMargin free, so the trigger sits below that - the cache's
+  // own filling must not set it off.
   if ((frameNow & 7u) == 0 && (lowHeadroom || !storage.empty())) {
-    const size_t margin = lowHeadroom ? 2u * kBakedPressureMargin
-                                     : kBakedPressureMargin;
+    const size_t margin = lowHeadroom ? kBakedPressureMargin
+                                     : kBakedPressureMargin / 2u;
     const bool low = !Info::hasRuntimeMemory(margin);
-    if (low && !lowHeadroom) clear();
+    if (low) trimForHeadroom(kBakedPressureMargin);
     lowHeadroom = low;
   }
 
@@ -752,6 +757,40 @@ void StaPipBakedStreams::clear() {
 #if TYRA_STAPIP_BAKED_SAMPLE_VERIFY
   verifyTarget = nullptr;  // everything it could have named is gone
 #endif
+}
+
+void StaPipBakedStreams::trimForHeadroom(size_t margin) {
+  const size_t wanted = Info::kRuntimeReserve + margin;
+  const size_t freeNow = Info::getFreeRAMBytes();
+  bool any = false;
+  // what already waits in the graveyard comes back without another eviction
+  while (freeNow + retiredQwords * 16u < wanted) {
+    int victim = -1;
+    for (u32 i = 0; i < storage.size(); ++i) {
+      const auto& item = *storage[i];
+#if TYRA_STAPIP_PREPARED_STATIC
+      if (item.scenePinned) continue;
+#endif
+      if (item.arenaQw == 0) continue;
+      // longest unused first; between equals the one that frees the most
+      if (victim < 0 ||
+          item.framesLeftToDestroy < storage[victim]->framesLeftToDestroy ||
+          (item.framesLeftToDestroy == storage[victim]->framesLeftToDestroy &&
+           item.arenaQw > storage[victim]->arenaQw))
+        victim = static_cast<int>(i);
+    }
+    if (victim < 0) break;
+    noteDestroyed(storage[victim].get());  // Modified by TyraX: stamps
+#if TYRA_STAPIP_BAKED_SAMPLE_VERIFY
+    if (verifyTarget == storage[victim].get()) verifyTarget = nullptr;
+#endif
+    const u32 before = retiredQwords;
+    retire(*storage[victim]);
+    storage.erase(storage.begin() + victim);
+    any = true;
+    if (retiredQwords == before) break;  // nothing was owned: cannot help
+  }
+  if (any) rebuildIndex();
 }
 
 bool StaPipBakedStreams::evictFor(u32 wanted) {

@@ -1,5 +1,7 @@
 #pragma once
 
+// 2.26.1: skin overlays under memory pressure and washes on VU1 (note beside the version below).
+
 // 2.1.2: qualified spatial collision filtering, shared SAT/CCD projections,
 // cached geometry/world queries and complete contact coverage.
 
@@ -5619,7 +5621,11 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 26
-#define TYRAX_VERSION_PATCH 0
+#define TYRAX_VERSION_PATCH 1
+// 2.26.1 (docs/skin-overlays.md, docs/vu1-skinning.md): grime/damage arrays are sized to
+// what shows and given back at level 0, a wash front rides the VU1 skin step (its band
+// draws at half the grime level), and the baked stream trims what is missing under heap
+// pressure instead of clearing itself (it refilled and cleared again for ever).
 // 2.26.0 (Omni): a PC game's plugins bring their own models (.glb, CPU skinned),
 // pictures and WAV sounds (vendor/tyra/pc/plugins/model.cpp); overlay().scene
 // draws them after the game's 3D. No project format change.
