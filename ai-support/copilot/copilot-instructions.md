@@ -131,6 +131,8 @@ The editor executable on this machine: `{TYRAX_EXE}`
 - `--export-iso <projectDir>` - write the bootable `<name>.iso` from an already-built `bin/`
   (fast codegen check; dangling references appear as `unknown ...` comments in
   `flow_graph.gen.cpp`)
+- `--build-ps3 <projectDir> [--rebuild]` - the game for the PlayStation 3
+  (experiment, Linux; docs/ps3-target.md)
 - `--build <projectDir> [--run | --run-ps2 [ip]] [--rebuild] [--docker]` -
   full native build (+ PCSX2 launch / real-PS2 deploy); `--docker` selects the
   fallback

@@ -309,6 +309,10 @@ a Mac) finds any command, object or window by name.
   the PC layer, how to build the bootable ISO, what is still missing, and the
   shared plans for per-platform button prompts and an optional hard-drive
   install.
+- [The PS3 target (experiment)](ps3-target.md) — the same engine built for the
+  PlayStation 3 with the open-source PSL1GHT kit (never Sony's SDK): what runs
+  in RPCS3 today, how to build a game for it, and what is different on that
+  console (byte order, hardware addresses, memory).
 - [Optional hard-drive install](hdd-install.md) — `platform/install.hpp`: a
   game's "Install to hard drive" option (works on Xbox; the PS2 HDD cache
   will answer the same calls), and how a half-done copy is never used.

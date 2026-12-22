@@ -145,6 +145,7 @@ One editor, one project file, three builds:
 | **PlayStation 2** (blue) | Everything TyraX does. PC and Xbox work is checked so it never changes the PS2 build's machine code. | [native toolchain](docs/native-toolchain.md) |
 | **PC** (orange) | Native Linux first, plus Windows and macOS, on OpenGL 3.3, or Vulkan 1.3 if you build it so. Each project is *Classic* (the same picture on all three systems, the default) or *Modern* (adds sun shadows, grass, water and light per pixel for PC games). Editor projects build and run, with lights, fog, shadows, camera feeds, mirrors, rain and ground cover. A parity check compares PC frames against PCSX2, so the PC can stand in for quick tests, and soak runs leave it playing for hours. | [pc-target](docs/pc-target.md), [Classic or Modern](docs/modern-view.md), [soak-runs](docs/soak-runs.md) |
 | **Original Xbox** (green) | Early but real. Built with the open-source nxdk only. Editor-made examples boot in xemu, up to the Motor District roads example with traffic. Lighting and skinning run on the Xbox GPU, with compressed textures (plus optional sharper Xbox-only ones), 720p/480p/widescreen and 4x anti-aliasing. Xbox controllers (pressure buttons, rumble) and an optional install to the hard drive work. | [xbox-target](docs/xbox-target.md), [hdd-install](docs/hdd-install.md) |
+| **PlayStation 3** (experiment) | Built with the open-source PSL1GHT kit only (*Build > Build for PS3*, on Linux). The showcase and other editor-made examples run in the RPCS3 emulator with animation, sound and the controller; not tried on a real console yet. | [ps3-target](docs/ps3-target.md) |
 
 What is still missing on PC and Xbox is tracked in [docs/backlog.md](docs/backlog.md).
 
@@ -1078,7 +1079,7 @@ the [VS Code extension](docs/vscode-extension.md) for `.flownode`/`.screenfx`
 files, and the [profiling](docs/profiling.md) / [VU1 clipping](docs/vu1-clipping-plan.md)
 / [GS VRAM residency](docs/gs-vram.md) developer notes, and the
 [PC target](docs/pc-target.md) prototype (the same engine in a PC window), the
-[Xbox target](docs/xbox-target.md) proof of concept (the same engine on an original Xbox, via nxdk). Per-feature example projects are listed above; the developer
+[Xbox target](docs/xbox-target.md) proof of concept (the same engine on an original Xbox, via nxdk) and the [PS3 target](docs/ps3-target.md) experiment. Per-feature example projects are listed above; the developer
 architecture guides live under [.claude/skills/](.claude/skills).
 
 ## Structure
@@ -1091,6 +1092,9 @@ architecture guides live under [.claude/skills/](.claude/skills).
 - `vendor/tyra/xbox` — the [Xbox target](docs/xbox-target.md) proof of concept:
   the original-Xbox layer (nxdk, pbGL) on top of the PC one; `tools/xbox/setup.sh`
   fetches its toolchain.
+- `vendor/tyra/ps3` — the [PS3 target](docs/ps3-target.md) experiment: the
+  PlayStation 3 layer (PSL1GHT) on top of the PC one; `tools/ps3/setup.sh`
+  builds its toolchain.
 - `src/` — editor code: the UI shell (`app`) with the big panels in sibling TUs
   (`props_ui`, `flowgraph_ui`, `hud_ui`, `cutscene_ui`, `mateditor_ui`,
   `devkit_ui`, `chat_ui`), `assetbrowser`, `viewport` (GL preview),

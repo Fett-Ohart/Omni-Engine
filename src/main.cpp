@@ -481,11 +481,14 @@ static int exportFdvdbFromCli(int argc, char** argv) {
     return 0;
 }
 
+// --build-ps3 <projectDir> [--rebuild] comes here too (docs/ps3-target.md).
 static int buildFromCli(int argc, char** argv) {
+    const bool ps3 = std::strcmp(argv[1], "--build-ps3") == 0;
     if (argc < 3) {
         std::fprintf(stderr,
-                     "usage: tyrax-editor --build <projectDir> "
-                     "[--run | --run-ps2 [ip]] [--rebuild] [--docker]\n");
+                     ps3 ? "usage: tyrax-editor --build-ps3 <projectDir> [--rebuild]\n"
+                         : "usage: tyrax-editor --build <projectDir> "
+                           "[--run | --run-ps2 [ip]] [--rebuild] [--docker]\n");
         return 2;
     }
     // --rebuild may sit anywhere among the optional arguments, so the flags are
@@ -521,7 +524,9 @@ static int buildFromCli(int argc, char** argv) {
     bakeStalePrelit(p);
 
     Runner runner;
-    if (runPs2)
+    if (ps3)
+        runner.buildPs3(p, rebuild);
+    else if (runPs2)
         runner.buildAndRunPs2(p, true, rebuild);
     else
         runner.buildAndRun(p, run, rebuild);
@@ -5933,7 +5938,9 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--ui-script") == 0)
         return uiScriptFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--new") == 0) return createFromCli(argc, argv);
-    if (argc > 1 && std::strcmp(argv[1], "--build") == 0) return buildFromCli(argc, argv);
+    if (argc > 1 && (std::strcmp(argv[1], "--build") == 0 ||
+                     std::strcmp(argv[1], "--build-ps3") == 0))
+        return buildFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--debug-run") == 0)
         return debugRunFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--debug-serve") == 0)
@@ -6018,6 +6025,9 @@ int main(int argc, char** argv) {
             "                                          a village to edit in the modern "
             "look (docs/modern-view.md)\n"
             "  --build <projectDir> [--run | --run-ps2 [ip]] [--rebuild] [--docker]\n"
+            "  --build-ps3 <projectDir> [--rebuild]\n"
+            "                                          a PlayStation 3 program "
+            "(docs/ps3-target.md)\n"
             "  --export-fdvdb <projectDir> [--fdvdb-dir <dir>]\n"
             "                                          disc that boots on a "
             "STOCK PS2 (docs/freedvdboot.md)\n"

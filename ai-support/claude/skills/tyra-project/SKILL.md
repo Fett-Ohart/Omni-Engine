@@ -97,6 +97,7 @@ tyrax-editor binary lives.)
 | `--export-iso <projectDir>` | Write the bootable `<name>.iso` from an already-built `bin/` (build first) |
 | `--debug-run <projectDir> [--no-build] [--rebuild] [--enable]` | Script debugger (docs/script-debugger.md): build, run in PCSX2 and serve GDB until the emulator closes; `--enable` switches the debugger on in the project first. `--debug-serve <projectDir> [--pine-slot N]` serves a game launched elsewhere |
 | `--build <projectDir> [--run \| --run-ps2 [ip]] [--rebuild] [--docker]` | Full native build; `--run` launches PCSX2, `--run-ps2` deploys to a real PS2, `--rebuild` forces a clean build, `--docker` selects the fallback (tyra-building) |
+| `--build-ps3 <projectDir> [--rebuild]` | The game for the PlayStation 3 into `<project>/ps3/<name>/` (experiment, Linux, needs `tools/ps3/setup.sh` once; docs/ps3-target.md) |
 | `--new <name> <parentDir> [w] [d] [empty\|fpp\|thirdperson] [unitsPerMeter] [--no-terrain]` | Create a project (defaults: `empty` preset - the GUI dialog starts on `fpp` - 100x100 terrain, 1 unit = 1 m, debug profile + Live Link, keyboard/mouse off). The preset is fixed for the project's life: it picks the generated game sources. `--no-terrain` starts with no ground at all |
 | `--resave <projectDir>` | Load + save (validates and normalizes the files) |
 | `--list-extensions <projectDir>` / `--new-extension <projectDir> <name>` / `--install-extension <projectDir> <folder>` | Script extensions in `src/extensions` (list, a new skeleton, copy a folder holding `extension.json` in) |

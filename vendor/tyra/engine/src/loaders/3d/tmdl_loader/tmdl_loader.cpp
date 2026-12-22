@@ -17,6 +17,7 @@
 
 #include "debug/debug.hpp"
 #include "file/file_utils.hpp"
+#include "platform/file_order.hpp"
 
 namespace Tyra {
 
@@ -60,8 +61,14 @@ struct Reader {
     left -= n;
     return true;
   }
-  bool u32le(u32* dst) { return bytes(dst, 4); }
-  bool f32le(float* dst) { return bytes(dst, 4); }
+  /** `count` floats or ints. */
+  __attribute__((always_inline)) bool numbers(void* dst, size_t count) {
+    const bool ok = bytes(dst, count * 4);
+    if (ok) Platform::fromFile4(dst, count);
+    return ok;
+  }
+  bool u32le(u32* dst) { return numbers(dst, 1); }
+  bool f32le(float* dst) { return numbers(dst, 1); }
   bool fixedString(std::string* dst, size_t size) {
     if (size > left) return false;
     size_t len = 0;
@@ -79,7 +86,7 @@ bool readMesh(Reader& in, std::vector<float>* verts, std::vector<u8>* ao) {
   if (!in.u32le(&count)) return false;
   if (count == 0 || count % 3 != 0 || count > kMaxVertices) return false;
   verts->resize((size_t)count * 8);
-  if (!in.bytes(verts->data(), (size_t)count * 8 * sizeof(float))) return false;
+  if (!in.numbers(verts->data(), (size_t)count * 8)) return false;
   u32 aoCount = 0;
   if (!in.u32le(&aoCount)) return false;
   if (aoCount != 0 && aoCount != count) return false;  // partial = malformed
@@ -113,7 +120,7 @@ bool readStrip(Reader& in, u32 stripRun, std::vector<float>* verts,
   if (stripRun == 0 || stripRun % 3 != 0) return false;
   if (count % 3 != 0) return false;
   verts->resize((size_t)count * 8);
-  if (!in.bytes(verts->data(), (size_t)count * 8 * sizeof(float))) return false;
+  if (!in.numbers(verts->data(), (size_t)count * 8)) return false;
   u32 aoCount = 0;
   if (!in.u32le(&aoCount)) return false;
   if (aoCount != 0 && aoCount != count) return false;
@@ -200,13 +207,13 @@ std::unique_ptr<LeanObjMesh> TmdlLoader::parse(const std::vector<u8>& file,
     if (!in.fixedString(&mat.name, 32) ||
         !in.fixedString(&mat.textureName, 64) ||
         !in.fixedString(&mat.reflTextureName, 64) ||
-        !in.bytes(mat.kd, sizeof(mat.kd))) {
+        !in.numbers(mat.kd, sizeof(mat.kd) / 4)) {
       TYRA_WARN("TmdlLoader: malformed part in ", relativePath.c_str());
       return nullptr;
     }
     // Ke (emissive materials) arrived with version 2; a v1 file has no such
     // field and its parts stay matte, which is exactly what they were.
-    if (version >= 2 && !in.bytes(mat.ke, sizeof(mat.ke))) {
+    if (version >= 2 && !in.numbers(mat.ke, sizeof(mat.ke) / 4)) {
       TYRA_WARN("TmdlLoader: malformed part in ", relativePath.c_str());
       return nullptr;
     }
@@ -267,8 +274,7 @@ std::unique_ptr<LeanObjMesh> TmdlLoader::parse(const std::vector<u8>& file,
     }
     mesh->shadowVertices.resize((size_t)shadowCorners * 3);
     if (shadowCorners &&
-        !in.bytes(mesh->shadowVertices.data(),
-                  (size_t)shadowCorners * 3 * sizeof(float))) {
+        !in.numbers(mesh->shadowVertices.data(), (size_t)shadowCorners * 3)) {
       TYRA_WARN("TmdlLoader: truncated shadow proxy in ",
                 relativePath.c_str());
       return nullptr;

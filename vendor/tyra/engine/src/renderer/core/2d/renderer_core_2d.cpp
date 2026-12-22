@@ -13,6 +13,7 @@
 */
 
 #include "renderer/core/paths/path1/frame_submission.hpp"
+#include "platform/hw_register.hpp"
 #include "renderer/core/2d/renderer_core_2d.hpp"
 #include <dma.h>
 #include <draw.h>
@@ -41,7 +42,7 @@ bool path3FencePending = false;
 namespace {
 
 RendererCore2D* chainOwner = nullptr;
-volatile u32* const kVif1Stat = reinterpret_cast<volatile u32*>(0x10003C00);
+volatile u32* const kVif1Stat = TYRA_HW_REGISTER(0x10003C00);
 constexpr u32 kVif1Busy = 0x1F000003;  // FQC (FIFO qwords) | VPS (VIF state)
 constexpr u32 kDmaCnt = 1U << 28;
 constexpr u32 kDmaEnd = 7U << 28;

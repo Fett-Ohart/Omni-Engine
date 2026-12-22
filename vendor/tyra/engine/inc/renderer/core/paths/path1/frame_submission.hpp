@@ -1,6 +1,7 @@
 /* Modified by TyraX: ordered frame recording adapters. Apache 2.0. */
 #pragma once
 #include <packet2.h>
+#include "platform/hw_register.hpp"
 #include <draw.h>
 #include <dma.h>
 #include "vif1_queue.hpp"
@@ -39,7 +40,7 @@ inline void frameSendPacket(packet2_t* packet, int channel, bool flush) {
     // DMA idle alone can leave the final FLUSHA waiting in the VIF FIFO.
     Vif1Queue::recordBarrier();
     Vif1Queue::drain();
-    volatile u32* const stat = reinterpret_cast<volatile u32*>(0x10003c00);
+    volatile u32* const stat = TYRA_HW_REGISTER(0x10003c00);
     while (*stat & 0x1f000003) {}
 
   }

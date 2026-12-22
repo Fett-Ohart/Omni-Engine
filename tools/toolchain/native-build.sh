@@ -119,6 +119,13 @@ drop_dirs() {
 
 mkdir -p "$ENGINE" "$PROJECT/bin" "$PROJECT/obj"
 
+# TYRAX_ASSETS_ONLY=1 fills bin/ with the game's files (resources, project VU
+# headers, encoded sounds) and compiles nothing for the PS2: what a build for
+# another console needs from here (tools/ps3/build.sh). It leaves the PS2
+# objects and their markers alone.
+ASSETS_ONLY=${TYRAX_ASSETS_ONLY:-0}
+
+if [ "$ASSETS_ONLY" != 1 ]; then
 TOOLCHAIN_MARKER="$PS2DEV_ROOT/.tyrax-toolchain"
 ENGINE_TOOLCHAIN_MARKER="$ENGINE_ROOT/.tyrax-toolchain"
 if [ ! -f "$ENGINE_TOOLCHAIN_MARKER" ] \
@@ -171,6 +178,7 @@ fi
 # objects, and a changed Makefile must invalidate the old compiler flags.
 # An unchanged engine is a cheap no-op now that its archive target is real.
 "$MAKE_TOOL" -C "$ENGINE" -j"$(getconf _NPROCESSORS_ONLN)" NATIVE_DEBUG_FLAGS="$NATIVE_DEBUG_FLAGS"
+fi  # ASSETS_ONLY
 
 # Project-authored VU programs are host C++, just as in the Docker backend.
 if find "$PROJECT/src/vu" "$PROJECT/src/vu0" -maxdepth 1 -name '*.cpp' \
@@ -193,6 +201,10 @@ if find "$PROJECT/src/vu" "$PROJECT/src/vu0" -maxdepth 1 -name '*.cpp' \
   "$VUGEN" "$PROJECT/src/gen" "$PROJECT/inc/scripts"
 fi
 
+if [ "$ASSETS_ONLY" = 1 ]; then
+  "$MAKE_TOOL" -C "$PROJECT" ENGINEDIR="$ENGINE" \
+    TYRA_MAKEFILE="$ENGINE_SOURCE/Makefile.base" resources
+else
 echo "[editor] Compiling natively (PS2DEV + OpenVCL)..."
 # Docker's make recipe leaves the unstripped symbol ELF executable. On a
 # Windows bind mount Docker Desktop can record that file as uid 0/mode 0755, so
@@ -205,6 +217,7 @@ done
 "$MAKE_TOOL" -C "$PROJECT" -j"$(getconf _NPROCESSORS_ONLN)" \
   ENGINEDIR="$ENGINE" TYRA_MAKEFILE="$ENGINE_ROOT/Makefile.base" \
   NATIVE_DEBUG_FLAGS="$NATIVE_DEBUG_FLAGS"
+fi  # ASSETS_ONLY
 
 # Sound effects: the make resources phase copied the WAV sources into bin/;
 # convert only stale targets, then remove source and orphaned copies.
@@ -248,7 +261,7 @@ while IFS= read -r -d '' out; do
 done < <(find "$PROJECT/bin/sfx" -maxdepth 3 -type f -name '*.adpcm' -print0 2>/dev/null)
 
 # Rebuild drops obj/, including its identity; restore it after a successful build.
-cp "$TOOLCHAIN_MARKER" "$GAME_TOOLCHAIN_MARKER"
+[ "$ASSETS_ONLY" = 1 ] || cp "$TOOLCHAIN_MARKER" "$GAME_TOOLCHAIN_MARKER"
 if [ -n "$PROJECT_HOST" ]; then
   # Keep Windows-side runtime channels (Live Link/debugger/launch markers) and
   # timestamps intact. Only new or changed generated outputs travel back.
@@ -260,4 +273,8 @@ if [ -n "$PROJECT_HOST" ]; then
   fi
   PROJECT=$PROJECT_HOST
 fi
-echo "[editor] Native build complete: $PROJECT/bin"
+if [ "$ASSETS_ONLY" = 1 ]; then
+  echo "[editor] Game files ready: $PROJECT/bin"
+else
+  echo "[editor] Native build complete: $PROJECT/bin"
+fi

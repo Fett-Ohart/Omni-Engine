@@ -95,6 +95,7 @@ that only touch the PS2 side are offered back upstream.
 | 85 | Modern path, all off or unchanged by default: Sharp Enough built in (the 3D's size follows the graphics card's own time; heads-ups with `brace` and `release`), any frame rate and adaptive sync with `Pc::frameRate()`, far shadows by turns, a pipeline for each material, soft particles (`Material::Haze`), reflections (`Material::Mirror`, water, `Scene::mirrors`), the time of year (`Scene::spring`, `autumn`, `bare`, `snow`, `roofs`), low fog, wet ground and wind (`Scene::mist`, `wet`, `wind`), colour moods, background blur and lens flare. 2.28.0 | PC target (no PS2 or Xbox change) |
 | 87 | The front page: a detailed street in the Modern look, and Sharp Enough measured as a plugin and built in | Docs (no engine change) |
 | 88 | The front page: newer pictures of the detailed street, with see-through glass | Docs (no engine change) |
+| 90 | The PS3 target, an experiment: `vendor/tyra/ps3` (PSL1GHT), `tools/ps3`, *Build > Build for PS3* and `--build-ps3`; loaders turn numbers round on a big-endian console and bare register addresses go through `TYRA_HW_REGISTER` (both nothing elsewhere). Cars draw their wheels again: since #83 a wheel model that kept only its strip was skipped | PS3 target; fix in generated code for every platform (PS2 engine code the same but for line numbers in asserts) |
 | 91 | The front page: the street by evening again, with lamps that throw shadows | Docs (no engine change) |
 
 ## Platform rule
