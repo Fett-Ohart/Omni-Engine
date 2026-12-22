@@ -39,8 +39,10 @@ std::vector<ScreenBatch> screenBatches;
 Mood screenColours;
 
 // The letters of one font at one size, drawn at just that size to be sharp.
+// Those over kExact, as titles are on a 4K screen, share one big page each.
 struct FontPage {
-  static constexpr int kSide = 1024;
+  static constexpr int kExact = 90, kBig = 180;
+  int side = 1024;
   int texture = -1;  // and `set` in pc_modern_vk.cpp
   float rise = 0;    // from the top of a line to the letters' feet
   std::map<int, stbtt_packedchar> letters;
@@ -54,13 +56,14 @@ constexpr struct {
 } kLetters[] = {{0x20, 95}, {0xA0, 224}, {0x2013, 2}, {0x2018, 2}, {0x201C, 2}, {0x2022, 1}, {0x2026, 1}, {0x20AC, 1}};
 
 int fontPage(int px, bool bold) {
-  px = std::clamp(px, 8, 90);
+  px = px > FontPage::kExact ? FontPage::kBig : std::max(px, 8);
   const auto [at, fresh] = fontPageOf.try_emplace(px * 2 + bold, static_cast<int>(fontPages.size()));
   if (!fresh) return at->second;
   const unsigned char* file = bold ? modern_font_bold : modern_font_plain;
-  const int side = FontPage::kSide;
+  const int side = px > FontPage::kExact ? 2048 : 1024;
   std::vector<unsigned char> gray(static_cast<size_t>(side) * side), rgba(gray.size() * 4, 255);
   FontPage p;
+  p.side = side;
   stbtt_pack_context pack;
   stbtt_PackBegin(&pack, gray.data(), side, side, 0, 2, nullptr);
   if (px < 28) stbtt_PackSetOversampling(&pack, 2, 1);
@@ -79,6 +82,11 @@ int fontPage(int px, bool bold) {
   p.texture = makeTexture(side, side, rgba.data());
   fontPages.push_back(p);
   return at->second;
+}
+// How much larger than on their page the letters are to be.
+float fontGrows(float px) {
+  const auto size = static_cast<float>(std::lround(px));
+  return size > FontPage::kExact ? size / FontPage::kBig : 1;
 }
 
 // One letter from UTF-8, moving `k` on.
@@ -157,24 +165,27 @@ float textWidth(const std::string& text, float px, bool bold) {
     else if (const auto l = p.letters.find(c); l != p.letters.end()) x += l->second.xadvance;
     most = std::max(most, x);
   }
-  return most;
+  return most * fontGrows(px);
 }
 
 void text(const std::string& words, float x, float y, float px, const float rgba[4], bool bold) {
   const int page = fontPage(static_cast<int>(std::lround(px)), bold);
   const FontPage& p = fontPages[static_cast<size_t>(page)];
-  float ax = std::round(x), ay = std::round(y + p.rise);
+  const float grows = fontGrows(px), left = std::round(x);
+  float ax = 0, ay = std::round(y + p.rise * grows);  // ax: along the line, in the page's size
   for (size_t k = 0; k < words.size();) {
     const int c = nextLetter(words, k);
     if (c == '\n') {
-      ax = std::round(x), ay += std::round(px * 1.25F);
+      ax = 0, ay += std::round(px * 1.25F);
       continue;
     }
     auto l = p.letters.find(c);
     if (l == p.letters.end()) l = p.letters.find('?');
     stbtt_aligned_quad q;
-    float down = ay;
-    stbtt_GetPackedQuad(&l->second, FontPage::kSide, FontPage::kSide, 0, &ax, &down, &q, 0);
+    float down = 0;
+    stbtt_GetPackedQuad(&l->second, p.side, p.side, 0, &ax, &down, &q, 0);
+    for (float* e : {&q.x0, &q.x1}) *e = left + *e * grows;
+    for (float* e : {&q.y0, &q.y1}) *e = ay + *e * grows;
     const ScreenVertex a = inked(q.x0, q.y0, q.s0, q.t0, rgba), b = inked(q.x1, q.y0, q.s1, q.t0, rgba),
                        d = inked(q.x0, q.y1, q.s0, q.t1, rgba), e = inked(q.x1, q.y1, q.s1, q.t1, rgba);
     const ScreenVertex six[6] = {a, b, e, a, e, d};

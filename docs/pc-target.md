@@ -316,6 +316,9 @@ validation layers.
   `p00011.png`. Running and turning in the RPG's village they came out at 30.7
   dB, against 22.9 for the picture before shown twice. Look at 4K
   as well: drawn outlines (`Scene::ink`) are three dots wide there, one at 720.
+  `modern_ways` is drawn shifted to the first sample of each dot, whose depth
+  is the one kept: a dot with a body's depth and no way would be taken for
+  something standing still, and leave a trace beside the body.
   On a Radeon RX 6800 at 4K a made-up picture takes 2.0 to 2.4 ms, and turning
   round, 60 drawn a second came out as 120 evenly spaced ones.
 - **Light that lives.** `Scene::bounce` lets lit walls and ground shine back on
