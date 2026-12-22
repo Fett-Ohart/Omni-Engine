@@ -37,6 +37,55 @@ things in it, wire up what happens in a visual graph, and press one key to play.
 > [docs/omni-changes.md](docs/omni-changes.md). Where this page and the guides
 > say *TyraX*, they describe a part Omni shares with it.
 
+## See it running
+
+<p align="center">
+  <img src="docs/img/show-village-walk.webp" alt="A fox in a red scarf walks through a village of timber-framed houses with red and mossy roofs. Long grass moves in the wind, a campfire burns and trees and mountains stand in the distance." width="100%">
+  <br>
+  <sub><b>The Modern look, on PC.</b> The village of Rune Paw's own RPG, early in development. Grass that moves, sun shadows, water, clouds and drawn outlines on buildings.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/img/show-day-to-night.webp" alt="The same village as the hours fly by: afternoon light turns to sunset and then to a starry night, with the windows, door lamps and campfire glowing." width="100%">
+  <br>
+  <sub><b>Day turns to night.</b> The sun moves, and sky, light, fog and shadows follow. Lamps and windows light up the walls around them.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/img/show-house-insides.jpg" alt="Six furnished rooms: an inn with beds and a bar, a smithy with a forge, a shop, a herb house with a steaming cauldron, a fisher's home and a bedroom." width="100%">
+  <br>
+  <sub><b>Every house has an inside.</b> Six rooms from the same village, with fires that light the room.</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/img/show-car.webp" alt="Motor District: an orange muscle car speeds down a city street with blue nitrous flames, past traffic lights and brick buildings."></td>
+    <td width="50%"><img src="docs/img/show-aster.webp" alt="Aster, the Tide Observatory: the camera glides over a garden with blue pools, cypress trees and lit lamps towards a domed observatory."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>The Classic look:</b> <a href="examples/vehicle-playground">Motor District</a>. Driveable cars, traffic lights that notice when you run them, and damage.</sub></td>
+    <td align="center"><sub><b>The Classic look:</b> <a href="examples/showcase">Aster, the Tide Observatory</a>. A garden to walk through, with its own camera film at the start.</sub></td>
+  </tr>
+</table>
+
+Both of these come with the engine and are made for a real PlayStation 2. They
+were filmed here from their PC builds.
+
+### Why use it
+
+- **One project, three systems.** The same project builds for PC, PlayStation 2 and the original Xbox.
+- **Classic or Modern, per project.** *Classic* is the console look, the same on all three systems. *Modern* is
+  the newer look for PC games. The editor shows it while you build, but for now a
+  Modern game itself is written in C++ ([how it works](docs/modern-view.md)).
+- **Press one key and play.** The editor stays connected while the game runs, so you can move things and change logic without starting over.
+- **No code needed to start** a Classic game. Wire up what happens in a visual graph, and write C++ when you want more.
+- **Built for small machines.** A PlayStation 2 has 32 MB of memory, and the tricks that make a city fit in there help everywhere.
+- **Free and open source.** Use it, change it, sell what you make with it.
+
+**Also from Rune Paw:** using Godot instead? [Sharp Enough](https://github.com/Fett-Ohart/Sharp-Enough)
+is our free plugin that keeps a game smooth by lowering the 3D sharpness just
+enough when the graphics card falls behind.
+
 ## One project, three systems
 
 <p align="center">
@@ -84,7 +133,8 @@ On top of what it shares with TyraX, Omni has:
 Every change, one row per merged pull request, is listed in
 [docs/omni-changes.md](docs/omni-changes.md).
 
-Screenshots on this page come from the engine's example projects only.
+Pictures on this page come from the engine's example projects, except the village
+and its rooms, which are from Rune Paw's own RPG.
 
 ---
 
