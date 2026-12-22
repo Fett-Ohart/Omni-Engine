@@ -27,7 +27,8 @@ layout(set = 0, binding = 0, std140) uniform SceneBlock {
   // What mirrors and water show (pc_modern_mirror.hpp).
   vec4 clip;        // in a mirror's picture: the plane it stops at
   vec4 mirrorSize[3];  // each picture: from gl_FragCoord to a place in it, and the last one used
-  vec4 mirrorMore;  // x = the water's picture or -1, y = waves, z = its smallest mip
+  vec4 mirrorMore;  // x = the water's picture or -1, y = waves, z = its smallest mip,
+                    // w = how gusty the wind is on the water
   vec4 moon[2];      // where in the sky, how wide in radians (half)
   vec4 moonColor[2]; // w: 0 = new .. 1 = full
   vec4 moonLight;    // of the second one: it throws no shadows; w = moons in the sky
@@ -44,9 +45,10 @@ layout(set = 0, binding = 3, std430) readonly buffer Skins { mat4 joint[]; } ski
 struct Lamp { vec4 at, color; };
 layout(set = 0, binding = 4, std430) readonly buffer Lamps { Lamp lamp[]; } all;
 layout(set = 0, binding = 5, std430) readonly buffer LampMap { uint of[]; } lampMap;
-layout(set = 0, binding = 6) uniform sampler2D uMirror0;
-layout(set = 0, binding = 7) uniform sampler2D uMirror1;
-layout(set = 0, binding = 8) uniform sampler2D uMirror2;
+layout(set = 0, binding = 6, std430) readonly buffer Ripples { vec4 at; float high[]; } ripples;
+layout(set = 0, binding = 7) uniform sampler2D uMirror0;
+layout(set = 0, binding = 8) uniform sampler2D uMirror1;
+layout(set = 0, binding = 9) uniform sampler2D uMirror2;
 layout(push_constant) uniform P {
   int skin;      // first joint, or -1
   int cascade;   // shadow map being drawn, or -1

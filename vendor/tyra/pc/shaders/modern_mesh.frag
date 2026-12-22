@@ -21,6 +21,18 @@ vec3 mirrored(int which, vec2 shift, float lod) {
   lod = min(lod, s.mirrorMore.z);
   return which == 0 ? textureLod(uMirror0, uv, lod).rgb : which == 1 ? textureLod(uMirror1, uv, lod).rgb : textureLod(uMirror2, uv, lod).rgb;
 }
+// Rings on the water (pc_modern_ripples.hpp): how it slopes here, x and z.
+float ringAt(ivec2 c) { return ripples.high[c.y * 256 + c.x]; }
+vec2 ringSlope(ivec2 c) { return vec2(ringAt(c + ivec2(1, 0)) - ringAt(c - ivec2(1, 0)), ringAt(c + ivec2(0, 1)) - ringAt(c - ivec2(0, 1))); }
+vec2 rings(vec2 xz) {
+  if (ripples.at.w < 0.5) return vec2(0.0);
+  vec2 q = (xz - ripples.at.xy) / ripples.at.z;
+  if (min(q.x, q.y) < 2.0 || max(q.x, q.y) > 252.0) return vec2(0.0);
+  ivec2 c = ivec2(floor(q));
+  vec2 f = q - vec2(c);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(ringSlope(c), ringSlope(c + ivec2(1, 0)), f.x), mix(ringSlope(c + ivec2(0, 1)), ringSlope(c + ivec2(1, 1)), f.x), f.y) / (2.0 * ripples.at.z);
+}
 // A repeating picture at two sizes, so that the eye finds no pattern.
 vec3 paint(sampler2D from, vec2 at, float mixed) {
   vec3 a = texture(from, at).rgb, b = texture(from, mat2(0.80, 0.60, -0.60, 0.80) * at * 0.37 + 0.31).rgb;
@@ -154,8 +166,11 @@ void main() {
     float hx = fbm((q + vec2(e, 0)) * 0.55 + flow) + 0.5 * fbm((q + vec2(e, 0)) * 1.7 - flow * 0.8);
     float hz = fbm((q + vec2(0, e)) * 0.55 + flow) + 0.5 * fbm((q + vec2(0, e)) * 1.7 - flow * 0.8);
     float fade = 1.0 / (1.0 + distance(vWorld, s.eye.xyz) * 0.02);
-    fade *= 0.16 * s.mirrorMore.y;
-    n = normalize(vec3((h0 - hx) / e * fade, 1.0, (h0 - hz) / e * fade));
+    // Gusts run over it in patches: rough where one is, smoother beside it.
+    float rough = s.mirrorMore.y * mix(1.0, 0.45 + 1.7 * gust(q), s.mirrorMore.w);
+    fade *= 0.16 * rough;
+    vec2 ring = rings(q);
+    n = normalize(vec3((h0 - hx) / e * fade - ring.x, 1.0, (h0 - hz) / e * fade - ring.y));
     float depth = max(vWorld.y - ground(vWorld.xz).x, 0.0);
     // Past the ground picture the mesh says how deep it is.
     vec2 off = abs(vWorld.xz - s.player.xz);
@@ -171,7 +186,6 @@ void main() {
       // What stands over the water, broken up by the waves: they stretch it
       // towards the eye, and the higher they are the less of it is left.
       int which = int(s.mirrorMore.x);
-      float rough = s.mirrorMore.y;
       vec2 at = mirrorShift(n, vec3(0, 1, 0)) * 0.35;
       seen = vec3(0.0);
       for (int k = -2; k <= 2; k++) seen += mirrored(which, at + vec2(0.0, float(k) * 0.006 * rough), rough * 1.4) * (3.0 - abs(float(k)));

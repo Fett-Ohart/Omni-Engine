@@ -238,6 +238,12 @@ validation layers.
   goes soft, and what is sharp keeps a clean edge. `Scene::flare` lets the sun
   play in the lens while nothing stands before it. All three are off by default
   and then cost nothing.
+- **Moving water.** Name what touches the water in `Scene::stirs` (where, how
+  wide, how hard): what `falls` in makes ring after ring, what pushes with every
+  picture gets a wake. A square of 36 metres round the player really moves
+  (`src/pc_modern_ripples.hpp`, on the processor, and only while something
+  does). Gusts of `Scene::wind` make the waves of `Scene::waves` run over the
+  water in patches; with no wind set they are even, as before.
 - **The time of year.** `Scene::spring`, `autumn`, `bare` and `snow`, each 0 to
   1 and 0 by default: fresher green with more flowers, turning leaves and
   straw, leaves fallen from the trees, and snow on whatever faces up. Nobody

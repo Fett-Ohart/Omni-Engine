@@ -39,6 +39,7 @@
 #include "pc_vk_internal.hpp"
 #include "pc_modern_hide.hpp"
 #include "pc_modern_lamps.hpp"
+#include "pc_modern_ripples.hpp"
 #include "pc_modern_simpler.hpp"
 #include "pc_paint.hpp"
 #include "pc_modern_screen.hpp"
@@ -58,7 +59,7 @@ constexpr uint32_t kShadowSize = 2048;
 constexpr int kCascades = 3;
 constexpr int kBloomMips = 6;
 constexpr int kMirrorPictures = 3;  // as in modern_common.glsl, like the binding of the first
-constexpr uint32_t kFirstMirror = 6;
+constexpr uint32_t kFirstMirror = 7;
 
 void check(VkResult r, const char* what) {
   if (r == VK_SUCCESS) return;
@@ -242,7 +243,7 @@ struct Growing {
   Buf buf;
   VkDeviceSize room = 0;
 };
-Growing jointBuf[kFrameSlots], lampBuf[kFrameSlots], lampMap[kFrameSlots];
+Growing jointBuf[kFrameSlots], lampBuf[kFrameSlots], lampMap[kFrameSlots], rippleBuf[kFrameSlots];
 Img shadowMap;
 VkImageView shadowLayer[kCascades];
 Img msColor, msDepth, flatDepth, corner, soft, hdr;  // hdr: the resolved picture, with mips for glow
@@ -865,7 +866,7 @@ void prepare() {
     bindBuffer(sceneSet[i], 0, sceneBuf[i].buffer, sizeof(SceneBlock));
     bindImage(sceneSet[i], 1, shadowSampler, shadowMap.view,
               VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
-    give(jointBuf[i], sceneSet[i], 3, nullptr, 0), give(lampBuf[i], sceneSet[i], 4, nullptr, 0), give(lampMap[i], sceneSet[i], 5, nullptr, 0);
+    give(jointBuf[i], sceneSet[i], 3, nullptr, 0), give(lampBuf[i], sceneSet[i], 4, nullptr, 0), give(lampMap[i], sceneSet[i], 5, nullptr, 0), give(rippleBuf[i], sceneSet[i], 6, nullptr, 0);
   }
   toneSet = newSet(texLayout);
   smallSet = newSet(texLayout);
@@ -1984,6 +1985,9 @@ void render(const Scene& sc) {
   counted.lamps = static_cast<int>(lamps.all.size() / 8);
   give(lampBuf[slot], sceneSet[slot], 4, lamps.all.data(), lamps.all.size() * 4);
   give(lampMap[slot], sceneSet[slot], 5, lamps.map.data(), lamps.map.size() * 4);
+  static Ripples ripples;
+  ripples.pass(sc.time, sc.player, sc.stirs);
+  give(rippleBuf[slot], sceneSet[slot], 6, ripples.out.data(), ripples.out.size() * 4);
   set4(b.lampAt, lamps.x, lamps.z, 0, 0);
   set4(b.cloud, now.cloud[0], now.cloud[1], now.cloud[2], static_cast<float>(counted.lamps));
   set4(b.player, sc.player[0], sc.player[1], sc.player[2], sc.grassRadius);
@@ -2004,7 +2008,7 @@ void render(const Scene& sc) {
     v.h = std::clamp(static_cast<int>(static_cast<float>(drawH) * size), 1, mirrorH);
   }
   counted.mirrors = static_cast<int>(mirrorViews.size());
-  set4(b.mirrorMore, -1, std::clamp(sc.waves, 0.0F, 3.0F), static_cast<float>(mirrorMips - 1), 0);
+  set4(b.mirrorMore, -1, std::clamp(sc.waves, 0.0F, 3.0F), static_cast<float>(mirrorMips - 1), std::clamp(std::hypot(sc.wind[0], sc.wind[1]) * 1.4F - 0.14F, 0.0F, 1.0F));
   for (size_t k = 0; k < mirrorViews.size(); k++) {
     SceneBlock m = b;
     const MirrorView& v = mirrorViews[k];
