@@ -565,6 +565,8 @@ Each line links to its guide; the full index is [docs/README.md](docs/README.md)
   objects, and [two-player shared or split screen](docs/multiplayer.md).
 - **[Conversations](docs/conversations.md)** — people who talk, answers to pick,
   conditions, and a memory of what was said, with a voice recording for any line.
+  A game that keeps its story in its own files gets a [Story Map](docs/story-map.md)
+  of its conversations and quests.
 - **World state** — [areas](docs/areas.md),
   [streaming layers](docs/streaming-layers.md),
   [world facts](docs/world-facts.md), runtime spawning and the

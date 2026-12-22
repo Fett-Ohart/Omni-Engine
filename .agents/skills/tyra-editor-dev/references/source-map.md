@@ -19,7 +19,10 @@ Read when you need to find which file owns something, or before adding a file. L
 | `mateditor_ui.cpp` | 3.9k | Material Editor (.mtl, paint layers + own undo, map bake, UV validator, texture hot reload) | runtime-rendering-and-meshes |
 | `devkit_ui.cpp` | 3.8k | Devkit host side: channel ticks, Debugger, time machine, error modal, Remote Pad, ui-script tick | devkit-runner-and-network |
 | `chat_ui.cpp` | 1.8k | AI Assistant window + Edit/Command tools | ai-features |
-| `conversations_ui.cpp` | 780 | Tools > Conversations window + the Properties row's helpers | flow-graph-input-player |
+| `conversations_ui.cpp` | 850 | Tools > Conversations window + the Properties row's helpers | flow-graph-input-player |
+| `boxmap.cpp/.hpp` | 400 | Boxes with lines, laid out by themselves: the maps of Conversations and Story Map | - |
+| `story.cpp/.hpp` | 900 | Story files outside the project (`story.txt`, `.talk`, `quests.json`): reading, writing, checks, undo; tested by `tools/verify-story.cpp` | docs/story-map.md |
+| `story_ui.cpp` | 870 | Tools > Story Map window | docs/story-map.md |
 | `facts_ui.cpp` | 1.5k | World Facts window | flow-graph-input-player |
 | `prefab_ui.cpp` | 550 | Tools > Prefabs | procedural-and-prefabs |
 | `particle_ui.cpp` | 480 | Tools > Particle Editor | runtime-rendering-and-meshes |

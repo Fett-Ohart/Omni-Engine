@@ -20,6 +20,7 @@ under it as that release's notes, and the release's own page carries the date.
 - **River banks look wet.** The earth just above a river in a Modern game is darker, and no pale band runs along the water at night any more.
 - **Lakes at any height.** Mountain lakes, ponds and pools in a Modern game mirror the world round them, each at its own height, not only the river or sea.
 - **The painted look, checked.** `tools/pc-style-check.py` holds models and pictures against the measurable rules of docs/pc-style.md: no half metals, no black or white, nothing shiny that shouldn't be.
+- **Story Map.** *Tools > Story Map* shows conversations and quests as boxes with lines between them, for a game that keeps its story in files of its own: pull a line to lead somewhere else, and a running game can show the change at once. *Tools > Conversations* has the same map for the conversations of a project.
 - **In-between pictures.** A Modern game can show a made-up picture between every two drawn ones: twice as many on the screen for little work. Controls answer a moment later, so it is off unless a game asks for it (`Scene::between`).
 
 ## 2.30.0
