@@ -573,7 +573,10 @@ void nextPicture() {
     if (g.tex.where.block >= 0) {
       PicBlock& b = picBlocks[static_cast<size_t>(g.tex.where.block)];
       giveBack(b.room, g.tex.where);
-      if (b.room.size() == 1 && b.room.begin()->second >= kPicBlock) {  // empty: the memory goes back
+      // Empty: the memory goes back, except for two spare ones. Asking the
+      // card for a block takes long enough to be seen.
+      const auto empty = [](const PicBlock& q) { return q.memory && q.room.size() == 1 && q.room.begin()->second >= kPicBlock; };
+      if (empty(b) && std::count_if(picBlocks.begin(), picBlocks.end(), empty) > 2) {
         vkFreeMemory(device(), b.memory, nullptr);
         b = PicBlock{};
       }
