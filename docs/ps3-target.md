@@ -17,7 +17,7 @@ PS3 yet**.
 
 | What | Emulator | Notes |
 |---|---|---|
-| Cube, party, hello | yes, also on a real graphics card (Radeon RX 6800) | cube and party hold 60 frames a second there |
+| Cube, party, hello | yes, also on a desktop graphics card | cube and party hold 60 frames a second there |
 | Editor-made games: showcase, two-players, mirror-room, cube | yes | the picture matches the PC target's |
 | Textures, fog, vertex lights, baked light, additive glow, text, menus, water | yes | |
 | Skeletal animation | yes | on the main processor, like the PC |

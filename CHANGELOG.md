@@ -11,6 +11,7 @@ under it as that release's notes, and the release's own page carries the date.
 ## 2.28.0
 
 - **An experiment: games made in Omni can be built for the PlayStation 3**, with the open-source PSL1GHT kit and from the command line ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/ps3-target.md)). The showcase and other examples run in the RPCS3 emulator with animation, sound and the controller. It has not been tried on a real console yet. PS2, Xbox and PC games are not affected.
+- **Cars have their wheels again.** Since 2.27.0 a car whose wheels were stored in the compact form was drawn without them, on every platform. Build the game again to get the fix.
 
 ## 2.27.0
 
