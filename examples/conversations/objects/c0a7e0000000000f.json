@@ -1,0 +1,1 @@
+{ "id": "c0a7e0000000000f", "name": "leaves-1", "type": "sphere", "position": [15, 3.2, -6], "rotation": [0, 0, 0], "scale": [3.2, 3.4, 3.2], "color": [0.27, 0.52, 0.24], "physics": false, "collision": "none" }

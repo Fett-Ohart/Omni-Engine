@@ -1,0 +1,4 @@
+# Nobody says this one: the words on a board.
+
+: start
+> VILLAGE NOTICE: the gate behind the house is stuck. Ask Tom.

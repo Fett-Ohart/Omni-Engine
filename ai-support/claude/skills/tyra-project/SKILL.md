@@ -92,6 +92,7 @@ tyrax-editor binary lives.)
 | `--dump-graph <projectDir> <object> [scene]` | Print one object's flow graph as JSON |
 | `--apply-graph <projectDir> <object> <graph.json> [scene] [--append]` | Validate a graph JSON and write it into the object |
 | `--ai-graph <projectDir> <object> <prompt\|file> [scene] [--backend claude\|copilot\|openai] [--model m] [--thinking]` | Generate a flow graph with an AI backend (see tyra-flowgraph) |
+| `--talk <projectDir> <name> [file.txt]` | Print a conversation (Tools > Conversations: who says what, the answers, conditions) as text; with a file, replace or create it. Give it to an object with `"conversation": "<name>"` |
 | `--refresh-gen <projectDir>` | Regenerate the game sources (and bake menus) without building - the fast codegen check |
 | `--export-iso <projectDir>` | Write the bootable `<name>.iso` from an already-built `bin/` (build first) |
 | `--debug-run <projectDir> [--no-build] [--rebuild] [--enable]` | Script debugger (docs/script-debugger.md): build, run in PCSX2 and serve GDB until the emulator closes; `--enable` switches the debugger on in the project first. `--debug-serve <projectDir> [--pine-slot N]` serves a game launched elsewhere |

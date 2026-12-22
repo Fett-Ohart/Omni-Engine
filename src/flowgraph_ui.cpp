@@ -1465,6 +1465,23 @@ void App::drawFlowGraphWindow() {
                     ImGui::TextDisabled("Add sequences in\nTools > Cutscene Director.");
                 endCombo();
             }
+        } else if (t->strKind == FlowParamKind::ConversationName) {
+            const char* none = t->trigger ? "<any>" : "<none>";
+            if (beginCombo("Conversation", n.str.empty() ? none : n.str.c_str(), t->strTip)) {
+                if (ImGui::Selectable(none, n.str.empty())) {
+                    n.str.clear();
+                    changed = true;
+                }
+                for (const talks::Conversation& c : project_.conversations) {
+                    if (ImGui::Selectable(c.name.c_str(), c.name == n.str)) {
+                        n.str = c.name;
+                        changed = true;
+                    }
+                }
+                if (project_.conversations.empty())
+                    ImGui::TextDisabled("Add one in\nTools > Conversations.");
+                endCombo();
+            }
         } else if (t->strKind == FlowParamKind::CreditsName) {
             if (beginCombo("Credits", n.str.empty() ? "<none>" : n.str.c_str(),
                                       t->strTip)) {

@@ -36,6 +36,9 @@ layout(set = 0, binding = 0, std140) uniform SceneBlock {
 } s;
 // Drawing what a mirror shows, not what the eye sees.
 layout(constant_id = 0) const bool kMirrored = false;
+// Which material a pipeline is for (pc_modern.hpp), or -1 for any: one made for
+// its own leaves out what the others need, and that is most of the shader.
+layout(constant_id = 1) const int kMaterial = -1;
 layout(set = 0, binding = 1) uniform sampler2DArrayShadow uShadow;
 layout(set = 0, binding = 2) uniform sampler2D uGround;
 layout(set = 0, binding = 3, std430) readonly buffer Skins { mat4 joint[]; } skins;
@@ -47,6 +50,9 @@ layout(set = 0, binding = 5, std430) readonly buffer LampMap { uint of[]; } lamp
 layout(set = 0, binding = 6) uniform sampler2D uMirror0;
 layout(set = 0, binding = 7) uniform sampler2D uMirror1;
 layout(set = 0, binding = 8) uniform sampler2D uMirror2;
+// hash() of 256 x 256 whole places, repeating: noise() reads the four round a
+// spot at once, for a tenth of the work of making them up.
+layout(set = 0, binding = 9) uniform sampler2D uHash;
 layout(push_constant) uniform P {
   int skin;      // first joint, or -1
   int cascade;   // shadow map being drawn, or -1
@@ -56,6 +62,7 @@ layout(push_constant) uniform P {
   vec4 more;  // bumps, brush, moss, glowing
   vec4 tint;  // w: has a normal picture
 } p;
+#define MATERIAL (kMaterial >= 0 ? kMaterial : p.material)
 
 float hash(vec2 v) {
   vec3 q = fract(vec3(v.xyx) * 0.1031);
@@ -65,8 +72,8 @@ float hash(vec2 v) {
 float noise(vec2 v) {
   vec2 i = floor(v), f = fract(v);
   f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
-             mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+  vec4 q = textureGather(uHash, (i + 1.0) / 256.0);  // below left and right, above right and left
+  return mix(mix(q.w, q.z, f.x), mix(q.x, q.y, f.x), f.y);
 }
 float fbm(vec2 v) {
   float a = 0.5, r = 0.0;

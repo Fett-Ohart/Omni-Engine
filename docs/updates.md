@@ -13,7 +13,7 @@ editor rather than work on it.
 ## What a release carries
 
 Every release on the
-[releases page](https://github.com/Fett-Ohart/TyraX-Omni/releases) has these
+[releases page](https://github.com/Fett-Ohart/Omni-Engine/releases) has these
 assets (the two macOS ones whenever that release's macOS job could sign and
 notarize - see [Releasing for macOS](#releasing-for-macos)):
 

@@ -60,4 +60,10 @@ Host-only bake: `bake(Project, SceneData)` rasterizes a walkable-cell grid (terr
   3. **A computed fact has no slot** - it IS a query folded into readers (free, unwritable: validator rejects rules targeting one; Set Fact does not offer it).
   Enum/tier/scope/comparator tables are each ONE list read by serializer, codegen, widgets and tooltips. `cyclicQueries` exists so codegen does not recurse forever: such a query emits `false`.
 - `facts_ui.cpp` (~1.5k): Catalog / Queries / Rules / Scenarios / Blackboard tabs. Keeps the sectionJson guard (owns `Section::Facts`); renames go through `project::renameFactRefs` (graph nodes, query leaves, rule conditions/actions, scenario rows); `factValueWidget` is the single value presentation (a one-of-several fact shows its option NAME everywhere).
+- **Conversations** (docs/conversations.md, format 150): `conversation.hpp` (namespace `talks`) = parts -> steps -> answers, no ImGui; `conversation_codegen.inc` emits `inc/scripts/conversations.gen.hpp` + `src/gen/conversations.gen.cpp` ONLY while the project has one, through five template slots (`{{CONVERSATION_INCLUDE/USE/REACH/AIM/FRAME}}`) that expand to the old text otherwise - keep it that way, projects without one must stay byte-identical. Traps:
+  1. `talks::Player` (Try it) and the generated `advance()` are twins: change one, change both.
+  2. USE measures from the CAMERA and to the object's ORIGIN. A character's origin is its feet and in third person the camera hangs metres back, so `reach()` / `aim()` correct both, for talkers (and `reach()` for save points) only.
+  3. A Say step's `target` is its recording; its seconds are measured at codegen. A started sample cannot be stopped, so `hush()` sets the channel's volume to 0.
+  4. Letters are squeezed by `g_squeeze` to keep their shape in widescreen, like the HUD's.
+  5. Value/fact/part/sound renames must reach conversations: `renameFactRefs`, the asset browser's `swap`, `talks::rename`.
 - The Live Debugger's command carries fact overrides (bits 24-31 = count).

@@ -30,7 +30,7 @@ using Tyra::Platform::Pc::window;
 
 bool key(int k) {
   GLFWwindow* w = window();
-  return w && glfwGetKey(w, k) == GLFW_PRESS;
+  return w && !Tyra::Platform::Pc::overlay().typing && glfwGetKey(w, k) == GLFW_PRESS;
 }
 
 unsigned char axisToByte(float v) {

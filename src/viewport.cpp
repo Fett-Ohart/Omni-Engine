@@ -8231,7 +8231,7 @@ uint32_t Viewport::render(int width, int height, const std::vector<SceneObject>&
     if (overlays && usableHighlight_) {
         for (size_t oi = 0; oi < objects.size(); ++oi) {
             const SceneObject& o = objects[oi];
-            if (!o.usable || hiddenAt(oi)) continue;
+            if (!o.isUsable() || hiddenAt(oi)) continue;
             const Mat4 mvp = mul(viewProj, modelMatrix(o));
             draw(wireCube_, GL_LINES, mvp, usableHighlightCol_[0],
                  usableHighlightCol_[1], usableHighlightCol_[2]);

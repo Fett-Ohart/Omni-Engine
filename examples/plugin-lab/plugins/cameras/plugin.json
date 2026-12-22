@@ -1,0 +1,11 @@
+{
+  "api": 1,
+  "name": "Cameras",
+  "version": "1.0",
+  "about": "Shots that take over when their moment comes and glide from one to the next. P takes photos.",
+  "author": "Omni",
+  "settings": {
+    "photo_key": { "is": "p", "what": "The key for photo mode; empty for none" },
+    "glide": { "is": 1.0, "what": "Seconds from one shot to the next, where a shot doesn't say" }
+  }
+}

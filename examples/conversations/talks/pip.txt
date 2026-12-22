@@ -1,0 +1,18 @@
+# Pip only listens once Mara has spoken to you.
+
+: start
+[met_mara == 0] -> stranger
+You: Mara says your soup is getting cold.
+Pip (surprised): Oh no. Oh no, oh no!
+Pip (smile): Is it the one with the noodles?
+? Yes. -> noodles
+? No. -> beans
+
+: stranger
+Pip: I don't talk to people I don't know.
+
+: noodles
+Pip (smile): Then I'm going. After one more round!
+
+: beans
+Pip (angry): Then it can get as cold as it likes.

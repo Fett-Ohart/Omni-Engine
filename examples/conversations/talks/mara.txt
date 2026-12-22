@@ -1,0 +1,34 @@
+# Mara keeps the stall. She remembers you, sells apples and knows a secret.
+
+: start
+[met_mara != 0] -> again
+Mara (smile): Good morning! You're new here, aren't you?
+* set met_mara 1
+? I just arrived. -> new
+? What do you sell? -> shop
+
+: new
+Mara: Then mind the gate behind the house. It has been stuck for years.
+Mara (surprised): And if you see Pip, tell him his soup is getting cold!
+-> shop
+
+: again
+Mara (smile): Back again! You have {coins} coins, I can hear them from here.
+-> shop
+
+: shop
+Mara: One apple is one coin.
+? [coins >= 1] An apple, please. -> buy
+? [apples >= 1] I still have {apples}, thank you. ->
+? [gate_open != 0] The gate is open now. -> gate
+? Not today. ->
+
+: buy
+* add coins -1
+* add apples 1
+Mara (smile): There you go! That leaves you {coins}.
+? [coins >= 1] One more! -> buy
+? That's all. ->
+
+: gate
+Mara (surprised): Is it? Then Tom must like you. He never does anything for me.

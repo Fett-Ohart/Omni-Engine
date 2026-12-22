@@ -2,16 +2,18 @@
   <img src="docs/img/omni-opening.gif" alt="Omni's opening: glowing paw prints walk in, a paw with runes on its toes is stamped inside a ring with the words Rune Paw Games, then the ring closes in to become the O of OMNI with a green, an orange and a blue dot. Below it: A Rune Paw Games Engine. Small credit line: Based on TyraX by doctorspider42 and Tyra by h4570." width="100%">
 </p>
 
+<h1 align="center">Omni Engine</h1>
+
 <p align="center"><b>Make a game once. Play it on PC, PlayStation 2 and the original Xbox.</b></p>
 
 <p align="center">
-  <a href="https://github.com/Fett-Ohart/TyraX-Omni/releases/latest"><img src="https://img.shields.io/github/v/release/Fett-Ohart/TyraX-Omni?style=for-the-badge&label=release&color=6b4fb0&labelColor=0f3f44" alt="Latest release"></a>
-  <a href="https://github.com/Fett-Ohart/TyraX-Omni/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Fett-Ohart/TyraX-Omni/release.yml?branch=main&style=for-the-badge&label=release%20build&labelColor=0f3f44" alt="Release build status"></a>
+  <a href="https://github.com/Fett-Ohart/Omni-Engine/releases/latest"><img src="https://img.shields.io/github/v/release/Fett-Ohart/Omni-Engine?style=for-the-badge&label=release&color=6b4fb0&labelColor=0f3f44" alt="Latest release"></a>
+  <a href="https://github.com/Fett-Ohart/Omni-Engine/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Fett-Ohart/Omni-Engine/release.yml?branch=main&style=for-the-badge&label=release%20build&labelColor=0f3f44" alt="Release build status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-6b4fb0?style=for-the-badge&labelColor=0f3f44" alt="Apache-2.0 license"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Fett-Ohart/TyraX-Omni/releases/latest"><b>Download</b></a> ·
+  <a href="https://github.com/Fett-Ohart/Omni-Engine/releases/latest"><b>Download</b></a> ·
   <a href="#quickstart"><b>Quickstart</b></a> ·
   <a href="#gallery"><b>Gallery</b></a> ·
   <a href="#what-it-does"><b>Features</b></a> ·
@@ -20,20 +22,87 @@
   <a href="CHANGELOG.md"><b>Changelog</b></a>
 </p>
 
-**Omni** is a game engine with its own editor. You build the world by placing
+**Omni Engine**, or Omni for short, is a game engine with its own editor. You build the world by placing
 things in it, wire up what happens in a visual graph, and press one key to play.
 
 <p align="center">
   <img src="docs/img/omni-editor.png" alt="The Omni editor in its Rune Paw look, deep teal with purple highlights: tabs for Scene, Logic, Cinema and UI & HUD in the middle of the top bar, named buttons down the left side, the list of objects, the 3D view of the Motor District example with a car selected, and the car's properties on the right." width="100%">
 </p>
 
-> **Where it comes from.** Omni (the repository is called TyraX-Omni) is made by
-> Rune Paw Games. It is based on [TyraX](https://github.com/doctorspider42/tyraX) by doctorspider42, which is built
+> **Where it comes from.** Omni Engine is made by Rune Paw Games (it was called
+> TyraX Omni before). It is based on [TyraX](https://github.com/doctorspider42/tyraX) by doctorspider42, which is built
 > on the [Tyra](https://github.com/h4570/tyra) engine by h4570, and it would not
 > exist without their work. It is an independent project, not affiliated with or
 > endorsed by either author. What changed from TyraX is listed in
 > [docs/omni-changes.md](docs/omni-changes.md). Where this page and the guides
 > say *TyraX*, they describe a part Omni shares with it.
+
+## See it running
+
+<p align="center">
+  <img src="docs/img/show-village-walk.webp" alt="A fox in a red scarf walks through a village of timber-framed houses with red and mossy roofs. Long grass moves in the wind, a campfire burns and the walk leads between two houses, out to open fields and a river." width="100%">
+  <br>
+  <sub><b>The Modern look, on PC.</b> The village of Rune Paw's own RPG, early in development. Grass that moves, sun shadows, water, clouds and drawn outlines on buildings.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/img/show-day-to-night.webp" alt="The same village as the hours fly by: afternoon light turns to sunset and then to a starry night, with the windows, door lamps and campfire glowing." width="100%">
+  <br>
+  <sub><b>Day turns to night.</b> The sun moves, and sky, light, fog and shadows follow. Lamps and windows light up the walls around them.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/img/show-house-insides.jpg" alt="Six furnished rooms: an inn with beds and a bar, a smithy with a forge, a shop, a herb house with a steaming cauldron, a fisher's home and a bedroom." width="100%">
+  <br>
+  <sub><b>Every house has an inside.</b> Six rooms from the same village, with fires that light the room.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/img/show-detailed-models.webp" alt="A stone courtyard in sunlight. The camera glides round a leather flight helmet with goggles and a breathing hose on a wooden stand. A dark science fiction helmet, a wooden lamp post, a red chair, a toy car and a corset on a stand are around it." width="100%">
+  <br>
+  <sub><b>Finely detailed models.</b> Leather, metal, glass and wood that each catch the light their own way.</sub>
+</p>
+
+How much of this can it draw? We filled the courtyard with models like these and
+measured it at 4K on a Radeon RX 6800:
+
+| Models in the courtyard | Triangles drawn per frame | Frames per second |
+|---|---|---|
+| 23 | 4.4 million | 120 (the test's limit) |
+| 67 | 12.0 million | 112 |
+| 133 | 24.2 million | 87 |
+| 265 | 46.3 million | 54 |
+
+<sub>Measured 2026-12-21 at full 4K, shadows included, with a build of the next Omni version. The clip is a smaller arrangement, filmed separately. Models: CC0, from [Khronos' glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets).</sub>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/img/show-car.webp" alt="Motor District: an orange muscle car speeds down a city street with blue nitrous flames, past traffic lights and brick buildings."></td>
+    <td width="50%"><img src="docs/img/show-aster.webp" alt="Aster, the Tide Observatory: the camera glides over a garden with blue pools, cypress trees and lit lamps towards a domed observatory."></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>The Classic look:</b> <a href="examples/vehicle-playground">Motor District</a>. Driveable cars, traffic lights that notice when you run them, and damage.</sub></td>
+    <td align="center"><sub><b>The Classic look:</b> <a href="examples/showcase">Aster, the Tide Observatory</a>. A garden to walk through, with its own camera film at the start.</sub></td>
+  </tr>
+</table>
+
+Both of these come with the engine and are made for a real PlayStation 2. They
+were filmed here from their PC builds.
+
+### Why use it
+
+- **One project, three systems.** The same project builds for PC, PlayStation 2 and the original Xbox.
+- **Classic or Modern, per project.** *Classic* is the console look, the same on all three systems. *Modern* is
+  the newer look for PC games. The editor shows it while you build, but for now a
+  Modern game itself is written in C++ ([how it works](docs/modern-view.md)).
+- **Press one key and play.** The editor stays connected while the game runs, so you can move things and change logic without starting over.
+- **No code needed to start** a Classic game. Wire up what happens in a visual graph, and write C++ when you want more.
+- **Built for small machines.** A PlayStation 2 has 32 MB of memory, and the tricks that make a city fit in there help everywhere.
+- **Free and open source.** Use it, change it, sell what you make with it.
+
+**Also from Rune Paw:** using Godot instead? [Sharp Enough](https://github.com/Fett-Ohart/Sharp-Enough)
+is our free plugin that keeps a game smooth by lowering the 3D sharpness just
+enough when the graphics card falls behind.
 
 ## One project, three systems
 
@@ -82,7 +151,9 @@ On top of what it shares with TyraX, Omni has:
 Every change, one row per merged pull request, is listed in
 [docs/omni-changes.md](docs/omni-changes.md).
 
-Screenshots on this page come from the engine's example projects only.
+Pictures on this page come from the engine's example projects, except the village
+and its rooms, which are from Rune Paw's own RPG, and the courtyard, which is a
+speed test.
 
 ---
 
@@ -226,7 +297,7 @@ other three are the game's own `--capture-frame`. All are stretched to 4:3.
 ## Quickstart
 
 **Just use it:** grab a package from the
-[latest release](https://github.com/Fett-Ohart/TyraX-Omni/releases/latest) — the
+[latest release](https://github.com/Fett-Ohart/Omni-Engine/releases/latest) — the
 `TyraX-Setup-<version>.exe` installer on Windows, or on Linux the
 `tyrax-<version>-linux-x86_64.tar.gz` (unpack anywhere, no root) or the `.deb` /
 `.rpm`, There is no ready-made macOS download yet; build it from source there. All of them bring the engine and the PS2 tools with them, and the
@@ -453,6 +524,8 @@ Each line links to its guide; the full index is [docs/README.md](docs/README.md)
   [walk, run and sprint speeds](docs/player-speeds.md),
   [rigid bodies that collide as their mesh's convex hull](docs/physics.md), [collision boxes and invisible walls](docs/collision-boxes.md), pickable and usable
   objects, and [two-player shared or split screen](docs/multiplayer.md).
+- **[Conversations](docs/conversations.md)** — people who talk, answers to pick,
+  conditions, and a memory of what was said, with a voice recording for any line.
 - **World state** — [areas](docs/areas.md),
   [streaming layers](docs/streaming-layers.md),
   [world facts](docs/world-facts.md), runtime spawning and the
@@ -592,7 +665,7 @@ polling/report intervals, and a release build that provably carries none of it
 - **Surface snapping** — with *Surface snap* on (the viewport tool row, or *View > Placement*), an object that enters the scene **rests on what is under it** instead of sinking into it: the terrain under its footprint, or the top of the object below — insert a box over a table and it lands *on* the table; insert three in one spot and they stack. Rotation and real model bounds are accounted for (a box rolled 45° rests on its corner, a character authored with its feet at the origin stands on the ground, not half-buried); only solid, collision-enabled geometry counts as a surface, so lights, markers and decals never lift anything. Applies to the Add menu, imported models, generated trees and the paste above; **`End`** drops the current selection onto the first surface *below* it as a one-shot. A machine preference (`editor.ini`), not project data. See [docs/object-placement.md](docs/object-placement.md).
 - **AI flow-graph generation** — *Flow Graph* window → **Generate with AI...**: describe the logic in plain language and the configured backend (Claude CLI, GitHub Copilot CLI or the OpenAI API — pick the backend, a model from the dropdown (or *Custom...* to type any model id) and a *Thinking* toggle in `Edit > Preferences > AI assistant`) builds the graph. An existing graph is sent along automatically, so "make the timer 5 seconds" or "also play a sound" **edits it in place** — the model returns the complete updated graph, unchanged nodes keep their ids and positions. The reply is validated against the live node registry (including your custom `.flownode` nodes) and applied as one undo step; a spinner + **Cancel** cover the wait. Also headless: `--ai-graph`. [docs/ai-flow-graph.md](docs/ai-flow-graph.md).
 - **Boot on an unmodified PS2** (`Project > Export FreeDVDBoot ISO`) — export your game as a disc a **stock** console boots: no modchip, no FreeMcBoot, no ESR, nothing installed. It is a UDF/ISO9660 hybrid whose UDF side carries a `VIDEO_TS` that fires CTurt's [FreeDVDBoot](https://github.com/CTurt/FreeDVDBoot) exploit in the PS2's own DVD Player, which then launches your ELF — while the ISO9660 side is the ordinary disc your game reads its assets from. Because the exploit files carry no licence they are **not** shipped: you download the `Filesystems/<your DVD Player version>/` folder once and point `Edit > Preferences` at it. The exporter reads your ELF's program headers to pick how the disc boots: FreeDVDBoot's loader stays resident, and a Tyra game's BSS runs straight through it (even an empty project reaches `0x38F000`), so the disc comes up in **uLaunchELF** — shipped in that same folder — and you run the game from its browser. An ELF small enough to clear the loader boots directly instead, with no menu. Headless: `--export-fdvdb`. [docs/freedvdboot.md](docs/freedvdboot.md).
-- **AI-agent CLI** — the editor exe doubles as a headless toolbox for AI assistants and scripts: `--dump` (project summary), `--list-nodes` (node catalog), `--dump-graph`/`--apply-graph` (validated graph I/O), `--refresh-gen` (regenerate game sources without Docker). [docs/ai-tools.md](docs/ai-tools.md).
+- **AI-agent CLI** — the editor exe doubles as a headless toolbox for AI assistants and scripts: `--dump` (project summary), `--list-nodes` (node catalog), `--dump-graph`/`--apply-graph` (validated graph I/O), `--talk` (conversations as text), `--refresh-gen` (regenerate game sources without Docker). [docs/ai-tools.md](docs/ai-tools.md).
 - **AI support in projects** — the **New Project** dialog (and later `Project > Preferences > AI support`) can install assistant guidance into the game project: Claude Code skills + `CLAUDE.md` and/or `.github/copilot-instructions.md`, teaching an AI assistant the project structure, the ownership markers, flow graphs, custom scripting and the CLI above. Refreshable with the same delete-the-marker-to-own rule as generated sources. [docs/ai-support.md](docs/ai-support.md).
 
 ## Shortcuts
@@ -810,6 +883,8 @@ wait for their polish pass.
 | [deep-forest](examples/deep-forest) | A 2048×2048 daylight map with 7,000 instanced broadleaf trees and Blender rocks, cheap far models and a reproducible physical-PS2 density/LOD sweep |
 | [night-walk](examples/night-walk) | A dark backlot and a torch that projects, lands on real walls, and carves shadows — every flashlight feature in one yard |
 | [cutscene-demo](examples/cutscene-demo) | 14 seconds of dolly, hard cut, shake, FOV ramp and cinema bars. Skippable, of course |
+| [conversations](examples/conversations) | A small village where people talk, sell apples, open a gate for one and remember you: [conversations](docs/conversations.md) on PS2, Xbox and PC |
+| [plugin-lab](examples/plugin-lab) | A village square brought to life by five [plugins](docs/plugins-for-games.md) on PC: conversations, cameras, characters with minds, treasures with their own models and sounds, and a command window. Change a line while it runs |
 | [nav-ai](examples/nav-ai) | A guard that patrols, spots you, and chases you around the wall instead of into it. The rabbit just runs |
 | [particle-lab](examples/particle-lab) | A campfire, its smoke, a chimney reusing the same smoke, torch sparks and magic motes - all from the particle library with generated textures |
 | [physics-playground](examples/physics-playground) | 28 hyperactive bodies and imported furniture (stools, barriers, chairs, a table) rain onto a terraced slope. Doubles as the physics benchmark |
@@ -869,6 +944,7 @@ tyrax-editor --build <projectDir> [--run] [--run-ps2 [ip]] [--rebuild]
 tyrax-editor --resave <projectDir>        # load + save in the current format
 tyrax-editor --migrate <projectDir>       # backup + apply format migrations
 tyrax-editor --refresh-gen <projectDir>   # regenerate game sources (no Docker)
+tyrax-editor --talk <projectDir> <name> [file.txt]  # print a conversation as text, or read it from a file (docs/conversations.md)
 tyrax-editor --export-iso <projectDir>    # write the bootable <name>.iso from bin/ (docs/disc-image.md)
 tyrax-editor --debug-state [dir]          # which project is being debugged, and how fresh its devkit files are
 tyrax-editor --vu-check                   # run every VU1 microprogram in the host simulator
@@ -1054,6 +1130,7 @@ This project stands on the shoulders of the PS2 homebrew community:
   [stb](https://github.com/nothings/stb),
   [ufbx](https://github.com/ufbx/ufbx),
   [miniaudio](https://github.com/mackron/miniaudio).
+- [Lua](https://www.lua.org/) — runs the plugins of PC games
   and contributors — Apache License 2.0. `vendor/tyra/engine` is an in-tree
   fork; every departure from upstream is marked `Modified by TyraX` in
   the sources. The `h4570/tyra` Docker image provides the PS2 toolchain.
@@ -1089,6 +1166,8 @@ This project stands on the shoulders of the PS2 homebrew community:
   [stb](https://github.com/nothings/stb) (public domain / MIT),
   [ufbx](https://github.com/ufbx/ufbx) (public domain / MIT),
   [miniaudio](https://github.com/mackron/miniaudio) (public domain / MIT-0).
+  [Lua](https://www.lua.org/) (MIT) is fetched the same way, for the plugins
+  of PC games.
   Full license texts for all of them — required when a **binary** editor is
   distributed, since there is no `vendor/` to look in then — are in
   [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).

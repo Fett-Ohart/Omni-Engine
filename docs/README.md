@@ -196,6 +196,10 @@ a Mac) finds any command, object or window by name.
   C++, the Extensions page and CLI, and the shipped *Essentials* library.
 - [The Plugins tab](plugins.md) - every extension of the project, and the
   plugins of a finished PC game, with a switch to turn each one on or off.
+- [Plugins for your game](plugins-for-games.md) - folders that add to a
+  finished PC game without building it again: the five that come ready made
+  (conversations, cameras, minds, treasures, command window), your first one,
+  its own models, pictures and sounds, and every call a script has.
 - [The Flow Graph window](flow-graph.md) — giving an object behaviour: the
   graph that follows the selection, the add-node search, compact nodes with an
   inspector, problems, Frame all / Tidy, and the live-debugging view.
@@ -203,6 +207,9 @@ a Mac) finds any command, object or window by name.
   `.flownode` text files: inline C++ or a real function with typed pins.
 - [Streaming layers](streaming-layers.md) — GTA3-style interior streaming:
   layers the game loads and unloads at runtime.
+- [Conversations](conversations.md) - people who talk, answers to pick, and what
+  the game remembers of it, on PS2, Xbox and PC: the window, conditions, voice
+  recordings, the text-file form.
 - [World Facts](world-facts.md) — named, typed, documented game state in one
   catalog: fact types, four persistence tiers, queries, rules, live watch.
 - [Endless scroller](endless-scroller.md) — the conveyor belt that tiles

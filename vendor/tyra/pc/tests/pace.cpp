@@ -207,7 +207,7 @@ int main() {
      // doesn't care about the size, and after a light spell the card's own speed
      // needs a tenth of a second to come up.
     int slow[2], first[2] = {0, 0};
-    float calm = 1;
+    float calm = 1, late = 0;
     for (int told = 0; told < 2; told++) {
       Game s(8.8F);
       s.g.budget = 1000.0F / 120, s.g.least = 0.5F, s.g.leastBraced = 0.45F, s.screen = false;
@@ -222,7 +222,7 @@ int main() {
         const int token = told ? s.g.brace("heavy", -1, -1, s.t) : 0;
         part(0.25, 8.8F, 1.2F, false);
         const int was = s.slow;
-        part(2, 14, 2.4F, true), first[told] += s.slow - was;
+        part(2, 14, 2.4F, true), first[told] += s.slow - was, late = s.g.scale;
         if (told) s.g.release(token);
         part(4, 8.8F, 1.2F, false);
       }
@@ -231,7 +231,18 @@ int main() {
     }
     std::printf("  the measured card: %d slow pictures without a heads-up, %d with (%d and %d in the heavy moments)\n", slow[0], slow[1], first[0], first[1]);
     check(first[1] * 4 < first[0], "a heads-up comes before the slow pictures, not after", first[1]);
+    check(late >= 0.6F, "a guess too low is corrected while the heavy moment lasts", late);
     check(calm >= 0.85F, "and the size comes back in the calm four seconds between", calm);
+  }
+  {  // A size the game itself asked for is kept, and nothing rises in a pause.
+    Game s(10);
+    s.run(4), s.g.brace("mine", 0.6F, -1, s.t), s.card = 14, s.run(6);
+    check(s.g.scale <= 0.6501F, "a size asked for by name is never raised", s.g.scale);
+    Game q(10);
+    q.run(4), q.g.brace("waves", -1, -1, q.t), q.run(1);
+    const float before = q.g.scale;
+    q.run(6);
+    check(same(q.g.scale, before), "and nothing rises before the work has begun", q.g.scale);
   }
   {  // A calm scene that fits at a larger size must not stay small.
     Game s(20);

@@ -30,6 +30,7 @@ stands in for the PS2 hardware:
 | `vendor/tyra/pc/src/pc_kernel.cpp` | The EE kernel's threads and semaphores on real host threads, so the engine's helper threads (music streamer, audio feed) run unchanged. |
 | `vendor/tyra/pc/src/pc_audio.cpp` | `audsrv` on the sound card through miniaudio: the PCM music stream with its fill-buffer callback, and 48 voices playing SPU2 ADPCM samples (decoded when loaded), mixed at 48 kHz. No sound card: a silent device keeps the same timing. |
 | `vendor/tyra/pc/src/pc_memcard.cpp` | `libmc` on a folder: saves are ordinary files under `$TYRA_PC_SAVE_DIR` (default `pc-memcard/` next to where the game runs). |
+| `vendor/tyra/pc/plugins/` | Plugins: folders with a Lua script that a PC game loads when it starts ([Plugins for your game](plugins-for-games.md)). `-DTYRA_PC_PLUGINS=OFF` leaves them out; the environment variable `TYRA_PC_PLUGINS` names another plugins folder. |
 | `vendor/tyra/pc/src/pc_pad.cpp` | `libpad` for the engine: an Xbox-style controller through GLFW's gamepad mapping, or the keyboard on pad 1. |
 | `vendor/tyra/pc/src/pc_hw_shadow.cpp` | Maps plain memory at the PS2's fixed hardware addresses (EE and GS registers, VU memory, scratchpad), so a register write the engine still makes lands somewhere harmless, and runs a stand-in DMA controller that finishes every transfer the moment it starts (nothing reads them: the PC draws through the hooks). |
 | `vendor/tyra/pc/src/ps2sdk_stubs.cpp` | Do-nothing versions of the ps2sdk calls the engine makes (IOP, SIF, DMA, threads), plus the IRX and VU program symbols. |
@@ -133,14 +134,21 @@ validation layers.
   half a second before heavy work brings the size down before the first slow
   picture, `M::release(token)` ends it, and `brace(reason, most, seconds)` ends
   by itself. During one it may go to `leastBraced` (0.65) and stays down between
-  bursts. For each reason it learns how many times the usual work it brings, so
+  bursts; while the heavy work itself leaves room, a size it guessed too low goes
+  up again step by step (never above one you gave). For each reason it learns how many times the usual work it brings, so
   it holds at any size and on any card; keep that with `bracesLearned()` and
-  `learnBraces()` (lines from before 2.26 are ignored and learned anew).
+  `learnBraces()` (lines from before 2.28 are ignored and learned anew).
   When smaller isn't enough, the far shadows are drawn seldomer and simpler.
   `M::paceWords()` is a line for a readout. To try other settings:
   `TYRA_PC_PACE="raiseAt=0.9 window=8"` or `M::tunePace`. Tests: `cmake --build
   <folder> --target tyra-pc-test-pace`, then run it. Tuned on numbers from a
   Radeon RX 6800 at 4K and 120 Hz.
+- **A pipeline for each material.** `kMaterial` in `modern_common.glsl` leaves out
+  of the big mesh shader what a material doesn't need; use `MATERIAL` there, not
+  `p.material`. `noise()` reads its random numbers from a small picture
+  (`makeHashes()`), four at once. Counted by Mesa's compiler for a Radeon RX 6800
+  (`RADV_FORCE_FAMILY=navi21`, no such card needed), a dot of land costs 39% less
+  than with each material picked out alone, houses and things 34%, water 49%.
 - **Far shadows by turns.** Of the sun's three shadow maps the nearest is drawn
   with every picture, the two far ones by turns, with the matrix they were drawn
   with. Everything is drawn at once when the view has moved on too far, the sun
@@ -174,6 +182,11 @@ validation layers.
   for the lamps that reach its square (`src/pc_modern_lamps.hpp`; test:
   `tools/verify-lamp-map.cpp`). What costs is how many overlap in one spot.
   Lamps cast no shadows.
+- **Pictures while playing.** `makeTexture` no longer waits for the card: the
+  picture travels with the next `render()`. `setTexture` puts another one in
+  its place (a small one first, the sharp one when somebody comes near), and
+  `freeTexture` / `freeSurface` let go of what is far behind. Pictures share
+  big blocks of memory, since cards allow only some thousand separate ones.
 - **Nights.** `Scene::starlight` fills the sky with stars and lifts the dark
   until one can walk without a torch. `Scene::moons` takes up to two, each with
   its own size, colour, phase and time of rising; the first throws the shadows,

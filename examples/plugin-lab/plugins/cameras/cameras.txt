@@ -1,0 +1,36 @@
+# Shots, each under its name. How they work is in README.md.
+
+# When the game starts: once around, from above.
+[opening]
+around = player up 1.2
+far = 9
+up = 5
+turn = 40
+when = start
+stay = 5
+glide = 0
+
+# While you ring the bell, look at it.
+[bell]
+stand = 5.5 2.2 -6.5
+look = bell up 0.3
+when = used bell
+stay = 2.5
+glide = 0.6
+first = 5
+
+# The guard, from behind his shoulder. Press G.
+[guard]
+follow = guard up 1.5
+behind = 3.5
+up = 0.8
+side = 0.6
+soft = 0.15
+when = key g
+stay = 8
+
+# From up high when you are near the house.
+[house]
+stand = 3 6 2
+look = player up 1
+when = near house 6

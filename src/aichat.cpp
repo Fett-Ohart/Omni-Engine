@@ -1095,6 +1095,7 @@ std::string projectSummaryJson(const Project& p) {
     names("ambiencePresets", p.ambiencePresets,
           [](const AmbiencePreset& a) { return a.name; });
     names("sequences", p.sequences, [](const Sequence& s) { return s.name; });
+    names("conversations", p.conversations, [](const talks::Conversation& c) { return c.name; });
     names("credits", p.credits, [](const CreditsRoll& r) { return r.name; });
     names("prefabs", p.prefabs, [](const Prefab& f) { return f.name; });
     names("fonts", p.fonts, [](const GameFont& f) { return f.name; });
