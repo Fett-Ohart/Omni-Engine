@@ -300,6 +300,17 @@ validation layers.
   goes soft, and what is sharp keeps a clean edge. `Scene::flare` lets the sun
   play in the lens while nothing stands before it. All three are off by default
   and then cost nothing.
+- **The sea.** `Scene::sea` turns the water beyond a line on the map (a point
+  and the way out) into a sea: rolling waves that come in sets, stand up in the
+  shallows, break and leave a lace of foam, over sand that stays wet as far as
+  they reach. `high` is how high they are in metres (0 = no sea), `run` the way
+  they roll. The engine makes the mesh itself, finer near the eye, and leaves
+  it out where nobody can see it; the game only stops its own water at the
+  line. `M::seaHeight()` answers how high the water stands at a spot this
+  moment, so that swimmers, boats and barrels ride the waves one sees: it has
+  the same sums as `shaders/modern_sea.glsl`, so change both. Far waves are
+  part of the shading only, and the sea reflects in the picture `Scene::water`
+  already pays for.
 - **Moving water.** Name what touches the water in `Scene::stirs` (where, how
   wide, how hard): what `falls` in makes ring after ring, what pushes with every
   picture gets a wake. A square of 36 metres round the player really moves

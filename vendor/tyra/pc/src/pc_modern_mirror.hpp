@@ -100,6 +100,7 @@ void chooseMirrors(const Scene& sc, const M4& viewProj, const Eye& seen) {
       if (!inside(seen.sides, m, at) || (seen.hidden && behind(*seen.hidden, at, m, 0))) continue;
       const V3 centre = placed(at.rows, m.centre);
       if (q.material == Material::Water) {
+        if (q.mesh == seaMesh[1] && q.mesh >= 0) continue;  // from far inland the sky's colours do
         if (std::fabs(centre.y - sc.water) < 0.01F && m.half.y < 0.01F) cover(sea.rect, viewProj, m, at);
         continue;
       }

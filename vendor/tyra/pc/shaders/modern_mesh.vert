@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "modern_common.glsl"
+#include "modern_sea.glsl"
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUV;
@@ -56,6 +57,10 @@ void main() {
                           cos(t * 1.1 + w.z * 0.17) + 0.5 * sin(t * 2.7 + w.x)) * (0.5 + 0.5 * length(s.wind.xy));
     // Hard wind holds it over to one side.
     w.xz += amount * 2.0 * s.wind.xy * max(length(s.wind.xy) - 1.0, 0.0);
+  }
+  if (p.material == 3 && seaHere() && seaOut(w.xz) > 0.0) {
+    float deep = seaDeep(w.xz);
+    w.y += seaHigh(w.xz, deep, seaSteep(w.xz, deep), distance(w.xz, s.eye.xz), 1.0).x;
   }
   vNormal = vec3(dot(iRow0.xyz, n), dot(iRow1.xyz, n), dot(iRow2.xyz, n));
   if (far) vNormal = turned;
