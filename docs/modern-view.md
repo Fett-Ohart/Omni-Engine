@@ -14,6 +14,9 @@ Engine*, at any time. The choice is one line in `modern-look.txt` in the project
 folder (`engine 1`); no such file means Classic, so an older editor still opens
 the project.
 
+The code both of them depend on, and how to check a change to it:
+[What Classic and Modern share](classic-modern-shared-code.md).
+
 What Modern does not do yet: *Build* still makes the PS2-style game. A PC game
 with the modern look is written in C++ against `src/pc_modern.hpp`
 ([the Vulkan build](pc-target.md#the-vulkan-build)).
