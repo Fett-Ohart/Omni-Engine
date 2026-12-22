@@ -337,7 +337,7 @@ VkDescriptorSet mirrorSet[kFrameSlots][kMirrorPictures + 1];
 Img aroundPic, aroundDepth, aroundCube, noCube;  // one side while it is drawn, and all six
 VkImageView aroundTop;
 int aroundSide = 0, aroundMips = 1;
-constexpr int kMaterials = static_cast<int>(Material::Stream) + 1;
+constexpr int kMaterials = static_cast<int>(Material::Fur) + 1;
 VkPipeline pMesh[kMaterials], pMeshSeen[kMaterials];  // one for each material
 VkPipeline pDrift, pSkyFrom;  // clouds apart, and the sky that takes them from there
 VkPipeline pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
@@ -1568,7 +1568,7 @@ void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, Choic
   const Group& group = groups[d.instances];
   const auto& all = group.list;
   const bool seeThrough = d.material == Material::Water || d.material == Material::Haze || sheer(d.material);
-  if (all.empty() || (eye.round && !d.around) || d.material == Material::Mirror || (cascade >= 0 && (!d.shadow || seeThrough)) || (!eye.water && d.material == Material::Water)) return;
+  if (all.empty() || (eye.round && !d.around) || (d.material == Material::Fur && (cascade >= 0 || eye.set)) || d.material == Material::Mirror || (cascade >= 0 && (!d.shadow || seeThrough)) || (!eye.water && d.material == Material::Water)) return;
   // Small things stop being drawn past a range: the one asked for, or else
   // where they are smaller than a dot of the picture. Nor does what is smaller
   // than a dot of a shadow map throw a shadow there.
@@ -1673,6 +1673,10 @@ void chooseAll() {
   counted.sortMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count();
 }
 
+// Hair: the nearer, the more layers.
+constexpr int kFurLayers = 18;
+int furLayers(float far) { return std::clamp(static_cast<int>(std::lround(static_cast<float>(kFurLayers) - 1.6F * far)), 5, kFurLayers); }
+
 // `grass` is called where it costs the least: once the depth of everything else
 // is known (Scene::depthFirst), and before the ground it covers is coloured.
 void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
@@ -1712,6 +1716,35 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     vkCmdBindVertexBuffers(cmd, 0, 2, bufs, offs);
     vkCmdBindIndexBuffer(cmd, blocks[r.mesh->i.block].buffer, r.mesh->i.at, VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexed(cmd, r.mesh->count, static_cast<uint32_t>(r.many), 0, 0, 0);
+  };
+  // Hair, once the bodies are there to hide what is on their far side. A Job's
+  // `from` is its draw here.
+  static std::vector<Job> furs;
+  furs.clear();
+  const auto hair = [&] {
+    for (const Job& j : furs) {
+      const Draw& d = draws[j.from];
+      const float length = d.surface >= 0 ? paints[d.surface].s.fur : 0.02F;
+      ready(j.want, j.sets, j.push);
+      for (int level = 0; level < 4; level++) {
+        const int mesh = level ? d.lod[level - 1].mesh : d.mesh;
+        for (const Kept& k : look_.of[j.from].kept[level]) {
+          const Mesh& m = meshes[mesh];
+          if (!m.count) continue;
+          const int layers = furLayers(k.far);
+          Push q = j.push;
+          q.more[1] = static_cast<float>(layers), q.more[3] = length;
+          vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(q), &q);
+          const size_t begin = streamUsed;
+          for (int i = 0; i <= layers; i++) out[streamUsed] = *k.at, out[streamUsed++].tint[3] = k.shown;
+          draw({&m, begin, static_cast<size_t>(layers)});
+          counted.triangles += m.count / 3 * static_cast<size_t>(layers);
+          // One more, for modern_ways.vert: it sets out the tips' layer alone.
+          out[streamUsed - 1].tint[0] = -length;
+          if (!water && d.skin >= 0 && groups[d.instances].list.size() == 1) movers.push_back({j.from, mesh, streamUsed - 1});
+        }
+      }
+    }
   };
   // The nearest first, so that the card needn't colour what gets covered; the
   // ground, which lies under everything, last.
@@ -1773,6 +1806,10 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
                  {look.roughness, look.metal, look.sheen, d.material == Material::Glow ? look.room : look.through},
                  {look.bumps, look.brush, worn < 0 ? worn : look.moss, look.glowing},
                  {look.tint[0], look.tint[1], look.tint[2], (look.normal >= 0 ? 1.0F : 0.0F) + (d.aside ? 2.0F : 0.0F)}};
+    if (d.material == Material::Fur) {
+      furs.push_back({want, {sets[0], sets[1]}, p, n, 0});
+      continue;
+    }
     const bool twice = first && !sheer(d.material);
     const int color = d.surface >= 0 ? paints[d.surface].s.color : d.texture;
     const bool holed = d.material == Material::Leaves || d.aside || (d.material == Material::Plain && color >= 0 && texs[static_cast<size_t>(color)].holes);
@@ -1808,6 +1845,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     }
   }
   if (!first) {
+    hair();
     if (grass) grass();
     return;
   }
@@ -1825,6 +1863,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     if (j.runs) ready(j.want, j.sets, j.push);
     for (size_t k = 0; k < j.runs; k++) draw(runs[j.from + k]);
   }
+  hair();
 }
 
 // Mirrors, each copy by itself: `pictures` says which have one of their own.
@@ -2833,7 +2872,7 @@ void render(const Scene& sc) {
   }
   // Room for every instance in every view, twice for those between two levels.
   size_t most = 0;
-  for (const Draw& q : draws) most += groups[q.instances].list.size() * (kCascades + 1 + mirrorViews.size()) * 2;
+  for (const Draw& q : draws) most += groups[q.instances].list.size() * (q.material == Material::Fur ? static_cast<size_t>(kFurLayers + 1) * 2 : (kCascades + 1 + mirrorViews.size()) * 2);
   Stream& stream = streams[slot];
   if (most > stream.room) {
     if (stream.buf.buffer) {  // the card is done with this slot's last picture

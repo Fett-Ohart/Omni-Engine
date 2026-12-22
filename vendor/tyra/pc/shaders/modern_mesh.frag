@@ -13,6 +13,7 @@ layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec2 vUV;
 layout(location = 3) in vec4 vColor;
 layout(location = 4) in vec2 vRest;
+layout(location = 5) in vec3 vHair;
 layout(location = 0) out vec4 outColor;
 
 // The world as a mirror or the water shows it, `shift` screens beside the spot
@@ -263,6 +264,27 @@ bool inHull(vec3 w) {
   return false;
 }
 #include "modern_window.glsl"
+// One layer of hair: which lock this dot is of, and where between its root (0)
+// and its tip (1). Dots with none are left out.
+vec3 lock(out vec2 at) {
+  vec2 q = vUV * vHair.y, cell = floor(q), best = cell;
+  float near = 9.0, tall = 1.0;
+  for (int j = -1; j <= 1; j++)
+    for (int i = -1; i <= 1; i++) {
+      vec2 k = cell + vec2(i, j), d = q - k - 0.2 - 0.6 * vec2(hash(k), hash(k + 7.7));
+      float high = 0.4 + 0.6 * hash(k + 3.1), up = vHair.x / high;
+      float r = up > 1.0 ? 9.0 : length(d) / mix(0.85, 0.16, up * up);  // it gets thinner upwards
+      if (r < near) near = r, best = k, tall = high;
+    }
+  // Where a lock is thinner than a dot of the picture there is a soft edge
+  // instead, with few loose dots: they would crawl.
+  vec2 wide = fwidth(q);
+  float soft = clamp(max(wide.x, wide.y) * 0.9, 0.0, 1.0), up = vHair.x;
+  float there = mix(step(near, 1.0), 0.95 * (1.0 - up) * (1.0 - up * 0.5), smoothstep(0.45, 0.9, soft));
+  if (vHair.z < 0.04 || there <= mix(0.5, grain(), 0.35)) discard;
+  at = (best + 0.5) / vHair.y;
+  return vec3(clamp(vHair.x / tall, 0.0, 1.0), hash(best + 1.9), hash(best + 5.3));
+}
 void main() {
   if (kMirrored && dot(s.clip, vec4(vWorld, 1.0)) < 0.0) discard;
   // Trees sway in the wind, so their trunks count as plants.
@@ -364,7 +386,18 @@ void main() {
     return;
   }
   float flat_ = drawn();
-  vec4 base = texture(uTex, vUV);
+  vec4 base;
+  vec3 hair = vec3(0.0);
+  if (MATERIAL == 10) {
+    vec2 root;
+    hair = lock(root);
+    base = mix(textureGrad(uTex, root, dFdx(vUV), dFdy(vUV)), texture(uTex, vUV), 0.35);
+    // Dark down between them, light at the tips, no two quite alike.
+    base.rgb *= mix(0.66, 1.08, vHair.x) * mix(0.93, 1.06, hair.y);
+    n = normalize(n + (vec3(hair.y, hair.z, fract(hair.y * 7.0)) - 0.5) * 0.22);
+  } else {
+    base = texture(uTex, vUV);
+  }
   if (flat_ > 0.0 && MATERIAL == 0) base.rgb = mix(base.rgb, texture(uTex, vUV, 3.0).rgb, p.skin < 0 ? flat_ * 0.7 : 0.0);
   vec3 albedo = linear(base.rgb * min(vColor.rgb, 1.0) * p.tint.rgb);
   Stuff m = Stuff(1.0, 0.0, 0.0, 0.0);
@@ -407,13 +440,13 @@ void main() {
     vec3 orm = texture(uRough, vUV).rgb;
     m = Stuff(clamp(orm.g * p.look.x, 0.05, 1.0), orm.b * p.look.y, p.look.z, p.look.w);
     albedo *= mix(0.55, 1.0, orm.r);
-    if (mod(p.tint.w, 2.0) > 0.5) n = normalize(mix(bumped(n, vWorld, vUV), n, flat_ * 0.6));
+    if (mod(p.tint.w, 2.0) > 0.5 && MATERIAL != 10) n = normalize(mix(bumped(n, vWorld, vUV), n, flat_ * 0.6));
     if (!gl_FrontFacing) n = -n;
-    if (p.more.w > 0.0 && MATERIAL != 7) glow = linear(texture(uGlow, vUV).rgb * p.tint.rgb) * p.more.w * mix(1.8, 1.0, s.world.z);
+    if (p.more.w > 0.0 && MATERIAL != 7 && MATERIAL != 10) glow = linear(texture(uGlow, vUV).rgb * p.tint.rgb) * p.more.w * mix(1.8, 1.0, s.world.z);
     vec3 a = abs(n);
     vec2 q = a.y > 0.6 ? vWorld.xz : a.x > a.z ? vWorld.zy : vWorld.xy;
     // Brush-like unevenness on plain-coloured things, so they aren't flat.
-    if (p.more.y > 0.0) {
+    if (p.more.y > 0.0 && MATERIAL != 10) {
       float uneven = flat_ < 1.0 ? 0.62 + 0.42 * patchy(q * 5.0) + 0.34 * patchy(q * 0.8) : 0.0;
       if (flat_ > 0.0) {  // Drawn: a few patches with an edge to them, like wear painted on.
         float worn = patchy(q * vec2(1.1, 1.9) + 3.0);
@@ -473,7 +506,7 @@ void main() {
                      ? 0.0
                      : sunlight(MATERIAL == 2 && vUV.x < 0.0 ? vWorld + s.sunDir.xyz * 4.0 : vWorld, n);
   // Somebody with the sun behind them: it shines red through their ears.
-  if (p.skin >= 0 && vRest.y > 0.02) {
+  if (p.skin >= 0 && vRest.y > 0.02 && MATERIAL != 10) {
     float behind = dot(-view, s.sunDir.xyz) * 0.5 + 0.5, past = max(-dot(n, s.sunDir.xyz), 0.0);
     if (past > 0.0) {
       // The ear itself is no shade to it: look from just past it.

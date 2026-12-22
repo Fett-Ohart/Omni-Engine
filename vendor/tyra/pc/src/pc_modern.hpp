@@ -69,6 +69,15 @@ enum class Material : int {
    * rim, where it frays; green = how wild, 0 a calm brook to 1 white water;
    * blue = how deep, metres / 2. Never solid, no shadow, seen from both sides. */
   Stream,
+  /** Hair on a body, drawn over it: the furry parts of the same mesh once more,
+   * with the same skin, which the shader sets out in thin layers with holes in
+   * them. Surface::fur says how long it is. The corners' colour: alpha = how
+   * much of that length grows there (0 on a nose, falling to 0 towards bare
+   * parts), red = how many metres one whole width of the picture covers there,
+   * / 4, so that every hair is as thick. It lies backwards and down, for a body
+   * that looks along +z. Give the Draw a `gone` of a few metres: it is for
+   * what is near. No shadow, and not in mirrors. */
+  Fur,
 };
 /** Seen through, and drawn from the furthest to the nearest. */
 constexpr bool sheer(Material m) { return m == Material::Clear || m == Material::Stream; }
@@ -96,6 +105,7 @@ struct Surface {
    * up from its middle. A number below 0 is coloured glass, which nothing is
    * seen through; one with u 0 just glows, like a lantern in the same mesh. */
   float room = 0.0F;
+  float fur = 0.0F;  // Material::Fur only: metres from the skin to the tips
 };
 
 /** A flat card for one particle: smoke, a spark, a drop. Put it in instances

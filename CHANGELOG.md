@@ -23,6 +23,7 @@ under it as that release's notes, and the release's own page carries the date.
 - **Simpler shapes on every core.** A Modern game can work out the simpler shapes of its houses while the rest loads (`simplerShape`), and moving water shows simpler shapes sooner.
 - **Bolder days.** A Modern game can ask for a deeper blue sky, stronger sun and darker shade by day (`Scene::vivid`), and for a lighter night where something has to be seen (`Scene::paleNight`). Both are off unless a game asks.
 - **Painted skies.** A Modern game can ask for tall clouds over the horizon, thin ones drawn out by the wind, a rainbow opposite the sun and northern lights at night (`Scene::heaps`, `streaks`, `rainbow`, `aurora`). All are off unless a game asks.
+- **Soft fur.** People and animals near the camera in a Modern game can have hair one sees one by one, combed back and stirred by the wind (`Material::Fur`, `Surface::fur`). Off unless a game asks for it.
 - **Running water.** Brooks, rapids and waterfalls for Modern games (`Material::Stream`): the water is drawn out where it is faster, turns white where it is wild, and frays at its edges.
 - **River banks look wet.** The earth just above a river in a Modern game is darker, and no pale band runs along the water at night any more.
 - **Lakes at any height.** Mountain lakes, ponds and pools in a Modern game mirror the world round them, each at its own height, not only the river or sea.

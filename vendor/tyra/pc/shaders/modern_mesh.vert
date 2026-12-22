@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "modern_common.glsl"
 #include "modern_sea.glsl"
+#include "modern_fur.glsl"
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUV;
@@ -18,6 +19,7 @@ layout(location = 0) out vec3 vWorld;
 layout(location = 1) out vec3 vNormal;
 layout(location = 2) out vec2 vUV;
 layout(location = 3) out vec4 vColor;
+layout(location = 5) out vec3 vHair;  // Material::Fur: how far out this layer is (0..1), hairs to a width of the picture, how long they are here (0..1)
 layout(location = 4) out vec2 vRest;  // how high up the body, however it stands; how thin it is there
 // One of the six sides of a lamp's box (src/pc_modern_lamp_shade.hpp).
 vec4 lampSide(int which, vec3 w) {
@@ -28,14 +30,14 @@ vec4 lampSide(int which, vec3 w) {
 }
 void main() {
   vec4 q = vec4(aPos, 1.0);
-  vec3 n = aNormal;
+  vec3 n = aNormal, comb = vec3(0.0, -0.6, -0.8);
   if (p.skin >= 0) {
     mat4 m = skins.joint[p.skin + aJoints.x] * aWeights.x +
              skins.joint[p.skin + aJoints.y] * aWeights.y +
              skins.joint[p.skin + aJoints.z] * aWeights.z +
              skins.joint[p.skin + aJoints.w] * aWeights.w;
     q = m * q;
-    n = mat3(m) * n;
+    n = mat3(m) * n, comb = mat3(m) * comb;
   }
   vec3 w = vec3(dot(iRow0, q), dot(iRow1, q), dot(iRow2, q));
   bool far = p.material == 2 && aUV.x < 0.0;
@@ -66,9 +68,16 @@ void main() {
   }
   vNormal = vec3(dot(iRow0.xyz, n), dot(iRow1.xyz, n), dot(iRow2.xyz, n));
   if (far) vNormal = turned;
+  vHair = vec3(0.0);
+  if (p.material == 10) {
+    // The outermost first: what it covers needn't be coloured.
+    float h = 1.0 - float(gl_InstanceIndex) / p.more.y, len = p.more.w * aColor.a;
+    w = furAt(w, normalize(vNormal), normalize(vec3(dot(iRow0.xyz, comb), dot(iRow1.xyz, comb), dot(iRow2.xyz, comb))), h, len, p.skin < 0 ? 0.0 : p.more.z);
+    vHair = vec3(h, max(aColor.r * 4.0, 0.02) / kHairWide, aColor.a);
+  }
   vWorld = w;
   vUV = aUV;
   vRest = vec2(aPos.y, p.skin >= 0 ? 1.0 - aColor.a : 0.0);
-  vColor = vec4(aColor.rgb * iTint.rgb, iTint.a);  // a: see modern_fade.glsl
+  vColor = vec4((p.material == 10 ? vec3(1.0) : aColor.rgb) * iTint.rgb, iTint.a);  // a: see modern_fade.glsl
   gl_Position = p.cascade >= 3 ? lampSide(p.cascade - 3, w) : (p.cascade >= 0 ? s.shadow[p.cascade] : s.viewProj) * vec4(w, 1.0);
 }

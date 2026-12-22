@@ -284,6 +284,14 @@ validation layers.
   Clear things are drawn the furthest first, one draw after the other, never
   hide anything behind them and throw no shadow. What stands opposite isn't seen
   in them: that takes `Material::Mirror`.
+- **Fur.** `Material::Fur` draws a body's furry parts once more over the body, with
+  the same skin, in 5 to 18 thin layers with holes in them, the more the nearer
+  it is: together they look like single hairs. `Surface::fur` is their length in
+  metres. The corners' colour says how much of it grows there (alpha) and how
+  large the picture is there (red, metres to one width / 4). Give it a simpler
+  mesh than the body and a `Draw::gone` of some 9 m. It throws no shadow, isn't
+  shown in mirrors, lies flat when wet and is followed by `Scene::steady`. Seen
+  in software drawing only, not timed on a card.
 - **Flat stand-ins for far trees.** `makeStandIn` (`pc_modern_stand.hpp`) draws
   a tree from eight sides while loading and gives a card of two triangles that
   turns to the eye, or to the sun for its shadow. Make it the last `Draw::lod`
