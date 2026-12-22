@@ -27,7 +27,9 @@
 #            tracked in this repo and compiled inside Docker, never by the
 #            editor build, so it is listed for provenance only - its commit is
 #            the upstream fork point recorded in .gitignore, not something
-#            setup.sh checks out over the tracked engine sources.
+#            setup.sh checks out over the tracked engine sources. vendor/lua is
+#            for the PC game's plugins (docs/plugins-for-games.md), which is
+#            built without them when it is missing.
 
 # Dear ImGui is NOT here: it is tracked in vendor/imgui-tyrax with TyraX
 # patches (TYRAX-PATCHES.md there; upstream docking b334d19b, 1.92.9).
@@ -39,6 +41,7 @@ VENDOR_DEPS=(
     "https://github.com/ufbx/ufbx.git|https://github.com/doctorspider42/tyrax-vendor-ufbx.git|fcc5d6ba444cfd3eb80677dba5e37e493941abe5|master|vendor/ufbx|vendor/ufbx/ufbx.c|1"
     "https://github.com/zeux/meshoptimizer.git|https://github.com/zeux/meshoptimizer.git|67a14bf4845963b35b67f857234ab3baf62260d9|master|vendor/meshoptimizer|vendor/meshoptimizer/src/simplifier.cpp|1"
     "https://github.com/mackron/miniaudio.git|https://github.com/doctorspider42/tyrax-vendor-miniaudio.git|9634bedb5b5a2ca38c1ee7108a9358a4e233f14d|master|vendor/miniaudio|vendor/miniaudio/miniaudio.h|1"
+    "https://github.com/lua/lua.git|https://github.com/lua/lua.git|312b9efaa1061c2c4cad08554dbc1351c3270eef|v5.4.9|vendor/lua|vendor/lua/lua.h|0"
     "https://github.com/h4570/tyra.git|https://github.com/doctorspider42/tyrax-vendor-tyra.git|92734168a21f8071643a49b9573eeb7b4aba2110|master|vendor/tyra|vendor/tyra/Makefile.base|0"
 )
 

@@ -1,5 +1,7 @@
 #pragma once
 
+// 2.26.1: skin overlays under memory pressure and washes on VU1 (note beside the version below).
+
 // 2.1.2: qualified spatial collision filtering, shared SAT/CCD projections,
 // cached geometry/world queries and complete contact coverage.
 
@@ -5618,8 +5620,27 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 24
-#define TYRAX_VERSION_PATCH 1
+#define TYRAX_VERSION_MINOR 28
+#define TYRAX_VERSION_PATCH 0
+// 2.28.0 (Omni): the Modern path (docs/pc-target.md): Sharp Enough built in,
+// any frame rate and adaptive sync, reflections, the time of year, weather,
+// stars and moons, any number of lamps, and a pipeline for each material.
+// Classic, PS2 and Xbox are untouched.
+// 2.27.0 (Omni): conversations (docs/conversations.md, format 150): Tools >
+// Conversations, an object's Conversation, three flow nodes, --talk, the
+// conversations example. Generated code of projects without one is unchanged.
+// 2.26.1 (docs/skin-overlays.md, docs/vu1-skinning.md): grime/damage arrays are sized to
+// what shows and given back at level 0, a wash front rides the VU1 skin step (its band
+// draws at half the grime level), and the baked stream trims what is missing under heap
+// pressure instead of clearing itself (it refilled and cleared again for ever).
+// 2.26.0 (Omni): a PC game's plugins bring their own models (.glb, CPU skinned),
+// pictures and WAV sounds (vendor/tyra/pc/plugins/model.cpp); overlay().scene
+// draws them after the game's 3D. No project format change.
+// 2.25.0 (Omni): PC games load plugins (docs/plugins-for-games.md): Lua in
+// vendor/tyra/pc/plugins, four ready-made ones in examples/plugin-lab. No
+// format change; nothing generated changes; PS2 and Xbox build as before.
+// 2.24.2 (Omni): the repository is Fett-Ohart/Omni-Engine now; update::kRepo
+// and every link follow. GitHub forwards the old name.
 // 2.24.1 (Omni): XBOX STARTS AGAIN. pc_audio's audsrv_init opens the device on
 // the calling thread under TYRA_XBOX; startSound's second thread (2.23.0) is PC
 // only. tools/xbox/setup.sh builds vp20compiler. No project-format change.
@@ -6877,7 +6898,12 @@ inline constexpr const char* kEditorVersion = TYRAX_EDITOR_VERSION;
 // when it differs from the default; a splash may now have an animation and
 // no image, and lasts up to 20 s (was 10). Missing = a still image with hard
 // cuts, which is all an older project could mean. Additive; no migration.
-inline constexpr int kFormatVersion = 149;
+//
+// v150 (Conversations, docs/conversations.md): project "conversations" (parts of
+// steps and answers, conditions, look) and an object's "conversation" (the name
+// of the one USE starts), each written only when there is one. Additive; no
+// migration.
+inline constexpr int kFormatVersion = 150;
 
 // The OLDEST format this editor reads. v0 is "saved before versioning existed"
 // - a handful of shapes that were renamed or moved on their way to v1 (objects

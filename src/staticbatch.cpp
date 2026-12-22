@@ -235,7 +235,7 @@ Reason eligibility(const Project& p, const SceneObject& o,
     if (!shape) return Reason::NotABatchableShape;
     if (o.collisionMode == 3) return Reason::InvisibleWall;
     // Physics bodies batch while they sleep (twin of staticBatchEligible).
-    if (o.usable) return Reason::Usable;
+    if (o.isUsable()) return Reason::Usable;
     if (o.pickable) return Reason::Pickable;
     if (o.saveState) return Reason::SaveState;
     if (o.reflected && o.reflectionProxy) return Reason::Reflected;

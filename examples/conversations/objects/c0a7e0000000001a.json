@@ -1,0 +1,1 @@
+{ "id": "c0a7e0000000001a", "name": "notice", "type": "box", "position": [-5.2, 1.2, -4.5], "rotation": [0, 0, 0], "scale": [1.5, 1, 0.12], "color": [0.75, 0.6, 0.38], "physics": false, "conversation": "notice" }

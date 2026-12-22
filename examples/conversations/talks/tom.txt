@@ -1,0 +1,26 @@
+# Odd Tom wants an apple. Give him one and he opens the gate.
+
+: start
+[gate_open != 0] -> friend
+Odd Tom: Hm? Oh. I was only thinking about apples.
+? [apples >= 1] Here, have one of mine. -> give
+? [apples < 1] Mara sells them. -> mara
+? What is behind the gate? -> gate
+? Goodbye. ->
+
+: mara
+Odd Tom (sad): She does. But my knees don't go that far anymore.
+
+: gate
+Odd Tom: Flowers. I would open it, if I weren't so hungry. An old man needs his strength, and a gate that size needs a good deal more of it than you would think from looking at it, believe me, I have looked at it for a very long time.
+-> start
+
+: give
+* add apples -1
+* set gate_open 1
+* send open gate
+Odd Tom (smile): Ha! Now that is an apple. Look behind the house, I've opened it.
+You (smile): Thank you, Tom.
+
+: friend
+Odd Tom (smile): Still thinking about that apple.

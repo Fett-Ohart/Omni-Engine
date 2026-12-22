@@ -11,7 +11,7 @@ It has two lists. They look alike, but they work differently:
 |---|---|---|
 | What | [Script extensions](script-extensions.md): scripts and flow nodes | Plugins: more content and a script |
 | Where | the project's `src/extensions` | the game's `plugins` folder |
-| Works on | PC, PS2 and Xbox | PC, for games that read plugins |
+| Works on | PC, PS2 and Xbox | PC |
 | A change shows | after the next Run | at the game's next start |
 
 Picking another tab brings your windows back as they were. The page is not a
@@ -51,8 +51,9 @@ is on and how it is set:
 { "fishing_contest": { "on": true, "settings": { "closes": 20 } } }
 ```
 
-A game that wants plugins reads both files when it starts. New plugins are off
-until you turn them on. If `plugins.json` has a mistake in it, the editor
+PC games read both files when they start. New plugins are off until you turn
+them on. Five ready-made plugins, and how to write your own, are in
+[Plugins for your game](plugins-for-games.md). If `plugins.json` has a mistake in it, the editor
 leaves it alone and says so. A game that is running may write the same file,
 so close it before changing plugins here.
 

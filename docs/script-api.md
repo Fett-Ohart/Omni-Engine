@@ -285,6 +285,7 @@ dead zone.
 | `saveValue`, `setSaveValue`, `addSaveValue`, `saveText`, `setSaveText` | the save-data slots; a memory-card save stores them |
 | `openSaveMenu`, `saveCheckpoint`, `loadCheckpoint` | the save nodes |
 | `fact(Facts::X)`, `setFact`, `factPosition`, `setFactPosition` | stored [World Facts](world-facts.md), written through the same path as *Set Fact*, so the Live Debugger shows the write and the rules run on it |
+| `conversations::start(ctx, conversations::X, objectIndex)`, `stop`, `active`, `endedCount` | [conversations](conversations.md#from-a-flow-graph-or-a-script), from `scripts/conversations.gen.hpp` (there only while the project has one) |
 | `sendEvent(Events::X, value)` | every *On Event* and every script polling the event sees it on the **next** frame |
 | `eventReceived(Events::X, &value)` | true during the frame the event is delivered |
 

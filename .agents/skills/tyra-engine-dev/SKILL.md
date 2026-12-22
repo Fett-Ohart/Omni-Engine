@@ -23,6 +23,14 @@ description: >
 - **LF only under `vendor/tyra/**`** (`.gitattributes`). vclpp chokes on CRLF in files with a `#macro`, with a misleading `Preprocessor directive inside macro block: '#endmacro'`. Scripts: Python `Path.write_text()` writes CRLF on Windows — write bytes, check `grep -c $'\r'`.
 - The rest of `vendor/` (imgui, glfw, imguizmo, imnodes, stb, tyra's non-engine parts) is git-ignored, cloned by `setup.ps1`/`setup.sh` — never edit. Exception: `vendor/tyra/audsrv/` is an in-tree source fork with committed binaries (references/audio.md), and `vendor/tyra/devlink/` is a TyraX-original IOP module the same way (docs/devlink.md): change `iop/`, run its `build.ps1`/`build.sh`, commit `bin/devlink.irx` AND the regenerated `engine/src/debug/devlink_irx.cpp` together.
 - `vendor/tyra` is shared by every project on the machine: revert debug probes before you stop.
+- **PC plugins** (`vendor/tyra/pc/plugins`, docs/plugins-for-games.md): a call
+  for scripts = a virtual in `world.hpp`, its body in `game_link.cpp`, the Lua
+  side in `script.cpp`, a case in `tests/plugins_test.cpp` (its own CMake
+  project, ctest) and a row in the guide. Raise `kApi` only when a call changes
+  its meaning. `getViewProj()` asserts before the first camera: ask `has3D()`.
+  Plugins' own models are drawn by `Props` in `game_link.cpp` through
+  `overlay().scene`; a new PC renderer must call `drew` / `drawScene` / `next`
+  where `pc_platform.cpp` does, or they stay invisible.
 - **PC target** (`vendor/tyra/pc`, docs/pc-target.md): new PS2-only inline asm (VU0 macro, MMI, `mfc0 $9`) goes behind `#if defined(_EE)` with a plain C++ `#else` of the same lane semantics; read the cycle counter with `Platform::cycles()` (`platform/cycles.hpp`), not raw `mfc0`. PC-only behaviour goes through the `platform/pc.hpp` hooks under `TYRA_PC`. Proof the PS2 is untouched = build the engine for PS2 before and after and diff `objdump -d` per object (only assert `__LINE__` immediates may differ). Tyra's `M4x4::cross(res, a, b)` computes `a * b`: the asm passes its operands swapped, an easy trap when writing the portable twin. On PC the PS2 kernel, audsrv and libmc are stand-ins in `vendor/tyra/pc/src` (`pc_kernel.cpp` real threads/semaphores, `pc_audio.cpp` audsrv + SPU2 ADPCM on miniaudio, `pc_memcard.cpp` folders); the hardware shadow runs a DMA stand-in thread that clears CHCR STR so `Vif1Queue::drain` returns. **Xbox target** (`vendor/tyra/xbox`, docs/xbox-target.md) builds with nxdk's clang for i386-win32 on top of the PC layer (`TYRA_PC` + `TYRA_XBOX`, `NXDK`): write `alignas(N) float x[4]`, never `float x[4] alignas(N)` (clang rejects it); never `alignas(16)` on an `M4x4`, use `TYRA_M4X4_ALIGN16` (GCC really lays it out at 16 on PS2); no iostream / `mallinfo` / `throw` outside NXDK guards; under the MSVC ABI a variable's type is in its symbol, so stand-ins must match the engine's declaration exactly. Generated code reads the clock with `Tyra::Platform::cycles()` too (templates in `src/game_templates.inc` / `src/templates.cpp`); `Renderer2D` hands sprites to `Platform::Pc::drawSprite`. StaPip's PC hook is in `StaPipCore::renderNow` (`pcRender`), after the PS2's recording and deferral, so a bag draws when the PS2 would build it; PC hooks standing in for other GS work call `Vif1Queue::beforeForeignWork()` first, as `frameSendPacket` does. A bag handed to `StaPipCore::render` must outlive the frame's recording, or be flushed (`flushDeferred()`) before it is freed. A new VU1 lighting or blend feature needs its twin in `pc_platform.cpp` and in the Vulkan backend (`pc_platform_vk.cpp`, `shaders/vk_*`, built with `-DTYRA_PC_VULKAN=ON`), or the PC picture drifts - `tools/pc-parity.sh` shows it. Texture coordinates are S, T, Q (Q = 1 for a plain texture, the light depth for projected pools and shadows): the PC divides per pixel like the GS. Depth-tested bags get the GS alpha test on PC and Xbox too (`uAlphaTest` discard / `GL_ALPHA_TEST`, alpha < 1/128 writes nothing), so cutout texels never write depth. A new VU1 program that expands points into geometry (billboards, grass) needs a CPU twin in `platform/billboard_expand.hpp` and a `TYRA_PC_NO_VU(<program>)` stub in `vendor/tyra/pc/src/ps2sdk_stubs.cpp`; keep its card winding front-facing (PC/Xbox cull back faces). The PC and Xbox texture caches are keyed by the `Texture*`: `Texture::~Texture` calls `Platform::Pc::forgetTexture` so a freed address reused by the next `new Texture` (animated splashes build one per frame) cannot draw the old pixels; a new GL entry point used there goes into `pc/src/pc_gl.hpp`'s loader list. A new GS render target (FRAME redirect) goes through `Platform::Pc::beginTarget`/`endTarget` under `TYRA_PC`, as the env map, camera feed and shadow-map slots do.
 - Several engine pieces have **host twins that must change in the same commit**: `src/objparser.cpp` ↔ `LeanObjLoader`; `src/tmdl.hpp` ↔ `TmdlLoader`; `src/vugen.cpp` ↔ the 15 StaPip `.vclpp` programs; `App::ps2ViewportOutput` ↔ `DisplayMode` table; `menulayout.cpp` `gsWords` ↔ `RendererCoreGSVRam::getSize`; `project::tripleBufferingFit` ↔ `allocateVramBuffers` headroom (incl. the BLSS low-res colour/z reserve, `setLowResTargetScale`); `src/isoexport.cpp` skip ↔ `RESDIR_SKIP`.
 
@@ -3263,13 +3271,16 @@ resident only when it fits (`hasSkinDecoder()`). PC/Xbox: `canSkinOnVU1()` is
 false under `TYRA_PC`; the `StaPipVU1SkinDecode_CodeStart/End` symbols are
 stubbed in `vendor/tyra/pc/src/ps2sdk_stubs.cpp` (a new VU1 program needs its
 stub there too). Skin overlays ride the skin step too (2.21.0, `SkinOvPart::cskin`);
-a moving wash front and RT mirror proxies read EE corners and keep the EE path
+a wash band too (2.26.1, `eskinBag`, half the level). RT mirror proxies and washes
+of non-palette overlays read EE corners and keep the EE path
 (`kVu1Skinning` gate in `src/game_templates.inc`). ONE baked entry replays as ONE
 REF (<= 0xFFFF qw): parts over `kSkinChunkCorners` go through `renderSkinned` as
 sub-bags. Do NOT split an arena into several REF tags - with TTE the tag's upper
 half (VIF NOPs) lands inside UNPACK data and the whole scene's VIF stream turns to
 garbage (tried 2026-12-21). Skinned bags get a baked allowance on top of the budget
-(`noteSkinBag`, `TYRA_STAPIP_BAKED_SKIN_BUDGET_QW`); without it a hero with
+(`noteSkinBag`, `TYRA_STAPIP_BAKED_SKIN_BUDGET_QW`), but free HEAP is the real limit
+(4 MB reserve + 512 KB): build with `TYRA_STAPIP_BAKED_REPORT=1` and watch `built=`
+stay near 0 before blaming a budget; without the allowance a hero with
 overlays evicted its own passes every frame. In the shower test the PCSX2
 emulation speed differs between builds, so same wall-clock screenshots are NOT
 the same game moment - compare by the script's phase lines.

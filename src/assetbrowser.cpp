@@ -524,6 +524,12 @@ void App::rebuildAssetUsage() {
              {&w.fireSound, &w.reloadSound, &w.emptySound, &w.impactSound})
             if (!s->empty()) note(*s, 2, where);
     }
+    for (const talks::Conversation& c : project_.conversations)
+        for (const talks::Part& part : c.parts)
+            for (const talks::Step& st : part.steps)
+                if ((st.kind == talks::Step::Say || st.kind == talks::Step::PlaySound) &&
+                    !st.target.empty())
+                    note(st.target, 2, "conversation \"" + c.name + "\"");
     for (const AmbiencePreset& a : project_.ambiencePresets)
         if (!a.cycle.moonTexture.empty())
             note(a.cycle.moonTexture, 2, "moon texture of ambience \"" + a.name + "\"");
@@ -863,6 +869,12 @@ int App::retargetAssetPath(const std::string& from, const std::string& to) {
         swap(w.emptySound);
         swap(w.impactSound);
     }
+
+    // Sounds and recordings in conversations (docs/conversations.md).
+    for (talks::Conversation& c : project_.conversations)
+        for (talks::Part& part : c.parts)
+            for (talks::Step& s : part.steps)
+                if (s.kind == talks::Step::Say || s.kind == talks::Step::PlaySound) swap(s.target);
 
     // Map keys have to be re-inserted rather than assigned.
     if (auto it = project_.textureQuality.find(from);

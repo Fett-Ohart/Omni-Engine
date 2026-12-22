@@ -13,6 +13,7 @@ tyrax-editor.exe --dump <projectDir>
 tyrax-editor.exe --list-nodes <projectDir>
 tyrax-editor.exe --dump-graph <projectDir> <object> [scene]
 tyrax-editor.exe --apply-graph <projectDir> <object> <graph.json> [scene] [--append]
+tyrax-editor.exe --talk <projectDir> <name> [file.txt]
 tyrax-editor.exe --refresh-gen <projectDir>
 tyrax-editor.exe --ai-graph <projectDir> <object> <prompt|prompt-file> [scene]
                  [--backend claude|copilot|openai] [--model <m>] [--thinking]
@@ -39,6 +40,9 @@ tyrax-editor.exe --search-docs "<query>" [page]
   Accepts both the editor's stored format and the AI schema
   (`"kind": "exec"|"object"|"pos"|"bool"|"text"`), and tolerates markdown
   fences/prose around the JSON.
+- **`--talk`** — prints one [conversation](conversations.md#as-a-text-file) as
+  text, or, with a file, replaces it (or makes a new one), saves the project and
+  lists what is not right in it.
 - **`--refresh-gen`** — regenerate every editor-owned game source from the
   project data without building (no Docker). The fast way to check what a
   data change does to the code; dangling references show up as

@@ -172,7 +172,7 @@ Maintainer: Rune Paw Games <noreply@github.com>
 Installed-Size: $INSTALLED_KB
 Depends: libc6, libstdc++6, libgcc-s1, libgl1, libx11-6, libxrandr2, libxinerama1, libxcursor1, libxi6, libxkbcommon0, curl, zenity | kdialog
 Suggests: docker.io | docker-ce, pcsx2
-Homepage: https://github.com/Fett-Ohart/TyraX-Omni
+Homepage: https://github.com/Fett-Ohart/Omni-Engine
 Description: Editor for the Tyra PlayStation 2 game engine
  TyraX edits 3D scenes and flow graphs and generates a complete PS2 game
  project from them, which it builds in Docker and runs in PCSX2 or on a real
@@ -228,7 +228,7 @@ Version:        $VERSION
 Release:        1
 Summary:        Editor for the Tyra PlayStation 2 game engine
 License:        See /opt/$NAME/LICENSE
-URL:            https://github.com/Fett-Ohart/TyraX-Omni
+URL:            https://github.com/Fett-Ohart/Omni-Engine
 Source0:        %{name}-%{version}.tar.gz
 Source1:        tyrax-editor.desktop
 Source2:        tyrax-editor.png

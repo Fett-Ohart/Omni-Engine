@@ -3395,6 +3395,23 @@ private:
     bool lsSheetOpen_ = false;
     int selectedSplash_ = -1;  // boot splash screen being edited (-1 = none)
 
+    // Conversations (Tools > Conversations, docs/conversations.md).
+    bool showConversations_ = false;
+    int selectedTalk_ = 0;
+    int talkPart_ = 0;                 // the part being written
+    std::string talkName_;             // rename field of the "..." popup
+    std::string talkPartName_, talkRenameOf_;  // part rename field, and whose it is
+    bool talkImport_ = false;          // open the file picker outside the popup
+    talks::Player talkTry_;            // "Try it"
+    void drawConversationsWindow();
+    void drawTalkPreview(const talks::Conversation& c, float w);
+    bool talkValueCombo(const char* id, std::string& value, float width);
+    bool talkCondRow(talks::Cond& c);
+    bool talkSoundCombo(const char* id, std::string& sound, const char* none, bool mayBeNone);
+    bool talkPartCombo(const char* id, const talks::Conversation& c, std::string& part, float width);
+    std::vector<ToolRef> conversationStartedBy(const std::string& name) const;
+    void openConversation(const std::string& name);
+
     // Credits Editor (Tools > Credits Editor, docs/credits.md): the selected
     // roll and block, the preview's playhead, and the page textures the preview
     // draws - the SAME baked pages the console gets, so what scrolls here is

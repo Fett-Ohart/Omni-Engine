@@ -73,6 +73,11 @@ $VendorDeps = @(
        Commit = '9634bedb5b5a2ca38c1ee7108a9358a4e233f14d'; Ref = 'master'
        Dir = 'vendor/miniaudio'
        Probe = 'vendor/miniaudio/miniaudio.h'; Build = $true },
+    @{ Url = 'https://github.com/lua/lua.git'
+       Mirror = 'https://github.com/lua/lua.git'
+       Commit = '312b9efaa1061c2c4cad08554dbc1351c3270eef'; Ref = 'v5.4.9'
+       Dir = 'vendor/lua'
+       Probe = 'vendor/lua/lua.h'; Build = $false },
     @{ Url = 'https://github.com/h4570/tyra.git'
        Mirror = 'https://github.com/doctorspider42/tyrax-vendor-tyra.git'
        Commit = '92734168a21f8071643a49b9573eeb7b4aba2110'; Ref = 'master'
