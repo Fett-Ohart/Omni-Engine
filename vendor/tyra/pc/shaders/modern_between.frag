@@ -29,7 +29,7 @@ float inked() { return max(1.0 / 720.0, 1.0 / p.used.y); }
 // drawn just beside what it belongs to, so the nearest thing round it says.
 vec3 way(vec2 uv, out float depth) {
   vec2 at = uv, one = 1.0 / vec2(textureSize(uNow, 0));
-  one *= inked() / one.y + 0.25;
+  one *= inked() / one.y * 1.25;  // and its soft rim, which is wider where the outline is
   depth = deep(uv);
   for (int k = 0; k < 4; k++) {
     vec2 q = uv + one * (k < 2 ? vec2(k * 2 - 1, 0) : vec2(0, k * 2 - 5));
@@ -84,7 +84,7 @@ void main() {
   // The last picture doesn't count where something else stood before it, nor
   // right beside that, where its outline was.
   float hid = 1.0, front = 0.0;
-  float beside = inked() * full.y + 0.7;
+  float beside = max(inked() * full.y * 1.5, 1.7);
   for (int k = 0; k < 9; k++) {
     float z = deepThen(then_ + ring[k] * beside * dot1);
     hid = min(hid, abs(z - was)), front = max(front, z);

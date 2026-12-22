@@ -111,6 +111,7 @@ that only touch the PS2 side are offered back upstream.
 | 103 | Modern path: a river's bank is dark and wet at the water's edge, and the pale wash there no longer glows at night (`terrain()` and the water in `modern_mesh.frag`); the sea and its beach are as they were | PC target |
 | 104 | Modern path: `Scene::between`, a made-up picture between every two drawn ones, off by default (`modern_between.frag`, `pc_modern_between.hpp`); `submitFrame()` in `pc_platform_vk.cpp` can show two pictures a frame (`Vk::showBefore`), and `Pc::frameRate()` then means the drawn ones | PC target |
 | 106 | Modern path: made-up pictures (`Scene::between`) know how wide outlines are at 1080 and 4K, so that they stay on what they belong to (`modern_between.frag`) | PC target |
+| 107 | Modern path: every dot on a moving body's rim knows which way it went (`modern_ways` is drawn for the same corner of a dot as the depth), and made-up pictures count an outline's soft rim to what it belongs to; no more faint dots beside turning bodies at 4K | PC target |
 
 ## Platform rule
 
