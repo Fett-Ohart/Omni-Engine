@@ -90,6 +90,7 @@ that only touch the PS2 side are offered back upstream.
 | 78 | Skin overlays when memory is nearly full: smaller grime and damage arrays, a wash on the VU1 skin step, and the baked stream trims instead of clearing itself (grime and injuries 39 to 17 ms, wash 72 to 22 ms in the shower test) | PS2 speed-up (engine machine code changes in the baked stream) |
 | 79 | The front page shows Omni moving: a village in the Modern look, day turning to night, house insides, Motor District and Aster, with a short list of reasons to use it | Docs (no engine change) |
 | 81 | The front page: a new village walk, and a courtyard of detailed models with frame rates measured on an RX 6800 at 4K | Docs (no engine change) |
+| 82 | The front page clips saved again without blocky leftovers | Docs (no engine change) |
 
 ## Platform rule
 
