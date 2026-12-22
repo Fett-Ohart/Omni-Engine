@@ -94,6 +94,21 @@ std::unordered_map<unsigned int, RenderTarget> renderTargets;
 std::unordered_map<const Texture*, unsigned int> shownTargets;
 unsigned int activeTarget = 0;
 int targetSize = 0;
+int splitHalf = -1;  // splitView: 0 top, 1 bottom, -1 the whole frame
+
+// The frame's raster window, after anything that moved it. pbGL counts rows
+// from the bottom.
+void frameWindow() {
+  if (splitHalf < 0) {
+    glDisable(GL_SCISSOR_TEST);
+    glViewport(0, 0, kWidth, kHeight);
+    return;
+  }
+  const int half = static_cast<int>(kHeight) / 2;
+  glViewport(0, splitHalf == 0 ? half / 2 : -(half / 2), kWidth, kHeight);
+  glScissor(0, splitHalf == 0 ? half : 0, kWidth, half);
+  glEnable(GL_SCISSOR_TEST);
+}
 std::vector<unsigned char> targetPixels;
 
 void setClearRect(int w, int h) {
@@ -844,8 +859,7 @@ void probeBack() {
   } else {
     pb_target_back_surface();  // the colour and pbkit's own depth again
   }
-  glDisable(GL_SCISSOR_TEST);
-  glViewport(0, 0, kWidth, kHeight);
+  frameWindow();
   if (maskGate) glEnable(GL_STENCIL_TEST);
 }
 
@@ -1129,8 +1143,7 @@ void torchBack() {
   } else {
     pb_target_back_surface();
   }
-  glDisable(GL_SCISSOR_TEST);
-  glViewport(0, 0, kWidth, kHeight);
+  frameWindow();
   if (stencilOn) glEnable(GL_STENCIL_TEST);
 }
 
@@ -1517,6 +1530,8 @@ float initWindow(RendererCore*) {
 
 void beginFrame(RendererCore* core, const Color& clear) {
   frameViewProjSet = false;
+  splitHalf = -1;
+  frameWindow();
   probeStartFrame(clear);
   // The probe stands where the camera stood at the end of the last frame
   // (now the view is the real camera's, not a portal's virtual one, and
@@ -1532,6 +1547,12 @@ void beginFrame(RendererCore* core, const Color& clear) {
   glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F, 1.0F);
   glDepthMask(GL_TRUE);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+}
+
+void splitView(int half) {
+  Vif1Queue::beforeForeignWork();  // recorded draws belong to the last half
+  splitHalf = half;
+  if (targetSize == 0) frameWindow();
 }
 
 void beginTarget(Texture* target, unsigned int address,
@@ -1602,8 +1623,7 @@ void endTarget() {
                     GL_UNSIGNED_BYTE, targetPixels.data());
   }
   targetFrame();
-  glDisable(GL_SCISSOR_TEST);
-  glViewport(0, 0, kWidth, kHeight);
+  frameWindow();
   if (!aa.color) {
     // The target's depth sits in the shared buffer's corner: give the main
     // view back a clean depth and stencil there.
@@ -3024,7 +3044,10 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
 
   // The lit program's constants (shaders/xbox_lit.vp). Composite = pbGL's
   // viewport x projection x model, as pbGL builds it for the fixed pipeline.
-  const float vx = 0.0F, vy = 0.0F;
+  // splitView moves the window by a quarter of the frame (rows from the top).
+  const float vx = 0.0F, vy = targetSize > 0 || splitHalf < 0 ? 0.0F
+                              : splitHalf == 0 ? kHeight / -4.0F
+                                               : kHeight / 4.0F;
   const float vw = targetSize > 0 ? static_cast<float>(targetSize) : kWidth;
   const float vh = targetSize > 0 ? static_cast<float>(targetSize) : kHeight;
   const float zMax = 16777215.0F;  // PBGL_Z_MAX, depth range 0..1

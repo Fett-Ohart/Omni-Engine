@@ -100,7 +100,10 @@ that only touch the PS2 side are offered back upstream.
 | 89 | Modern path: `picture()` lays a texture flat on the screen, soft or with sharp square dots (`pc_modern_screen.hpp`, `modern_screen.frag`) | PC target |
 | 90 | The PS3 target, an experiment: `vendor/tyra/ps3` (PSL1GHT), `tools/ps3`, *Build > Build for PS3* and `--build-ps3`; loaders turn numbers round on a big-endian console and bare register addresses go through `TYRA_HW_REGISTER` (both nothing elsewhere). Cars draw their wheels again: since #83 a wheel model that kept only its strip was skipped | PS3 target; fix in generated code for every platform (PS2 engine code the same but for line numbers in asserts) |
 | 91 | The front page: the street by evening again, with lamps that throw shadows | Docs (no engine change) |
+| 92 | Split screen on PC (OpenGL and Vulkan), Xbox and PS3: `RendererCoreSplitView` calls the platform's new `Pc::splitView`; both halves were drawn over each other. 2.29.1 | PC, Xbox and PS3 targets (PS2 machine code the same) |
+| 93 | The front page: a walk down the street by evening, and its measured speed | Docs (no engine change) |
 | 94 | Modern path: `Scene::sea`, a sea with rolling and breaking waves on a mesh of its own round the eye (`pc_modern_sea.hpp`, `modern_sea.glsl`), and `M::seaHeight()` for what floats on it | PC target |
+| 95 | Runtime procedural volumes are drawn off the PS2 (`StaPipCore::canPackGeometry` says no there); the road streamer compiles and reads its rows on a big-endian console; the raytraced mirror's stand-in writes bytes. 2.29.2 | PC, Xbox and PS3 targets; generated road code (PS2 engine code the same but for line numbers in asserts) |
 
 ## Platform rule
 

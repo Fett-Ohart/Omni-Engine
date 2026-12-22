@@ -110,6 +110,7 @@ struct RenderTarget {
 std::unordered_map<unsigned int, RenderTarget> renderTargets;
 std::unordered_map<const Texture*, unsigned int> shownTargets;
 int targetSize = 0;
+int splitHalf = -1;  // splitView: 0 top, 1 bottom, -1 the whole frame
 
 std::unordered_map<const Texture*, TyraPs3::TextureImage> textures;
 
@@ -246,6 +247,7 @@ float initWindow(RendererCore*) {
 }
 
 void beginFrame(RendererCore*, const Color& clear) {
+  splitHalf = -1;
   TyraPs3::beginScreen(clear.r, clear.g, clear.b);
 }
 
@@ -272,6 +274,12 @@ void endFrame(RendererCore*) {
   TyraPs3::present();
   countFrame();
   if (!TyraPs3::running()) std::exit(0);
+}
+
+void splitView(int half) {
+  Vif1Queue::beforeForeignWork();  // recorded draws belong to the last half
+  splitHalf = half;
+  if (targetSize == 0) TyraPs3::setWindow(TyraPs3::backBuffer(), half);
 }
 
 void beginTarget(Texture* target, unsigned int address,
@@ -309,6 +317,7 @@ void beginTarget(Texture* target, unsigned int address,
 void endTarget() {
   Vif1Queue::beforeForeignWork();
   TyraPs3::setSurface(TyraPs3::backBuffer());
+  if (splitHalf >= 0) TyraPs3::setWindow(TyraPs3::backBuffer(), splitHalf);
   // The image is sampled next: nothing old may stay in the texture cache.
   rsxInvalidateTextureCache(gpu(), GCM_INVALIDATE_TEXTURE);
   targetSize = 0;

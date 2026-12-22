@@ -21,12 +21,15 @@ PS3 yet**.
 | Editor-made games: showcase, two-players, mirror-room, conversations, particle-lab, cube, vehicle-playground (driving, damage, traffic) | yes | the picture matches the PC target's |
 | Textures, fog, vertex lights, baked light, additive glow, text, menus, water | yes | |
 | Skeletal animation | yes | on the main processor, like the PC |
-| Mirrors | yes | render targets |
+| Mirrors | yes | render targets; the raytraced mirror shows only sky, as on PC and Xbox |
+| Worlds made while the game runs (blocks-terrain), a city with streamed roads (big-city), a forest (deep-forest) | yes | |
+| 20 more examples, among them portals, night-walk, day-night, physics-playground, character-generator | a short run each | no crashes; portals, night-walk, big-city, blocks-terrain, texture-feeds and world-facts compared with the PC, the others only looked at |
 | Sound effects and music | yes | looping engine sounds too, from builds made with *Build for PS3* |
 | Conversations | yes | |
 | Controller: sticks, buttons | yes | rumble and real button pressure are written, not tried |
 | Saves | saved, restarted, loaded | files beside the game, not `dev_hdd0/savedata`; the messages still say memory card (PS2) |
-| Hardware shadow, two controllers, split screen | not tried | |
+| Split screen | yes | the picture matches the PC target's; played with one controller |
+| Hardware shadow, two controllers | not tried | |
 | Anti-aliasing, the SPUs, a `.pkg` to install | not written | |
 
 ## Building

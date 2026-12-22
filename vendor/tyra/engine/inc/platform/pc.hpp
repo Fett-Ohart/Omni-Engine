@@ -86,6 +86,14 @@ void endTarget();
 /** A double-buffered target swapped: `target` samples `shownAddress` now. */
 void showTarget(Texture* target, unsigned int shownAddress);
 
+/** Split screen (RendererCoreSplitView): the 3D that follows lands in the top
+ * half of the frame (0), the bottom half (1) or all of it (-1). As on the
+ * PS2 a half shows the middle rows of the full-screen picture, so the
+ * projection stays the same: the raster window moves by a quarter of the
+ * frame's height and is clipped to the half. A frame starts whole, and a
+ * render target drawn between the halves is not split. */
+void splitView(int half);
+
 }  // namespace Pc
 }  // namespace Platform
 }  // namespace Tyra
