@@ -1,0 +1,4 @@
+void main(float4 color : TEXCOORD0, float2 uv : TEXCOORD1,
+          uniform sampler2D uTex : TEXUNIT0, out float4 oColor : COLOR) {
+  oColor = saturate(tex2D(uTex, uv) * color);
+}

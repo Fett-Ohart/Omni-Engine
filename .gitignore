@@ -216,6 +216,9 @@ vendor/tyra/pc/samples/*/bin/
 # ...and the Xbox target (TyraX original - docs/xbox-target.md), which builds
 # on the PC target's layer with nxdk.
 !vendor/tyra/xbox/
+# ...and the PS3 target (TyraX original - docs/ps3-target.md), an experiment on
+# the same layer with PSL1GHT.
+!vendor/tyra/ps3/
 
 # ...but not its build work tree: a pinned ps2sdk clone the build script
 # overlays our sources onto. The sources and the built module are committed;
