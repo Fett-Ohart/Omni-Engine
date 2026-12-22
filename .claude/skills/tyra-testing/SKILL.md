@@ -60,6 +60,7 @@ An engine edit that should not change the PS2 at all (a portable `#else`, a `TYR
 |---|---|
 | `--new <name> <parentDir> [w] [d] [empty\|fpp\|thirdperson] [unitsPerMeter] [--no-terrain]` | complete project, no Docker; defaults 100x100, 1 u = 1 m, debug profile, Live Link on, preset `empty` |
 | `--build <dir> [--run \| --run-ps2 [ip]] [--rebuild] [--docker]` | full build, streams log, real exit code; runs procedural + vehicle bakes (and GI/pre-lit auto-bakes when enabled) |
+| `--build-ps3 <dir> [--rebuild]` | PS3 program in `<dir>/ps3/<name>/`: same bakes, no PS2 compile (`TYRAX_ASSETS_ONLY=1`), then `tools/ps3/build.sh`; run the `.self` in RPCS3 (docs/ps3-target.md) |
 | `--refresh-gen <dir>` | regenerate sources, no toolchain; runs model/anim/credits/vehicle/procedural bakes but **NOT texbake** (`.res-baked` stays stale) |
 | `--resave <dir>` / `--migrate <dir>` | load+save round trip / backup + apply format migrations |
 | `--bake-gi <dir> [--gpu]`, `--gi-gpu-check` | GI + probes; `giAutoBake` re-bakes STALE scenes in `--build` |

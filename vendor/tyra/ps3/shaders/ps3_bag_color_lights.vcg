@@ -1,0 +1,3 @@
+// See ps3_bag.cgh.
+#define LIGHTS 5
+#include "ps3_bag.cgh"

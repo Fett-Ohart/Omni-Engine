@@ -152,6 +152,15 @@ void* Info::allocateLargestFreeRAMBlock(size_t* Size) {
 // The Xbox target asks its kernel (xbox/src/xbox_system.cpp).
 extern "C" size_t tyraXboxFreeRamBytes(void);
 size_t Info::getFreeRAMBytes() { return tyraXboxFreeRamBytes(); }
+#elif defined(TYRA_PS3)
+// The PS3 target asks its kernel too (ps3/src/ps3_system.cpp).
+extern "C" size_t tyraPs3FreeRamBytes(void);
+size_t Info::getFreeRAMBytes() { return tyraPs3FreeRamBytes(); }
+extern "C" size_t tyraPs3TotalRamBytes(void);
+float Info::getTotalRAM() {
+  static const float mb = tyraPs3TotalRamBytes() / 1024.0F / 1024.0F;
+  return mb;
+}
 #elif defined(TYRA_PC)
 // Modified by TyraX: the PC counts memory the PS2's way (kernel + the PS2
 // ELF's image + the game's heap growth + stack), so MEM and leak trends read

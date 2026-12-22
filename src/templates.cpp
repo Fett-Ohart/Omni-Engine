@@ -22252,7 +22252,13 @@ void TerrainGame::renderVehicleWheels() {
     if (wm < 0 || wm >= (int)gameModels.size() || gameModels[wm].parts.empty())
       continue;
     const GameModelPart& part0 = gameModels[wm].parts[0];  // the ordinary wheel
-    if (part0.verts.size() < 24) continue;
+    // A part that carries a strip gives its triangle LIST back after loading
+    // (loadGameModel), so either array counts as "this wheel has a shape".
+    // Asking for the list alone drew every car without wheels.
+    const auto corners = [](const GameModelPart& pp) -> const std::vector<float>& {
+      return pp.verts.empty() ? pp.stripVerts : pp.verts;
+    };
+    if (corners(part0).size() < 24) continue;
     // THE FAST WHEEL (docs/vehicles.md, "A fast wheel"): all four wheels of a
     // car swap to the definition's second model while v.fastWheels is set
     // (updateVehicles, with hysteresis). It shares the palette texture, so the
@@ -22261,7 +22267,7 @@ void TerrainGame::renderVehicleWheels() {
     const int fm = s.fastWheelModel;
     const GameModelPart* fastPart =
         (fm >= 0 && fm < (int)gameModels.size() && !gameModels[fm].parts.empty() &&
-         gameModels[fm].parts[0].verts.size() >= 24)
+         corners(gameModels[fm].parts[0]).size() >= 24)
             ? &gameModels[fm].parts[0]
             : nullptr;
     const GameModelPart& part = (v.fastWheels && fastPart) ? *fastPart : part0;
@@ -22293,10 +22299,10 @@ void TerrainGame::renderVehicleWheels() {
       batch.localRadius = 0.0F;
       for (const GameModelPart* rp : {&part0, fastPart}) {
         if (!rp) continue;
-        for (size_t q = 0; q + 2 < rp->verts.size(); q += 8) {
-          const float r = sqrtf(rp->verts[q] * rp->verts[q] +
-                                rp->verts[q + 1] * rp->verts[q + 1] +
-                                rp->verts[q + 2] * rp->verts[q + 2]);
+        const std::vector<float>& rv = corners(*rp);
+        for (size_t q = 0; q + 2 < rv.size(); q += 8) {
+          const float r = sqrtf(rv[q] * rv[q] + rv[q + 1] * rv[q + 1] +
+                                rv[q + 2] * rv[q + 2]);
           if (r > batch.localRadius) batch.localRadius = r;
         }
       }
@@ -22353,6 +22359,8 @@ void TerrainGame::renderVehicleWheels() {
         stripOk(part0) &&
         (!fastPart || (stripOk(*fastPart) && fastPart->stripRun == part0.stripRun));
     const std::vector<float>& geo = useStrip ? part.stripVerts : part.verts;
+    // No strip for this batch and the list already given back: nothing to draw.
+    if (geo.empty()) continue;
     const u32 run = useStrip ? part0.stripRun : 0u;
     const u32 real = (u32)(geo.size() / 8);  // vertices that carry geometry
     const auto blockOf = [&](const GameModelPart& pp) {

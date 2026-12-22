@@ -1,0 +1,6 @@
+// No texture: the colour as it is (0..255), alpha 128 = opaque.
+void main(float4 color : TEXCOORD0, float4 fog : TEXCOORD2,
+          out float4 oColor : COLOR) {
+  oColor = float4(lerp(fog.xyz, color.xyz * (1.0 / 255.0), fog.w),
+                  saturate(color.w * (1.0 / 128.0)));
+}

@@ -1,5 +1,6 @@
 // Modified by TyraX: bounded hierarchy; legacy CSV plus schema-2 sidecar.
 #include "platform/cycles.hpp"
+#include "platform/hw_register.hpp"
 #include "debug/hardware_trace.hpp"
 #if TYRA_HARDWARE_TRACE
 #include "file/file_utils.hpp"
@@ -57,9 +58,9 @@ void record(const char* label,u32 start,u32 end,u32 value){
     duration?Kind::Legacy:Kind::Marker,owner,startEpoch};
 }
 void state(const char* label){if(!active||!states)return;
-  const u32 token=open(label,Kind::Snapshot,*(volatile u32*)0x10003c00);
+  const u32 token=open(label,Kind::Snapshot,*TYRA_HW_REGISTER(0x10003c00));
   if(token){endScope(token);events[token-1].duration=0;}
-  const u32 gif=open("GIF_STATE",Kind::Snapshot,*(volatile u32*)0x10003020);
+  const u32 gif=open("GIF_STATE",Kind::Snapshot,*TYRA_HW_REGISTER(0x10003020));
   if(gif){endScope(gif);events[gif-1].duration=0;}
 }
 bool reserveCapture(u32 cap){if(active||cap<128||cap>32768)return false;

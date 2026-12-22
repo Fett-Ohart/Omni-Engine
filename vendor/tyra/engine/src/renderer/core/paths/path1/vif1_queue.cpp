@@ -5,6 +5,7 @@
 */
 
 #include "platform/cycles.hpp"
+#include "platform/hw_register.hpp"
 #include "renderer/core/paths/path1/vif1_queue.hpp"
 #include <kernel.h>
 #include "debug/hardware_trace.hpp"
@@ -28,11 +29,11 @@ namespace {
 
 // DMAC channel 1 (VIF1). The same registers ps2sdk's dma_channel_send_chain
 // writes, taken from libdma's own register tables.
-volatile u32* const kChcr = reinterpret_cast<volatile u32*>(0x10009000);
-volatile u32* const kMadr = reinterpret_cast<volatile u32*>(0x10009010);
-volatile u32* const kQwc = reinterpret_cast<volatile u32*>(0x10009020);
-volatile u32* const kTadr = reinterpret_cast<volatile u32*>(0x10009030);
-volatile u32* const kDStat = reinterpret_cast<volatile u32*>(0x1000E010);
+volatile u32* const kChcr = TYRA_HW_REGISTER(0x10009000);
+volatile u32* const kMadr = TYRA_HW_REGISTER(0x10009010);
+volatile u32* const kQwc = TYRA_HW_REGISTER(0x10009020);
+volatile u32* const kTadr = TYRA_HW_REGISTER(0x10009030);
+volatile u32* const kDStat = TYRA_HW_REGISTER(0x1000E010);
 constexpr u32 kStr = 0x100;
 // DIR from memory | chain mode | TIE | STR | TTE: exactly the CHCR
 // dma_channel_send_chain writes for a transfer-tag chain (0x185 | 0x40).
@@ -949,7 +950,7 @@ void Vif1Queue::endRecordingFrame() {
   if (framePipelined) nativePresentationSequence = nativeInFlight;
   if (!framePipelined) {
     drain();
-    volatile u32* const stat = reinterpret_cast<volatile u32*>(0x10003c00);
+    volatile u32* const stat = TYRA_HW_REGISTER(0x10003c00);
     while (*stat & 0x1f000003) {}
   }
   if (nativeBatches - frameBatchStart > 1) ++frameSplitCount;

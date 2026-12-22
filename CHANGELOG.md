@@ -8,7 +8,7 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
-## 2.29.0
+## 2.30.0
 
 - **Pictures on the screen.** A Modern game can lay a picture over its 3D, soft or with every dot a sharp square: maps, portraits, or a small old-console game inside the game.
 - **Water that moves.** Stones, fish, rain and swimmers make rings and wakes on the water of a Modern game, and gusts run over it in patches.
@@ -20,6 +20,11 @@ under it as that release's notes, and the release's own page carries the date.
 - **Ready-packed pictures.** A Modern game can hand over pictures as the blocks a `.dds` file holds (BC1, BC3, BC7), with their smaller sizes: a quarter of the graphics memory or less, and nothing to work out while loading.
 - Everything here is for Modern games on PC. PS2, Xbox and Classic projects are
   built as before.
+
+## 2.29.0
+
+- **An experiment: games made in Omni can be built for the PlayStation 3**, with the open-source PSL1GHT kit: *Build > Build for PS3*, or `--build-ps3`, on Linux ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/ps3-target.md)). The showcase and other examples run in the RPCS3 emulator with animation, sound and the controller. It has not been tried on a real console yet. PS2, Xbox and PC games are not affected.
+- **Cars have their wheels again.** Since 2.27.0 a car whose wheels were stored in the compact form was drawn without them, on every platform. Build the game again to get the fix.
 
 ## 2.28.0
 
