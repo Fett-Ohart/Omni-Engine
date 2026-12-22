@@ -38,6 +38,8 @@ layout(set = SCENE_SET, binding = 0, std140) uniform SceneBlock {
   vec4 night;        // x = how full of stars, 0..1; y = how much brighter the shade is,
                      // z = how much the land gives back its own colour
   vec4 wind;       // which way and how hard it blows, and how far it has blown
+  vec4 sea;        // modern_sea.glsl: a spot on the line where it begins, and the way out from there
+  vec4 seaMore;    // x = how high its waves stand, metres; yz = which way they run
 } s;
 // Drawing what a mirror shows, not what the eye sees.
 layout(constant_id = 0) const bool kMirrored = false;

@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "modern_common.glsl"
+#include "modern_sea.glsl"
 #include "modern_fade.glsl"
 layout(set = 1, binding = 0) uniform sampler2D uTex;
 layout(set = 1, binding = 1) uniform sampler2D uNormal;
@@ -72,7 +73,12 @@ vec3 terrain(vec3 w, inout vec3 n, float path, float bare) {
   vec3 c = mix(grass, rock, steep);
   c = mix(c, vec3(0.86, 0.89, 0.93),
           smoothstep(88.0, 104.0, w.y + small * 14.0) * smoothstep(0.55, 0.75, n.y));
-  c = mix(c, sand, smoothstep(0.60, 0.0, w.y - s.sunDir.w + (small - 0.5) * 0.5));
+  float over = w.y - s.sunDir.w;
+  if (seaHere() && seaOut(w.xz) > 0.0) {  // a beach reaches higher, and stays wet as far as the waves come
+    sand *= mix(vec3(0.74, 0.72, 0.71), vec3(1.10, 1.08, 1.02), smoothstep(0.08, 0.32, over / max(s.seaMore.x, 0.5) + (small - 0.5) * 0.12));
+    over -= 0.9 * smoothstep(0.0, 60.0, seaOut(w.xz));
+  }
+  c = mix(c, sand, smoothstep(0.60, 0.0, over + (small - 0.5) * 0.5));
   float soft = mix(0.15, 0.03, drawn());
   float way = smoothstep(0.5 - soft, 0.5 + soft, path + (small - 0.5) * 0.35 + (earth.g - 1.0) * 0.12);
   // Old flagstones along the busier stretches, sunk in and grown over.
@@ -222,13 +228,30 @@ void main() {
     float rough = s.mirrorMore.y * mix(1.0, 0.45 + 1.7 * gust(q), s.mirrorMore.w);
     fade *= 0.16 * rough;
     vec2 ring = rings(q);
+    float away = distance(q, s.eye.xz), open = 0.0;
+    vec2 high = vec2(0.0);
+    if (seaHere()) {
+      open = smoothstep(0.0, 60.0, seaOut(q));
+      if (vColor.b > 0.5 && seaOut(q) < 0.0) discard;  // the sea's own sheet ends where the river begins
+      if (open > 0.0) {
+        float d = seaDeep(q), x = seaDeep(q + vec2(0.3, 0)), z = seaDeep(q + vec2(0, 0.3));
+        float steep = seaSteep(q, d);
+        high = seaHigh(q, d, steep, away, 3.0);
+        ring += vec2(seaHigh(q + vec2(0.3, 0), x, steep, away, 3.0).x - high.x, seaHigh(q + vec2(0, 0.3), z, steep, away, 3.0).x - high.x) / 0.3;
+      }
+    }
     n = normalize(vec3((h0 - hx) / e * fade - ring.x, 1.0, (h0 - hz) / e * fade - ring.y));
-    float depth = max(vWorld.y - ground(vWorld.xz).x, 0.0);
+    float depth = open > 0.0 ? max(seaDeep(q) + vWorld.y - s.sunDir.w, 0.0) : max(vWorld.y - ground(vWorld.xz).x, 0.0);
     // Past the ground picture the mesh says how deep it is.
     vec2 off = abs(vWorld.xz - s.player.xz);
-    if (max(off.x, off.y) > s.world.x * 0.46 || depth > 500.0) depth = vColor.r * 8.0;
+    if (open <= 0.0 && (max(off.x, off.y) > s.world.x * 0.46 || depth > 500.0)) depth = vColor.r * 8.0;
     float shadow = sunlight(vWorld, vec3(0, 1, 0));
     vec3 body = mix(vec3(0.10, 0.42, 0.40), vec3(0.02, 0.13, 0.19), smoothstep(0.2, 2.2, depth));
+    if (open > 0.0) {
+      body = mix(body, vec3(0.012, 0.075, 0.13), smoothstep(3.0, 13.0, depth) * open);
+      // Light falls through a wave's back.
+      body = mix(body, vec3(0.08, 0.44, 0.40), clamp(high.x / max(s.seaMore.x, 0.1) * 1.1, 0.0, 0.55) * open);
+    }
     body *= mix(0.05, 0.45, s.world.z) + 0.75 * shadow * min(s.sunColor.g * 0.5, 1.0);
     vec3 r = reflect(-view, n);
     r.y = abs(r.y);
@@ -248,6 +271,17 @@ void main() {
     vec3 c = mix(body, seen, f);
     c += s.sunColor.rgb * pow(max(dot(r, s.sunDir.xyz), 0.0), 350.0) * 3.0 * shadow;
     float foam = smoothstep(0.42, 0.05, depth + (patchy(q * 2.2 + flow) - 0.5) * 0.45);
+    if (open > 0.0) {
+      // White where a wave breaks, a lace of it left behind, and some on the crests far out.
+      float lace = patchy(q * 1.3 + flow * 0.3) * 0.6 + patchy(q * 3.7 - flow * 0.2) * 0.4;
+      foam = max(foam * mix(1.0, 0.65, open), smoothstep(0.50, 0.95, high.y + (lace - 0.5) * 1.1));
+      foam = max(foam, smoothstep(1.7, 0.2, depth) * smoothstep(0.54, 0.68, lace) * 0.7);
+      foam = max(foam, open * smoothstep(0.62, 0.95, high.x / max(s.seaMore.x, 0.1) + (lace - 0.5) * 0.7) * smoothstep(0.35, 0.9, s.seaMore.x) * 0.8);
+      foam *= smoothstep(0.0, 0.06, depth);
+      // Foam is bubbles, not paint: holes where it is thin, streaks where it is thick.
+      float holes = patchy(q * 5.3 - flow * 0.6 + lace) * 0.6 + patchy(q * 11.0 + flow) * 0.4;
+      foam *= mix(1.0, smoothstep(0.32, 0.66, holes + foam * 0.16), 0.85 * smoothstep(110.0, 25.0, away));
+    }
     c = mix(c, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), foam * 0.75);
     float thick = clamp(0.35 + depth * 0.8 + foam, 0.0, 0.97);
     outColor = vec4(air(c, vWorld) * thick, thick);
