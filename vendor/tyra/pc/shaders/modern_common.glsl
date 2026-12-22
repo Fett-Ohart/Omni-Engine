@@ -21,7 +21,7 @@ layout(set = SCENE_SET, binding = 0, std140) uniform SceneBlock {
   vec4 dark[16];   // xyz, reach in metres
   vec4 darkHow[4]; // 0..1, four to a vector
   vec4 darkMore;   // x = balls in use, y = how far lamps shine outside them, 0..1,
-                   // z = how wet everything is, 0..1
+                   // z = how wet everything is, 0..1, w = how much of the light of the shade is taken away
   // How cel shaded each kind is: built things, people, land and plants, sky.
   vec4 cel;
   vec4 season;       // spring, autumn, leaves fallen, snow lying
@@ -293,7 +293,7 @@ vec3 shade(vec3 albedo, vec3 n, vec3 w, float shadow, Stuff m) {
   if (s.moonLight.w > 1.5) ambient += s.moonLight.rgb * mix(max(dot(n, s.moon[1].xyz), 0.0), smoothstep(0.05, 0.12, dot(n, s.moon[1].xyz)), cel);
   // And one cool colour for all shade, so that it reads as a shape.
   ambient = mix(ambient, mix(nightSky + s.moonLight.rgb * 0.5, kCelShade, day) * (0.90 + 0.16 * smoothstep(0.38, 0.42, n.y * 0.5 + 0.5)), flat_);
-  ambient *= open;
+  ambient *= open * (1.0 - s.darkMore.w);
   float facing = clamp(dot(n, v), 0.0, 1.0);
   float rim = mix(pow(1.0 - facing, 4.0), smoothstep(0.62, 0.74, 1.0 - facing) * 0.55, cel) * (kRim + m.sheen) * (0.35 + 0.65 * shadow);
   rim = mix(rim, smoothstep(0.70, 0.73, 1.0 - facing) * 0.5 * step(0.07, d) * shadow * m_rim(m), flat_);

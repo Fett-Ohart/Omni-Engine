@@ -187,6 +187,10 @@ validation layers.
   for 32 thousand triangles and ten thousand things; `Stats::hidden` and
   `Stats::hideMs` tell. Without a hider nothing changes. Test:
   `tools/verify-hide-picture.cpp`.
+- **Bold days.** `Scene::vivid` (0 to 1, off by default) gives a clear day a
+  deeper blue sky, stronger sun and darker shade; clouds take it back, nights
+  stay the same. `Scene::paleNight` lightens the shade of a night, for a fight
+  under storm clouds where one has to see what is coming.
 - **What is in front, first.** With `Scene::depthFirst` the things in view are
   drawn into the depth before anything is coloured, so a dot is coloured once
   and not once for everything behind it: 1 = things without holes, which need

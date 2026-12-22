@@ -12,6 +12,7 @@ under it as that release's notes, and the release's own page carries the date.
 
 - **Shiny things show the world.** Armour, shields, kettles, wet stone and window panes in a Modern game can show the houses, trees and lights round the player instead of only the sky (`Scene::around`). Off unless a game asks for it.
 - **The last step of a picture costs less.** The glow round bright things, and the light that mist catches from the sun and from lamps, are worked out smaller in a Modern game. The picture is the same, and mist no longer speckles where it meets trees far away.
+- **Bolder days.** A Modern game can ask for a deeper blue sky, stronger sun and darker shade by day (`Scene::vivid`), and for a lighter night where something has to be seen (`Scene::paleNight`). Both are off unless a game asks.
 
 ## 2.30.0
 

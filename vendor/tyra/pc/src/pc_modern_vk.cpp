@@ -2544,6 +2544,12 @@ void render(const Scene& sc) {
   // Rises at 5.7 in +x, stands high towards +z, sets at 18.3 in -x; the moon
   // takes the same road at night.
   Hour now = skyAt(sc.hour, sc.clouds);
+  // A bold day: Scene::vivid. Under clouds the sky has no blue to deepen.
+  const float bold = std::clamp(sc.vivid, 0.0F, 1.0F) * now.day, blue = bold * (1 - 0.7F * std::clamp(sc.clouds, 0.0F, 1.0F));
+  {
+    constexpr float kTop[3] = {0.50F, 0.70F, 0.98F}, kLow[3] = {0.52F, 0.70F, 0.92F}, kPuffs[3] = {0.86F, 0.90F, 0.97F};
+    for (int c = 0; c < 3; c++) now.top[c] *= 1 + (kTop[c] - 1) * blue, now.horizon[c] *= 1 + (kLow[c] - 1) * blue, now.cloud[c] *= 1 + (kPuffs[c] - 1) * blue, now.light[c] *= 1 + 0.18F * blue;
+  }
   const float h24 = std::fmod(std::fmod(sc.hour, 24.0F) + 24.0F, 24.0F);
   const bool isDay = h24 >= kSunrise && h24 <= kSunset;
   const float part = isDay ? (h24 - kSunrise) / (kSunset - kSunrise)
@@ -2577,7 +2583,7 @@ void render(const Scene& sc) {
   }
   // Starlight has no direction: it lifts the shade and the sky itself.
   const float starry = std::clamp(sc.starlight, 0.0F, 1.0F) * now.stars;
-  b.night[0] = starry, b.night[1] = 1 + 4.5F * starry, b.night[2] = std::clamp(sc.meadow, 0.0F, 1.0F);
+  b.night[0] = starry, b.night[1] = 1 + 4.5F * starry + 5 * std::clamp(sc.paleNight, 0.0F, 1.0F), b.night[2] = std::clamp(sc.meadow, 0.0F, 1.0F);
   for (int c = 0; c < 3; c++) now.top[c] *= 1 + 1.2F * starry, now.horizon[c] *= 1 + 1.5F * starry;
   // The light itself never lies flat, or shadows would run to the horizon.
   const V3 sun = unit({disc.x, std::max(disc.y, 0.16F), disc.z});
@@ -2660,7 +2666,7 @@ void render(const Scene& sc) {
     }
   }
   const float dusk = std::max(0.0F, 1.0F - now.day / 0.7F);
-  set4(b.darkMore, static_cast<float>(shut), dusk, std::clamp(sc.wet, 0.0F, 1.0F), 0);
+  set4(b.darkMore, static_cast<float>(shut), dusk, std::clamp(sc.wet, 0.0F, 1.0F), 0.32F * blue * bold);
   const auto cel = [&](float own) { return std::clamp(own < 0 ? sc.cel : own, 0.0F, 1.0F); };
   set4(b.cel, cel(sc.cel), cel(sc.celPeople), cel(sc.celLand), cel(sc.celSky));
   const auto part01 = [](float v) { return std::clamp(v, 0.0F, 1.0F); };
@@ -3017,7 +3023,7 @@ void render(const Scene& sc) {
           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
   blitMips(cmd, hdr.image, drawW, drawH, hdrMips);
   FinishBlock f{};
-  f.how[0] = eyes(sc, slot);
+  f.how[0] = eyes(sc, slot) * (1 - 0.05F * blue);
   if (sc.adjust > 0) {
     const auto level = static_cast<uint32_t>(hdrMips - 1);
     tinyW[slot] = std::max(drawW >> level, 1), tinyH[slot] = std::max(drawH >> level, 1);
