@@ -8,6 +8,17 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.26.1
+
+- **Grime, injuries and a shower wash no longer slow a character down when memory is nearly full (PS2).** Overlays now take only the memory they need, and when memory runs short the engine frees just what is missing instead of throwing away all its recorded drawing and starting over. In the shower test (PCSX2) a 10,500-triangle hero went from 39 to 17 ms a frame with grime and injuries, and from 58 to 19 ms with blood running.
+- **Washing grime off is drawn the fast way too**: 72 to 22 ms a frame in the same test. The wash line now fades by thinning the grime out instead of by a soft edge.
+
+## 2.26.0
+
+- **Plugins bring their own models, pictures and sounds.** A plugin for a PC game can put `.glb` models into a scene, with bones and moving parts, make them usable, draw its own pictures on the screen and play its own WAV sounds and music, all from its folder ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/plugins-for-games.md#its-own-models-pictures-and-sounds)). The game's light falls on the models; the player walks through them.
+- **A fifth ready-made plugin, *Treasures***: coins to pick up and chests that open, placed with one line of text each. It is in the *plugin-lab* example.
+- *Conversations* also works for characters that another plugin brought. PS2 and Xbox games are not affected.
+
 ## 2.25.0
 
 - **PC games can load plugins.** Put a folder in the game's `plugins` folder, turn it on, start the game: nothing is built again. A plugin is a few text files and a short Lua script; one that makes a mistake is turned off with a message, and the game goes on ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/plugins-for-games.md)).

@@ -7,8 +7,11 @@
 
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
+
+#include "model.hpp"
 
 namespace omni::plugins {
 
@@ -40,6 +43,16 @@ class World {
   virtual void animate(const std::string&, const std::string&, bool, double, double) {}
   virtual void talk(const std::string&, double) {}
   virtual void emote(const std::string&, int, double) {}
+
+  // What plugins bring. Theirs are named <plugin>:<name>, and go by the calls
+  // above like all others.
+  virtual bool add(const std::string&, std::shared_ptr<const Model>, const Place&) { return false; }
+  virtual void remove(const std::string&) {}
+  virtual void size(const std::string&, double) {}
+  virtual void usable(const std::string&, bool) {}
+  virtual std::vector<std::string> clips(const std::string&) { return {}; }  // only of theirs
+  virtual bool play(const std::shared_ptr<const Sound>&, int) { return false; }
+  virtual bool playFile(const std::string&) { return false; }  // a WAV, as music
 
   virtual Place player() { return {}; }  // its feet
   virtual Place eye() { return {}; }     // the game's own camera

@@ -775,6 +775,9 @@ class StaPipBakedStreams {
   };
   u32 retiredQwords = 0;
   bool lowHeadroom = false;
+  /** Added by TyraX: evicts until `margin` bytes above the runtime reserve are
+   * free (or on their way through the graveyard). */
+  void trimForHeadroom(size_t margin);
   std::vector<RetiredArena> graveyard[2];
   u8 graveyardWrite = 0;
   int indexBuckets[kBucketCount];

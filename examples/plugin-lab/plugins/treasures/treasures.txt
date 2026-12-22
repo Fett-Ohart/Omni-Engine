@@ -1,0 +1,8 @@
+# What lies where in the village square. How to write it is in README.md.
+
+[main]
+coins from 1.5 -6.5 to 6.5 -8.5 count 6
+coins around 4 8 far 2.5 count 5
+coin at 7 1.5
+chest at 5.5 -9.5 turn 200 holds 10
+chest at -11.5 0.5 turn 90 holds 25

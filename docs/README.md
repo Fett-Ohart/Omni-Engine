@@ -197,9 +197,9 @@ a Mac) finds any command, object or window by name.
 - [The Plugins tab](plugins.md) - every extension of the project, and the
   plugins of a finished PC game, with a switch to turn each one on or off.
 - [Plugins for your game](plugins-for-games.md) - folders that add to a
-  finished PC game without building it again: the four that come ready made
-  (conversations, cameras, minds, command window), your first one, and every
-  call a script has.
+  finished PC game without building it again: the five that come ready made
+  (conversations, cameras, minds, treasures, command window), your first one,
+  its own models, pictures and sounds, and every call a script has.
 - [The Flow Graph window](flow-graph.md) — giving an object behaviour: the
   graph that follows the selection, the add-node search, compact nodes with an
   inspector, problems, Frame all / Tidy, and the live-debugging view.

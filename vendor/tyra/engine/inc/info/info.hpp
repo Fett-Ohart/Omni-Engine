@@ -102,10 +102,10 @@ class Info {
   static size_t getFreeRAMBytes();
 
   /** Leave space for required frame work when admitting optional allocations. */
+  static constexpr size_t kRuntimeReserve = 4u * 1024u * 1024u;
   static bool hasRuntimeMemory(size_t bytes = 0) {
-    constexpr size_t reserve = 4u * 1024u * 1024u;
-    return bytes <= 32u * 1024u * 1024u - reserve &&
-           getFreeRAMBytes() >= reserve + bytes;
+    return bytes <= 32u * 1024u * 1024u - kRuntimeReserve &&
+           getFreeRAMBytes() >= kRuntimeReserve + bytes;
   }
 
   /** COP0 Count ticks per millisecond - the same 294.912 MHz constant the

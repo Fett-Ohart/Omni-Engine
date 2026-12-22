@@ -12,11 +12,13 @@
 #include <string>
 #include <vector>
 
+#include "model.hpp"
+
 namespace omni::plugins {
 
 /** In a screen that is always kTall high, whatever the window's size. */
 struct Mark {
-  enum class Kind { Box, Line, Text } kind = Kind::Box;
+  enum class Kind { Box, Line, Text, Picture } kind = Kind::Box;
   float x = 0, y = 0, w = 0, h = 0;  // a line's other end; a text's w = where it wraps, 0 = nowhere
   float size = 22;                   // of letters; thickness of a line or an outline (0 = filled)
   float round = 0;
@@ -25,6 +27,7 @@ struct Mark {
   bool bold = false;
   int align = 0;  // 0 left, 1 middle, 2 right of x (or of the width it wraps in)
   std::string text{};
+  std::shared_ptr<const Picture> picture{};
   bool operator==(const Mark&) const = default;
 };
 
@@ -57,6 +60,7 @@ class Screen {
   void box(const Mark& m, float scale);
   void line(const Mark& m, float scale);
   void words(const Mark& m, float scale);
+  void picture(const Mark& m, float scale);
   const Glyph& glyph(const Font& f, int code, float size);
 
   std::unique_ptr<Font> plain_, bold_;

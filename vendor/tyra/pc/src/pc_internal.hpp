@@ -15,12 +15,28 @@ namespace Pc {
 /** The game window, or nullptr before RendererCore::init opened it. */
 GLFWwindow* window();
 
-/** What the game's plugins lay over each finished picture (pc/plugins,
- * docs/plugins-for-games.md); nothing without plugins. `typing`: a plugin
- * reads the keyboard, so its keys are not the pad's and Escape does not quit. */
+/** What the game's plugins add to each picture (pc/plugins,
+ * docs/plugins-for-games.md); nothing without plugins. `scene`: 3D of their
+ * own, once the game has drawn its scene and before its 2D. `draw`: over the
+ * finished picture. `typing`: a plugin reads the keyboard, so its keys are not
+ * the pad's and Escape does not quit. */
 struct Overlay {
+  void (*scene)(RendererCore* core) = nullptr;
   void (*draw)(RendererCore* core) = nullptr;
   bool typing = false;
+  bool begun = false;  // the platform's own: this picture has 3D, scene is due
+
+  void drawScene(RendererCore* core) {
+    if (!begun) return;
+    begun = false;  // first: what scene draws comes by here again
+    if (scene) scene(core);
+    begun = false, done = true;
+  }
+  void drew() { begun = !done; }  // a 3D draw of the game's own picture
+  void next() { begun = done = false; }
+
+ private:
+  bool done = false;
 };
 inline Overlay& overlay() {
   static Overlay o;

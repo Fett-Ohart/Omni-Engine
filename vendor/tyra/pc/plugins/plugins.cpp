@@ -16,7 +16,7 @@ namespace omni::plugins {
 
 namespace {
 
-constexpr size_t kFile = 1 << 20, kFiles = 500;
+constexpr size_t kFile = 1 << 20, kFiles = 500, kBrought = 64 << 20;
 constexpr int kDeep = 8;  // commands that run commands
 
 std::string whole(const fs::path& p) {
@@ -94,6 +94,24 @@ void Plugins::read(Plugin& p) {
   if (!p.files.count("main.lua")) p.trouble = "there is no main.lua in it";
 }
 
+std::string Plugins::where(const Plugin& p, const std::string& path) const {
+  const fs::path in = fs::path(path);
+  if (path.empty() || path.find_first_of("\\:") != std::string::npos || in.is_absolute()) return "";
+  for (const auto& step : in)
+    if (step == "..") return "";
+  std::error_code no;
+  const fs::path at = fs::path(folder_) / p.info.folder / in;
+  return fs::is_regular_file(at, no) ? at.string() : "";
+}
+
+std::string Plugins::bring(const Plugin& p, const std::string& path, std::string& why) const {
+  const std::string at = where(p, path);
+  if (at.empty()) return why = "there is no " + path + " in the plugin's folder", "";
+  std::error_code no;
+  if (fs::file_size(at, no) > kBrought || no) return why = path + " is larger than 64 MB", "";
+  return whole(at);
+}
+
 std::string Plugins::lacks(const Plugin& p) const {
   for (const std::string& n : p.needs)
     if (const Plugin* q = named(n); !q || !q->info.on || !q->trouble.empty()) return "it needs the plugin " + n;
@@ -146,6 +164,8 @@ void Plugins::stopped(Plugin& p) {
     p.script->keep(p.saved, why);
   }
   p.script.reset();
+  for (const std::string& t : p.things) world_.remove(t);
+  p.things.clear(), p.models.clear(), p.pictures.clear(), p.sounds.clear();
   shots_.erase(std::remove_if(shots_.begin(), shots_.end(), [&](const Shot& s) { return s.of == &p; }), shots_.end());
 }
 
@@ -154,6 +174,8 @@ void Plugins::stopped(Plugin& p) {
 void Plugins::happened(const std::string& event, const Value& details) {
   // What is typed is only for the one that asked for it.
   const bool keys = (event == "key" || event == "typed") && typing();
+  if (event == "start")  // a new scene has none of theirs
+    for (const auto& p : all_) p->things.clear();
   for (const auto& p : all_)
     if (std::string why; p->script && p->trouble.empty() && (!keys || p->script->typing) && !p->script->tell(event, details, why)) failed(*p, why);
 }

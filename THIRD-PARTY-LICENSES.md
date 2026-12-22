@@ -466,8 +466,9 @@ THE SOFTWARE.
 
 ## cgltf — MIT
 
-`vendor/cgltf`, used by the Vulkan PC build's sample. Copyright (c) 2018-2021
-Johannes Kuhlmann. The licence text is at the end of `cgltf.h`.
+`vendor/cgltf`, used by the Vulkan PC build's sample and by PC games that load
+plugins, for the plugins' own models. A game you give to others must come with
+its notice. Copyright (c) 2018-2021 Johannes Kuhlmann. The licence text is at the end of `cgltf.h`.
 
 ## Lua — MIT
 

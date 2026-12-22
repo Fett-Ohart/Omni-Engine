@@ -31,8 +31,10 @@ part). Paths are game paths (no `res/`).
   skin step as the body ([vu1-skinning](vu1-skinning.md)): compacted grime and
   damage triangles carry bind-pose positions and their slice of the skin
   stream, and water reuses the part's arrays, its streak UVs projected once
-  from the bind pose. Only while a wash front moves (wash between 0 and 1) is
-  the character skinned on the EE, for the band's per-vertex alpha.
+  from the bind pose. A moving wash front (wash between 0 and 1) goes the same
+  way: its thin band draws as a bag of its own at half the grime level, so the
+  line fades by the reveal order. Only an overlay without a reveal order (a
+  texture that is not palettized) still needs the EE skin while it washes.
 - **Levels cost a palette, not texels.** At first use the overlay's base
   texture is loaded and `kSkinOvStages` (32) palette variants are built with
   `alpha = clamp((order - (1 - level)) / soft) * strength` (the
@@ -43,7 +45,9 @@ part). Paths are game paths (no `res/`).
   alpha: `order = 1 - height01 - 0.45 * columnNoise`, alpha =
   `clamp((order - (wash * 1.6 - 0.5)) / 0.06)`. The top clears first and
   streaks run ahead of the line. The order is built once from the pose the
-  wash starts in.
+  wash starts in, or from the bind pose when VU1 skins the character. PC and
+  Xbox use the per-vertex alpha; on the PS2's skin step a bag has one colour,
+  so the band uses half the level instead.
 - **Running water.** UVs from a projection of the skinned positions
   (`u = (0.8x + 0.6z) * 3`, `v = 1.5y + 1.8t`), so streaks run down and
   scroll. Tint goes from clear grey to dark red as `panic^2`. **Mirrors and
@@ -79,9 +83,11 @@ What keeps it cheap:
    percent of the skin, so the damage pass almost vanishes.
 2. **The wash moves in 2% steps** and splits the grime into the fully dirty
    run (one colour) and a thin band at the wash line, which is the only part
-   drawn with per-vertex alpha. The arrays are reserved at full size once,
-   so the draw cache refreshes one entry instead of collecting a new one per
-   step.
+   drawn at half the level (per-vertex alpha on the EE path). The arrays have
+   room for what shows plus half again, so they move only a few times while a
+   level climbs and never during a wash. At level 0 they go back to the heap:
+   room for the whole part used to cost 64 bytes a corner in each slot, 0.9 MB
+   for a 14,500-corner body.
 3. **Water scrolls by palette.** A palettized streak texture (entries 1..32
    are one cycle, entry 1 = the drop's head) gets 32 rotated palettes; the
    UVs stay put and only a 1 KB CLUT changes per frame. Any other texture
@@ -99,6 +105,9 @@ retained route (+10 ms). Keep heroes inside their budget.
 
 ## Next
 
+- `match` is a plain substring of the part's texture path: name a head's
+  texture so it does not contain the body's word (`skin`), or the body's
+  overlay lands on the face through the wrong UVs.
 - The wash line steps by triangle; a finer band (subdivide edge triangles
   or a wider alpha ramp) would soften it.
 - Body and clothes overlays once the v3 body exists (same API, more parts).
