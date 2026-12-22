@@ -136,6 +136,12 @@ target_link_libraries(tyra_pc PUBLIC glfw PNG::PNG Threads::Threads ${CMAKE_DL_L
 if(TYRA_PC_VULKAN)
   target_include_directories(tyra_pc PRIVATE ${CMAKE_BINARY_DIR}/vk-shaders)
   target_link_libraries(tyra_pc PUBLIC Vulkan::Vulkan)
+  # Simpler shapes for far away (Modern::makeSimpler); without it there are none.
+  if(EXISTS ${TYRAX_DIR}/vendor/meshoptimizer/src/simplifier.cpp)
+    target_sources(tyra_pc PRIVATE ${TYRAX_DIR}/vendor/meshoptimizer/src/simplifier.cpp
+                                   ${TYRAX_DIR}/vendor/meshoptimizer/src/allocator.cpp)
+    target_include_directories(tyra_pc PRIVATE ${TYRAX_DIR}/vendor/meshoptimizer/src)
+  endif()
 endif()
 
 # --- samples ---
@@ -156,6 +162,9 @@ if(TYRA_PC_VULKAN)
   set_source_files_properties(${BOOT_ANIMATION} PROPERTIES
     COMPILE_DEFINITIONS "BOOT_LOGO_ANIM_PATH=\"${_logo}.tflip\";BOOT_LOGO_SOUND_PATH=\"${_logo}.wav\""
     OBJECT_DEPENDS "${_logo}.tflip;${_logo}.wav")
+  # Sharp Enough's rules, tested without a window.
+  add_executable(tyra-pc-test-pace EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/tests/pace.cpp)
+  target_include_directories(tyra-pc-test-pace PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   add_executable(tyra-pc-wander ${CMAKE_CURRENT_SOURCE_DIR}/samples/wander/main.cpp ${BOOT_ANIMATION})
   target_link_libraries(tyra-pc-wander PRIVATE tyra_pc)
   target_include_directories(tyra-pc-wander PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src

@@ -4,7 +4,7 @@ The PS3 target builds the in-tree Tyra engine for the PlayStation 3 with
 [ps3toolchain](https://github.com/ps3dev/ps3toolchain) and
 [PSL1GHT](https://github.com/ps3dev/PSL1GHT), the open-source homebrew kit, and
 never Sony's SDK. It is an **experiment**: see [Status](#status) for what has
-run and what has only been compiled. The editor does not know this target yet.
+run and what has only been compiled.
 
 The PS2 stays the reference. As with the [PC](pc-target.md) and
 [Xbox](xbox-target.md) targets, the PS3 work must not change what the PS2
@@ -18,7 +18,7 @@ PS3 yet**.
 | What | Emulator | Notes |
 |---|---|---|
 | Cube, party, hello | yes, also on a desktop graphics card | cube and party hold 60 frames a second there |
-| Editor-made games: showcase, two-players, mirror-room, cube | yes | the picture matches the PC target's |
+| Editor-made games: showcase, two-players, mirror-room, conversations, particle-lab, cube, vehicle-playground (driving, damage, traffic) | yes | the picture matches the PC target's |
 | Textures, fog, vertex lights, baked light, additive glow, text, menus, water | yes | |
 | Skeletal animation | yes | on the main processor, like the PC |
 | Mirrors | yes | render targets |
@@ -34,7 +34,24 @@ PS3 yet**.
 tools/ps3/setup.sh          # once; an hour or two: it compiles the kit
 ```
 
-It prints the lines to build with. Without `TYRA_PS2SDK_SRC`, `TYRA_PS3_PNG`
+Linux (or WSL) only: that is where the kit builds.
+
+**A game made in the editor:** *Build > Build for PS3 (experiment)*, or without
+a window:
+
+```sh
+tyrax-editor --build-ps3 <project> [--rebuild]
+```
+
+Both run the usual bakes and code generation, fill the project's `bin/` with
+the game's files without compiling anything for the PS2
+(`TYRAX_ASSETS_ONLY=1` in `tools/toolchain/native-build.sh`), and hand over to
+`tools/ps3/build.sh`. The game ends up in `<project>/ps3/<name>/`: `<name>.self`
+and its files. The engine is compiled the first time and kept for every game,
+in the kit's `build/` folder. A game's saves in that folder survive the next
+build.
+
+**The samples, or by hand:** `setup.sh` prints the lines to build with. Without `TYRA_PS2SDK_SRC`, `TYRA_PS3_PNG`
 and `TYRA_PS3_ZLIB` only the two samples that do not use the engine are built.
 Every program ends up in a folder of its own, `<build>/<program>-ps3/`: the
 `.self` and, beside it, the game's files. In RPCS3 use *File > Boot (S)ELF*.
@@ -44,7 +61,7 @@ Every program ends up in a folder of its own, `<build>/<program>-ps3/`: the
 | `omni-ps3-cube` | A lit, textured cube drawn with the RSX layer alone. When it runs and a game does not, the fault is above that layer. |
 | `omni-ps3-party` | The cube bursts into confetti under fireworks, with sound: thousands of moving pieces, additive drawing, the sound port. Cross bursts it, Circle sends up a rocket, the left stick turns the view, Start ends it. |
 | `omni-ps3-hello` | The PC target's `hello` sample, unchanged: the engine's static pipeline, models, a PNG texture, lighting. |
-| `omni-ps3-game` | A game made in the editor, with `-DTYRA_PS3_GAME=<project>`. Build it in the editor (or with `--build`) first: that writes its generated code and bakes `bin/`, which is copied whole. |
+| `omni-ps3-game` | A game made in the editor, with `-DTYRA_PS3_GAME=<project>`, whose generated code and `bin/` are up to date. `tools/ps3/build.sh` does this; `-DTYRA_PS3_GAME_FILES=OFF` leaves out the copy of `bin/`. |
 
 While a program runs it prints its speed every five seconds
 (`TyraX PS3: 60.0 frames a second, slowest 17.1 ms`): `TTY.log` in RPCS3's
@@ -89,7 +106,9 @@ stand-in that touches no window, graphics card or thread library is reused.
 - **The big end comes first.** Every baked file is little-endian. The loaders
   call `Platform::fromFile4` / `fromFile2` (`platform/file_order.hpp`) after
   copying numbers out of a file; on every other system those are empty. A new
-  loader, or a new field in an old one, needs them too. Textures are bytes and
+  loader, or a new field in an old one, needs them too. Inside a long loading
+  function use the macros of the same header (`TYRA_FROM_FILE4`): even an empty
+  inline call can change the PS2's machine code there. Textures are bytes and
   need nothing.
 - **The PS2's register addresses are the game's own memory here.** PC and Xbox
   map plain memory at `0x10000000`; a PS3 program's data is loaded there. Use

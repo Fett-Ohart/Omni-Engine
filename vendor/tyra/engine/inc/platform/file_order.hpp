@@ -49,3 +49,14 @@ inline void fromFile2(void* data, size_t count) {
 
 }  // namespace Platform
 }  // namespace Tyra
+
+// The same as macros, gone before the compiler sees them where they do
+// nothing. In a long function even an empty inline call moves GCC's register
+// choices, and the PS2's machine code must not change for another console.
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define TYRA_FROM_FILE4(data, count) Tyra::Platform::fromFile4(data, count)
+#define TYRA_FROM_FILE2(data, count) Tyra::Platform::fromFile2(data, count)
+#else
+#define TYRA_FROM_FILE4(data, count) ((void)0)
+#define TYRA_FROM_FILE2(data, count) ((void)0)
+#endif

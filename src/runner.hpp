@@ -33,6 +33,13 @@ public:
     void buildAndRun(const Project& p, bool runEmulator, bool rebuild = false,
                      int launchScene = -1);
     void runEmulatorOnly(const Project& p, int launchScene = -1);
+    // Builds the project for the PlayStation 3 (docs/ps3-target.md, an
+    // experiment): the same bakes and generated code as a PS2 build, the game's
+    // files into bin/ without compiling anything for the PS2, then
+    // tools/ps3/build.sh. The result is <project>/ps3/<name>/<name>.self.
+    // Linux only: that is where the open-source kit builds.
+    void buildPs3(const Project& p, bool rebuild = false);
+    static bool canBuildPs3();
     // Network deploy to a PS2 running ps2link at p.ps2LinkIp: reset ps2link,
     // then `ps2client execee host:<name>.elf -ps2link` with cwd = bin/, so the
     // game boots on the console with assets served from this PC. The ps2client
@@ -172,7 +179,7 @@ private:
     // Closes the PCSX2 instances booting this project's ELF, and only those.
     void killEmulatorsFor(const Project& p, const std::string& exe);
     void worker(Project p, bool build, bool run, bool ps2, bool rebuild,
-                int launchScene);
+                int launchScene, bool ps3);
     void join();
 
     // The game watcher (watchGame / gameStatus). The thread starts on the

@@ -19,3 +19,9 @@ const vec3 kDaySky = vec3(0.40, 0.42, 0.42), kNightSky = vec3(0.030, 0.045, 0.08
 // Grass, on the land and as blades: one colour for both, so the blades melt
 // into the ground they stand on.
 const vec3 kGrassDeep = vec3(0.225, 0.345, 0.150), kGrassBright = vec3(0.410, 0.480, 0.225);
+
+// The time of year (Scene::spring, autumn, bare, snow): what the green is
+// multiplied by in spring, dry grass, and leaves from first turned to last.
+const vec3 kSpringGrass = vec3(0.95, 1.05, 0.90), kStraw = vec3(0.560, 0.450, 0.230);
+const vec3 kLeafFirst = vec3(0.78, 0.60, 0.16), kLeafThen = vec3(0.80, 0.40, 0.12), kLeafLast = vec3(0.62, 0.20, 0.12);
+const vec3 kSnow = vec3(0.74, 0.80, 0.90);

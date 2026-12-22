@@ -1,11 +1,14 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "modern_common.glsl"
-layout(location = 0) in vec3 vWorld;
-layout(location = 1) in vec3 vNormal;
-layout(location = 2) in vec4 vColor;
+// centroid: at the rim of a blade thinner than a pixel, colours would run far
+// past those of its corners, and one such pixel lights up half the picture.
+layout(location = 0) centroid in vec3 vWorld;
+layout(location = 1) centroid in vec3 vNormal;
+layout(location = 2) centroid in vec4 vColor;
 layout(location = 0) out vec4 outColor;
 void main() {
+  if (kMirrored && dot(s.clip, vec4(vWorld, 1.0)) < 0.0) discard;
   vec3 n = normalize(vNormal);
   float shadow = sunlight(vWorld, n);
   vec3 c = shade(linear(vColor.rgb), n, vWorld, shadow, 0.3);

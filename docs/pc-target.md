@@ -118,19 +118,90 @@ validation layers.
   depth buffer yet, so use one or the other for the 3D of a scene.
 - **Drawn size and FSR 1.** `Scene::renderScale` draws the 3D smaller than the
   window; under 1, AMD's FSR 1 (`vendor/ffx-fsr1`) scales it up and sharpens.
-  0 = automatic: the size moves to hold `targetMs`, read from the card's own
-  clock. It cannot help when the processor is what is slow.
+  0 = automatic, next.
+- **Sharp Enough.** The automatic size, in `src/pc_modern_pace.hpp`, grew out
+  of the Godot plugin of that name
+  ([Sharp-Enough](https://github.com/Fett-Ohart/Sharp-Enough), MIT). It reads
+  the card's own clock, draws the 3D smaller within a few pictures when the slow
+  ones run out of time, and larger again after a calm second. What fits is
+  worked out from the part of the work that size changes; shadows, which it
+  doesn't, are measured. When only a guess speaks against a larger size it dares
+  one step, and waits longer after each time that was wrong. The size glides by
+  2% a picture, so that nobody sees a jump, and the 2D over it stays sharp. It
+  leaves the size alone when the processor is what is slow. `Scene::leastScale`
+  (0.75) is the floor, `targetMs` the time to hold (0 = by the frame rate).
+  **A heads-up** goes further: `const int token = M::brace("storm");` a quarter to
+  half a second before heavy work brings the size down before the first slow
+  picture, `M::release(token)` ends it, and `brace(reason, most, seconds)` ends
+  by itself. During one it may go to `leastBraced` (0.65) and stays down between
+  bursts; while the heavy work itself leaves room, a size it guessed too low goes
+  up again step by step (never above one you gave). For each reason it learns how many times the usual work it brings, so
+  it holds at any size and on any card; keep that with `bracesLearned()` and
+  `learnBraces()` (lines from before 2.28 are ignored and learned anew).
+  When smaller isn't enough, the far shadows are drawn seldomer and simpler.
+  `M::paceWords()` is a line for a readout. To try other settings:
+  `TYRA_PC_PACE="raiseAt=0.9 window=8"` or `M::tunePace`. Tests: `cmake --build
+  <folder> --target tyra-pc-test-pace`, then run it. Tuned on numbers from a
+  Radeon RX 6800 at 4K and 120 Hz.
+- **A pipeline for each material.** `kMaterial` in `modern_common.glsl` leaves out
+  of the big mesh shader what a material doesn't need; use `MATERIAL` there, not
+  `p.material`. `noise()` reads its random numbers from a small picture
+  (`makeHashes()`), four at once. Counted by Mesa's compiler for a Radeon RX 6800
+  (`RADV_FORCE_FAMILY=navi21`, no such card needed), a dot of land costs 39% less
+  than with each material picked out alone, houses and things 34%, water 49%.
+- **Far shadows by turns.** Of the sun's three shadow maps the nearest is drawn
+  with every picture, the two far ones by turns, with the matrix they were drawn
+  with. Everything is drawn at once when the view has moved on too far, the sun
+  jumps or pictures are slow. `Scene::shadowEvery = 1` draws all of them always.
+- **Frame rate and screen.** 60 pictures a second unless the game asks:
+  `Pc::frameRate(0)` follows the screen, whatever its rate. The second argument
+  is for screens: `Screen::Adaptive` stays a little under the highest rate of a
+  screen with FreeSync or G-Sync, where it follows the game (the driver and the
+  desktop must have it switched on); `Late` shows a late picture at once,
+  `Free` never waits. Only for games that measure their own time: the PS2-style
+  ones count on 60. Not tried on an adaptive screen yet.
 - **Culling and simpler stand-ins.** `Draw::lod` names up to three simpler
   meshes with the distance each takes over, `Draw::gone` where a thing stops
   being drawn; far shadows use the next simpler one early. Grass is left out by
   the patch. Both count for a thing of size
   1, more for bigger ones. Over the last fifth of a distance (`Scene::fade`)
   both are drawn, each in its own share of the dots, so nothing pops.
-  `Stats::steps` is the card's time for each step of a picture. Not done: skipping
-  what is hidden behind hills or houses.
+  `Stats::steps` is the card's time for each step of a picture.
+- **Behind hills and houses.** `makeHider` takes a simple shape that stays
+  inside a hill or a house, `hide` puts it in a frame. The processor draws them
+  into a small depth picture (`src/pc_modern_hide.hpp`, 256 x 144) and leaves
+  out of the main view what is wholly behind it; shadows are not touched. The
+  picture must be the same to the last dot with `Scene::hide` off. About 1.3 ms
+  for 32 thousand triangles and ten thousand things; `Stats::hidden` and
+  `Stats::hideMs` tell. Without a hider nothing changes. Test:
+  `tools/verify-hide-picture.cpp`.
 - **Day and night.** `Scene::hour` places the sun or moon and colours sky,
-  light, fog and water. `Scene::lamps` lights the nearest eight at night;
-  lamps cast no shadows.
+  light, fog and water. `Scene::lamps` shine at night
+  and in the dark, each in its own colour (`Scene::lampColors`), as many as
+  there are within 250 m: the world is cut into 8 m squares and a dot asks only
+  for the lamps that reach its square (`src/pc_modern_lamps.hpp`; test:
+  `tools/verify-lamp-map.cpp`). What costs is how many overlap in one spot.
+  Lamps cast no shadows.
+- **Pictures while playing.** `makeTexture` no longer waits for the card: the
+  picture travels with the next `render()`. `setTexture` puts another one in
+  its place (a small one first, the sharp one when somebody comes near), and
+  `freeTexture` / `freeSurface` let go of what is far behind. Pictures share
+  big blocks of memory, since cards allow only some thousand separate ones.
+- **Nights.** `Scene::starlight` fills the sky with stars and lifts the dark
+  until one can walk without a torch. `Scene::moons` takes up to two, each with
+  its own size, colour, phase and time of rising; the first throws the shadows,
+  the second only gives light. Left alone, both are the one moon of before.
+- **Crowds.** Any number of bodies with joints. Each is left out when it is out
+  of view, with the balls round what hangs on its joints as its outline, so no
+  raised arm is cut off. `makeSimpler` makes the simpler meshes for `Draw::lod`
+  by itself (meshoptimizer, optional: without `vendor/meshoptimizer` it makes
+  none). A game of 60 foxes of 45 thousand triangles went from 12.6 to 5.0
+  million triangles a picture, 2.7 of them the village.
+- **Fog, rain and wind.** `Scene::mist` lays fog on the land, thick at the
+  water and thin above, so a mountain stands out of it. `Scene::wet` darkens
+  and polishes what faces up and leaves puddles on paths; under `Scene::roofs`
+  and in dark places it stays dry. `Scene::wind` and `Scene::blown` turn and
+  strengthen the wind in grass and trees. All 0 looks as before.
 - **`tyra-pc-wander`** is its sample: walk a character round a village. Put
   `hero_walk.glb` and `hero_idle.glb` in the working directory for a rigged
   character. `WANDER_AT="x,z,yaw,pitch"`, `WANDER_DEMO=1`, `WANDER_STEP`
@@ -143,6 +214,10 @@ validation layers.
   the names for `surfaceType("wood")` live in `src/pc_style.hpp`, and
   `makeSurface` adds pictures for colour, bumps, roughness/metal and glow.
   [The painterly rules](pc-style.md) say which numbers to stay inside.
+- **Soft particles.** `Material::Haze` draws smoke, sparks, drops, flames and
+  bubbles as cards that never write depth: one mesh from `makeCard()`, one
+  instance from `card()` for each, the furthest first. Smoke is lit like
+  everything else; `shining` ones only add their light.
 - **Land that loads as you go.** `Material::Land` meshes read a ground picture
   that rolls with the player (`setGroundRolling`, `updateGround`), and meshes
   can come and go (`freeMesh`, `freeInstances`) without a pause.
@@ -150,6 +225,32 @@ validation layers.
   `Scene::cel` for built things, `celPeople`, `celLand` for ground and plants,
   `celSky` (-1 = the same as `cel`). `Scene::ink` draws the outlines, round
   built things only. All 0 = plain painterly light.
+- **Mirrors and water.** A flat mesh drawn with `Material::Mirror` shows the
+  world in front of it, whoever looks included, and so does water at the height
+  `Scene::water`. The surface decides the rest: metal 1 is a mirror, metal 0 a
+  polished floor; roughness blurs it, a normal picture bends it. Water breaks
+  the picture up by `Scene::waves` (0 still, 1 a breeze, 2 a storm). Each of
+  these is the scene drawn once more (`src/pc_modern_mirror.hpp`), so only
+  `Scene::mirrors` of them, the largest on the screen, get a picture; the rest
+  show the sky's colours, as does a mirror seen in a mirror. `reflections` is
+  the size of the pictures (0 = off), `mirrorGrass` adds grass to them, and
+  `Stats::steps[5]` is what they cost. Water at other heights, curved metal and
+  windows show no more than the sky yet.
+- **Moods, blur and the lens.** `Scene::grade` is a small table the finished
+  picture's colours go through; `mood()` makes one from a tint, saturation and
+  contrast, `then()` joins two and `part()` weakens one. `tellApart()` makes one
+  that moves colours a colour-blind player mixes up to ones they can tell
+  apart; give it to `screenMood()` as well, for what is drawn flat. With
+  `Scene::blur` over 0, what is nearer or further than `Scene::focus` metres
+  goes soft, and what is sharp keeps a clean edge. `Scene::flare` lets the sun
+  play in the lens while nothing stands before it. All three are off by default
+  and then cost nothing.
+- **The time of year.** `Scene::spring`, `autumn`, `bare` and `snow`, each 0 to
+  1 and 0 by default: fresher green with more flowers, turning leaves and
+  straw, leaves fallen from the trees, and snow on whatever faces up. Nobody
+  with a skeleton is snowed in, and no snow lies in `Scene::dark` or under the
+  boxes in `Scene::roofs`. The colours are in `modern_style.glsl`. Every
+  `Material::Leaves` mesh turns and falls; there are no evergreens yet.
 - **Your own game on this path** can live in another folder or repository:
   `-DTYRA_PC_APP=<folder>` reads that folder's `CMakeLists.txt`, which links
   `tyra_pc` and includes `vendor/tyra/pc/src/pc_modern.hpp`. Wander is the

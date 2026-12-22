@@ -37,7 +37,15 @@ bool readWholeFile(const std::string& fullPath, std::vector<u8>& out) {
   return !out.empty();
 }
 
-/** Bounds-checked sequential reader over the in-memory file. */
+// The reader takes every block for 4-byte numbers, the first four letters too.
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define TANM_MAGIC "MNAT"
+#else
+#define TANM_MAGIC "TANM"
+#endif
+
+/** Bounds-checked sequential reader over the in-memory file: numbers through
+ *  bytes(), text through fixedString(). */
 struct Reader {
   const u8* p;
   size_t left;
@@ -45,18 +53,13 @@ struct Reader {
   bool bytes(void* dst, size_t n) {
     if (n > left) return false;
     memcpy(dst, p, n);
+    TYRA_FROM_FILE4(dst, n / 4);
     p += n;
     left -= n;
     return true;
   }
-  /** `count` floats or ints. */
-  __attribute__((always_inline)) bool numbers(void* dst, size_t count) {
-    const bool ok = bytes(dst, count * 4);
-    if (ok) Platform::fromFile4(dst, count);
-    return ok;
-  }
-  bool u32le(u32* dst) { return numbers(dst, 1); }
-  bool f32le(float* dst) { return numbers(dst, 1); }
+  bool u32le(u32* dst) { return bytes(dst, 4); }
+  bool f32le(float* dst) { return bytes(dst, 4); }
   bool fixedString(std::string* dst, size_t size) {
     if (size > left) return false;
     size_t len = 0;
@@ -81,7 +84,7 @@ std::unique_ptr<TanmModel> TanmLoader::load(const std::string& relativePath) {
   char magic[4];
   u32 version = 0, partCount = 0, frameCount = 0, clipCount = 0;
   auto model = std::make_unique<TanmModel>();
-  if (!in.bytes(magic, 4) || memcmp(magic, "TANM", 4) != 0 ||
+  if (!in.bytes(magic, 4) || memcmp(magic, TANM_MAGIC, 4) != 0 ||
       !in.u32le(&version) || version != 1 || !in.u32le(&partCount) ||
       !in.u32le(&frameCount) || !in.u32le(&clipCount) ||
       !in.f32le(&model->fps)) {
@@ -125,7 +128,7 @@ std::unique_ptr<TanmModel> TanmLoader::load(const std::string& relativePath) {
     float color[4];
     u32 vertexCount = 0;
     if (!in.fixedString(&material->name, 32) || !in.fixedString(&texture, 64) ||
-        !in.numbers(color, 4) || !in.u32le(&vertexCount) ||
+        !in.bytes(color, sizeof(color)) || !in.u32le(&vertexCount) ||
         vertexCount == 0) {
       TYRA_WARN("TanmLoader: bad material in ", relativePath.c_str());
       return nullptr;
@@ -142,7 +145,7 @@ std::unique_ptr<TanmModel> TanmLoader::load(const std::string& relativePath) {
     std::vector<float> uv;
     if (!texture.empty()) {
       uv.resize((size_t)vertexCount * 2);
-      if (!in.numbers(uv.data(), uv.size())) {
+      if (!in.bytes(uv.data(), uv.size() * sizeof(float))) {
         TYRA_WARN("TanmLoader: truncated uvs in ", relativePath.c_str());
         return nullptr;
       }
@@ -158,7 +161,7 @@ std::unique_ptr<TanmModel> TanmLoader::load(const std::string& relativePath) {
       frame->count = vertexCount;
 
       frame->vertices = new Vec4[vertexCount];
-      if (!in.numbers(raw.data(), raw.size())) {
+      if (!in.bytes(raw.data(), raw.size() * sizeof(float))) {
         TYRA_WARN("TanmLoader: truncated frames in ", relativePath.c_str());
         return nullptr;
       }
@@ -167,7 +170,7 @@ std::unique_ptr<TanmModel> TanmLoader::load(const std::string& relativePath) {
                                1.0F);
 
       frame->normals = new Vec4[vertexCount];
-      if (!in.numbers(raw.data(), raw.size())) {
+      if (!in.bytes(raw.data(), raw.size() * sizeof(float))) {
         TYRA_WARN("TanmLoader: truncated normals in ", relativePath.c_str());
         return nullptr;
       }
