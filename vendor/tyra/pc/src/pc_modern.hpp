@@ -147,6 +147,7 @@ struct Draw {
     int mesh = -1;
     float from = 0.0F;
   } lod[3];
+  bool aside = false;  // thins out before the player as leaves do (Scene::clearView): ferns, flowers
   float gone = 0.0F;  // 0 = where it is smaller than a dot of the picture
   /** With Material::Mirror: a doorway. Instead of a mirror's picture it shows
    * what one would see from where this takes the eye: 3 rows of 4, turning and

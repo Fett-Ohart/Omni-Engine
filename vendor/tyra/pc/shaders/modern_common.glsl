@@ -84,7 +84,7 @@ layout(push_constant) uniform P {
   float wind;
   vec4 look;  // roughness, metal, sheen, light through
   vec4 more;  // bumps, brush, moss, glowing
-  vec4 tint;  // w: has a normal picture
+  vec4 tint;  // w: 1 = has a normal picture, + 2 = makes way for the player (Draw::aside)
 } p;
 #define MATERIAL (kMaterial >= 0 ? kMaterial : p.material)
 #endif

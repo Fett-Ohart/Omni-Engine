@@ -369,8 +369,9 @@ validation layers.
 - **Leaves that would hide the player.** `Scene::clearView` = metres round the
   player's middle that are kept clear (1.1 fits a person, 0 = off, the
   default): leaves between the eye and the player, and those right before the
-  eye, thin out to a few dots. Only `Material::Leaves`; trunks, ferns, shadows
-  and mirrors stay as they are.
+  eye, thin out to a few dots. This goes for `Material::Leaves` and for plain
+  things with `Draw::aside` (ferns); trunks, shadows and mirrors stay as
+  they are.
 - **Windows.** A mesh of `Material::Glow` glows day and night. With a surface
   whose `room` is above 0, it is glass by day: the sky, clouds and houses
   across the street (`Scene::around`, here up to 60 metres away) lie on it, and

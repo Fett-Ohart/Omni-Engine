@@ -19,6 +19,7 @@ void main() {
     else if (leafHole(vUV)) discard;
     clearView(vWorld);
   } else if (p.material == 0) {
+    if (p.tint.w > 1.5) clearView(vWorld);
     if (texture(uTex, vUV).a < 0.4) discard;
   }
 }

@@ -1772,10 +1772,10 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     const Push p{d.skin, cascade, static_cast<int>(d.material), d.wind,
                  {look.roughness, look.metal, look.sheen, d.material == Material::Glow ? look.room : look.through},
                  {look.bumps, look.brush, worn < 0 ? worn : look.moss, look.glowing},
-                 {look.tint[0], look.tint[1], look.tint[2], look.normal >= 0 ? 1.0F : 0.0F}};
+                 {look.tint[0], look.tint[1], look.tint[2], (look.normal >= 0 ? 1.0F : 0.0F) + (d.aside ? 2.0F : 0.0F)}};
     const bool twice = first && !sheer(d.material);
     const int color = d.surface >= 0 ? paints[d.surface].s.color : d.texture;
-    const bool holed = d.material == Material::Leaves || (d.material == Material::Plain && color >= 0 && texs[static_cast<size_t>(color)].holes);
+    const bool holed = d.material == Material::Leaves || d.aside || (d.material == Material::Plain && color >= 0 && texs[static_cast<size_t>(color)].holes);
     if (!twice) ready(want, sets, p);
     else jobs.push_back({want, {sets[0], sets[1]}, p, runs.size(), 0});
     for (int level = 0; level < 4; level++) {

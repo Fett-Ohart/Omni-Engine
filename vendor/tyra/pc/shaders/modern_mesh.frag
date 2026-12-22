@@ -269,7 +269,7 @@ void main() {
   if (p.skin >= 0) celNow = s.cel.y;
   else if ((MATERIAL == 0 && p.wind == 0.0) || MATERIAL == 4 || MATERIAL == 7) celNow = s.cel.x;
   fade(vColor.a);
-  if (MATERIAL == 2) clearView(vWorld);
+  if (MATERIAL == 2 || (MATERIAL == 0 && p.tint.w > 1.5)) clearView(vWorld);
   vec3 view = normalize(s.eye.xyz - vWorld);
   if (MATERIAL == 6) {  // one particle, see Card in pc_modern.hpp
     outColor = haze(vUV * 2.0 - 1.0, vNormal.x, vNormal.y, vNormal.z > 0.5, view);
@@ -383,7 +383,7 @@ void main() {
     } else {
       if (leafHole(vUV)) discard;
       // A surface with a normal picture is the far stand-in's, not the leaves'.
-      if (p.tint.w > 0.5) albedo = linear(min(vColor.rgb, 1.0));
+      if (mod(p.tint.w, 2.0) > 0.5) albedo = linear(min(vColor.rgb, 1.0));
     }
     m.through = 0.45 * leafy;
     albedo *= mix(1.0, mix(0.85 + 0.3 * hash(card), 1.0, flat_ * 0.8), leafy);
@@ -407,7 +407,7 @@ void main() {
     vec3 orm = texture(uRough, vUV).rgb;
     m = Stuff(clamp(orm.g * p.look.x, 0.05, 1.0), orm.b * p.look.y, p.look.z, p.look.w);
     albedo *= mix(0.55, 1.0, orm.r);
-    if (p.tint.w > 0.5) n = normalize(mix(bumped(n, vWorld, vUV), n, flat_ * 0.6));
+    if (mod(p.tint.w, 2.0) > 0.5) n = normalize(mix(bumped(n, vWorld, vUV), n, flat_ * 0.6));
     if (!gl_FrontFacing) n = -n;
     if (p.more.w > 0.0 && MATERIAL != 7) glow = linear(texture(uGlow, vUV).rgb * p.tint.rgb) * p.more.w * mix(1.8, 1.0, s.world.z);
     vec3 a = abs(n);
