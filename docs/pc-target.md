@@ -228,6 +228,12 @@ validation layers.
   Clear things are drawn the furthest first, one draw after the other, never
   hide anything behind them and throw no shadow. What stands opposite isn't seen
   in them: that takes `Material::Mirror`.
+- **Flat stand-ins for far trees.** `makeStandIn` (`pc_modern_stand.hpp`) draws
+  a tree from eight sides while loading and gives a card of two triangles that
+  turns to the eye, or to the sun for its shadow. Make it the last `Draw::lod`
+  of the leaves, put its surface on that same Draw, and let the trunk end
+  (`gone`) where it begins. Light, autumn, bare winter branches and snow stay
+  as on the real tree. The trunk has to stand at x = z = 0.
 - **Light that lives.** `Scene::bounce` lets lit walls and ground shine back on
   what is beside them, from the picture itself; `Scene::adjust` dazzles for a
   moment after a dark place (it always settles on the painted look);
