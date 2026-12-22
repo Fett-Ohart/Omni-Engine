@@ -1,0 +1,6 @@
+{
+  "cameras": {"on":true},
+  "command_window": {"on":true},
+  "conversations": {"on":true},
+  "minds": {"on":true}
+}

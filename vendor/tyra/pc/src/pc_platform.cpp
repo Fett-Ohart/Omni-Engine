@@ -441,8 +441,9 @@ void showTarget(Texture* target, unsigned int shownAddress) {
   if (target) shownTargets[target] = shownAddress;
 }
 
-void endFrame(RendererCore*) {
+void endFrame(RendererCore* core) {
   Vif1Queue::beforeForeignWork();  // as alphaMask: nothing recorded is lost
+  if (overlay().draw) overlay().draw(core);
   keepShownFrame();
   if (const char* dump = std::getenv("TYRA_PC_BAGDUMP"))
     if (frameNo == std::atoi(dump)) std::printf("ENDFRAME %d\n", frameNo);
@@ -456,7 +457,7 @@ void endFrame(RendererCore*) {
   glfwPollEvents();
   // Esc quits: a full-screen PC window has no close button.
   if (glfwWindowShouldClose(gWindow) ||
-      glfwGetKey(gWindow, GLFW_KEY_ESCAPE) == GLFW_PRESS)
+      (!overlay().typing && glfwGetKey(gWindow, GLFW_KEY_ESCAPE) == GLFW_PRESS))
     std::exit(0);
   // 60 Hz like an NTSC PS2, even where the driver ignores the swap interval
   // (headless Mesa, some laptops). A game's own timing assumes this rate.

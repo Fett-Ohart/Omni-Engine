@@ -8,6 +8,13 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.25.0
+
+- **PC games can load plugins.** Put a folder in the game's `plugins` folder, turn it on, start the game: nothing is built again. A plugin is a few text files and a short Lua script; one that makes a mistake is turned off with a message, and the game goes on ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/plugins-for-games.md)).
+- **Four plugins to start with**: *Conversations* (people talk, you answer, they remember), *Cameras* (shots, glides and a photo mode), *Minds* (characters that patrol, notice, chase and flee) and a *Command window* for trying things while you play. Each is set up in a plain text file.
+- **A new example, plugin-lab**: a small village square that runs on all four.
+- To use plugins from a source checkout, run `setup.sh` / `setup.ps1` again: it fetches Lua. PS2 and Xbox games are not affected.
+
 ## 2.24.2
 
 - **The engine is now called Omni Engine**, and its GitHub page moved to [Fett-Ohart/Omni-Engine](https://github.com/Fett-Ohart/Omni-Engine). Old links, downloads and update checks keep working.
