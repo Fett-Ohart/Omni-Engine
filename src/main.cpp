@@ -1743,6 +1743,58 @@ static int applyGraphFromCli(int argc, char** argv) {
 // Regenerates the editor-owned game sources from the current templates without
 // building - lets an agent see codegen results (and IntelliSense configs)
 // without Docker.
+// Conversations without the window (docs/conversations.md, "As a text file"):
+// writes one out as text, or reads a text file into the project under `name`
+// (made if new), and lists what the window would complain about.
+static int talkFromCli(int argc, char** argv) {
+    if (argc < 4) {
+        std::fprintf(stderr,
+                     "usage: tyrax-editor --talk <projectDir> <name> [file.txt]\n"
+                     "  without a file: print the conversation as text\n");
+        return 2;
+    }
+    Project p;
+    if (std::string err = project::load(p, argv[2]); !err.empty()) {
+        std::fprintf(stderr, "error: %s\n", err.c_str());
+        return 1;
+    }
+    const std::string name = argv[3];
+    auto it = std::find_if(p.conversations.begin(), p.conversations.end(),
+                           [&](const talks::Conversation& c) { return c.name == name; });
+    if (argc > 4) {
+        if (refuseUnmigrated(p)) return 1;
+        std::ifstream in(argv[4], std::ios::binary);
+        if (!in) {
+            std::fprintf(stderr, "error: cannot read %s\n", argv[4]);
+            return 1;
+        }
+        std::stringstream text;
+        text << in.rdbuf();
+        talks::Conversation c;
+        if (it != p.conversations.end()) c = *it;
+        c.name = name;
+        if (std::string err = talks::fromText(text.str(), c); !err.empty()) {
+            std::fprintf(stderr, "error: %s, %s\n", argv[4], err.c_str());
+            return 1;
+        }
+        if (it != p.conversations.end()) *it = c;
+        else it = p.conversations.insert(p.conversations.end(), c);
+        if (std::string err = project::save(p); !err.empty()) {
+            std::fprintf(stderr, "error: %s\n", err.c_str());
+            return 1;
+        }
+    } else if (it == p.conversations.end()) {
+        std::fprintf(stderr, "error: no conversation named \"%s\"\n", name.c_str());
+        return 1;
+    } else {
+        std::printf("%s", talks::toText(*it).c_str());
+    }
+    for (const talks::Problem& pr : talks::check(p, *it))
+        std::fprintf(stderr, "warning: %s: %s\n",
+                     pr.part < 0 ? name.c_str() : it->parts[pr.part].name.c_str(), pr.text.c_str());
+    return 0;
+}
+
 static int refreshGenFromCli(int argc, char** argv) {
     if (argc < 3) {
         std::fprintf(stderr, "usage: tyrax-editor --refresh-gen <projectDir>\n");
@@ -5922,6 +5974,7 @@ int main(int argc, char** argv) {
         return dumpGraphFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--apply-graph") == 0)
         return applyGraphFromCli(argc, argv);
+    if (argc > 1 && std::strcmp(argv[1], "--talk") == 0) return talkFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--refresh-gen") == 0)
         return refreshGenFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--bake-object-light") == 0)
@@ -6072,6 +6125,8 @@ int main(int argc, char** argv) {
             "  --ai-graph <projectDir> <object> <prompt|file> [scene]\n"
             "             [--backend claude|copilot|openai] [--model <m>]\n"
             "             [--thinking]\n"
+            "  --talk <projectDir> <name> [file.txt]   print a conversation as "
+            "text, or read it from a file (docs/conversations.md)\n"
             "  --add-ai-support <projectDir> [claude] [codex] [copilot]\n"
             "  --chat-prompt [projectDir]              print the AI "
             "Assistant's system prompt (docs/ai-chat.md)\n"

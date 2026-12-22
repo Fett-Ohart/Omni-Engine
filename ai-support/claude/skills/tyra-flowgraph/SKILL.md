@@ -179,6 +179,10 @@ node's description, and prefer the catalog over this file.
   or bar through its transition), **Set HUD Bar** (also writes its backing save
   value), **Play HUD Effect** (one-shot flash/bounce/shake). Names come from
   Tools > UI Editor.
+- **Conversations** (Tools > Conversations): USE on the character starts one by
+  itself. **Start Conversation** starts one without it (target = who talks),
+  **End Conversation** closes it, **On Conversation Ended** fires after (bool =
+  one is on screen). A conversation's *Send event* step arrives at **On Event**.
 - **Graphs talk with EVENTS, not polled variables.** **Send Event** broadcasts
   a name (+ optional number); every **On Event** of that name fires on the NEXT
   frame (number output = payload, bool = "arrived this frame"), so graph order

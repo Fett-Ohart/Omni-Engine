@@ -207,6 +207,9 @@ a Mac) finds any command, object or window by name.
   `.flownode` text files: inline C++ or a real function with typed pins.
 - [Streaming layers](streaming-layers.md) — GTA3-style interior streaming:
   layers the game loads and unloads at runtime.
+- [Conversations](conversations.md) - people who talk, answers to pick, and what
+  the game remembers of it, on PS2, Xbox and PC: the window, conditions, voice
+  recordings, the text-file form.
 - [World Facts](world-facts.md) — named, typed, documented game state in one
   catalog: fact types, four persistence tiers, queries, rules, live watch.
 - [Endless scroller](endless-scroller.md) — the conveyor belt that tiles

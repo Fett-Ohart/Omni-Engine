@@ -118,6 +118,8 @@ static float terrainStochFactor(const Project& p, const std::string& srcRel,
 
 static std::vector<std::string> collectMenuEvents(const Project& p);
 static bool anyNavAiNode(const Project& p);
+static bool hasConversations(const Project& p);
+static int conversationIndexOf(const Project& p, const std::string& name);
 static std::vector<int> waypointIndices(const std::vector<SceneObject>& objs,
                                         const std::string& prefix);
 
@@ -9494,7 +9496,7 @@ static void writeObjectDataRow(std::ostringstream& out, const Project& p,
         // re-submits world-space vertices), so a usable car paid a full
         // 1072-triangle rebuild on every driven frame. Enter/exit is a
         // reach-and-aim test in updateVehicles instead (vehicleUseTarget).
-        << ((o.usable || o.type == PrimitiveType::SavePoint) ? 1 : 0) << ", "
+        << ((o.isUsable() || o.type == PrimitiveType::SavePoint) ? 1 : 0) << ", "
         << (o.pickable ? 1 : 0) << ", " << (o.pickThrow ? 1 : 0) << ", "
         << o.emitterKind << ", " << o.emitterCount << ", "
         << floatLit(o.emitterSize) << ", " << (o.emitterEnabled ? 1 : 0) << ", "
@@ -10306,7 +10308,7 @@ static std::string occlusionDataHeader(const Project& p, std::string& objectSour
             const SceneObject& o=sc.objects[oi];
             canCull.push_back(o.occlusionCull ? 1 : 0);
             isOccluder.push_back(0);
-            const bool still=!o.physics&&!o.usable&&!o.pickable&&!o.saveState&&
+            const bool still=!o.physics&&!o.isUsable()&&!o.pickable&&!o.saveState&&
                 o.layer.empty()&&o.flowGraph.nodes.empty()&&o.scripts.empty();
             if (!still || o.occluderExclude || o.collisionMode==3) continue;
             const int first=(int)boxes.size();
@@ -10804,7 +10806,7 @@ static bool staticBatchEligible(const SceneObject& o,
     if (!shape || o.collisionMode == 3) return false;
     // Physics bodies batch while they sleep: the first frame the solver
     // moves one takes it out of its batch (docs/static-batching.md).
-    if (o.usable) return false;       // highlight defers/re-submits the body
+    if (o.isUsable()) return false;       // highlight defers/re-submits the body
     if (o.pickable) return false;     // carried/thrown - moves at runtime
     if (o.saveState) return false;    // a loaded save repositions it
     // Reflected objects batch among THEMSELVES (the group key carries the
@@ -15381,6 +15383,14 @@ SoundResidency soundResidency(const Project& p) {
     };
     std::set<int> shared;
     for (const std::string& s : p.soundsAlwaysLoaded) shared.insert(slot(s));
+    // A conversation can be started from any scene, so its sounds stay loaded.
+    for (const talks::Conversation& c : p.conversations)
+        for (const talks::Part& part : c.parts)
+            for (const talks::Step& s : part.steps)
+                if ((s.kind == talks::Step::PlaySound || s.kind == talks::Step::Say) &&
+                    slot(s.target) >= 0 &&
+                    !banked.count(slot(s.target)))
+                    shared.insert(slot(s.target));
     // A sound a script plays (tyrax::Sounds::X in src/scripts): scripts are
     // not tied to a scene the way a graph is, so it stays loaded for the whole
     // game - unless it is banked, the author's way of saying when.
@@ -24347,6 +24357,21 @@ static std::string fillTemplate(const Project& p, const char* tpl) {
     // Custom screen effect dispatch injected into the frame loop (empty when
     // none are placed). Two slots: inside the HUD-sprite loop (per-layer) and
     // after it (topmost, layer -1).
+    // Conversations: five slots, as without the feature without one (docs/conversations.md).
+    const bool talk = hasConversations(p);
+    s = replaceAll(s, "{{CONVERSATION_INCLUDE}}",
+                   talk ? "#include \"scripts/conversations.gen.hpp\"  // Tools > Conversations\n"
+                        : "");
+    s = replaceAll(s, "{{CONVERSATION_USE}}",
+                   talk ? "  // In a conversation USE moves the words on.\n"
+                          "  if (conversations::active()) return;\n"
+                        : "");
+    s = replaceAll(s, "{{CONVERSATION_REACH}}",
+                   talk ? "conversations::reach(scriptCtx, i, dist)" : "dist");
+    s = replaceAll(s, "{{CONVERSATION_AIM}}",
+                   talk ? "conversations::aim(scriptCtx, i, cameraPosition, dir, dot)" : "dot");
+    s = replaceAll(s, "{{CONVERSATION_FRAME}}",
+                   talk ? "    conversations::frame(engine, scriptCtx, g_gameplayPaused);\n" : "");
     s = replaceAll(s, "{{SCREEN_FX_IN_LOOP}}", screenFxDispatch(p, true));
     s = replaceAll(s, "{{SCREEN_FX_TOP}}", screenFxDispatch(p, false));
     // The upscaler (BLSS). Three slots, all empty while it is off - which is
@@ -25951,6 +25976,14 @@ void collectFlowEvents(const Project& p, std::vector<std::string>& events) {
                 for (const std::string& e : events) seen |= (e == n.str);
                 if (!seen) events.push_back(n.str);
             }
+    // ...then the ones a conversation sends.
+    for (const talks::Conversation& c : p.conversations)
+        for (const talks::Part& part : c.parts)
+            for (const talks::Step& s : part.steps) {
+                if (s.kind != talks::Step::SendEvent || s.target.empty()) continue;
+                if (std::find(events.begin(), events.end(), s.target) == events.end())
+                    events.push_back(s.target);
+            }
     // Events only scripts use (tyrax::Events::X), after every graph event so
     // a graph's indices do not move when a script starts using one. A script
     // naming a graph event spells its identifier, so it matches by apiIdent.
@@ -26874,7 +26907,8 @@ std::string flowGraphScript(const Project& p) {
            "#include \"scripts/scroller.gen.hpp\"  // Start/Stop Scroller nodes\n"
            "#include \"scripts/credits.gen.hpp\"  // Play/Stop Credits, On "
            "Credits Finished\n"
-           "#include \"scripts/flow_nodes.hpp\"  // custom-node C++ bodies\n"
+        << (hasConversations(p) ? "#include \"scripts/conversations.gen.hpp\"\n" : "")
+        << "#include \"scripts/flow_nodes.hpp\"  // custom-node C++ bodies\n"
            "#include \"input_map.gen.hpp\"  // On Action / Set Input Preset\n"
            "#include \"facts.gen.hpp\"  // World Facts store + save walks\n";
     {
@@ -28559,6 +28593,8 @@ static bool flowInArea(const ScriptContext& ctx, int idx, int who) {
             }
             if (n.type == "OnSequenceEnd") return "sequences::playing()";
             if (n.type == "OnCreditsEnd") return "credits::playing()";
+            if (n.type == "OnConversationEnd")
+                return hasConversations(p) ? "conversations::active()" : "false";
             if (n.type == "OnEvent") {
                 const int ei = eventIndex(n.str);
                 if (ei < 0) return "false";
@@ -29066,6 +29102,16 @@ static bool flowInArea(const ScriptContext& ctx, int idx, int who) {
                     c << pad << "credits::play(" << ci << ");  // \"" << n.str
                       << "\"\n";
                 }
+            } else if (n.type == "StartConversation") {
+                const int ci = conversationIndexOf(p, n.str);
+                if (ci < 0)
+                    c << pad << "// node " << n.id
+                      << " (StartConversation): unknown conversation '" << n.str << "'\n";
+                else
+                    c << pad << "conversations::start(ctx, " << ci << ", " << objIdx
+                      << ");  // \"" << n.str << "\"\n";
+            } else if (n.type == "EndConversation") {
+                if (hasConversations(p)) c << pad << "conversations::stop(ctx);\n";
             } else if (n.type == "StopCredits") {
                 c << pad << "credits::stop();\n";
             } else if (n.type == "SetObjectVisible") {
@@ -30997,6 +31043,23 @@ static bool flowInArea(const ScriptContext& ctx, int idx, int who) {
                 clsOut << "    {\n      const bool playing = sequences::playing();\n"
                        << "      if (!playing && " << flag << ") {\n" << body
                        << "      }\n      " << flag << " = playing;\n    }\n";
+            } else if (n.type == "OnConversationEnd") {
+                // A count, not the falling edge of active(): one conversation
+                // may start in the frame another ends.
+                const int ci = n.str.empty() ? -1 : conversationIndexOf(p, n.str);
+                if (!hasConversations(p) || (ci < 0 && !n.str.empty())) {
+                    clsOut << "    // node " << n.id << " (OnConversationEnd): no conversation '"
+                           << n.str << "'\n";
+                } else {
+                    const std::string flag = "cvEnd" + std::to_string(n.id);
+                    const std::string count =
+                        "conversations::endedCount(" + std::to_string(ci) + ")";
+                    addMember("int", flag, "0", 'i', 1);
+                    flagResets << "      " << flag << " = " << count << ";\n";
+                    clsOut << "    {\n      const int ended = " << count << ";\n"
+                           << "      if (ended != " << flag << ") {\n"
+                           << "        " << flag << " = ended;\n" << body << "      }\n    }\n";
+                }
             } else if (n.type == "OnCreditsEnd") {
                 // NOT the falling edge of credits::playing(), which is what a
                 // cutscene can use: a roll FREEZES this graph, so between the
@@ -41313,6 +41376,8 @@ static std::vector<std::string> collectMenuEvents(const Project& p);
 // The geometry comes from menubake::creditsLayout - the same call the baker and
 // the editor preview make, which is what keeps the scroll in strip pixels
 // meaning the same thing in all three.
+#include "conversation_codegen.inc"
+
 static std::string creditsDataHeader(const Project& p) {
     const std::string ns = sanitizeNamespace(p.name);
     const auto events = collectMenuEvents(p);
@@ -45273,6 +45338,11 @@ std::vector<File> generate(const Project& source) {
     // is what it always was. project::refreshGenerated deletes a leftover.
     if (!blssRefusal.empty())
         files.push_back({"src\\gen\\blss_interlock.gen.cpp", blssRefusal});
+    if (hasConversations(p)) {
+        files.push_back({"inc\\scripts\\conversations.gen.hpp", conversationsHeader(p)});
+        files.push_back(
+            {"src\\gen\\conversations.gen.cpp", conversationsSource(p, splitRuntime)});
+    }
     // The script debugger: its runtime and the VS Code side's session file,
     // only while it is on; refreshGenerated deletes leftovers. launch.json is
     // the user's once it exists.

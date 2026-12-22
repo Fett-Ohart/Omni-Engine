@@ -5620,8 +5620,11 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 26
-#define TYRAX_VERSION_PATCH 1
+#define TYRAX_VERSION_MINOR 27
+#define TYRAX_VERSION_PATCH 0
+// 2.27.0 (Omni): conversations (docs/conversations.md, format 150): Tools >
+// Conversations, an object's Conversation, three flow nodes, --talk, the
+// conversations example. Generated code of projects without one is unchanged.
 // 2.26.1 (docs/skin-overlays.md, docs/vu1-skinning.md): grime/damage arrays are sized to
 // what shows and given back at level 0, a wash front rides the VU1 skin step (its band
 // draws at half the grime level), and the baked stream trims what is missing under heap
@@ -6891,7 +6894,12 @@ inline constexpr const char* kEditorVersion = TYRAX_EDITOR_VERSION;
 // when it differs from the default; a splash may now have an animation and
 // no image, and lasts up to 20 s (was 10). Missing = a still image with hard
 // cuts, which is all an older project could mean. Additive; no migration.
-inline constexpr int kFormatVersion = 149;
+//
+// v150 (Conversations, docs/conversations.md): project "conversations" (parts of
+// steps and answers, conditions, look) and an object's "conversation" (the name
+// of the one USE starts), each written only when there is one. Additive; no
+// migration.
+inline constexpr int kFormatVersion = 150;
 
 // The OLDEST format this editor reads. v0 is "saved before versioning existed"
 // - a handful of shapes that were renamed or moved on their way to v1 (objects

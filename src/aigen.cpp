@@ -79,6 +79,7 @@ static std::string strKindDesc(FlowParamKind k) {
             return "Area object name (an invisible volume; see context)";
         case FlowParamKind::SequenceName: return "sequence name (see context)";
         case FlowParamKind::CreditsName: return "credits roll name (see context)";
+        case FlowParamKind::ConversationName: return "conversation name (see context)";
         case FlowParamKind::HudTextName:
             return "on-screen text name (see context)";
         case FlowParamKind::HudBarName:

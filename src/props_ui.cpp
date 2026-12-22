@@ -1171,6 +1171,41 @@ void App::drawPropertiesWindow() {
             committed = true;
         }
         if (o.type != PrimitiveType::SavePoint) {
+            // Somebody to talk to (docs/conversations.md): usable by itself.
+            if (ui::BeginCombo("Conversation",
+                               o.conversation.empty() ? "<none>" : o.conversation.c_str())) {
+                if (ImGui::Selectable("<none>", o.conversation.empty())) {
+                    o.conversation.clear();
+                    committed = true;
+                }
+                for (const talks::Conversation& c : project_.conversations)
+                    if (ImGui::Selectable(c.name.c_str(), c.name == o.conversation)) {
+                        o.conversation = c.name;
+                        committed = true;
+                    }
+                ImGui::Separator();
+                if (ImGui::Selectable("New conversation...")) {
+                    std::string name = o.name.empty() ? std::string("conversation") : o.name;
+                    for (int n = 2;; ++n) {
+                        bool taken = false;
+                        for (const auto& c : project_.conversations) taken |= c.name == name;
+                        if (!taken) break;
+                        name = o.name + " " + std::to_string(n);
+                    }
+                    talks::Conversation c = talks::starter(name);
+                    for (talks::Part& part : c.parts)
+                        for (talks::Step& s : part.steps)
+                            if (s.kind == talks::Step::Say && !o.name.empty()) s.who = o.name;
+                    project_.conversations.push_back(std::move(c));
+                    o.conversation = name;
+                    openConversation(name);
+                    committed = true;
+                }
+                ImGui::EndCombo();
+            }
+            ui::RowHelp("Pressing USE on this object starts it (Tools > Conversations).");
+            if (!o.conversation.empty() && ui::GhostButton("Edit conversation"))
+                openConversation(o.conversation);
             if (ui::Switch("Pickable (USE picks it up)", &o.pickable))
                 committed = true;
             if (ImGui::IsItemHovered())

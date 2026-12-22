@@ -12,7 +12,7 @@ village square where you can try them:
 
 | Plugin | What it does | You write |
 |---|---|---|
-| [Conversations](../examples/plugin-lab/plugins/conversations/README.md) | People talk, you answer, and they remember | one text file for each person |
+| [Conversations](../examples/plugin-lab/plugins/conversations/README.md) | People talk, you answer, and they remember (your own game has this [built in](conversations.md), on PS2 and Xbox too) | one text file for each person |
 | [Cameras](../examples/plugin-lab/plugins/cameras/README.md) | Shots that take over when their moment comes, and a photo mode | one text file with the shots |
 | [Minds](../examples/plugin-lab/plugins/minds/README.md) | Characters that patrol, notice, chase, flee and chat | a few lines for each character |
 | [Treasures](../examples/plugin-lab/plugins/treasures/README.md) | Coins to pick up and chests to open, with their own models, picture and sounds | a line for each |
