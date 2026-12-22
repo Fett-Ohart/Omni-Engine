@@ -313,8 +313,9 @@ validation layers.
   are not followed and look double. `Stats::betweenMs` is what it takes.
   To judge it: `TYRA_PC_BETWEEN_CHECK=1` with `TYRA_PC_SCREENSHOT=p%.png@60`
   makes pictures of moments that were drawn too, `p00012-before.png` for
-  `p00011.png`. Running and turning in the RPG's village they came out at 30.7
-  dB, against 22.9 for the picture before shown twice. Look at 4K
+  `p00011.png`. Running through the RPG's meadow they came out
+  at 35.8 dB (36.0 at 4K), against 28.1 for the picture before shown twice;
+  running and turning beside its village, 29.4 against 22.8. Look at 4K
   as well: drawn outlines (`Scene::ink`) are three dots wide there, one at 720.
   `modern_ways` is drawn shifted to the first sample of each dot, whose depth
   is the one kept: a dot with a body's depth and no way would be taken for
