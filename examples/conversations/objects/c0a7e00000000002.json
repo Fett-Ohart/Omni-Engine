@@ -1,0 +1,1 @@
+{ "id": "c0a7e00000000002", "name": "mara", "type": "model", "position": [-2, 0, -3], "rotation": [0, 180, 0], "scale": [1, 1, 1], "color": [1, 1, 1], "physics": false, "conversation": "mara", "collision": "none", "model": "res/models/characters/shopper.glb", "anim": { "clip": "idle", "autoplay": true, "loop": true, "speed": 1 } }

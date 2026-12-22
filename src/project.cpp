@@ -121,6 +121,8 @@ std::vector<int> Project::atlasFontIndices() const {
     // Without this its atlas would be missing and the rows would be blank.
     for (const GameMenu& m : menus)
         if (m.saveMenu) want(m.font);
+    // A conversation is typed out letter by letter, with values in it.
+    for (const talks::Conversation& c : conversations) want(c.font);
     // A vehicle's driver readout is runtime text - the speed is only known
     // while the game runs - so its font needs an atlas too. Without this the
     // HUD would draw nothing at all, which reads as a broken feature rather
@@ -774,6 +776,9 @@ std::string objectJson(const SceneObject& o) {
                          ", \"physSleep\": " + fmtFloat(o.physSleep)
                    : "") +
         (o.usable ? ", \"usable\": true" : "") +
+        (o.conversation.empty()
+             ? ""
+             : ", \"conversation\": \"" + jsonEscape(o.conversation) + "\"") +
         (o.pickable ? ", \"pickable\": true" : "") +
         (o.pickThrow ? ", \"pickThrow\": true" : "") +
         (o.saveState ? ", \"saveState\": true" : "") +
@@ -3498,6 +3503,66 @@ static void writeWeaponFx(std::ostream& json, const char* key, const WeaponFx& f
          << ", \"speed\": " << fmtFloat(f.speed) << " }";
 }
 
+// Conversations (Tools > Conversations). Absent while there are none, and every
+// default is left out, so a file stays readable by hand.
+static void writeConversationsSection(std::ostream& json, const Project& p) {
+    if (p.conversations.empty()) return;
+    auto cond = [&](const talks::Cond& c) {
+        if (c.what.empty()) return;
+        json << ", \"if\": { \"what\": \"" << jsonEscape(c.what) << "\", \"cmp\": \""
+             << facts::cmpKey(c.cmp) << "\", \"value\": " << fmtFloat(c.value) << " }";
+    };
+    json << "\"conversations\": [";
+    for (size_t i = 0; i < p.conversations.size(); ++i) {
+        const talks::Conversation& c = p.conversations[i];
+        json << (i ? ",\n    " : "\n    ") << "{ \"name\": \"" << jsonEscape(c.name) << "\"";
+        if (!c.font.empty()) json << ", \"font\": \"" << jsonEscape(c.font) << "\"";
+        json << ", \"textSize\": " << c.textSize
+             << ", \"textSpeed\": " << fmtFloat(c.textSpeed)
+             << ", \"holdPlayer\": " << (c.holdPlayer ? "true" : "false")
+             << ", \"facePlayer\": " << (c.facePlayer ? "true" : "false")
+             << ", \"boxColor\": " << fmtVec3(c.boxColor)
+             << ", \"boxOpacity\": " << fmtFloat(c.boxOpacity)
+             << ", \"nameColor\": " << fmtVec3(c.nameColor);
+        json << ",\n      \"parts\": [";
+        for (size_t k = 0; k < c.parts.size(); ++k) {
+            const talks::Part& part = c.parts[k];
+            json << (k ? ",\n        " : "\n        ") << "{ \"name\": \""
+                 << jsonEscape(part.name) << "\", \"steps\": [";
+            for (size_t s = 0; s < part.steps.size(); ++s) {
+                const talks::Step& st = part.steps[s];
+                json << (s ? ",\n          " : "\n          ") << "{ \"kind\": " << st.kind;
+                if (st.kind == talks::Step::Say) {
+                    if (!st.who.empty()) json << ", \"who\": \"" << jsonEscape(st.who) << "\"";
+                    json << ", \"text\": \"" << jsonEscape(st.text) << "\"";
+                    if (st.mood) json << ", \"mood\": " << st.mood;
+                    if (!st.target.empty())
+                        json << ", \"target\": \"" << jsonEscape(st.target) << "\"";
+                } else {
+                    json << ", \"target\": \"" << jsonEscape(st.target) << "\"";
+                    if (st.kind == talks::Step::SetValue || st.kind == talks::Step::AddValue ||
+                        (st.kind == talks::Step::SendEvent && st.value != 1.0f))
+                        json << ", \"value\": " << fmtFloat(st.value);
+                }
+                cond(st.cond);
+                json << " }";
+            }
+            json << "], \"answers\": [";
+            for (size_t a = 0; a < part.answers.size(); ++a) {
+                const talks::Answer& an = part.answers[a];
+                json << (a ? ",\n          " : "\n          ") << "{ \"text\": \""
+                     << jsonEscape(an.text) << "\"";
+                if (!an.part.empty()) json << ", \"part\": \"" << jsonEscape(an.part) << "\"";
+                cond(an.cond);
+                json << " }";
+            }
+            json << "] }";
+        }
+        json << (c.parts.empty() ? "]" : "\n      ]") << " }";
+    }
+    json << "\n  ]";
+}
+
 static void writeWeaponsSection(std::ostream& json, const Project& p) {
     if (p.weapons.empty()) return;
     json << "\"weapons\": [";
@@ -4608,6 +4673,7 @@ static std::string sectionBody(const Project& p, Section s) {
         case Section::Input: writeInputSection(ss, p); break;
         case Section::Prefabs: writePrefabsSection(ss, p); break;
         case Section::Weapons: writeWeaponsSection(ss, p); break;
+        case Section::Conversations: writeConversationsSection(ss, p); break;
         case Section::Vehicles: writeVehiclesSection(ss, p); break;
         case Section::VuPrograms: writeVuSection(ss, p); break;
         case Section::Facts: writeFactsSection(ss, p); break;
@@ -4638,6 +4704,7 @@ const char* sectionName(Section s) {
         case Section::Input: return "input";
         case Section::Prefabs: return "prefabs";
         case Section::Weapons: return "weapons";
+        case Section::Conversations: return "conversations";
         case Section::Vehicles: return "vehicles";
         case Section::VuPrograms: return "vu";
         case Section::Facts: return "facts";
@@ -5096,6 +5163,24 @@ void renameFactRefs(Project& p, const std::string& from, const std::string& to) 
     for (facts::Scenario& s : p.factScenarios)
         for (facts::ScenarioValue& v : s.values)
             if (v.fact == from) v.fact = to;
+    // A saved value of the same name wins in a conversation, so then the words
+    // never meant this fact.
+    for (const SaveValue& v : p.saveValues)
+        if (v.name == from) return;
+    for (talks::Conversation& c : p.conversations)
+        for (talks::Part& part : c.parts) {
+            for (talks::Step& s : part.steps) {
+                if (s.cond.what == from) s.cond.what = to;
+                if ((s.kind == talks::Step::SetValue || s.kind == talks::Step::AddValue) &&
+                    s.target == from)
+                    s.target = to;
+                s.text = talks::renameInText(s.text, from, to);
+            }
+            for (talks::Answer& a : part.answers) {
+                if (a.cond.what == from) a.cond.what = to;
+                a.text = talks::renameInText(a.text, from, to);
+            }
+        }
 }
 
 void renameFactQueryRefs(Project& p, const std::string& from,
@@ -6292,7 +6377,7 @@ bool objectRuntimeMovable(const SceneObject& o,
     if (o.type == PrimitiveType::Vehicle) return true;
     if (o.physics) return true;    // gravity, bounces, gets pushed
     if (o.pickable) return true;   // carried in front of the camera, thrown
-    if (o.usable) return true;     // the highlight defers and re-submits it
+    if (o.isUsable()) return true;  // the highlight defers and re-submits it
     if (o.saveState) return true;  // a loaded save repositions it
     if (!o.layer.empty()) return true;  // streams in and out of the world
     // Per-object logic: the graph can move self, attached scripts get a
@@ -6352,6 +6437,7 @@ static void readObjectsArray(const json::Value& arr, std::vector<SceneObject>& o
         if (o.physSleep > 60.0f) o.physSleep = 60.0f;
         if (const auto* v = jo.find("usable"))
             o.usable = v->type == json::Value::Type::Bool && v->boolean;
+        if (const auto* v = jo.find("conversation")) o.conversation = v->stringOr("");
         if (const auto* v = jo.find("pickable")) o.pickable = v->boolOr(false);
         if (const auto* v = jo.find("pickThrow")) o.pickThrow = v->boolOr(false);
         if (const auto* v = jo.find("saveState"))
@@ -8420,6 +8506,67 @@ static void readSplashSection(const json::Value& root, Project& out) {
     }
 }
 
+static void readConversationsSection(const json::Value& root, Project& out) {
+    out.conversations.clear();
+    const auto* list = root.find("conversations");
+    if (!list || list->type != json::Value::Type::Array) return;
+    auto str = [](const json::Value& j, const char* key) {
+        const auto* v = j.find(key);
+        return v ? v->stringOr("") : std::string();
+    };
+    auto cond = [&](const json::Value& j, talks::Cond& c) {
+        const auto* v = j.find("if");
+        if (!v) return;
+        c.what = str(*v, "what");
+        c.cmp = facts::cmpFromKey(str(*v, "cmp"));
+        if (const auto* n = v->find("value")) c.value = (float)n->numberOr(1.0);
+    };
+    for (const auto& jc : list->arr) {
+        talks::Conversation c;
+        if (const auto* v = jc.find("name")) c.name = v->stringOr("conversation");
+        c.font = str(jc, "font");
+        if (const auto* v = jc.find("textSize")) c.textSize = (int)v->numberOr(20);
+        c.textSize = std::clamp(c.textSize, 10, 48);
+        if (const auto* v = jc.find("textSpeed")) c.textSpeed = (float)v->numberOr(45.0);
+        if (c.textSpeed < 0.0f) c.textSpeed = 0.0f;
+        if (const auto* v = jc.find("holdPlayer")) c.holdPlayer = v->boolOr(true);
+        if (const auto* v = jc.find("facePlayer")) c.facePlayer = v->boolOr(true);
+        readVec3(jc.find("boxColor"), c.boxColor);
+        if (const auto* v = jc.find("boxOpacity")) c.boxOpacity = (float)v->numberOr(0.86);
+        c.boxOpacity = std::clamp(c.boxOpacity, 0.0f, 1.0f);
+        readVec3(jc.find("nameColor"), c.nameColor);
+        if (const auto* parts = jc.find("parts"))
+            for (const auto& jp : parts->arr) {
+                talks::Part part;
+                part.name = str(jp, "name");
+                if (const auto* steps = jp.find("steps"))
+                    for (const auto& js : steps->arr) {
+                        talks::Step s;
+                        if (const auto* v = js.find("kind")) s.kind = (int)v->numberOr(0);
+                        if (s.kind < 0 || s.kind >= talks::Step::KindCount) continue;
+                        s.who = str(js, "who");
+                        s.text = str(js, "text");
+                        if (const auto* v = js.find("mood")) s.mood = (int)v->numberOr(0);
+                        s.mood = std::clamp(s.mood, 0, talks::kMoodCount - 1);
+                        s.target = str(js, "target");
+                        if (const auto* v = js.find("value")) s.value = (float)v->numberOr(1.0);
+                        cond(js, s.cond);
+                        part.steps.push_back(std::move(s));
+                    }
+                if (const auto* answers = jp.find("answers"))
+                    for (const auto& ja : answers->arr) {
+                        talks::Answer a;
+                        a.text = str(ja, "text");
+                        a.part = str(ja, "part");
+                        cond(ja, a.cond);
+                        part.answers.push_back(std::move(a));
+                    }
+                c.parts.push_back(std::move(part));
+            }
+        out.conversations.push_back(std::move(c));
+    }
+}
+
 static void readCreditsSection(const json::Value& root, Project& out) {
     out.credits.clear();
     const auto* rolls = root.find("credits");
@@ -8981,6 +9128,7 @@ bool applySectionJson(Project& p, Section s, const std::string& body) {
             break;
         case Section::Prefabs: readPrefabsSection(root, p); break;
         case Section::Weapons: readWeaponsSection(root, p); break;
+        case Section::Conversations: readConversationsSection(root, p); break;
         case Section::Vehicles: readVehiclesSection(root, p); break;
         case Section::VuPrograms: readVuSection(root, p); break;
         // A peer's catalog arrives whole; a fact that reached them without an
@@ -9179,6 +9327,7 @@ std::string load(Project& out, const std::string& projectDir) {
     readSplashSection(root, out);
 
     readCreditsSection(root, out);
+    readConversationsSection(root, out);
 
     readSequencesSection(root, out);
 
@@ -9499,7 +9648,7 @@ uint64_t liveLinkRecipeHash(const SceneObject& o) {
     // interchangeable as spawn templates.
     uint64_t h = kFnvSeed;
     fnvMix(h, (uint64_t)o.type);
-    fnvMix(h, (o.physics ? 1 : 0) | (o.usable ? 2 : 0) | (o.saveState ? 4 : 0) |
+    fnvMix(h, (o.physics ? 1 : 0) | (o.isUsable() ? 2 : 0) | (o.saveState ? 4 : 0) |
                   (o.pickable ? 32 : 0) | (o.pickThrow ? 64 : 0) |
                   (o.decalProject ? 8 : 0) | (o.projShadow ? 128 : 0));
     fnvMix(h, (uint64_t)o.shadowMode);
@@ -10248,6 +10397,9 @@ std::string refreshGenerated(const Project& p) {
             // leftover would keep hooking BREAK in a build that no longer polls
             // for the host), and VS Code's machine-specific tyrax.json, always.
             f.relativePath == "src\\gen\\script_debug.gen.cpp" ||
+            // Only while the project has a conversation; swept below.
+            f.relativePath == "inc\\scripts\\conversations.gen.hpp" ||
+            f.relativePath == "src\\gen\\conversations.gen.cpp" ||
             f.relativePath == ".vscode\\tyrax.json" ||
             // Baked instanced scatter: only in `generated` while a volume draws
             // as Instanced; the sweep below deletes a leftover, which the game
@@ -10578,9 +10730,12 @@ std::string refreshGenerated(const Project& p) {
         std::error_code ec;
         fs::remove(fs::path(p.dir) / "inc" / "blss_net.gen.hpp", ec);
     }
-    // The script debugger's runtime, when it is off. (.vscode/tyrax.json is in
+    // The conversations, when the last one was deleted, and
+    // the script debugger's runtime, when it is off. (.vscode/tyrax.json is in
     // every project: it is how VS Code's F5 finds the editor to turn it on.)
-    for (const char* rel : {"src\\gen\\script_debug.gen.cpp"}) {
+    for (const char* rel : {"src\\gen\\script_debug.gen.cpp",
+                            "src\\gen\\conversations.gen.cpp",
+                            "inc\\scripts\\conversations.gen.hpp"}) {
         bool wanted = false;
         for (const auto& f : generated) wanted |= f.relativePath == rel;
         if (!wanted) {

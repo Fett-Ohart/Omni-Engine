@@ -199,8 +199,12 @@ endif()
 # Run it from the project's bin/ folder, where the PS2 build's assets are.
 # TYRA_PC_GAME_DEFINES adds preprocessor definitions (a ;-list), e.g.
 # TYRAX_PARITY_FRAME=600 for tools/pc-parity.sh.
+# The game reads plugins from its plugins folder (docs/plugins-for-games.md);
+# without Lua in vendor/ (an older checkout: run setup again) it is built
+# without them, as with -DTYRA_PC_PLUGINS=OFF.
 set(TYRA_PC_GAME "" CACHE PATH "A TyraX project to build for PC")
 set(TYRA_PC_GAME_DEFINES "" CACHE STRING "Extra definitions for tyra-pc-game")
+option(TYRA_PC_PLUGINS "The game can load plugins" ON)
 if(TYRA_PC_GAME)
   file(GLOB_RECURSE GAME_SOURCES ${TYRA_PC_GAME}/src/*.cpp)
   list(FILTER GAME_SOURCES EXCLUDE REGEX "/src/vu0?/")
@@ -209,6 +213,12 @@ if(TYRA_PC_GAME)
   target_compile_options(tyra-pc-game PRIVATE -Wno-attributes)
   target_compile_definitions(tyra-pc-game PRIVATE ${TYRA_PC_GAME_DEFINES})
   target_link_libraries(tyra-pc-game PRIVATE tyra_pc)
+  if(TYRA_PC_PLUGINS AND EXISTS ${TYRAX_DIR}/vendor/lua/lua.h)
+    add_subdirectory(plugins)
+    omni_plugins_into(tyra-pc-game ${TYRA_PC_GAME})
+  elseif(TYRA_PC_PLUGINS)
+    message(STATUS "Plugins: vendor/lua is missing, so the game is built without them")
+  endif()
   # Soak runs (docs/soak-runs.md): a crash's backtrace names the game's own
   # functions only when the executable exports them.
   if(UNIX AND NOT APPLE)

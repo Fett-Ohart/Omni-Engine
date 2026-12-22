@@ -1,0 +1,1 @@
+{"id": "ab00000000000004", "name": "guard", "type": "model", "position": [-8, 0, 6], "rotation": [0, 90, 0], "scale": [1, 1, 1], "color": [1, 1, 1], "physics": false, "model": "res/models/characters/commuter.glb", "anim": {"clip": "idle", "autoplay": true, "loop": true, "speed": 1, "paletteVariant": 3}, "collision": "none"}

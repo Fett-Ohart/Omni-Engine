@@ -1388,8 +1388,11 @@ void showTarget(Texture* texture, unsigned int shownAddress) {
   if (texture) shownTargets[texture] = shownAddress;
 }
 
-void endFrame(RendererCore*) {
+void endFrame(RendererCore* core) {
   Vif1Queue::beforeForeignWork();  // nothing recorded is lost
+  overlay().drawScene(core);
+  if (overlay().draw) overlay().draw(core);
+  overlay().next();
   frameNo++;
   lastSign = sinceStart();
   soakFrame();  // pc_soak.cpp: watchdog tick, per-minute summary
@@ -1403,7 +1406,7 @@ void endFrame(RendererCore*) {
   glfwPollEvents();
   // Esc quits: a full-screen PC window has no close button.
   if (glfwWindowShouldClose(gWindow) ||
-      (!escapeKept && glfwGetKey(gWindow, GLFW_KEY_ESCAPE) == GLFW_PRESS))
+      (!escapeKept && !overlay().typing && glfwGetKey(gWindow, GLFW_KEY_ESCAPE) == GLFW_PRESS))
     quit();
   // 60 Hz like an NTSC PS2, unless the game asked otherwise; a game's own timing
   // assumes this rate. At the screen's own rate the screen itself keeps time.
@@ -1577,6 +1580,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   static Platform::BillboardExpander billboards;
   bag = billboards.expand(bag);
   if (!bag || bag->count == 0 || !bag->vertices) return;
+  if (target == &mainTarget) overlay().drew();
 
   const bool textured =
       bag->texture && bag->texture->coordinates && bag->texture->texture;
@@ -1775,6 +1779,7 @@ void postFx(RendererCore*, const RendererCorePostFx&, int) {}
 
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
   Vif1Queue::beforeForeignWork();  // the 3D recorded before it goes first
+  if (target == &mainTarget && maskMode == MaskMode::Colour) overlay().drawScene(core);
   const VkDescriptorSet texSet = bindable(texture);
   VkCommandBuffer cmd = startRendering();
   const auto& settings = core->getSettings();

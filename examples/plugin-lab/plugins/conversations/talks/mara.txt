@@ -1,0 +1,41 @@
+# What Mara at the stall says. The file has the name of the thing.
+
+: start
+* if met -> again
+Mara (smile): Good morning! You're new here, aren't you?
+? I just arrived. -> new
+? What do you sell? -> shop
+? [coins >= 5] You look like someone I can trust with a secret. -> secret
+
+: new
+* set met yes
+Mara: Then mind the guard by the long wall. He means well, but he runs fast.
+Mara (surprised): And if you see Pip, tell him his soup is getting cold!
+* set looks_for_pip yes
+-> shop
+
+: again
+Mara (smile): Back again! You have {coins} coins, I can hear them from here.
+-> shop
+
+: shop
+Mara: One apple is one coin.
+? [coins >= 1] An apple, please. -> buy
+? [apples >= 1] I still have {apples}, thank you. -> bye
+? Not today. -> bye
+
+: buy
+* add coins -1
+* add apples 1
+Mara (smile): There you go! That leaves you {coins}.
+? [coins >= 1] One more! -> buy
+? That's all. -> bye
+
+: secret
+Mara (surprised): Me? Well... go on, then.
+Mara (sad): Oh. That was only an example of a secret.
+-> shop
+
+: bye
+* set met yes
+Mara: Take care!

@@ -125,7 +125,8 @@ class Pace {
    * brought before. `seconds` less than 0 = until released. */
   int brace(const std::string& reason, float cap, double seconds, double now) {
     Brace b;
-    if (cap < 0) {
+    const bool guessed = cap < 0;
+    if (guessed) {
       const auto known = learned.find(reason);
       const float more = known == learned.end() ? expects : known->second * braceMore;
       const float still = fixed(usual) * more, room = budget * raiseAt - still;
@@ -133,7 +134,7 @@ class Pace {
       // Smaller alone won't do, and one knows it already.
       if (usual > 0 && known != learned.end() && cap < floorBraced()) strained = true, strainedAt = now;
     }
-    b.reason = reason, b.cap = std::clamp(cap, floorBraced(), most);
+    b.guessed = guessed, b.reason = reason, b.cap = std::clamp(cap, floorBraced(), most);
     b.until = seconds >= 0 ? now + seconds : std::numeric_limits<double>::infinity();
     b.before = target, b.usual = usual;
     braces[++lastToken] = b;
@@ -207,6 +208,7 @@ class Pace {
     std::string reason;
     float cap = 1, before = 1, usual = 0, peak = 0;
     double until = 0;
+    bool guessed = false;  // the cap is this class's own idea, so it may correct it
   };
   std::vector<float> frame, card, processor;
   std::map<int, Brace> braces;
@@ -282,8 +284,12 @@ class Pace {
     // A heads-up that went under the everyday floor is over: up to it at once.
     if (target < least - 0.001F && !braced()) return change(std::min(least, top), now, "headroom");
     // Heavy work comes in bursts. Going up in the pauses would only make the
-    // next one stutter, so the size stays until the heads-up is over.
-    if (target >= top - 0.001F || braced()) {
+    // next one stutter, so the size stays until the heads-up is over. But while
+    // the work is there and leaves room, the guess was too low (the card also
+    // starts slower than it goes on), so it goes up step by step.
+    const bool held = braced(), there = held && heavyNow(load);
+    if (there) top = std::min(most, recoverable());
+    if (target >= top - 0.001F || (held && !there)) {
       calmSince = -1;
       return;
     }
@@ -297,8 +303,22 @@ class Pace {
     }
     if (calmSince < 0)
       calmSince = now;
-    else if (now - calmSince >= waitToRaise() && now >= nextRaise)
-      raisedAt = now, change(std::min(to, top), now, "headroom");
+    else if (now - calmSince >= waitToRaise() * (held ? 0.5F : 1.0F) && now >= nextRaise)
+      raisedAt = now, lift(std::min(to, top)), change(std::min(to, top), now, "headroom");
+  }
+
+  // The announced work has begun, and every size held is a guess of our own.
+  bool heavyNow(float load) const {
+    if (usual <= 0 || predict(load, target, 1) < usual * 1.2F) return false;
+    return std::all_of(braces.begin(), braces.end(), [](const auto& b) { return b.second.guessed; });
+  }
+  float recoverable() const {
+    float to = 0;
+    for (const auto& [token, b] : braces) to = std::max(to, b.before);
+    return to;
+  }
+  void lift(float to) {
+    for (auto& [token, b] : braces) b.cap = std::max(b.cap, to);
   }
 
   float waitToRaise() {

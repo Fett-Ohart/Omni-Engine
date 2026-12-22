@@ -123,7 +123,7 @@ done
 # `if` rather than `[ ... ] && echo`, and the difference is the whole script:
 # a `&&` list whose test is false returns 1, a loop returns the status of its
 # LAST iteration, and a command substitution returns the status of what it ran.
-# vendor/stb is fifth of eight in VENDOR_DEPS, so the last iteration is always
+# vendor/stb is not the last of VENDOR_DEPS, so the last iteration is always
 # a non-match - which made this assignment fail under `set -e` and killed
 # setup.sh right here, silently, with no message and no failing command to
 # point at. It only ever surfaced when CI ran ./setup.sh --deps, because that

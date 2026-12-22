@@ -1,23 +1,62 @@
 # Changelog
 
 What changed in each Omni release, newest first. Every release is also on
-[GitHub Releases](https://github.com/Fett-Ohart/TyraX-Omni/releases) with its
+[GitHub Releases](https://github.com/Fett-Ohart/Omni-Engine/releases) with its
 installers; releases before 1.170.0 are described only there and in the git
 history.
 
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
-## 2.25.0
+## 2.29.0
+
+- **Water that moves.** Stones, fish, rain and swimmers make rings and wakes on the water of a Modern game, and gusts run over it in patches.
+- **Doorways to another place.** In a Modern game a doorway can show a place far away, and one can walk right into it.
+- Everything here is for Modern games on PC. PS2, Xbox and Classic projects are
+  built as before.
+
+## 2.28.0
 
 - **Sharp Enough is part of the Modern engine.** A PC game draws its 3D a little smaller while the graphics card is short of time and sharp again when there is room; menus and text always stay sharp. It acts within a few pictures and learns how heavy each kind of moment is. A game can give a heads-up before something heavy starts, so the picture is ready before the first slow moment, and it learns how much each kind needs ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/pc-target.md)).
 - **Shadows cost less.** Far shadows are drawn by turns instead of with every picture; nothing looks different.
+- **The world costs the graphics card less.** Land, houses and water are coloured with much less work and look the same.
 - **More than 60 pictures a second.** A Modern game may follow the screen's own rate, with a setting for screens with adaptive sync.
-
 - **Real reflections.** In a Modern game a mirror shows the world in front of it, your own character included, and so does water: clear when it is still, broken up and blurry when it is wavy. Bronze and polished stone show it softly. A game can turn it down or off.
-- **Water that moves.** Stones, fish, rain and swimmers make rings and wakes on the water of a Modern game, and gusts run over it in patches.
-- **Doorways to another place.** In a Modern game a doorway can show a place far away, and one can walk right into it.
 - **Seasons.** A Modern game can turn the year with four dials: fresh spring green with more flowers, autumn leaves, bare trees, and snow that lies on the ground and roofs but not under them.
+- **Nights full of stars**, with up to two moons that wax and wane. Any number of lamps, each in its own colour, and crowds of any size.
+- **Weather and moods.** Low fog, wet ground with puddles, wind with a direction, colour moods, help for colour-blind players, a blurred background and lens flare. All are off until a game turns them on.
+- Everything here is for Modern games on PC. PS2, Xbox and Classic projects are built as before.
+
+## 2.27.0
+
+- **Conversations are built in, for PS2, Xbox and PC.** *Tools > Conversations* writes what a character says and what the player can answer, with **Try it** beside it. Pick one for an object in *Properties > Gameplay*, walk up and press USE. No script and no plugin is needed ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/conversations.md)).
+- **People remember.** Lines and answers can depend on saved values and World Facts, and change them: somebody greets you differently the second time, or sells you an apple for a coin.
+- **Voice recordings.** Any line can carry a recording, and the character's mouth moves with it. Lines without one stay text.
+- **Three flow nodes** (*Start Conversation*, *End Conversation*, *On Conversation Ended*), and a text form for writing conversations in any text editor.
+- **A new example, conversations**: a small village with a shop, a gate that opens for an apple, and a boy who does not talk to strangers.
+- Projects without conversations are built exactly as before.
+
+## 2.26.1
+
+- **Grime, injuries and a shower wash no longer slow a character down when memory is nearly full (PS2).** Overlays now take only the memory they need, and when memory runs short the engine frees just what is missing instead of throwing away all its recorded drawing and starting over. In the shower test (PCSX2) a 10,500-triangle hero went from 39 to 17 ms a frame with grime and injuries, and from 58 to 19 ms with blood running.
+- **Washing grime off is drawn the fast way too**: 72 to 22 ms a frame in the same test. The wash line now fades by thinning the grime out instead of by a soft edge.
+
+## 2.26.0
+
+- **Plugins bring their own models, pictures and sounds.** A plugin for a PC game can put `.glb` models into a scene, with bones and moving parts, make them usable, draw its own pictures on the screen and play its own WAV sounds and music, all from its folder ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/plugins-for-games.md#its-own-models-pictures-and-sounds)). The game's light falls on the models; the player walks through them.
+- **A fifth ready-made plugin, *Treasures***: coins to pick up and chests that open, placed with one line of text each. It is in the *plugin-lab* example.
+- *Conversations* also works for characters that another plugin brought. PS2 and Xbox games are not affected.
+
+## 2.25.0
+
+- **PC games can load plugins.** Put a folder in the game's `plugins` folder, turn it on, start the game: nothing is built again. A plugin is a few text files and a short Lua script; one that makes a mistake is turned off with a message, and the game goes on ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/plugins-for-games.md)).
+- **Four plugins to start with**: *Conversations* (people talk, you answer, they remember), *Cameras* (shots, glides and a photo mode), *Minds* (characters that patrol, notice, chase and flee) and a *Command window* for trying things while you play. Each is set up in a plain text file.
+- **A new example, plugin-lab**: a small village square that runs on all four.
+- To use plugins from a source checkout, run `setup.sh` / `setup.ps1` again: it fetches Lua. PS2 and Xbox games are not affected.
+
+## 2.24.2
+
+- **The engine is now called Omni Engine**, and its GitHub page moved to [Fett-Ohart/Omni-Engine](https://github.com/Fett-Ohart/Omni-Engine). Old links, downloads and update checks keep working.
 
 ## 2.24.1
 
@@ -29,7 +68,7 @@ under it as that release's notes, and the release's own page carries the date.
 - **The editor has its own look, and its name is Omni.** It opens in *Rune Paw*, deep teal with purple highlights, in a new easy to read font. *Storybook* (cream paper with leaf green) and *Ember* are new too, and the earlier themes are still there under *View > Theme*. If you never picked a theme, you move to Rune Paw once.
 - **An opening when the editor starts**: the Rune Paw is stamped and its ring becomes the O of OMNI. Any key skips it; *Edit > Preferences > Appearance* turns it or its sound off.
 - **Simpler top bar.** The Scene, Logic, Cinema and UI & HUD tabs sit in the middle, search is one magnifier, and the buttons down the left side have names.
-- **A Plugins tab** in the top bar lists the project's script extensions and a finished PC game's plugins, with a switch for each ([guide](https://github.com/Fett-Ohart/TyraX-Omni/blob/main/docs/plugins.md)).
+- **A Plugins tab** in the top bar lists the project's script extensions and a finished PC game's plugins, with a switch for each ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/plugins.md)).
 - Updates, release notes and *Report an issue* now go to Omni's own GitHub page. Before, the update check looked at the original TyraX.
 - Choices in a narrow panel no longer write over each other.
 

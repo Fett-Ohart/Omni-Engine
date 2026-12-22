@@ -315,6 +315,8 @@ add_executable(tyrax-editor
     src/chargen.cpp
     src/chargen_kit.cpp
     src/chat_ui.cpp
+    src/conversation.cpp
+    src/conversations_ui.cpp
     src/credits_ui.cpp
     src/cutscene_ui.cpp
     src/devkit_ui.cpp

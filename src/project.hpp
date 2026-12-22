@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ambience.hpp"
+#include "conversation.hpp"
 #include "facts.hpp"
 #include "flowgraph.hpp"
 #include "grading.hpp"
@@ -435,6 +436,11 @@ struct SceneObject {
     bool physTumble = true;     // ground contact converts slide into roll/spin
     float physSleep = 1.0f;     // seconds of near-rest before the body sleeps
     bool usable = false;      // shows the USE prompt up close; BTN_USE fires On Used
+    // USE starts this Project::conversations entry with the object as the one
+    // who talks (docs/conversations.md). "" = none.
+    std::string conversation;
+    // What the game treats as usable: the switch, or somebody to talk to.
+    bool isUsable() const { return usable || !conversation.empty(); }
     bool pickable = false;    // BTN_USE picks it up: carried in front of the
                               // camera (swept against the world so it cannot
                               // be pushed through walls), BTN_USE again drops
@@ -1837,7 +1843,7 @@ inline bool operator==(const SceneObject& a, const SceneObject& b) {
            a.physics == b.physics && a.physMass == b.physMass &&
            a.physBounce == b.physBounce && a.physFriction == b.physFriction &&
            a.physTumble == b.physTumble && a.physSleep == b.physSleep &&
-           a.usable == b.usable &&
+           a.usable == b.usable && a.conversation == b.conversation &&
            a.pickable == b.pickable && a.pickThrow == b.pickThrow &&
            a.saveState == b.saveState && a.collisionMode == b.collisionMode &&
            a.layer == b.layer &&
@@ -4979,6 +4985,10 @@ struct Project {
     // Persist through save() but are not part of undo/redo, like the preset
     // collections above.
     std::vector<CreditsRoll> credits;
+    // Conversations (Tools > Conversations, docs/conversations.md), started by
+    // using an object that names one or by the Start Conversation flow node.
+    // Same persistence and undo rules as the credits rolls.
+    std::vector<talks::Conversation> conversations;
     // Cutscene Director sequences (Tools > Cutscene Director): project-wide
     // keyframe timelines that pose scene objects + the camera over time. Like
     // the preset collections above they persist through save() but are not part
@@ -5517,6 +5527,7 @@ enum class Section {
     Particles,       // "particleEffects" (the particle library)
     ModelCollision,  // "modelCollision" (per-model collision boxes)
     Weapons,         // "weapons" (Tools > Weapon Editor)
+    Conversations,   // "conversations" (Tools > Conversations)
     Count            // not a section - the enum size, see kSectionCount below
 };
 // KEEP THIS EQUAL TO THE ENUM SIZE. save() loops sections by index, so a count
@@ -5528,7 +5539,7 @@ enum class Section {
 // static_assert below is the fix that outlives the comment: Section::Count is
 // maintained by the compiler, so the next section to arrive cannot repeat this.
 enum : int { kSectionCount = (int)Section::Count };
-static_assert(kSectionCount == 26,
+static_assert(kSectionCount == 27,
               "A section was added or removed - check that everything which "
               "loops sections by index (save(), the collaboration shadow) "
               "still means what it says, then update this number.");

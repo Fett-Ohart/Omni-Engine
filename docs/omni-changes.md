@@ -1,6 +1,6 @@
-# TyraX Omni: changes from TyraX
+# Omni Engine: changes from TyraX
 
-TyraX Omni is an independent, multi-platform adaptation of
+Omni Engine (TyraX Omni until 2.24.0) is an independent, multi-platform adaptation of
 [TyraX](https://github.com/doctorspider42/tyraX) (Apache License 2.0, by
 doctorspider42), which builds on the [Tyra](https://github.com/h4570/tyra)
 engine by h4570 and contributors. It is not affiliated with or endorsed by
@@ -8,7 +8,7 @@ their authors. All credit for TyraX and Tyra stays with them; see `NOTICE` and
 `LICENSE`.
 
 Base: upstream TyraX `main` at `56498049f`. Each entry below is one merged pull
-request in [Fett-Ohart/TyraX-Omni](https://github.com/Fett-Ohart/TyraX-Omni/pulls?q=is%3Amerged).
+request in [Fett-Ohart/Omni-Engine](https://github.com/Fett-Ohart/Omni-Engine/pulls?q=is%3Amerged).
 Changed engine files carry a "Modified by TyraX" note in their headers. Fixes
 that only touch the PS2 side are offered back upstream.
 
@@ -84,10 +84,15 @@ that only touch the PS2 side are offered back upstream.
 | 71 | Release workflow: a push no longer builds for macOS (the variable `MACOS_BUILDS` or a run by hand does), so GitHub's Mac shortage stops sending "run failed" e-mails. Modern path: no outline on what is seen through water, `keepEscape()` | CI, PC target (no engine change) |
 | 72 | The editor's own look: visible name Omni, the Rune Paw (default), Storybook and Ember themes, Lexend as the interface font, the opening at start, centred workspace tabs, a Plugins tab, and updates, release notes and issue links pointing at this repository; a README that starts with Omni | Editor, docs (no engine change) |
 | 73 | The Xbox build starts again: since #70 `audsrv_init` opened the sound device on a second thread, and the console stayed on a black screen; Xbox opens it directly as before. `tools/xbox/setup.sh` builds nxdk's `vp20compiler`, without which a fresh Xbox build stopped at configure. Docs: the code Classic and Modern share and how to check it ([classic-modern-shared-code.md](classic-modern-shared-code.md)). 2.24.1 | Xbox target, docs (no engine change) |
-| 74 | Modern path: Sharp Enough built in (the 3D's size follows the graphics card's own time; heads-ups with `brace` and `release`), any frame rate and adaptive sync with `Pc::frameRate()`, soft particles (`Material::Haze`) | PC target (no engine change) |
-| 76 | Modern path: the time of year. `Scene::spring`, `autumn`, `bare` and `snow` (0 by default, so nothing changes for a game that leaves them alone) tint grass and leaves, drop leaves and lay snow on what faces up; `Scene::roofs` keeps it out from under roofs | PC target |
-| next | Modern path: fog that lies low (`Scene::mist`), wet surfaces and puddles (`Scene::wet`), and a wind with a direction and a strength (`Scene::wind`, `Scene::blown`); all 0 by default, which looks as before | PC target (no engine change) |
-| 80 | Modern path: reflections. `Material::Mirror` and water draw the scene once more from behind the surface (`src/pc_modern_mirror.hpp`), up to three a picture; `Scene::mirrors`, `reflections`, `mirrorGrass`, `waves`, `Stats::steps[5]` | PC target |
+| 74 | The name Omni Engine: the renamed repository in the README, guides, installers and the update check | Editor, docs (no engine change) |
+| 75 | Plugins for PC games: `vendor/tyra/pc/plugins` loads folders with a `plugin.json` and a Lua script (`TYRA_PC_PLUGINS`, on by default, does nothing without a `plugins` folder); four ready-made ones in `examples/plugin-lab`; one hook at the end of a picture, `Pc::overlay()`. 2.25.0 | PC target (no PS2 or Xbox change) |
+| 77 | Plugins of PC games bring their own `.glb` models (bones and moving parts, on the CPU), pictures and WAV sounds and music (`model.cpp`, `Props` in `game_link.cpp`); `Pc::overlay().scene` draws them between the game's 3D and its 2D in both PC renderers; a fifth ready-made plugin, Treasures. 2.26.0 | PC target (no PS2 or Xbox change) |
+| 78 | Skin overlays when memory is nearly full: smaller grime and damage arrays, a wash on the VU1 skin step, and the baked stream trims instead of clearing itself (grime and injuries 39 to 17 ms, wash 72 to 22 ms in the shower test) | PS2 speed-up (engine machine code changes in the baked stream) |
+| 79 | The front page shows Omni moving: a village in the Modern look, day turning to night, house insides, Motor District and Aster, with a short list of reasons to use it | Docs (no engine change) |
+| 81 | The front page: a new village walk, and a courtyard of detailed models with frame rates measured on an RX 6800 at 4K | Docs (no engine change) |
+| 82 | The front page clips saved again without blocky leftovers | Docs (no engine change) |
+| 83 | Conversations: *Tools > Conversations* (parts, answers, conditions on saved values and World Facts, voice recordings, Try it), a *Conversation* choice in Properties, three flow nodes, `--talk`, and `examples/conversations`. The player is generated game code, only in projects that have one, so it runs on PS2, Xbox and PC. 2.27.0 | Editor, codegen (no engine change) |
+| 85 | Modern path, all off or unchanged by default: Sharp Enough built in (the 3D's size follows the graphics card's own time; heads-ups with `brace` and `release`), any frame rate and adaptive sync with `Pc::frameRate()`, far shadows by turns, a pipeline for each material, soft particles (`Material::Haze`), reflections (`Material::Mirror`, water, `Scene::mirrors`), the time of year (`Scene::spring`, `autumn`, `bare`, `snow`, `roofs`), low fog, wet ground and wind (`Scene::mist`, `wet`, `wind`), colour moods, background blur and lens flare. 2.28.0 | PC target (no PS2 or Xbox change) |
 | NN | Modern path: doorways. A `Material::Mirror` with `Draw::through` shows the place `Draw::leads` takes the eye to (`src/pc_modern_mirror.hpp`); `depthClamp` is switched on where there is one, so that it holds right before the eye | PC target |
 | NN | Modern path: rings, wakes and gusts on the water. `Scene::stirs`, `src/pc_modern_ripples.hpp`; one more buffer in the scene set | PC target |
 

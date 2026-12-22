@@ -255,7 +255,14 @@ void freeMesh(int mesh);
  * for a million triangles: do it while loading. -1 when little would be saved,
  * or in a build without vendor/meshoptimizer. */
 int makeSimpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most = 0.05F);
+/** Nothing waits for the card: the picture travels with the next render(). */
 int makeTexture(int w, int h, const unsigned char* rgba);
+/** Another picture in its place, for everything that shows it: a small one first,
+ * then the sharp one when somebody comes near. */
+void setTexture(int texture, int w, int h, const unsigned char* rgba);
+/** For what is far behind. First let go of the surfaces that use it. */
+void freeTexture(int texture);
+void freeSurface(int surface);
 /** The house materials by name; an unknown name gives plain paint. */
 Surface surfaceType(const std::string& name);
 const std::vector<std::string>& surfaceTypes();

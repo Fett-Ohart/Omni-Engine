@@ -1248,6 +1248,7 @@ void App::drawUI() {
     modelAoPoll();
     litBakerPoll();
     drawLoadingScreenWindow();
+    drawConversationsWindow();
     drawCreditsWindow();
     drawAnimEditorWindow();
     drawDebuggerWindow();
@@ -2289,6 +2290,11 @@ void App::drawMainMenus() {
                 "VU0 compute kernels.");
 
         ImGui::SeparatorText("Screens & menus");
+        if (menuact::MenuItem("Conversations...")) showConversations_ = true;
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "What characters say, what the player may answer and what\n"
+                "the game remembers of it. Works on PS2, Xbox and PC.");
         if (menuact::MenuItem("Credits Editor...")) showCreditsEditor_ = true;
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(
@@ -2728,6 +2734,7 @@ const ExampleTag kExampleTags[] = {
     {"showcase", "Showcase"},
     {"vehicle-playground", "Vehicles"},
     {"world-facts", "Gameplay"},
+    {"conversations", "Gameplay"},
     {"particle-lab", "Rendering"},
     {"cutscene-demo", "Cinema & UI"},
     {"deep-forest", "Performance"},
@@ -6534,6 +6541,7 @@ bool* App::showFlagForKey(const std::string& key) {
     if (key == "ambience") return &showAmbienceEditor_;
     if (key == "loading") return &showLoadingEditor_;
     if (key == "credits") return &showCreditsEditor_;
+    if (key == "talks") return &showConversations_;
     if (key == "disc") return &showDiscLayout_;
     if (key == "anim") return &showAnimEditor_;
     if (key == "tree") return &showTreeGenerator_;
@@ -6582,7 +6590,7 @@ static const char* const kLayoutWindowKeys[] = {
     // leak the note above describes (the Credits Editor stayed open across
     // every layout switch while every other window reset).
     "credits",  "vu",       "chat",     "atlas",    "batches",
-    "weapons",
+    "weapons",  "talks",
     // Project Preferences stopped being a modal in 1.20.0 and became an
     // ordinary window, so it needs the same deterministic open/close every
     // other optional window has.

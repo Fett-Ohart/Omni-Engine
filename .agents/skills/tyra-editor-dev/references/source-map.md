@@ -19,6 +19,7 @@ Read when you need to find which file owns something, or before adding a file. L
 | `mateditor_ui.cpp` | 3.9k | Material Editor (.mtl, paint layers + own undo, map bake, UV validator, texture hot reload) | runtime-rendering-and-meshes |
 | `devkit_ui.cpp` | 3.8k | Devkit host side: channel ticks, Debugger, time machine, error modal, Remote Pad, ui-script tick | devkit-runner-and-network |
 | `chat_ui.cpp` | 1.8k | AI Assistant window + Edit/Command tools | ai-features |
+| `conversations_ui.cpp` | 780 | Tools > Conversations window + the Properties row's helpers | flow-graph-input-player |
 | `facts_ui.cpp` | 1.5k | World Facts window | flow-graph-input-player |
 | `prefab_ui.cpp` | 550 | Tools > Prefabs | procedural-and-prefabs |
 | `particle_ui.cpp` | 480 | Tools > Particle Editor | runtime-rendering-and-meshes |
@@ -48,6 +49,8 @@ Read when you need to find which file owns something, or before adding a file. L
 | `flowgraph.hpp` | 2.75k | Flow-graph model + node registry + `reverbPresets()` | flow-graph-input-player |
 | `flownode.cpp` | 260 | Custom `.flownode` loader | codegen-and-generated-files |
 | `screenfx.cpp/.hpp` | 270 | Custom `.screenfx` loader | codegen-and-generated-files |
+| `conversation.cpp/.hpp` | 750 | Conversation model, text form, checks, editor-side player | flow-graph-input-player |
+| `conversation_codegen.inc` | 760 | Generated conversation tables + runtime (included by templates.cpp) | flow-graph-input-player |
 | `facts.cpp/.hpp` | 1.3k | World Facts model/evaluator/validator | flow-graph-input-player |
 | `sequence.hpp` | 610 | Cutscene model, per-channel key ops + shared camera math | scene-objects-and-gameplay |
 | `ambience.cpp/.hpp` | 660 | Ambience presets, day/night `evaluate` | lighting-and-bakes |
@@ -75,7 +78,7 @@ Read when you need to find which file owns something, or before adding a file. L
 | `game_templates.inc` | 27.6k | Game runtime templates (`TPL_GAME_*`) | codegen-and-generated-files |
 | `script_api.inc` | 1.0k | `TPL_TYRAX_HPP`: the `tyrax::` script API library (docs/script-api.md) | codegen-and-generated-files |
 | `extension.cpp/.hpp` | 0.3k | Script extensions (`src/extensions/<name>`): `scriptDirs` (every scan of src/scripts goes through it), list/install/scaffold/remove, `setOn` (moves to `extensions-off`); UI in rail_ui.cpp `drawExtensionsSection`, CLI `--*-extension` | codegen-and-generated-files |
-| `plugins_ui.cpp`, `gameplugins.cpp/.hpp` | 0.4k | The Plugins tab (docs/plugins.md): `drawPluginsPage` covers the work area while `pluginsOpen_` (not a window layout; asking for any docked panel closes it); `gameplugins` reads `plugin.json` and writes only `plugins.json` of a finished game | editor-ui-and-conventions |
+| `plugins_ui.cpp`, `gameplugins.cpp/.hpp` | 0.4k | The Plugins tab (docs/plugins.md): `drawPluginsPage` covers the work area while `pluginsOpen_` (not a window layout; asking for any docked panel closes it); `gameplugins` reads `plugin.json` and writes only `plugins.json` of a finished game. The game side (`vendor/tyra/pc/plugins`, docs/plugins-for-games.md) compiles `gameplugins.cpp` + `json.cpp` too: keep both free of editor includes | editor-ui-and-conventions |
 | `scriptprops.cpp/.hpp` | 0.6k | Textual `[[tyra::prop]]` scanner (classes registered with TYRA_OBJECT_SCRIPT -> fields, kinds, defaults, attribute options); shared by Properties > Scripts (`App::drawScriptFields`) and codegen | codegen-and-generated-files |
 | `texbake.cpp/.hpp` | 1.0k | `res/` -> `.res-baked/` texture bake | runtime-rendering-and-meshes |
 | `pngquant.cpp/.hpp` | 610 | Palette quantization | runtime-rendering-and-meshes |

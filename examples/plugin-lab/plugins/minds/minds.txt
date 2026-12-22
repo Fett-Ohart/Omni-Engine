@@ -1,0 +1,37 @@
+# Who does what. The most important comes first. README.md explains the words.
+
+guard
+  clips idle walk run
+  speed 1.5
+  first
+    all
+      hears bell
+      say "Who rang that?"
+      go bell 4
+      wait 1.5
+      say "Hmm. Nobody."
+    all
+      sees player 9 110
+      not
+        remembers bored
+      say "Hey! You there!"
+      mood angry
+      chase player 3.4 1.6
+      say "Oh, it's only you."
+      mood smile
+      remember bored
+      wait 2
+    patrol round-1 round-2 round-3 round-4
+
+pip
+  clips idle walk run
+  speed 1.6
+  first
+    all
+      near player 3.5
+      rest 6
+        say "You can't catch me!"
+    all
+      near player 5
+      flee player 8 3.2
+    wander 5
