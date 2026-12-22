@@ -420,6 +420,7 @@ void main() {
     vec3 seen = mix(mix(kNightGround, kDayGround, s.world.z) * 1.2, sky(vec3(r.x, abs(r.y), r.z)), smoothstep(-0.05, 0.12, r.y)) * mix(1.0, 0.03, dark);
     // Clouds drift by in it.
     if (r.y > 0.02 && f > 0.0) seen *= 0.80 + 0.45 * fbm(r.xz / (r.y + 0.25) * 1.6 + s.eye.w * 0.01) * s.world.z;
+    if (f > 0.0) seen = around(vWorld, r, m.rough, seen);
     // Two panes never hang quite straight: the sun flashes wide and soft.
     float flash = pow(max(dot(r, s.sunDir.xyz), 0.0), mix(900.0, 40.0, m.rough)) * mix(9.0, 0.6, m.rough) * shadow * clean;
     vec3 c = air(shade(albedo, n, vWorld, shadow, Stuff(1.0, 0.0, 0.0, 0.0)) + glow, vWorld) * there * (1.0 - f);
@@ -429,6 +430,7 @@ void main() {
     outColor = vec4(c, 1.0 - (1.0 - there) * (1.0 - f));
     return;
   }
+  if (m.rough < 0.85) mirrorSpread = 2.0 * max(length(dFdx(n)), length(dFdy(n)));
   // Alpha: may be given an outline (modern_tone.frag).
   outColor = vec4(air(shade(albedo, n, vWorld, shadow, m) + glow, vWorld), MATERIAL == 0 && celNow > 0.6 ? 1.0 : 0.0);
   if (s.skyHorizon.w > 0.0) outColor.a *= 1.0 - 0.5 * fog(distance(vWorld, s.eye.xyz), vWorld.y - s.eye.y);

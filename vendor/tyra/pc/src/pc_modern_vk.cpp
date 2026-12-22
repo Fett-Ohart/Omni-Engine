@@ -194,7 +194,7 @@ struct SceneBlock {
       player[4], world[4], cloud[4], disc[4], lampAt[4],
       dark[16][4], darkHow[16], darkMore[4], cel[4], season[4],
       roof[8][4], roofMore[8][4], clip[4], mirrorSize[3][4], mirrorMore[4],
-      moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4];
+      moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4], around[4];
 };
 struct Push {
   int skin, cascade, material;
@@ -266,6 +266,7 @@ struct Growing {
 };
 Growing jointBuf[kFrameSlots], lampBuf[kFrameSlots], lampMap[kFrameSlots], rippleBuf[kFrameSlots];
 Img shadowMap;
+constexpr uint32_t kAroundAt = 13;     // and what lies round the player
 constexpr uint32_t kLampShadeAt = 12;  // where shaders find the shadows of lamps
 VkImageView shadowLayer[kCascades];
 Img bounced;  // light from lit things nearby, at a quarter of the size
@@ -321,8 +322,12 @@ VkImageView hdrTop;
 Img mirrorPic[kMirrorPictures], mirrorDepth;
 VkImageView mirrorTop[kMirrorPictures];
 int mirrorW = 0, mirrorH = 0, mirrorMips = 1, mirrorPics = 0;
-Buf mirrorBuf[kFrameSlots][kMirrorPictures];
-VkDescriptorSet mirrorSet[kFrameSlots][kMirrorPictures];
+// The last of these is for a side of what lies round the player.
+Buf mirrorBuf[kFrameSlots][kMirrorPictures + 1];
+VkDescriptorSet mirrorSet[kFrameSlots][kMirrorPictures + 1];
+Img aroundPic, aroundDepth, aroundCube, noCube;  // one side while it is drawn, and all six
+VkImageView aroundTop;
+int aroundSide = 0, aroundMips = 1;
 constexpr int kMaterials = static_cast<int>(Material::Clear) + 1;
 VkPipeline pMesh[kMaterials], pMeshSeen[kMaterials];  // one for each material
 VkPipeline pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
@@ -338,9 +343,10 @@ int msaa = 4;
 
 Img makeImg(uint32_t w, uint32_t h, uint32_t mips, uint32_t layers,
             VkSampleCountFlagBits samples, VkFormat format,
-            VkImageUsageFlags usage, VkImageAspectFlags aspect) {
+            VkImageUsageFlags usage, VkImageAspectFlags aspect, bool cube = false) {
   Img im;
   VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  if (cube) ii.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
   ii.imageType = VK_IMAGE_TYPE_2D;
   ii.format = format;
   ii.extent = {w, h, 1};
@@ -360,7 +366,7 @@ Img makeImg(uint32_t w, uint32_t h, uint32_t mips, uint32_t layers,
   VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
   vi.image = im.image;
   vi.viewType =
-      layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+      cube ? VK_IMAGE_VIEW_TYPE_CUBE : layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
   vi.format = format;
   vi.subresourceRange = {aspect, 0, mips, 0, layers};
   check(vkCreateImageView(device(), &vi, nullptr, &im.view), "image view");
@@ -1012,8 +1018,8 @@ void prepare() {
   if ((msaa != 2 && msaa != 4 && msaa != 8) || !(can & msaa)) msaa = 1;
 
   pool = makePool();
-  constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kPatchesAt = kHashAt + 1, kSceneBindings = kLampShadeAt + 1;
-  static_assert(kLampShadeAt == kPatchesAt + 1);
+  constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kPatchesAt = kHashAt + 1, kSceneBindings = kAroundAt + 1;
+  static_assert(kLampShadeAt == kPatchesAt + 1 && kAroundAt == kLampShadeAt + 1);
   VkDescriptorSetLayoutBinding b[kSceneBindings]{};
   for (uint32_t i = 0; i < kSceneBindings; i++) {
     b[i].binding = i;
@@ -1211,13 +1217,17 @@ void prepare() {
 
   const unsigned char white[4] = {255, 255, 255, 255};
   whiteTex = makeTexture(1, 1, white);
+  noCube = makeImg(1, 1, 1, 6, VK_SAMPLE_COUNT_1_BIT, kHdr, VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, true);
+  runNow([&](VkCommandBuffer cmd) { barrier(cmd, noCube.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL); });
   for (int i = 0; i < kFrameSlots; i++)
-    for (int k = 0; k < kMirrorPictures; k++) {
+    for (int k = 0; k <= kMirrorPictures; k++) {
       mirrorBuf[i][k] = hostBuf(sizeof(SceneBlock), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
       mirrorSet[i][k] = newSet(sceneLayout);
       bindBuffer(mirrorSet[i][k], 0, mirrorBuf[i][k].buffer, sizeof(SceneBlock));
       bindImage(mirrorSet[i][k], kHashAt, nearest, hashes.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
       bindImage(mirrorSet[i][k], kPatchesAt, rolling, patches.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+      bindImage(mirrorSet[i][k], kAroundAt, toneSampler, noCube.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+      if (k == 0) bindImage(sceneSet[i], kAroundAt, toneSampler, noCube.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
       for (uint32_t q = 0; q < kMirrorPictures; q++) {  // no mirrors in mirrors
         const auto set = k == 0 ? sceneSet[i] : VK_NULL_HANDLE;
         for (VkDescriptorSet s : {mirrorSet[i][k], set})
@@ -1430,6 +1440,7 @@ struct Eye {
   VkDescriptorSet set = VK_NULL_HANDLE;  // a mirror's own constants, else the picture's
   bool water = true;  // the water's own picture leaves the water out
   int first = 0;  // Scene::depthFirst
+  bool round = false;  // a side of Scene::around
 };
 bool behind(const HidePicture& h, const Group& g, const Mesh& m) {
   const float room = (std::sqrt(dot(m.centre, m.centre)) + m.radius) * g.biggest + 0.5F;
@@ -1516,7 +1527,7 @@ void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, Choic
   const Group& group = groups[d.instances];
   const auto& all = group.list;
   const bool seeThrough = d.material == Material::Water || d.material == Material::Haze || d.material == Material::Clear;
-  if (all.empty() || d.material == Material::Mirror || (cascade >= 0 && (!d.shadow || seeThrough)) || (!eye.water && d.material == Material::Water)) return;
+  if (all.empty() || (eye.round && !d.around) || d.material == Material::Mirror || (cascade >= 0 && (!d.shadow || seeThrough)) || (!eye.water && d.material == Material::Water)) return;
   // Small things stop being drawn past a range: the one asked for, or else
   // where they are smaller than a dot of the picture. Nor does what is smaller
   // than a dot of a shadow map throw a shadow there.
@@ -1893,6 +1904,49 @@ void sizeMirrors(VkCommandBuffer cmd, int many, float part) {
     for (int slot = 0; slot < kFrameSlots; slot++)
       bindImage(sceneSet[slot], kFirstMirror + static_cast<uint32_t>(k), toneSampler, shown, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
+}
+
+// The cube for Scene::around, `side` dots a side.
+void sizeAround(VkCommandBuffer cmd, int side) {
+  if (side == aroundSide) return;
+  vkDeviceWaitIdle(device());
+  if (aroundTop) vkDestroyImageView(device(), aroundTop, nullptr);
+  aroundTop = VK_NULL_HANDLE;
+  for (Img* im : {&aroundPic, &aroundDepth, &aroundCube}) drop(*im);
+  aroundSide = side, aroundMips = 1, allRound = {};
+  if (side) {
+    while (side >> aroundMips >= 2) aroundMips++;
+    const auto s = static_cast<uint32_t>(side), m = static_cast<uint32_t>(aroundMips);
+    constexpr VkImageUsageFlags kCopied = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    aroundPic = makeImg(s, s, m, 1, VK_SAMPLE_COUNT_1_BIT, kHdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | kCopied, VK_IMAGE_ASPECT_COLOR_BIT);
+    aroundDepth = makeImg(s, s, 1, 1, VK_SAMPLE_COUNT_1_BIT, kDepth, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+    aroundCube = makeImg(s, s, m, 6, VK_SAMPLE_COUNT_1_BIT, kHdr, kCopied, VK_IMAGE_ASPECT_COLOR_BIT, true);
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image = aroundPic.image, vi.viewType = VK_IMAGE_VIEW_TYPE_2D, vi.format = kHdr;
+    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    check(vkCreateImageView(device(), &vi, nullptr, &aroundTop), "view");
+    barrier(cmd, aroundCube.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  }
+  for (int slot = 0; slot < kFrameSlots; slot++) {
+    bindImage(sceneSet[slot], kAroundAt, toneSampler, side ? aroundCube.view : noCube.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    for (int k = 0; k < kMirrorPictures; k++)  // but not the one its own sides are drawn with
+      bindImage(mirrorSet[slot][k], kAroundAt, toneSampler, side ? aroundCube.view : noCube.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  }
+}
+// Takes the side just drawn, blurred ones and all, into the cube.
+void keepSide(VkCommandBuffer cmd, int which) {
+  blitMips(cmd, aroundPic.image, aroundSide, aroundSide, aroundMips);
+  barrier(cmd, aroundPic.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  barrier(cmd, aroundCube.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  std::vector<VkImageCopy> all(static_cast<size_t>(aroundMips));
+  for (uint32_t m = 0; m < all.size(); m++) {
+    const uint32_t s = std::max(static_cast<uint32_t>(aroundSide) >> m, 1U);
+    all[m].srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, 0, 1}, all[m].dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, static_cast<uint32_t>(which), 1};
+    all[m].extent = {s, s, 1};
+  }
+  vkCmdCopyImage(cmd, aroundPic.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, aroundCube.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                 static_cast<uint32_t>(all.size()), all.data());
+  barrier(cmd, aroundCube.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 void view(VkCommandBuffer cmd, int w, int h, bool flip) {
@@ -2649,6 +2703,16 @@ void render(const Scene& sc) {
     v.h = std::clamp(static_cast<int>(static_cast<float>(drawH) * size), 1, mirrorH);
   }
   counted.mirrors = static_cast<int>(mirrorViews.size());
+  sizeAround(cmd, sc.around > 0 ? std::clamp(sc.around, 16, 1024) : 0);
+  if (aroundSide) {
+    mirrorViews.push_back(lookRound(sc));
+    mirrorViews.back().w = mirrorViews.back().h = aroundSide;
+    // This picture's side is drawn before the scene, so it counts already.
+    allRound.done = std::min(allRound.done + 1, 6);
+    if (allRound.done == 6) allRound.much = std::min(allRound.much + 0.2F, 1.0F);
+    set4(b.around, allRound.at.x, allRound.at.y, allRound.at.z, allRound.much);
+  }
+  const auto placeOf = [](size_t k) { return mirrorViews[k].side >= 0 ? static_cast<size_t>(kMirrorPictures) : k; };
   set4(b.mirrorMore, -1, std::clamp(sc.waves, 0.0F, 3.0F), static_cast<float>(mirrorMips - 1), std::clamp(std::hypot(sc.wind[0], sc.wind[1]) * 1.4F - 0.14F, 0.0F, 1.0F));
   for (size_t k = 0; k < mirrorViews.size(); k++) {
     SceneBlock m = b;
@@ -2660,10 +2724,12 @@ void render(const Scene& sc) {
       set4(m.player, on.x, on.y, on.z, sc.grassRadius);
     }
     std::copy(v.plane, v.plane + 4, m.clip);
-    std::memcpy(mirrorBuf[slot][k].map, &m, sizeof(m));
+    if (v.side >= 0) m.around[3] = -1;
+    std::memcpy(mirrorBuf[slot][placeOf(k)].map, &m, sizeof(m));
   }
   for (size_t k = 0; k < mirrorViews.size(); k++) {
     const MirrorView& v = mirrorViews[k];
+    if (v.side >= 0) continue;
     if (v.water) b.mirrorMore[0] = static_cast<float>(k);
     const float usedX = static_cast<float>(v.w) / static_cast<float>(mirrorW), usedY = static_cast<float>(v.h) / static_cast<float>(mirrorH);
     set4(b.mirrorSize[k], usedX / static_cast<float>(drawW), usedY / static_cast<float>(drawH), usedX - 1.0F / static_cast<float>(mirrorW), usedY - 1.0F / static_cast<float>(mirrorH));
@@ -2702,7 +2768,7 @@ void render(const Scene& sc) {
   // Simpler shapes will do in a mirror.
   for (size_t k = 0; k < mirrorViews.size(); k++) {
     const MirrorView& v = mirrorViews[k];
-    newLook(-1, {sidesOf(v), v.eye, sc.detail * (v.door ? 1.0F : 0.6F), sc.cull, std::max(sc.fade, 1e-4F), nullptr, mirrorSet[slot][k], !v.water, sc.depthFirst});
+    newLook(-1, {sidesOf(v), v.eye, sc.detail * (v.door ? 1.0F : v.side >= 0 ? 0.3F : 0.6F), sc.cull, std::max(sc.fade, 1e-4F), nullptr, mirrorSet[slot][placeOf(k)], !v.water, sc.depthFirst, v.side >= 0});
   }
   const size_t mainLook = looksNow;
   newLook(-1, seen);
@@ -2743,29 +2809,34 @@ void render(const Scene& sc) {
   for (size_t k = 0; k < mirrorViews.size(); k++) {
     const MirrorView& v = mirrorViews[k];
     const int seenW = v.w, seenH = v.h;
+    const bool side = v.side >= 0;
+    const VkDescriptorSet mineSet = mirrorSet[slot][placeOf(k)];
+    const VkImage pic = side ? aroundPic.image : mirrorPic[k].image;
+    const Img& deepPic = side ? aroundDepth : mirrorDepth;
+    const int allW = side ? aroundSide : mirrorW, allH = side ? aroundSide : mirrorH;
     // All but its own constants it shares with the main view.
     VkCopyDescriptorSet same[kFirstMirror - 1];
     for (uint32_t q = 1; q < kFirstMirror; q++) {
       same[q - 1] = VkCopyDescriptorSet{VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET};
-      same[q - 1].srcSet = sceneSet[slot], same[q - 1].dstSet = mirrorSet[slot][k];
+      same[q - 1].srcSet = sceneSet[slot], same[q - 1].dstSet = mineSet;
       same[q - 1].srcBinding = same[q - 1].dstBinding = q, same[q - 1].descriptorCount = 1;
     }
     vkUpdateDescriptorSets(device(), 0, nullptr, kFirstMirror - 1, same);
-    bindImage(mirrorSet[slot][k], kLampShadeAt, shadowSampler, lampPass.map.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
-    barrier(cmd, mirrorPic[k].image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, kColor, 0, 1);
-    barrier(cmd, mirrorPic[k].image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1);
-    barrier(cmd, mirrorDepth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    bindImage(mineSet, kLampShadeAt, shadowSampler, lampPass.map.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+    barrier(cmd, pic, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, kColor, 0, 1);
+    if ((side ? aroundMips : mirrorMips) > 1) barrier(cmd, pic, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1);
+    barrier(cmd, deepPic.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     VkRenderingAttachmentInfo to{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}, deep{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    to.imageView = mirrorTop[k], to.imageLayout = kColor;
+    to.imageView = side ? aroundTop : mirrorTop[k], to.imageLayout = kColor;
     to.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, to.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     // Beside its part of the screen, for blurring: the sky's own colour.
     for (int c = 0; c < 3; c++) to.clearValue.color.float32[c] = b.skyHorizon[c];
-    deep.imageView = mirrorDepth.view, deep.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    deep.imageView = deepPic.view, deep.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     deep.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, deep.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     VkRenderingInfo pass{VK_STRUCTURE_TYPE_RENDERING_INFO};
     // All of the picture, not only the part in use: what new memory held would
     // get into the blurred ones.
-    pass.renderArea.extent = {static_cast<uint32_t>(mirrorW), static_cast<uint32_t>(mirrorH)};
+    pass.renderArea.extent = {static_cast<uint32_t>(allW), static_cast<uint32_t>(allH)};
     pass.layerCount = pass.colorAttachmentCount = 1;
     pass.pColorAttachments = &to, pass.pDepthAttachment = &deep;
     vkCmdBeginRendering(cmd, &pass);
@@ -2789,7 +2860,7 @@ void render(const Scene& sc) {
       const float round[3] = {on.x, on.y, on.z};
       drawGrass(cmd, sc, {sc.grassRadius * 0.55F, 0, side}, own, round);
       drawGrass(cmd, sc, {sc.grassRadius * 2.2F, sc.grassRadius * 0.55F, side}, own, round);
-    } else if (sc.mirrorGrass) drawGrass(cmd, sc, {sc.grassRadius * 2.2F, 0.01F, side}, own);
+    } else if (sc.mirrorGrass && !side) drawGrass(cmd, sc, {sc.grassRadius * 2.2F, 0.01F, side}, own);
     const Push plain{-1, -1, 0, 0, {}, {}, {}};
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(plain), &plain);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pSkySeen);
@@ -2797,8 +2868,9 @@ void render(const Scene& sc) {
     drawList(cmd, slot, -1, true, mine);
     vkCmdEndRendering(cmd);
     counted.drawn = drawn, counted.skipped = skipped;  // those count the main view
-    barrier(cmd, mirrorPic[k].image, VK_IMAGE_ASPECT_COLOR_BIT, kColor, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1);
-    blitMips(cmd, mirrorPic[k].image, mirrorW, mirrorH, mirrorMips);
+    barrier(cmd, pic, VK_IMAGE_ASPECT_COLOR_BIT, kColor, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1);
+    if (side) keepSide(cmd, v.side);
+    else blitMips(cmd, pic, mirrorW, mirrorH, mirrorMips);
   }
   mark(cmd);
 

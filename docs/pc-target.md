@@ -313,8 +313,22 @@ validation layers.
   round the eye. Moving whoever goes through is up to the game; it moves the
   camera only once the eye itself passes the doorway. `reflections` is
   the size of the pictures (0 = off), `mirrorGrass` adds grass to them, and
-  `Stats::steps[5]` is what they cost. Water at other heights, curved metal and
-  windows show no more than the sky yet.
+  `Stats::steps[5]` is what they cost. Water at other heights shows no more than
+  the sky yet.
+- **Curved shiny things.** `Scene::around` (dots a side, 128 is plenty; 0 = off,
+  the default) keeps a picture of all that lies round `Scene::player`: a cube,
+  one side of it drawn anew with every picture, small and with simple shapes.
+  Everything smooth enough shows it, blurred by its roughness: armour, a
+  kettle, rain pools, panes of `Material::Clear`, and mirrors without a picture
+  of their own. It is taken at one spot, so it fits what is near the player:
+  from 12 to 20 metres away it gives way to the sky's colours, and it is
+  slightly off for things beside the player. What is nearer than 0.6 metres to
+  the player's middle isn't in it; `Draw::around = false` leaves out the player,
+  who would hide the rest, so a round mirror doesn't show who holds it. Nor is
+  the sun itself, as its highlight is there already. After a jump of more than
+  5 metres the sky's colours fill in for a few pictures. One more small view of
+  the world is what it costs, also part of `Stats::steps[5]`
+  (`lookRound()` in `src/pc_modern_mirror.hpp`).
 - **Moods, blur and the lens.** `Scene::grade` is a small table the finished
   picture's colours go through; `mood()` makes one from a tint, saturation and
   contrast, `then()` joins two and `part()` weakens one. `tellApart()` makes one

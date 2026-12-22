@@ -49,7 +49,7 @@ void main() {
       }
     }
   } else {
-    c += vec3(2.25, 1.75, 1.25) * smoothstep(0.99955, 0.9998, disc) * 14.0 * (1.0 - s.sunColor.w);
+    c += vec3(2.25, 1.75, 1.25) * smoothstep(0.99955, 0.9998, disc) * 14.0 * (1.0 - s.sunColor.w) * step(0.0, s.around.w);  // the shine on things is the sun's already
   }
   if (d.y > 0.01) {
     vec2 u = d.xz / (d.y + 0.12) * 1.5 + s.eye.w * vec2(0.006, 0.003);
