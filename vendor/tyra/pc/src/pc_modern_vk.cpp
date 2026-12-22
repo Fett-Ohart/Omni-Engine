@@ -1781,7 +1781,7 @@ void render(const Scene& sc) {
   static int turnOf = 0;
   static bool drawnOnce = false;
   bool redraw[kCascades];
-  const int every = shown.frameMs > 25 ? 1 : std::clamp(sc.shadowEvery > 0 ? sc.shadowEvery : pace.strained && sc.renderScale <= 0 ? 4 : 2, 1, 8);
+  const int every = sc.shadowEvery > 0 ? std::min(sc.shadowEvery, 8) : shown.frameMs > 25 ? 1 : pace.strained && sc.renderScale <= 0 ? 4 : 2;
   const bool sunMoved = std::fabs(sc.hour - lastSun) > 0.02F;
   turnOf++;
   for (int i = 0; i < kCascades; i++) {
