@@ -346,6 +346,11 @@ is not:
   as a project setting, a draw distance for road chunks (pavements draw
   wherever the frustum reaches), pavements as shadow receivers, and kerb
   ramps (dropped kerbs) where a zebra meets the pavement.
+- **big-city's trees stop a car in mid-air.** `city-tree` and `city-pine` have
+  the default box collision, 3.3 units wide for a trunk of 0.3, so a car driving
+  over the kerb beside one stops dead against nothing visible (reported from the
+  PS3 build, the same on every target). Mesh collision for 457 trees has to be
+  measured on PS2 first; a trunk-sized box per model would be cheaper.
 - ~~**Rails and tram tracks**~~ done (format 126, docs/roads.md "Rails and tram
   tracks": Kind = Railway / Tram street, host-baked rails in the kerb tables,
   level crossings, a ballast texture). Still open: points and frogs at a

@@ -32,6 +32,7 @@ u32 streamUsed = 0;
 u32 frame = 0;
 
 Surface screens[2];
+Surface smooth;  // smoothEdges(): two samples a pixel; width 0 = off
 int back = 0;
 bool shownOne = false;
 float aspect = 16.0F / 9.0F;
@@ -109,7 +110,8 @@ gcmContextData* gpu() { return context; }
 int screenWidth() { return screens[0].width; }
 int screenHeight() { return screens[0].height; }
 float screenAspect() { return aspect; }
-const Surface& backBuffer() { return screens[back]; }
+const Surface& backBuffer() { return smooth.width ? smooth : screens[back]; }
+const Surface& nextShown() { return screens[back]; }
 const Surface* frontBuffer() { return shownOne ? &screens[back ^ 1] : nullptr; }
 
 bool running() {
@@ -147,6 +149,25 @@ void openScreen() {
   std::printf("TyraX PS3: screen %dx%d\n", w, h);
 }
 
+bool smoothEdges() {
+  if (smooth.width) return true;
+  const Surface& one = screens[0];
+  const u32 pitch = one.width * 2 * 4, bytes = pitch * one.height;
+  void* color = rsxMemalign(64, bytes);
+  void* depth = color ? rsxMemalign(64, bytes) : nullptr;
+  if (!depth) {
+    if (color) rsxFree(color);
+    return false;
+  }
+  rsxAddressToOffset(color, &smooth.colorOffset);
+  rsxAddressToOffset(depth, &smooth.depthOffset);
+  smooth.colorPitch = smooth.depthPitch = pitch;
+  smooth.width = one.width;
+  smooth.height = one.height;
+  smooth.samples = 2;
+  return true;
+}
+
 void setSurface(const Surface& s) {
   gcmSurface sf;
   std::memset(&sf, 0, sizeof(sf));
@@ -163,10 +184,13 @@ void setSurface(const Surface& s) {
   sf.depthOffset = s.depthOffset;
   sf.depthPitch = s.depthPitch;
   sf.type = GCM_SURFACE_TYPE_LINEAR;
-  sf.antiAlias = GCM_SURFACE_CENTER_1;
+  sf.antiAlias = s.samples == 2 ? GCM_SURFACE_DIAGONAL_CENTERED_2
+                                : GCM_SURFACE_CENTER_1;
   sf.width = s.width;
   sf.height = s.height;
   rsxSetSurface(context, &sf);
+  rsxSetAntialiasingControl(context, s.samples == 2 ? GCM_TRUE : GCM_FALSE,
+                            GCM_FALSE, GCM_FALSE, 0xFFFF);
   setWindow(s, -1);
 }
 
@@ -206,7 +230,7 @@ void clearSurface(float r, float g, float b, float a, bool color, bool depth,
 }
 
 void beginScreen(float r, float g, float b) {
-  setSurface(screens[back]);
+  setSurface(backBuffer());
   rsxSetZMinMaxControl(context, GCM_FALSE, GCM_TRUE, GCM_FALSE);
   rsxSetUserClipPlaneControl(
       context, GCM_USER_CLIP_PLANE_DISABLE, GCM_USER_CLIP_PLANE_DISABLE,

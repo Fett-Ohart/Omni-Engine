@@ -29,11 +29,12 @@ PS3 yet**.
 | Controller: sticks, buttons | yes | rumble and real button pressure are written, not tried |
 | Saves | saved, restarted, loaded | files beside the game, not `dev_hdd0/savedata`; the messages still say memory card (PS2) |
 | Full-screen effects: bloom, colour grading, film grain, motion blur, depth of field, god rays, heat haze | yes | the PC's list (`pc_postfx.hpp`, [pc-target.md](pc-target.md) "Post effects"); the same picture as on PC |
+| Smoother edges: 2x multisampling | yes | below; its cost on a real console is not measured |
 | Split screen | yes | the picture matches the PC target's; played with one controller |
 | Hardware shadow, two controllers | not tried | |
 | A `.pkg` to install | installed and run in RPCS3, never on a real console | made by PSL1GHT's own tools |
 | iop-compute and vu-lab | do not build | they are about the PS2's own extra processors |
-| Anti-aliasing, the SPUs | not written | |
+| The SPUs | not written | |
 
 ## Building
 
@@ -149,6 +150,25 @@ stand-in that touches no window, graphics card or thread library is reused.
   the main thread's stack is 1 MB at most.
 - **The six small processors (SPUs) are not used.** Skinning and sound mixing
   would be the first things to move there.
+
+### Smoother edges and leaves
+
+The screen is drawn into a picture with two samples a pixel
+(`TyraPs3::smoothEdges()`, the RSX's `DIAGONAL_CENTERED_2`), and `showSmooth()`
+averages each pair into the one the TV shows. `backBuffer()` is the doubled
+picture, `nextShown()` the TV's; a texture made from the doubled one is twice as
+wide, and a linear filter read at a pixel's middle gives the average, which is
+how the screen effects read it too. Render targets (mirrors, camera screens) keep
+one sample. It costs 14.7 MB of graphics memory at 720p. RPCS3 without a graphics
+card runs three to seven times slower with it, which says nothing about a
+console: that is still to be measured. `-DTYRA_PS3_SMOOTH_EDGES=OFF` in
+`tools/ps3/build.sh`'s cmake line leaves it out.
+
+A cutout texture (`isCutout`: nearly every pixel clear or solid) is drawn twice:
+the solid part first, keeping its depth, then the soft edge without depth where
+nothing solid is in front. In one go the edge mixes with the sky and hides the
+tree drawn there later, which leaves a line of sky round every leaf; the PS2, PC
+and Xbox do that.
 
 ## Rules for the repository
 
