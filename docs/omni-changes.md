@@ -117,6 +117,8 @@ that only touch the PS2 side are offered back upstream.
 | 106 | Modern path: made-up pictures (`Scene::between`) know how wide outlines are at 1080 and 4K, so that they stay on what they belong to (`modern_between.frag`) | PC target |
 | 107 | Modern path: every dot on a moving body's rim knows which way it went (`modern_ways` is drawn for the same corner of a dot as the depth), and made-up pictures count an outline's soft rim to what it belongs to; no more faint dots beside turning bodies at 4K | PC target |
 | 108 | Docs only: how close made-up pictures come while running, measured anew (the earlier number was taken turning on the spot) | none |
+| 109 | 2.31.0, Modern path only, all off unless a game asks: windows that are glass by day (`Surface::room`, `modern_window.glsl`), running water (`Material::Stream`), lakes at any height, painted skies (`Scene::heaps`, `streaks`, `rainbow`, `aurora`), bold days (`Scene::vivid`), fur (`Material::Fur`), leaves that make way (`Scene::clearView`, `Draw::aside`), dry boats (`Scene::hulls`), rings that turn back at the shore (`Scene::shore`), `Pc::shake`, `Pc::card`, a sound mixer (`pc_modern_sound.hpp`, docs/modern-sound.md). Grass is drawn before the ground is coloured (`Scene::depthFirst`). The Xbox and PS3 builds leave out `pc_rumble.cpp` and `pc_modern_*.cpp` | PC target, Xbox and PS3 build lists |
+| 109 | Editor: *Tools > Story Map* (`src/story*.cpp`, `src/boxmap.cpp`); the map of *Tools > Conversations* uses the same boxes | Editor |
 
 ## Platform rule
 

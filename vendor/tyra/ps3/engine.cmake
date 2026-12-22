@@ -47,7 +47,7 @@ file(GLOB_RECURSE ENGINE_SOURCES ${ENGINE_DIR}/src/*.cpp)
 list(FILTER ENGINE_SOURCES EXCLUDE REGEX "/src/file/disc_map\\.cpp$")
 list(FILTER ENGINE_SOURCES EXCLUDE REGEX "/src/renderer/rt/vu0_raytracer\\.cpp$")
 file(GLOB PC_SOURCES ${PC_DIR}/src/*.cpp)
-list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_(platform|pad|soak|kernel|hw_shadow|.*_vk)\\.cpp$")
+list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_(platform|pad|rumble|modern_.*|soak|kernel|hw_shadow|.*_vk)\\.cpp$")
 add_library(tyra_ps3 STATIC ${ENGINE_SOURCES} ${PC_SOURCES}
   src/ps3_platform.cpp src/ps3_kernel.cpp src/ps3_system.cpp src/ps3_pad.cpp src/ps3_early.c)
 target_compile_definitions(tyra_ps3 PUBLIC TYRA_PC=1 TYRA_PS3=1)
