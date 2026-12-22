@@ -166,12 +166,21 @@ void setSurface(const Surface& s) {
   sf.width = s.width;
   sf.height = s.height;
   rsxSetSurface(context, &sf);
+  setWindow(s, -1);
+}
 
+void setWindow(const Surface& s, int half) {
   // GL's conventions: x and y -1..1 with y up, depth -1..1 into 0..1.
   const float scale[4] = {s.width * 0.5F, s.height * -0.5F, 0.5F, 0.0F};
-  const float offset[4] = {s.width * 0.5F, s.height * 0.5F, 0.5F, 0.0F};
+  const int halfH = s.height / 2;
+  const int shift = half < 0 ? 0 : half == 0 ? -(s.height / 4) : s.height / 4;
+  const float offset[4] = {s.width * 0.5F, s.height * 0.5F + shift, 0.5F, 0.0F};
   rsxSetViewport(context, 0, 0, s.width, s.height, 0.0F, 1.0F, scale, offset);
-  rsxSetScissor(context, 0, 0, s.width, s.height);
+  if (half < 0)
+    rsxSetScissor(context, 0, 0, s.width, s.height);
+  else
+    rsxSetScissor(context, 0, half == 0 ? 0 : halfH, s.width,
+                  half == 0 ? halfH : s.height - halfH);
   for (int i = 0; i < 8; i++)
     rsxSetViewportClip(context, i, s.width, s.height);
 }

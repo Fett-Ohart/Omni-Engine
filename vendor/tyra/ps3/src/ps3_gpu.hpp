@@ -35,6 +35,9 @@ struct Surface {
   int width = 0, height = 0;
 };
 void setSurface(const Surface& s);
+/** The part of `s` that draws land in: 0 the top half, 1 the bottom half, -1
+ * all of it. A half shows the middle rows of the full picture. */
+void setWindow(const Surface& s, int half);
 const Surface& backBuffer();
 void clearSurface(float r, float g, float b, float a, bool color, bool depth,
                   bool stencil, u32 stencilMask);

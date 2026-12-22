@@ -26,7 +26,8 @@ PS3 yet**.
 | Conversations | yes | |
 | Controller: sticks, buttons | yes | rumble and real button pressure are written, not tried |
 | Saves | saved, restarted, loaded | files beside the game, not `dev_hdd0/savedata`; the messages still say memory card (PS2) |
-| Hardware shadow, two controllers, split screen | not tried | |
+| Split screen | yes | the picture matches the PC target's; played with one controller |
+| Hardware shadow, two controllers | not tried | |
 | Anti-aliasing, the SPUs, a `.pkg` to install | not written | |
 
 ## Building

@@ -73,7 +73,11 @@ the game is running.
   projection change), scissors to the half and clears its color + depth
   region. Between the halves the game swaps the camera with
   `renderer3D.update(cam2)` (view + frustum planes follow per mesh, so
-  culling is correct per half).
+  culling is correct per half). On PC, Xbox and PS3 the same bracket asks the
+  platform instead (`Platform::Pc::splitView`): the viewport moves by a
+  quarter of the frame's height and a scissor clips it to the half. Scenes
+  drawn by the Modern path are not split yet, and the Xbox half has been
+  built, not run.
 - **Full-screen things stay full-screen**: HUD, menus, texts, post FX (bloom
   / grain / DoF) and cutscene overlays draw once over the whole frame. A
   cutscene camera override suspends the split for its duration (cutscenes own
