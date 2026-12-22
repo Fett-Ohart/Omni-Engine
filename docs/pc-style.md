@@ -50,4 +50,6 @@ The numbers live in two files, so that changing one changes the whole world:
     stay soft. The four settings are in
     [the Vulkan build](pc-target.md#the-vulkan-build).
 
-Rules 4 to 7 can be measured; the rest need eyes.
+Rules 4 to 7 can be measured, and `python3 tools/pc-style-check.py <files or
+folders>` does it for models and pictures (it needs Pillow and numpy). The rest
+need eyes.
