@@ -274,7 +274,8 @@ constexpr uint32_t kLampShadeAt = 12;  // where shaders find the shadows of lamp
 VkImageView shadowLayer[kCascades];
 // At a quarter of the size: light from lit things nearby, the glow round
 // bright ones, and what the air catches on the way.
-Img bounced, glowed, airy;
+Img bounced, glowed, airy, drifting;
+VkDescriptorSet driftSet;  // what drifts over the sky: modern_sky.frag
 VkDescriptorSetLayout finishLayout;
 VkPipelineLayout wayLayout, airLayout;
 // What the last passes want to know, and the smallest copy of the last picture,
@@ -314,7 +315,7 @@ VkDescriptorSet depthSet, cornerSet, pairSet;
 VkPipeline pCorner, pSoften;
 VkQueryPool clock_;
 // The start, then the end of each of Stats::steps.
-constexpr uint32_t kMarks = Stats::kSteps + 1;
+constexpr uint32_t kMarks = Stats::kSteps + 2;  // the sky's work is in two places
 bool clockUsed[kFrameSlots] = {};
 float clockStep = 0;  // nanoseconds a tick, 0 = the card has no clock
 Stats counted, shown;
@@ -335,6 +336,7 @@ VkImageView aroundTop;
 int aroundSide = 0, aroundMips = 1;
 constexpr int kMaterials = static_cast<int>(Material::Stream) + 1;
 VkPipeline pMesh[kMaterials], pMeshSeen[kMaterials];  // one for each material
+VkPipeline pDrift, pSkyFrom;  // clouds apart, and the sky that takes them from there
 VkPipeline pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
 VkPipeline pFirst, pFirstHoled, pFirstSeen;  // the depth alone, see Scene::depthFirst
 VkPipeline pDoor;  // a doorway in the scene
@@ -528,6 +530,7 @@ std::pair<VkBuffer, VkDeviceSize> onWay(const void* data, VkDeviceSize size) {
 }
 
 void blitMips(VkCommandBuffer cmd, VkImage image, int w, int h, int mips);
+void blitMips(VkCommandBuffer cmd, VkImage image, int x0, int y0, int x1, int y1, int mips);
 VkDeviceSize packedBytes(int w, int h, int block) {
   return static_cast<VkDeviceSize>((w + 3) / 4) * static_cast<VkDeviceSize>((h + 3) / 4) * static_cast<VkDeviceSize>(block);
 }
@@ -672,7 +675,9 @@ Span toCard(const void* data, VkDeviceSize size) {
   return s;
 }
 
-void blitMips(VkCommandBuffer cmd, VkImage image, int w, int h, int mips) {
+void blitMips(VkCommandBuffer cmd, VkImage image, int w, int h, int mips) { blitMips(cmd, image, 0, 0, w, h, mips); }
+// The same for a part of it, from a corner that is whole at every size.
+void blitMips(VkCommandBuffer cmd, VkImage image, int x0, int y0, int x1, int y1, int mips) {
   // Every level is in TRANSFER_DST, level 0 filled; leaves all SHADER_READ.
   for (int i = 1; i < mips; i++) {
     barrier(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -681,8 +686,9 @@ void blitMips(VkCommandBuffer cmd, VkImage image, int w, int h, int mips) {
     VkImageBlit b{};
     b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, static_cast<uint32_t>(i - 1), 0, 1};
     b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, static_cast<uint32_t>(i), 0, 1};
-    b.srcOffsets[1] = {std::max(w >> (i - 1), 1), std::max(h >> (i - 1), 1), 1};
-    b.dstOffsets[1] = {std::max(w >> i, 1), std::max(h >> i, 1), 1};
+    b.srcOffsets[0] = {x0 >> (i - 1), y0 >> (i - 1), 0}, b.dstOffsets[0] = {x0 >> i, y0 >> i, 0};
+    b.srcOffsets[1] = {std::max(x1 >> (i - 1), 1), std::max(y1 >> (i - 1), 1), 1};
+    b.dstOffsets[1] = {std::max(x1 >> i, 1), std::max(y1 >> i, 1), 1};
     vkCmdBlitImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
     barrier(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -1117,6 +1123,7 @@ void prepare() {
     give(jointBuf[i], sceneSet[i], 3, nullptr, 0), give(lampBuf[i], sceneSet[i], 4, nullptr, 0), give(lampMap[i], sceneSet[i], 5, nullptr, 0), give(rippleBuf[i], sceneSet[i], 6, nullptr, 0);
   }
   toneSet = newSet(texLayout);
+  driftSet = newSet(paintLayout);
   smallSet = newSet(texLayout);
   bigSet = newSet(texLayout);
   depthSet = newSet(texLayout);
@@ -1176,9 +1183,12 @@ void prepare() {
   first.frag = shader(modern_first_frag);
   make(pFirstHoled, first), make(pFirstSeen, seen(first));
   make(pGrass, {grassV, grassF});
-  make(pSky, {fullV, skyF, false, false});
+  Recipe above{fullV, skyF, false, false};
+  above.material = 0;
+  make(pSky, above), make(pSkySeen, seen(above));
+  above.material = 2, make(pSkyFrom, above);
+  above.material = 1, above.into = Recipe::PictureTarget, above.bright = true, make(pDrift, above);
   make(pGrassSeen, seen({grassV, grassF}));
-  make(pSkySeen, seen({fullV, skyF, false, false}));
   Tyra::Platform::Pc::doing("building the shaders: colour, sharpening, text");
   // The tone pass reads its image from set 0 of its own little layout.
   VkPipelineLayout keep = layout;
@@ -1261,6 +1271,10 @@ void prepare() {
   blackTex = makeTexture(1, 1, black);
 }
 
+// Clouds have no fine lines: from 720 dots high on, they are drawn on fewer,
+// down to half as many each way.
+int driftHigh(int h) { return std::max({h / 2, std::min(h, 720), 1}); }
+
 void sizeTargets() {
   int w, h;
   frameSize(&w, &h);
@@ -1271,7 +1285,7 @@ void sizeTargets() {
   drop(flatDepth);
   drop(corner);
   drop(soft);
-  for (Img* im : {&bounced, &glowed, &airy}) drop(*im);
+  for (Img* im : {&bounced, &glowed, &airy, &drifting}) drop(*im);
   if (hdrTop) vkDestroyImageView(device(), hdrTop, nullptr);
   drop(hdr);
   drop(small);
@@ -1308,6 +1322,8 @@ void sizeTargets() {
   bindImage(pairSet, 0, groundSampler, soft.view, kReadColor);
   for (const VkDescriptorSet s : finishSet) bindImage(s, 1, groundSampler, bounced.view, kReadColor), bindImage(s, 3, pointSampler, airy.view, kReadColor), bindImage(s, 4, groundSampler, glowed.view, kReadColor);
   bindImage(pairSet, 1, pointSampler, flatDepth.view, kReadDepth);
+  drifting = makeImg(static_cast<uint32_t>(std::max(w * driftHigh(h) / h, 1)), static_cast<uint32_t>(driftHigh(h)), 1, 1, VK_SAMPLE_COUNT_1_BIT, kHdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+  bindImage(driftSet, 0, groundSampler, drifting.view, kReadColor);
   hdrMips = kBloomMips;
   while (hdrMips > 1 && (std::min(w, h) >> (hdrMips - 1)) < 1) hdrMips--;
   hdr = makeImg(w, h, hdrMips, 1, VK_SAMPLE_COUNT_1_BIT, kHdr,
@@ -2529,8 +2545,9 @@ void render(const Scene& sc) {
       const auto ms = [&](uint64_t a, uint64_t b) { return static_cast<float>(static_cast<double>(b - a) * clockStep * 1e-6); };
       shown.betweenMs = betweenTook(slot);
       shown.cardMs = ms(t[0], t[kMarks - 1]) + shown.betweenMs;
-      constexpr int order[Stats::kSteps] = {0, 5, 1, 2, 3, 4};  // mirrors come second
-      for (uint32_t k = 0; k < Stats::kSteps; k++) shown.steps[order[k]] = ms(t[k], t[k + 1]);
+      constexpr int order[kMarks - 1] = {0, 5, 3, 1, 2, 3, 6, 4};  // mirrors come second, then the clouds
+      for (float& step : shown.steps) step = 0;
+      for (uint32_t k = 0; k + 1 < kMarks; k++) shown.steps[order[k]] += ms(t[k], t[k + 1]);
     }
     vkCmdResetQueryPool(cmd, clock_, slot * kMarks, kMarks);
     clockUsed[slot] = true;
@@ -2864,17 +2881,21 @@ void render(const Scene& sc) {
     deep.imageView = deepPic.view, deep.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     deep.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, deep.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     VkRenderingInfo pass{VK_STRUCTURE_TYPE_RENDERING_INFO};
-    // All of the picture, not only the part in use: what new memory held would
-    // get into the blurred ones.
-    pass.renderArea.extent = {static_cast<uint32_t>(allW), static_cast<uint32_t>(allH)};
-    pass.layerCount = pass.colorAttachmentCount = 1;
-    pass.pColorAttachments = &to, pass.pDepthAttachment = &deep;
-    vkCmdBeginRendering(cmd, &pass);
-    view(cmd, seenW, seenH, true);
     // Only the part of the screen the surface covers.
     const auto dots = [](float at, int all) { return std::clamp(static_cast<int>(at * static_cast<float>(all)), 0, all); };
     const int x0 = dots(v.rect[0] * 0.5F + 0.5F, seenW), x1 = dots(v.rect[2] * 0.5F + 0.5F, seenW) + 1;
     const int y0 = dots(0.5F - v.rect[3] * 0.5F, seenH), y1 = dots(0.5F - v.rect[1] * 0.5F, seenH) + 1;
+    // And a dot of the most blurred one round it: what new memory held would
+    // get into that.
+    const int blurriest = 1 << ((side ? aroundMips : mirrorMips) - 1);
+    const auto from = [&](int at) { return side ? 0 : std::max(at / blurriest - 1, 0) * blurriest; };
+    const auto until = [&](int at, int all) { return side ? all : std::min((at / blurriest + 2) * blurriest, all); };
+    const int clearX = from(x0), clearY = from(y0), clearX1 = until(x1, allW), clearY1 = until(y1, allH);
+    pass.renderArea = {{clearX, clearY}, {static_cast<uint32_t>(clearX1 - clearX), static_cast<uint32_t>(clearY1 - clearY)}};
+    pass.layerCount = pass.colorAttachmentCount = 1;
+    pass.pColorAttachments = &to, pass.pDepthAttachment = &deep;
+    vkCmdBeginRendering(cmd, &pass);
+    view(cmd, seenW, seenH, true);
     const VkRect2D cut{{x0, y0}, {static_cast<uint32_t>(std::min(x1, seenW) - std::min(x0, seenW - 1)), static_cast<uint32_t>(std::min(y1, seenH) - std::min(y0, seenH - 1))}};
     vkCmdSetScissor(cmd, 0, 1, &cut);
     const int drawn = counted.drawn, skipped = counted.skipped;
@@ -2900,7 +2921,31 @@ void render(const Scene& sc) {
     counted.drawn = drawn, counted.skipped = skipped;  // those count the main view
     barrier(cmd, pic, VK_IMAGE_ASPECT_COLOR_BIT, kColor, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1);
     if (side) keepSide(cmd, v.side);
-    else blitMips(cmd, pic, mirrorW, mirrorH, mirrorMips);
+    else blitMips(cmd, pic, clearX, clearY, clearX1, clearY1, mirrorMips);
+  }
+  mark(cmd);
+
+  // --- the clouds
+  const int driftH = driftHigh(drawH), driftW = std::max(drawW * driftH / drawH, 1);
+  static const bool whole = std::getenv("TYRA_PC_CLOUDS_FULL") != nullptr;
+  const bool apart = driftH < drawH && !whole;
+  if (apart) {
+    barrier(cmd, drifting.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, kColor);
+    VkRenderingAttachmentInfo to{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    to.imageView = drifting.view, to.imageLayout = kColor;
+    to.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE, to.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo pass{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    pass.renderArea.extent = {static_cast<uint32_t>(driftW), static_cast<uint32_t>(driftH)};
+    pass.layerCount = pass.colorAttachmentCount = 1;
+    pass.pColorAttachments = &to;
+    vkCmdBeginRendering(cmd, &pass);
+    view(cmd, driftW, driftH, true);
+    const VkDescriptorSet with[2] = {sceneSet[slot], texs[static_cast<size_t>(whiteTex)].paint};
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, with, 0, nullptr);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pDrift);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    vkCmdEndRendering(cmd);
+    barrier(cmd, drifting.image, VK_IMAGE_ASPECT_COLOR_BIT, kColor, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
   mark(cmd);
 
@@ -2965,9 +3010,17 @@ void render(const Scene& sc) {
   drawGrass(cmd, sc, {sc.grassRadius * 0.55F, 0, side}, seen);
   drawGrass(cmd, sc, {sc.grassRadius * 2.2F, sc.grassRadius * 0.55F, side}, seen);
   mark(cmd);
-  vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pSky);
+  if (apart) {
+    const int allH = driftHigh(height), allW = std::max(width * allH / height, 1);
+    const auto wide = static_cast<float>(allW), high = static_cast<float>(allH);
+    const Push from{-1, -1, 2, 0, {static_cast<float>(driftW) / wide, static_cast<float>(driftH) / high, (static_cast<float>(driftW) - 0.5F) / wide, (static_cast<float>(driftH) - 0.5F) / high}, {}, {}};
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &driftSet, 0, nullptr);
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(from), &from);
+  }
+  vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, apart ? pSkyFrom : pSky);
   vkCmdDraw(cmd, 3, 1, 0, 0);
   drawList(cmd, slot, -1, true, views[mainLook]);
+  mark(cmd);
   vkCmdEndRendering(cmd);
   // Which way moving bodies went, where one sees them. Everything else stands
   // still: how far that went follows from the camera alone.

@@ -320,7 +320,8 @@ struct Stats {
   // Where that time went: shadows, things and land, grass, sky and water,
   // then glow, colours and scaling up,
   // and what mirrors and water show, which is drawn after the shadows.
-  static constexpr int kSteps = 6;
+  // The last: smoothing the edges, and which way moving bodies went.
+  static constexpr int kSteps = 7;
   float steps[kSteps] = {};
   float betweenMs = 0.0F;  // the made-up picture (Scene::between), in cardMs too
   float scale = 1.0F;

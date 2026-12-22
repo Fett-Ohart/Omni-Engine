@@ -180,12 +180,19 @@ float sunlight(vec3 w, vec3 n) {
   if (dist > s.cascade.z || c > 2) return clouded(w);
   vec4 q = s.shadow[c] * vec4(w + n * (0.04 + 0.12 * float(c)), 1.0);
   vec2 uv = q.xy * 0.5 + 0.5;
-  float sum = 0.0;
-  for (int y = -1; y <= 1; y++)
-    for (int x = -1; x <= 1; x++)
-      sum += texture(uShadow, vec4(uv + vec2(x, y) * 1.2 / 2048.0, float(c),
-                                   q.z - 0.0006 * float(c + 1)));
-  float lit = sum / 9.0;
+  float z = q.z - 0.0006 * float(c + 1), step_ = 1.2 / 2048.0, sum = 0.0;
+  for (int k = 0; k < 4; k++) sum += texture(uShadow, vec4(uv + vec2((k & 1) * 2 - 1, (k & 2) - 1) * step_, float(c), z));
+  // Where the four corners agree there is no edge of a shadow, and most of a
+  // picture is that. Beside one, the five between them too.
+  if (sum > 0.001 && sum < 3.999) {
+    sum += texture(uShadow, vec4(uv, float(c), z));
+    for (int k = -1; k <= 1; k += 2) sum += texture(uShadow, vec4(uv + vec2(k, 0) * step_, float(c), z)) + texture(uShadow, vec4(uv + vec2(0, k) * step_, float(c), z));
+    sum /= 9.0;
+  } else {
+    sum *= 0.25;
+  }
+  float lit = sum;
+  if (lit <= 0.0 && dist < s.cascade.z * 0.85) return 0.0;
   return mix(lit, 1.0, smoothstep(s.cascade.z * 0.85, s.cascade.z, dist)) * clouded(w);
 }
 

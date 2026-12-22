@@ -178,7 +178,8 @@ validation layers.
   the patch. Both count for a thing of size
   1, more for bigger ones. Over the last fifth of a distance (`Scene::fade`)
   both are drawn, each in its own share of the dots, so nothing pops.
-  `Stats::steps` is the card's time for each step of a picture.
+  `Stats::steps` is the card's time for each step of a picture; the last,
+  `steps[6]`, is smoothing the edges (all of the picture, whatever is in it).
 - **Behind hills and houses.** `makeHider` takes a simple shape that stays
   inside a hill or a house, `hide` puts it in a frame. The processor draws them
   into a small depth picture (`src/pc_modern_hide.hpp`, 256 x 144) and leaves
@@ -205,7 +206,10 @@ validation layers.
   opposite the sun, so by day and only while the sun is low; `aurora` = curtains
   of light over the north (-z) of a night. They are worked out for each dot of
   sky (`modern_sky.frag`); what is at 0 is skipped, and the sky is then as it
-  was. Mirrors and water show them too. Not timed on a graphics card yet.
+  was. Mirrors and water show them too. What drifts (clouds, northern lights)
+  has no fine lines, so in pictures more than 720 dots high it is drawn on
+  fewer, down to half as many each way, and laid over the sky;
+  `TYRA_PC_CLOUDS_FULL=1` draws it dot by dot, to compare.
 - **What is in front, first.** With `Scene::depthFirst` the things in view are
   drawn into the depth before anything is coloured, so a dot is coloured once
   and not once for everything behind it: 1 = things without holes, which need
@@ -337,7 +341,8 @@ validation layers.
   these is the scene drawn once more (`src/pc_modern_mirror.hpp`), so only
   `Scene::mirrors` of them, the largest on the screen, get a picture; the rest
   show the sky's colours, as does a mirror seen in a mirror.
-  Only the part of the screen the surface covers is drawn. A sheet of water is
+  Only the part of the screen the surface covers is drawn, cleared and blurred.
+  A sheet of water is
   looked at in pieces for that, and pieces behind a hider (`hide()`) don't
   count: a river's sheet may run on under the land without costing more.
   A mirror with `Draw::through` is a doorway instead: `leads` takes a spot at it
