@@ -186,7 +186,26 @@ struct Scene {
   float reflections = 0.5F;
   bool mirrorGrass = false;  // grass in them too
   float waves = 1.0F;        // 0 = water like a mirror, 1 = a breeze, 2 = a storm
+  /** A mood: the finished picture's colours, 0..1, go through it. Three rows of
+   * red, green, blue and what is added; mood() below makes one. */
+  float grade[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+  /** Blurs what is nearer and further than `focus` metres, 0..1: photos, talks. */
+  float focus = 5.0F, blur = 0.0F;
+  float flare = 0.0F;  // the sun's light playing in the lens, 0..1
 };
+/** Colours for Scene::grade. Apply one after another with then(). */
+struct Mood {
+  float m[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+  Mood then(const Mood& next) const;
+  Mood part(float how) const;  // 0 = none of it, 1 = all
+};
+/** Tint (1, 1, 1 = none), saturation (0 = grey, 1 = as it is), contrast (the same). */
+Mood mood(float red, float green, float blue, float saturation = 1.0F, float contrast = 1.0F);
+/** Moves colours that somebody can't tell apart to ones they can: 1 = red looks
+ * dark, 2 = red and green look alike, 3 = blue and yellow. `strong` 0..1. */
+Mood tellApart(int kind, float strong = 1.0F);
+/** Everything flat drawn from here on goes through this too. Stays until changed. */
+void screenMood(const Mood& m);
 
 /** What the last measured frame cost. */
 struct Stats {

@@ -211,6 +211,15 @@ validation layers.
   the size of the pictures (0 = off), `mirrorGrass` adds grass to them, and
   `Stats::steps[5]` is what they cost. Water at other heights, curved metal and
   windows show no more than the sky yet.
+- **Moods, blur and the lens.** `Scene::grade` is a small table the finished
+  picture's colours go through; `mood()` makes one from a tint, saturation and
+  contrast, `then()` joins two and `part()` weakens one. `tellApart()` makes one
+  that moves colours a colour-blind player mixes up to ones they can tell
+  apart; give it to `screenMood()` as well, for what is drawn flat. With
+  `Scene::blur` over 0, what is nearer or further than `Scene::focus` metres
+  goes soft, and what is sharp keeps a clean edge. `Scene::flare` lets the sun
+  play in the lens while nothing stands before it. All three are off by default
+  and then cost nothing.
 - **The time of year.** `Scene::spring`, `autumn`, `bare` and `snow`, each 0 to
   1 and 0 by default: fresher green with more flowers, turning leaves and
   straw, leaves fallen from the trees, and snow on whatever faces up. Nobody
