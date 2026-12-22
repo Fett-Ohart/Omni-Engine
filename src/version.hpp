@@ -5619,7 +5619,9 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 24
-#define TYRAX_VERSION_PATCH 0
+#define TYRAX_VERSION_PATCH 1
+// 2.24.1 (Omni): the repository is Fett-Ohart/Omni-Engine now; update::kRepo
+// and every link follow. GitHub forwards the old name.
 // 2.24.0 (Omni): THE EDITOR'S OWN LOOK (docs/editor-theme.md). Visible name
 // "Omni"; themes storybook (default, light), runePaw, ember; Lexend as the
 // interface font; the opening (src/intro.cpp); the Plugins tab

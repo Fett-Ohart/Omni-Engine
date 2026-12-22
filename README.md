@@ -2,16 +2,18 @@
   <img src="docs/img/omni-opening.gif" alt="Omni's opening: glowing paw prints walk in, a paw with runes on its toes is stamped inside a ring with the words Rune Paw Games, then the ring closes in to become the O of OMNI with a green, an orange and a blue dot. Below it: A Rune Paw Games Engine. Small credit line: Based on TyraX by doctorspider42 and Tyra by h4570." width="100%">
 </p>
 
+<h1 align="center">Omni Engine</h1>
+
 <p align="center"><b>Make a game once. Play it on PC, PlayStation 2 and the original Xbox.</b></p>
 
 <p align="center">
-  <a href="https://github.com/Fett-Ohart/TyraX-Omni/releases/latest"><img src="https://img.shields.io/github/v/release/Fett-Ohart/TyraX-Omni?style=for-the-badge&label=release&color=6b4fb0&labelColor=0f3f44" alt="Latest release"></a>
-  <a href="https://github.com/Fett-Ohart/TyraX-Omni/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Fett-Ohart/TyraX-Omni/release.yml?branch=main&style=for-the-badge&label=release%20build&labelColor=0f3f44" alt="Release build status"></a>
+  <a href="https://github.com/Fett-Ohart/Omni-Engine/releases/latest"><img src="https://img.shields.io/github/v/release/Fett-Ohart/Omni-Engine?style=for-the-badge&label=release&color=6b4fb0&labelColor=0f3f44" alt="Latest release"></a>
+  <a href="https://github.com/Fett-Ohart/Omni-Engine/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Fett-Ohart/Omni-Engine/release.yml?branch=main&style=for-the-badge&label=release%20build&labelColor=0f3f44" alt="Release build status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-6b4fb0?style=for-the-badge&labelColor=0f3f44" alt="Apache-2.0 license"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Fett-Ohart/TyraX-Omni/releases/latest"><b>Download</b></a> ·
+  <a href="https://github.com/Fett-Ohart/Omni-Engine/releases/latest"><b>Download</b></a> ·
   <a href="#quickstart"><b>Quickstart</b></a> ·
   <a href="#gallery"><b>Gallery</b></a> ·
   <a href="#what-it-does"><b>Features</b></a> ·
@@ -20,15 +22,15 @@
   <a href="CHANGELOG.md"><b>Changelog</b></a>
 </p>
 
-**Omni** is a game engine with its own editor. You build the world by placing
+**Omni Engine**, or Omni for short, is a game engine with its own editor. You build the world by placing
 things in it, wire up what happens in a visual graph, and press one key to play.
 
 <p align="center">
   <img src="docs/img/omni-editor.png" alt="The Omni editor in its Rune Paw look, deep teal with purple highlights: tabs for Scene, Logic, Cinema and UI & HUD in the middle of the top bar, named buttons down the left side, the list of objects, the 3D view of the Motor District example with a car selected, and the car's properties on the right." width="100%">
 </p>
 
-> **Where it comes from.** Omni (the repository is called TyraX-Omni) is made by
-> Rune Paw Games. It is based on [TyraX](https://github.com/doctorspider42/tyraX) by doctorspider42, which is built
+> **Where it comes from.** Omni Engine is made by Rune Paw Games (it was called
+> TyraX Omni before). It is based on [TyraX](https://github.com/doctorspider42/tyraX) by doctorspider42, which is built
 > on the [Tyra](https://github.com/h4570/tyra) engine by h4570, and it would not
 > exist without their work. It is an independent project, not affiliated with or
 > endorsed by either author. What changed from TyraX is listed in
@@ -226,7 +228,7 @@ other three are the game's own `--capture-frame`. All are stretched to 4:3.
 ## Quickstart
 
 **Just use it:** grab a package from the
-[latest release](https://github.com/Fett-Ohart/TyraX-Omni/releases/latest) — the
+[latest release](https://github.com/Fett-Ohart/Omni-Engine/releases/latest) — the
 `TyraX-Setup-<version>.exe` installer on Windows, or on Linux the
 `tyrax-<version>-linux-x86_64.tar.gz` (unpack anywhere, no root) or the `.deb` /
 `.rpm`, There is no ready-made macOS download yet; build it from source there. All of them bring the engine and the PS2 tools with them, and the

@@ -44,7 +44,7 @@
 
 #define AppName "TyraX"
 #define AppPublisher "Rune Paw Games"
-#define AppUrl "https://github.com/Fett-Ohart/TyraX-Omni"
+#define AppUrl "https://github.com/Fett-Ohart/Omni-Engine"
 
 [Setup]
 ; Never change AppId: it is what makes an install an UPDATE of the previous one

@@ -17,10 +17,10 @@ CC0 asset packs, and Quaternius' Universal Animation Library. CC0 requires no
 attribution; the MakeHuman program itself is AGPL-3.0 and no part of it is used.
 See THIRD-PARTY-LICENSES.md.
 
-TyraX Omni
+Omni Engine (formerly TyraX Omni)
 Copyright 2026 Fett-Ohart and contributors
 
-TyraX Omni is an independent adaptation of TyraX (https://github.com/doctorspider42/tyraX)
+Omni Engine is an independent adaptation of TyraX (https://github.com/doctorspider42/tyraX)
 that adds PC and original Xbox targets. It is not affiliated with or endorsed by
 the TyraX or Tyra authors. Its changes to TyraX are listed in docs/omni-changes.md
 and in the git history; changed engine sources are marked "Modified by TyraX" as
