@@ -309,6 +309,7 @@ Stats counted, shown;
 Pace pace;
 Stream screenBuf[kFrameSlots];
 std::map<int, VkDescriptorSet> screenSets;  // by texture
+std::vector<VkDescriptorSet> pictureSets[kFrameSlots];  // for pictures on the screen, in the order they come
 VkImageView hdrTop;
 // What mirrors and water show: one eye's constants and one picture for each.
 Img mirrorPic[kMirrorPictures], mirrorDepth;
@@ -2918,7 +2919,18 @@ void render(const Scene& sc) {
     view(cmd, width, height, false);
     const float map[4] = {2.0F / static_cast<float>(width), 2.0F / static_cast<float>(height), -1, -1};
     vkCmdPushConstants(cmd, toneLayout, stages, 0, 16, map);
+    size_t pictures = 0;
     for (const ScreenBatch& b : screenBatches) {
+      if (b.page < -1) {  // it may be another image with every frame
+        const Tex& t2 = texs[static_cast<size_t>(-2 - b.page)];
+        if (!t2.img.image) continue;
+        if (pictures == pictureSets[slot].size()) pictureSets[slot].push_back(newSet(texLayout));
+        const VkDescriptorSet set = pictureSets[slot][pictures++];
+        bindImage(set, 0, toneSampler, t2.img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 0, 1, &set, 0, nullptr);
+        vkCmdDraw(cmd, b.count, 1, b.first, 0);
+        continue;
+      }
       const int tex = b.page < 0 ? whiteTex : fontPages[static_cast<size_t>(b.page)].texture;
       const auto [set, fresh] = screenSets.try_emplace(tex);  // font pages: never let go of
       if (fresh) {

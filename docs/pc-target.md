@@ -306,6 +306,11 @@ validation layers.
   (`src/pc_modern_ripples.hpp`, on the processor, and only while something
   does). Gusts of `Scene::wind` make the waves of `Scene::waves` run over the
   water in patches; with no wind set they are even, as before.
+- **Pictures on the screen.** `picture()` lays a texture over the 3D, among
+  `panel()` and `text()` in the order they were called: a map, a portrait, or,
+  with `sharp`, a small picture whose every dot stays a square. With
+  `setTexture()` before it, it can be another one every time, such as a little
+  old-console game inside the game.
 - **The time of year.** `Scene::spring`, `autumn`, `bare` and `snow`, each 0 to
   1 and 0 by default: fresher green with more flowers, turning leaves and
   straw, leaves fallen from the trees, and snow on whatever faces up. Nobody
