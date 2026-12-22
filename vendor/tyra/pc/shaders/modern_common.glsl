@@ -24,6 +24,10 @@ layout(set = 0, binding = 0, std140) uniform SceneBlock {
   vec4 season;       // spring, autumn, leaves fallen, snow lying
   vec4 roof[8];      // x, z, half width, half depth
   vec4 roofMore[8];  // cosine and sine of its turn, height, 1 = in use
+  vec4 moon[2];      // where in the sky, how wide in radians (half)
+  vec4 moonColor[2]; // w: 0 = new .. 1 = full
+  vec4 moonLight;    // of the second one: it throws no shadows; w = moons in the sky
+  vec4 night;        // x = how full of stars, 0..1; y = how much brighter the shade is
   vec4 wind;       // which way and how hard it blows, and how far it has blown
 } s;
 layout(set = 0, binding = 1) uniform sampler2DArrayShadow uShadow;
@@ -193,10 +197,12 @@ vec3 shade(vec3 albedo, vec3 n, vec3 w, float shadow, Stuff m) {
   float day = s.world.z, up = n.y * 0.5 + 0.5;
   // Drawn shade is flat: what faces down takes one tone, what faces up another.
   up = mix(up, 0.30 + 0.55 * smoothstep(0.38, 0.50, up), cel * 0.6);
-  vec3 ambient = mix(mix(kNightGround, kDayGround, day),
-                     s.skyTop.rgb * 0.62 + mix(kNightSky, kDaySky, day), up);
+  vec3 nightSky = kNightSky * s.night.y, nightGround = kNightGround * s.night.y;
+  vec3 ambient = mix(mix(nightGround, kDayGround, day),
+                     s.skyTop.rgb * 0.62 + mix(nightSky, kDaySky, day), up);
+  if (s.moonLight.w > 1.5) ambient += s.moonLight.rgb * mix(max(dot(n, s.moon[1].xyz), 0.0), smoothstep(0.05, 0.12, dot(n, s.moon[1].xyz)), cel);
   // And one cool colour for all shade, so that it reads as a shape.
-  ambient = mix(ambient, mix(kNightSky, kCelShade, day) * (0.90 + 0.16 * smoothstep(0.38, 0.42, n.y * 0.5 + 0.5)), flat_);
+  ambient = mix(ambient, mix(nightSky + s.moonLight.rgb * 0.5, kCelShade, day) * (0.90 + 0.16 * smoothstep(0.38, 0.42, n.y * 0.5 + 0.5)), flat_);
   ambient *= open;
   float facing = clamp(dot(n, v), 0.0, 1.0);
   float rim = mix(pow(1.0 - facing, 4.0), smoothstep(0.62, 0.74, 1.0 - facing) * 0.55, cel) * (kRim + m.sheen) * (0.35 + 0.65 * shadow);

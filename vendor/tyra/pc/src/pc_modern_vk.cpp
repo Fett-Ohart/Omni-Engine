@@ -175,7 +175,7 @@ struct SceneBlock {
   float eye[4], sunDir[4], sunColor[4], skyTop[4], skyHorizon[4], cascade[4],
       player[4], world[4], cloud[4], disc[4], lampAt[4],
       dark[16][4], darkHow[16], darkMore[4], cel[4], season[4],
-      roof[8][4], roofMore[8][4], wind[4];
+      roof[8][4], roofMore[8][4], moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4];
 };
 struct Push {
   int skin, cascade, material;
@@ -1723,14 +1723,42 @@ void render(const Scene& sc) {
   const V3 forward = unit(sub({sc.look[0], sc.look[1], sc.look[2]}, eye));
   // Rises at 5.7 in +x, stands high towards +z, sets at 18.3 in -x; the moon
   // takes the same road at night.
-  const Hour now = skyAt(sc.hour, sc.clouds);
+  Hour now = skyAt(sc.hour, sc.clouds);
   const float h24 = std::fmod(std::fmod(sc.hour, 24.0F) + 24.0F, 24.0F);
   const bool isDay = h24 >= kSunrise && h24 <= kSunset;
   const float part = isDay ? (h24 - kSunrise) / (kSunset - kSunrise)
                            : std::fmod(h24 - kSunset + 24.0F, 24.0F) /
                                  (24.0F - kSunset + kSunrise);
   const float turn = 3.14159265F * part;
-  const V3 disc = unit({std::cos(turn), std::sin(turn) * 0.85F, 0.45F});
+  V3 disc = unit({std::cos(turn), std::sin(turn) * 0.85F, 0.45F});
+  if (!isDay) {
+    // The moons go the sun's road, each at its own time and leaning.
+    static const std::vector<Moon> kOne(1);
+    const std::vector<Moon>& moons = sc.moons.empty() ? kOne : sc.moons;
+    const int many = std::min<int>(static_cast<int>(moons.size()), 2);
+    for (int k = 0; k < many; k++) {
+      const Moon& m = moons[static_cast<size_t>(k)];
+      const float road = turn - 3.14159265F * m.behind / (24.0F - kSunset + kSunrise);
+      const V3 at = unit({std::cos(road), std::sin(road) * 0.85F, m.lean});
+      // None once it has set; new moons give next to nothing.
+      const float up = std::clamp(at.y / 0.12F + 0.5F, 0.0F, 1.0F), full = std::clamp(m.full, 0.0F, 1.0F), gives = m.light * full * full * (sc.moons.empty() ? 1.0F : up);
+      const float to[4] = {at.x, at.y, at.z, 0.0346F * m.size}, look[4] = {m.color[0], m.color[1], m.color[2], full};
+      std::memcpy(b.moon[k], to, 16), std::memcpy(b.moonColor[k], look, 16);
+      for (int c = 0; c < 3; c++) {
+        const float tint = m.color[c] / kOne[0].color[c];
+        if (k) b.moonLight[c] = now.light[c] * gives * tint;  // before the first one changes it
+      }
+      if (!k) disc = at;
+    }
+    b.moonLight[3] = static_cast<float>(many);
+    const Moon& first = moons[0];
+    const float full = std::clamp(first.full, 0.0F, 1.0F), up = sc.moons.empty() ? 1.0F : std::clamp(disc.y / 0.12F + 0.5F, 0.0F, 1.0F);
+    for (int c = 0; c < 3; c++) now.light[c] *= first.light * full * full * up * first.color[c] / kOne[0].color[c];
+  }
+  // Starlight has no direction: it lifts the shade and the sky itself.
+  const float starry = std::clamp(sc.starlight, 0.0F, 1.0F) * now.stars;
+  b.night[0] = starry, b.night[1] = 1 + 4.5F * starry;
+  for (int c = 0; c < 3; c++) now.top[c] *= 1 + 1.2F * starry, now.horizon[c] *= 1 + 1.5F * starry;
   // The light itself never lies flat, or shadows would run to the horizon.
   const V3 sun = unit({disc.x, std::max(disc.y, 0.16F), disc.z});
   const float aspect = static_cast<float>(width) / static_cast<float>(height);
