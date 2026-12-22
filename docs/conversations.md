@@ -44,6 +44,11 @@ without answers ends the conversation.
 | **Sound** | Plays one of the project's sounds |
 | **Go to part** | Goes on in another part, or ends the conversation |
 
+**Map**, above the parts, shows them as boxes with lines for what leads where. Click
+a box to pick it, and pull the dot at an answer onto another box to lead there;
+*Write* goes back to the words of the picked part. The [Story Map](story-map.md)
+does the same for a game that keeps its story in files of its own.
+
 A small orange dot marks what is not right yet: words that are empty, a part
 nothing leads to, a value that does not exist.
 

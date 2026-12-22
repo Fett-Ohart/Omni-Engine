@@ -102,7 +102,7 @@ static const char* windowTitle(const std::string& key) {
         {"drone", "Drone Generator"},      {"pad", "Remote Pad"},
         {"proc", "Procedural"},            {"prefabs", "Prefabs"},
         {"save", "Save Editor"},           {"facts", "World Facts"},
-        {"credits", "Credits"},            {"talks", "Conversations"},
+        {"credits", "Credits"},            {"talks", "Conversations"}, {"story", "Story Map"},
         {"vu", "VU Programs"},
         {"chat", "AI Assistant"},
         {"atlas", "Texture Atlas"},        {"batches", "Static Batches"},

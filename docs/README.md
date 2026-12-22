@@ -210,6 +210,8 @@ a Mac) finds any command, object or window by name.
 - [Conversations](conversations.md) - people who talk, answers to pick, and what
   the game remembers of it, on PS2, Xbox and PC: the window, conditions, voice
   recordings, the text-file form.
+- [The Story Map](story-map.md) - conversations and quests as boxes with lines
+  between them, for a game that keeps its story in files of its own.
 - [World Facts](world-facts.md) — named, typed, documented game state in one
   catalog: fact types, four persistence tiers, queries, rules, live watch.
 - [Endless scroller](endless-scroller.md) — the conveyor belt that tiles
