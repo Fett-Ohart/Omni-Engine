@@ -86,7 +86,7 @@ enum class Glyph {
     Person, Bulb, Camera, Speaker, Area, Comment, Sparkle, Flag,
     List, Layers, Music, Code, Sliders,
     // workspaces
-    Nodes, Film, Screen,
+    Nodes, Film, Screen, Plug,
     // panel headers and the outliner
     Plus, Eye, EyeOff, Folder,
     // the status bar's side-panel switches: a window with its left/right

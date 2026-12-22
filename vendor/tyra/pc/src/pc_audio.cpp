@@ -286,6 +286,7 @@ bool startDevice() {
 }
 #endif
 
+#if !defined(TYRA_XBOX)
 // A sound system that never answers must not keep the game from starting: after
 // a few seconds it goes on in silence, and the sound joins in if it still comes.
 void startSound() {
@@ -308,6 +309,7 @@ void startSound() {
   if (!start->bell.wait_for(lock, std::chrono::seconds(4), [&] { return start->done; }))
     std::fprintf(stderr, "PC: the sound system doesn't answer, going on without sound\n");
 }
+#endif
 
 }  // namespace
 
@@ -321,7 +323,13 @@ int audsrv_init() {
   // NOT under mixMutex: PulseAudio and PipeWire ask for the first sound while
   // the device starts, and the callback takes that lock. Holding it here froze
   // the program on every PC with a desktop's sound system.
+  // Xbox: SDL opens the sound chip at once, on this thread. From a thread of its
+  // own (startSound) the console never got past its first black frame.
+#if defined(TYRA_XBOX)
+  startDevice();
+#else
   startSound();  // no sound card is not an error: the game keeps running
+#endif
   return AUDSRV_ERR_NOERROR;
 }
 

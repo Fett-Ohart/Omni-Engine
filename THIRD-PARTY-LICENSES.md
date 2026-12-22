@@ -23,7 +23,9 @@ as the engine — is in [`LICENSE`](LICENSE), with the summary notice in
 | Component | Version pinned | License | Redistributed in this repo? |
 | --- | --- | --- | --- |
 | [Tyra engine](https://github.com/h4570/tyra) | fork of `9273416` | Apache-2.0 | **Yes** — `vendor/tyra/engine`, sources tracked |
-| [Geist](https://github.com/vercel/geist-font) | `v1.7.2` (Geist, Geist SemiBold, Geist Mono, Geist Mono SemiBold) | SIL OFL 1.1 | **Yes** — `resources/fonts`, unmodified, embedded in the editor; Geist Mono SemiBold is also the games' default font, shipped as baked glyph images; Geist and Geist SemiBold are also embedded in the modern PC build for its on-screen text |
+| [Lexend](https://github.com/googlefonts/lexend) | static 400 and 600 from google/fonts | SIL OFL 1.1 | **Yes** — `resources/fonts`, embedded in the editor, and in PC games that load plugins |
+| [Eagle Lake](https://fonts.google.com/specimen/Eagle+Lake) | Regular | SIL OFL 1.1 | **Yes** — `resources/boot-logo/source/fonts`, unmodified, embedded in the editor for its opening |
+| [Geist](https://github.com/vercel/geist-font) | `v1.7.2` (Geist, Geist SemiBold, Geist Mono, Geist Mono SemiBold) | SIL OFL 1.1 | **Yes** — `resources/fonts`, unmodified; the Geist Mono faces are embedded in the editor; Geist Mono SemiBold is also the games' default font, shipped as baked glyph images; Geist and Geist SemiBold are also embedded in the modern PC build for its on-screen text |
 | [Dear ImGui](https://github.com/ocornut/imgui) | `b334d19b` (docking), patched | MIT | **Yes** — `vendor/imgui-tyrax`, the compiled subset, modified (see its `TYRAX-PATCHES.md`) |
 | [GLFW](https://www.glfw.org/) | `7b6aead9` (3.4) | zlib/libpng | No — fetched |
 | [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) | `dc25afb9` | MIT | No — fetched |
@@ -32,6 +34,7 @@ as the engine — is in [`LICENSE`](LICENSE), with the summary notice in
 | [ufbx](https://github.com/ufbx/ufbx) | `fcc5d6ba` | MIT **or** public domain | No — fetched |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) | `67a14bf4` | MIT | No — fetched (editor only: build-time mesh simplification) |
 | [miniaudio](https://github.com/mackron/miniaudio) | `9634bedb` | Public domain **or** MIT-0 | No — fetched |
+| [Lua](https://www.lua.org/) | `312b9efa` (5.4.9) | MIT | No — fetched (PC games only: runs plugins, compiled into a PC game that is built with them; not in the editor) |
 | [ps2client](https://github.com/ps2dev/ps2client) | v1.3.0 | no explicit license — see below | **Yes** (Windows binary only) |
 | [PS2SDK](https://github.com/ps2dev/ps2sdk) `audsrv` | `e78a9cb2`, forked in `vendor/tyra/audsrv` | **GNU Library GPL v2** (not AFL - see below) | **Yes** (source + built module) |
 | [OpenVCL](https://github.com/ps2dev/openvcl) | TyraX fork snapshot `89efa51e`, based on upstream `a5867c3` | AFL-2.0 | **Yes** — `vendor/openvcl`, modified sources tracked |
@@ -96,14 +99,28 @@ Since Apache-2.0 §4(a) requires giving recipients a copy of the license, and
 this repo *does* redistribute the engine sources, shipping that recovered text
 is the compliant thing to do regardless of upstream's current state.
 
+## Lexend — SIL Open Font License 1.1
+
+`resources/fonts/Lexend-Regular.ttf` and `Lexend-SemiBold.ttf` are static
+weights (400 and 600) cut with fontTools from the variable font in
+[google/fonts](https://github.com/google/fonts/tree/main/ofl/lexend). They are
+embedded in the editor executable to draw its interface. The license travels
+with them as `resources/fonts/OFL-Lexend.txt`.
+
+## Eagle Lake — SIL Open Font License 1.1
+
+`resources/boot-logo/source/fonts/EagleLake-Regular.ttf`, by Brian J.
+Bonislawsky (Astigmatic), unmodified, is embedded in the editor executable for
+the lettering of its opening. The license is beside it as `OFL-EagleLake.txt`.
+
 ## Geist — SIL Open Font License 1.1
 
 `resources/fonts/Geist-Regular.ttf`, `Geist-SemiBold.ttf`,
 `GeistMono-Regular.ttf` and `GeistMono-SemiBold.ttf` are the static fonts of the Geist v1.7.2 release
 (github.com/vercel/geist-font, `geist-font-v1.7.2.zip`, sha256
 `7fc800d2ac6b92844895196e5041aca55d814c15db70c44f79b3b83ab82b04e2`), unmodified.
-They are embedded in the editor executable (cmake/embed_binary.cmake) to draw
-its interface, and Geist Mono SemiBold is rasterized into the glyph atlas and
+The two Geist Mono faces are embedded in the editor executable
+(cmake/embed_binary.cmake) for numbers and logs, and Geist Mono SemiBold is rasterized into the glyph atlas and
 text images of a game whose font is left on *Default*; they are not sold on their own and are not renamed. The license
 travels with them as `resources/fonts/OFL.txt`:
 
@@ -451,6 +468,34 @@ THE SOFTWARE.
 
 `vendor/cgltf`, used by the Vulkan PC build's sample. Copyright (c) 2018-2021
 Johannes Kuhlmann. The licence text is at the end of `cgltf.h`.
+
+## Lua — MIT
+
+Compiled into PC games that load plugins (docs/plugins-for-games.md). A game
+you give to others must come with this notice.
+
+```
+Copyright (C) 1994-2026 Lua.org, PUC-Rio.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
 
 ## miniaudio — public domain or MIT-0 (dual)
 

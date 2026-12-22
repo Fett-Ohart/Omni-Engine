@@ -8,11 +8,24 @@
 struct GLFWwindow;
 
 namespace Tyra {
+class RendererCore;
 namespace Platform {
 namespace Pc {
 
 /** The game window, or nullptr before RendererCore::init opened it. */
 GLFWwindow* window();
+
+/** What the game's plugins lay over each finished picture (pc/plugins,
+ * docs/plugins-for-games.md); nothing without plugins. `typing`: a plugin
+ * reads the keyboard, so its keys are not the pad's and Escape does not quit. */
+struct Overlay {
+  void (*draw)(RendererCore* core) = nullptr;
+  bool typing = false;
+};
+inline Overlay& overlay() {
+  static Overlay o;
+  return o;
+}
 
 /** Vulkan build: Escape no longer ends the program by itself, for a game that
  * has menus to close and a save to write first. */

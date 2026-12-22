@@ -1,7 +1,7 @@
 # Changelog
 
-What changed in each TyraX release, newest first. Every release is also on
-[GitHub Releases](https://github.com/doctorspider42/tyraX/releases) with its
+What changed in each Omni release, newest first. Every release is also on
+[GitHub Releases](https://github.com/Fett-Ohart/Omni-Engine/releases) with its
 installers; releases before 1.170.0 are described only there and in the git
 history.
 
@@ -12,6 +12,31 @@ under it as that release's notes, and the release's own page carries the date.
 
 - **Grime, injuries and a shower wash no longer slow a character down when memory is nearly full (PS2).** Overlays now take only the memory they need, and when memory runs short the engine frees just what is missing instead of throwing away all its recorded drawing and starting over. In the shower test (PCSX2) a 10,500-triangle hero went from 39 to 17 ms a frame with grime and injuries, and from 58 to 19 ms with blood running.
 - **Washing grime off is drawn the fast way too**: 72 to 22 ms a frame in the same test. The wash line now fades by thinning the grime out instead of by a soft edge.
+
+## 2.25.0
+
+- **PC games can load plugins.** Put a folder in the game's `plugins` folder, turn it on, start the game: nothing is built again. A plugin is a few text files and a short Lua script; one that makes a mistake is turned off with a message, and the game goes on ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/plugins-for-games.md)).
+- **Four plugins to start with**: *Conversations* (people talk, you answer, they remember), *Cameras* (shots, glides and a photo mode), *Minds* (characters that patrol, notice, chase and flee) and a *Command window* for trying things while you play. Each is set up in a plain text file.
+- **A new example, plugin-lab**: a small village square that runs on all four.
+- To use plugins from a source checkout, run `setup.sh` / `setup.ps1` again: it fetches Lua. PS2 and Xbox games are not affected.
+
+## 2.24.2
+
+- **The engine is now called Omni Engine**, and its GitHub page moved to [Fett-Ohart/Omni-Engine](https://github.com/Fett-Ohart/Omni-Engine). Old links, downloads and update checks keep working.
+
+## 2.24.1
+
+- **Xbox games start again.** Since 2.23.0 an Xbox build stayed on a black screen when its sound started. PS2 and PC builds are not affected. Build the game again to get the fix.
+- A fresh Xbox setup (`tools/xbox/setup.sh`) now builds the shader compiler it needs. Before, the first Xbox build stopped with an error.
+
+## 2.24.0
+
+- **The editor has its own look, and its name is Omni.** It opens in *Rune Paw*, deep teal with purple highlights, in a new easy to read font. *Storybook* (cream paper with leaf green) and *Ember* are new too, and the earlier themes are still there under *View > Theme*. If you never picked a theme, you move to Rune Paw once.
+- **An opening when the editor starts**: the Rune Paw is stamped and its ring becomes the O of OMNI. Any key skips it; *Edit > Preferences > Appearance* turns it or its sound off.
+- **Simpler top bar.** The Scene, Logic, Cinema and UI & HUD tabs sit in the middle, search is one magnifier, and the buttons down the left side have names.
+- **A Plugins tab** in the top bar lists the project's script extensions and a finished PC game's plugins, with a switch for each ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/plugins.md)).
+- Updates, release notes and *Report an issue* now go to Omni's own GitHub page. Before, the update check looked at the original TyraX.
+- Choices in a narrow panel no longer write over each other.
 
 ## 2.23.0
 

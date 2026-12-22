@@ -614,13 +614,13 @@ void App::drawMenuStyleTab(GameMenu& m, bool& projectChanged) {
     }
 
     if (menuStyleStaged_.builtin && !m.style.empty())
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1.0f),
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.8f, 0.4f, 1.0f)),
                            "Built-in sheet - install a copy to edit it.");
     const bool editable = !menuStyleStaged_.builtin || m.style.empty();
 
     // --- diagnostics ---------------------------------------------------------
     if (!menuStyleStaged_.diags.empty()) {
-        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%d problem(s):",
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.45f, 0.4f, 1.0f)), "%d problem(s):",
                            (int)menuStyleStaged_.diags.size());
         for (const menustyle::Diag& d : menuStyleStaged_.diags)
             ImGui::BulletText("line %d: %s", d.line, d.message.c_str());
@@ -667,7 +667,7 @@ void App::drawMenuStyleTab(GameMenu& m, bool& projectChanged) {
     ImGui::EndDisabled();
     if (menuStyleDirty_) {
         ImGui::SameLine();
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1.0f), "unsaved");
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.8f, 0.4f, 1.0f)), "unsaved");
     }
     if (m.style.empty()) {
         ImGui::TextDisabled(
@@ -897,7 +897,7 @@ void App::drawMenuStyleDeleteModal() {
     if (users.empty()) {
         ImGui::TextDisabled("No menu uses it.");
     } else {
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1.0f),
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.8f, 0.4f, 1.0f)),
                            "%d menu(s) use it and fall back to Classic:",
                            (int)users.size());
         std::string list;
@@ -979,7 +979,7 @@ void App::drawMenuStyleText(GameMenu& m, bool& projectChanged) {
         menuPreviewKey_.clear();
     }
     for (const menustyle::Diag& d : menuStyleStaged_.diags)
-        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "line %d: %s", d.line,
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.45f, 0.4f, 1.0f)), "line %d: %s", d.line,
                            d.message.c_str());
     ImGui::BeginDisabled(!menuStyleDirty_ || menuStyleStaged_.builtin);
     if (ImGui::Button("Save stylesheet##text")) {

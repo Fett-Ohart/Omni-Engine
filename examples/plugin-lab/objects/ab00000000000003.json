@@ -1,0 +1,1 @@
+{"id": "ab00000000000003", "name": "odd-tom", "type": "model", "position": [7, 0, 3], "rotation": [0, 200, 0], "scale": [1, 1, 1], "color": [1, 1, 1], "physics": false, "model": "res/models/characters/pensioner.glb", "anim": {"clip": "idle", "autoplay": true, "loop": true, "speed": 1}, "collision": "none", "usable": true}

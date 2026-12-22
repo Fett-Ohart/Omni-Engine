@@ -1132,7 +1132,7 @@ static const char* kindTag(ToolKind k) {
 
 std::string systemPrompt(const Context& ctx) {
     std::ostringstream o;
-    o << "You are the assistant built into TyraX, a desktop editor that authors "
+    o << "You are the assistant built into Omni (TyraX Omni), a desktop editor that authors "
          "3D scenes, node-based logic graphs and menus and GENERATES a complete "
          "PlayStation 2 game from them: every build regenerates the game's C++ "
          "from the project data, compiles it in Docker and runs it in the PCSX2 "
@@ -1823,7 +1823,7 @@ size_t compactableCount(const Conversation& c, size_t keepTail) {
 
 std::string compactSystemPrompt() {
     return "You are compacting a conversation between a person and the assistant "
-           "built into the TyraX game editor, so that it can continue with less "
+           "built into the Omni game editor, so that it can continue with less "
            "of it in context.\n"
            "\n"
            "Write a recap of what is below, as plain prose, at most 250 words. "

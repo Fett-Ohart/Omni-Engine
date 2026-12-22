@@ -1326,8 +1326,9 @@ void showTarget(Texture* texture, unsigned int shownAddress) {
   if (texture) shownTargets[texture] = shownAddress;
 }
 
-void endFrame(RendererCore*) {
+void endFrame(RendererCore* core) {
   Vif1Queue::beforeForeignWork();  // nothing recorded is lost
+  if (overlay().draw) overlay().draw(core);
   frameNo++;
   lastSign = sinceStart();
   soakFrame();  // pc_soak.cpp: watchdog tick, per-minute summary
@@ -1341,7 +1342,7 @@ void endFrame(RendererCore*) {
   glfwPollEvents();
   // Esc quits: a full-screen PC window has no close button.
   if (glfwWindowShouldClose(gWindow) ||
-      (!escapeKept && glfwGetKey(gWindow, GLFW_KEY_ESCAPE) == GLFW_PRESS))
+      (!escapeKept && !overlay().typing && glfwGetKey(gWindow, GLFW_KEY_ESCAPE) == GLFW_PRESS))
     quit();
   // 60 Hz like an NTSC PS2; a game's own timing assumes this rate.
   nextFrame += std::chrono::microseconds(16667);

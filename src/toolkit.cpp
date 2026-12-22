@@ -133,7 +133,7 @@ bool HSplitter(const char* id, float* topH, float minT, float minB, float width)
 bool BeginCard(const char* id, ImVec2 size) {
     const theme::Semantics& sem = theme::semantics();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, sem.surface);
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1, 1, 1, 0.06f));
+    ImGui::PushStyleColor(ImGuiCol_Border, theme::wash(0.06f));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, ImGui::GetStyle().FrameRounding + 3.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
                         ImVec2(ImGui::GetFontSize() * 0.9f, ImGui::GetFontSize() * 0.8f));
@@ -403,8 +403,13 @@ bool Segmented(const char* id, const char* const* labels, int count, int* select
         if (on || t > 0.0f)
             dl->AddRectFilled(ImVec2(x, base.y + pad), ImVec2(x + sw, base.y + h - pad),
                               c32(sem.surface, on ? 1.0f : 0.5f * t), r - pad * 0.5f);
-        const ImVec2 ts = ImGui::CalcTextSize(labels[i], end);
-        dl->AddText(ImVec2(x + (sw - ts.x) * 0.5f, base.y + (h - ts.y) * 0.5f),
+        // A field too narrow for its labels draws them smaller (down to 70%)
+        // instead of letting neighbours run into each other.
+        const ImVec2 full = ImGui::CalcTextSize(labels[i], end);
+        const float fit = ImClamp((sw - 4.0f) / ImMax(full.x, 1.0f), 0.7f, 1.0f);
+        const ImVec2 ts(full.x * fit, full.y * fit);
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * fit,
+                    ImVec2(x + (sw - ts.x) * 0.5f, base.y + (h - ts.y) * 0.5f),
                     on ? c32(sem.text) : c32(sem.textDim), labels[i], end);
         x += sw;
     }

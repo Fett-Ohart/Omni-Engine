@@ -1,0 +1,13 @@
+{
+  "api": 1,
+  "name": "Conversations",
+  "version": "1.0",
+  "about": "People talk, you answer, and they remember. One text file for each of them.",
+  "author": "Omni",
+  "settings": {
+    "speed": { "is": 45, "what": "Letters a second; 0 shows a line at once" },
+    "close_up": { "is": true, "what": "The camera looks at who is talking" },
+    "head": { "is": 1.6, "what": "How high above the ground a face is" },
+    "turn": { "is": true, "what": "They turn to you when you talk to them" }
+  }
+}

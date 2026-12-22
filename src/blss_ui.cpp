@@ -12,6 +12,7 @@
 
 #include <imgui.h>
 
+#include "theme.hpp"
 #include "app.hpp"
 #include "app_internal.hpp"
 #include "toolkit.hpp"
@@ -476,7 +477,7 @@ bool App::drawBlssSettings(ProjectSettings& s) {
         const project::BlssUse use = project::blssUse(project_, s);
         if (use.mixed)
             ImGui::TextColored(
-                ImVec4(1.0f, 0.75f, 0.35f, 1.0f),
+                theme::legible(ImVec4(1.0f, 0.75f, 0.35f, 1.0f)),
                 "    THIS PROJECT MIXES: some scenes upscale and some render at\n"
                 "    the full raster, so the z-buffer is pinned at the display\n"
                 "    size for the whole run and the memory saving is given up.\n"

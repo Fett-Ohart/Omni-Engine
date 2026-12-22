@@ -303,17 +303,17 @@ std::string selfInstallBlocked() {
         case InstallKind::Windows:
             return {};
         case InstallKind::Deb:
-            return "This TyraX Omni was installed from a .deb, so its files belong to "
+            return "This copy of Omni was installed from a .deb, so its files belong to "
                    "your package manager. Download the new .deb from the release "
                    "page and install it with "
                    "'sudo apt install ./tyrax_<version>_amd64.deb'.";
         case InstallKind::Rpm:
-            return "This TyraX Omni was installed from an .rpm, so its files belong to "
+            return "This copy of Omni was installed from an .rpm, so its files belong to "
                    "your package manager. Download the new .rpm from the release "
                    "page and install it with "
                    "'sudo dnf install ./tyrax-<version>-1.x86_64.rpm'.";
         case InstallKind::Source:
-            return "This TyraX Omni runs from a source checkout, which the editor will "
+            return "This copy of Omni runs from a source checkout, which the editor will "
                    "not overwrite. Update it with 'git pull' and ./build.sh "
                    "(./build.ps1 on Windows).";
         case InstallKind::MacApp: {
@@ -325,7 +325,7 @@ std::string selfInstallBlocked() {
             const fs::path app = installRoot().parent_path().parent_path();
             const std::string a = app.string();
             if (a.rfind("/Volumes/", 0) == 0 || a.find("/AppTranslocation/") != std::string::npos)
-                return "TyraX Omni is running from the disk image or a quarantined "
+                return "Omni is running from the disk image or a quarantined "
                        "folder. Drag TyraX into Applications, start it from "
                        "there, and update again.";
             const fs::path probe = app.parent_path() / ".tyrax-write-probe";
@@ -333,7 +333,7 @@ std::string selfInstallBlocked() {
             {
                 std::ofstream f(probe);
                 if (!f)
-                    return "TyraX Omni cannot write to " + app.parent_path().string() +
+                    return "Omni cannot write to " + app.parent_path().string() +
                            ", so it cannot replace itself. Download the new .dmg "
                            "and drag TyraX into Applications again.";
             }
@@ -352,7 +352,7 @@ std::string selfInstallBlocked() {
     {
         std::ofstream f(probe);
         if (!f) {
-            return "TyraX Omni cannot write to " + root.string() +
+            return "Omni cannot write to " + root.string() +
                    ", so it cannot update itself. Unpack the new tarball there "
                    "yourself, or reinstall somewhere you own.";
         }
@@ -445,7 +445,7 @@ bool runInstaller(const fs::path& file, std::string& error) {
     const fs::path root = installRoot();
     const std::string exe = platform::exePath();
     if (root.empty() || exe.empty()) {
-        error = "could not work out where TyraX Omni is installed";
+        error = "could not work out where Omni is installed";
         return false;
     }
     // A FIXED name beside the download, so the script cannot accumulate: it

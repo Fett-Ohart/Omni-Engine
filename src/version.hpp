@@ -5620,12 +5620,25 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 23
+#define TYRAX_VERSION_MINOR 25
+#define TYRAX_VERSION_PATCH 1
 // 2.25.1 (docs/skin-overlays.md, docs/vu1-skinning.md): grime/damage arrays are sized to
 // what shows and given back at level 0, a wash front rides the VU1 skin step (its band
 // draws at half the grime level), and the baked stream trims what is missing under heap
 // pressure instead of clearing itself (it refilled and cleared again for ever).
-#define TYRAX_VERSION_PATCH 1
+// 2.25.0 (Omni): PC games load plugins (docs/plugins-for-games.md): Lua in
+// vendor/tyra/pc/plugins, four ready-made ones in examples/plugin-lab. No
+// format change; nothing generated changes; PS2 and Xbox build as before.
+// 2.24.2 (Omni): the repository is Fett-Ohart/Omni-Engine now; update::kRepo
+// and every link follow. GitHub forwards the old name.
+// 2.24.1 (Omni): XBOX STARTS AGAIN. pc_audio's audsrv_init opens the device on
+// the calling thread under TYRA_XBOX; startSound's second thread (2.23.0) is PC
+// only. tools/xbox/setup.sh builds vp20compiler. No project-format change.
+// 2.24.0 (Omni): THE EDITOR'S OWN LOOK (docs/editor-theme.md). Visible name
+// "Omni"; themes storybook (default, light), runePaw, ember; Lexend as the
+// interface font; the opening (src/intro.cpp); the Plugins tab
+// (docs/plugins.md); update::kRepo points at Fett-Ohart/TyraX-Omni. Editor
+// only: no project-format change and no change to generated games.
 // 2.23.0 (TyraX Omni): CLASSIC OR MODERN, PER PROJECT (docs/modern-view.md).
 // ModernView::Look::modern, kept in the project's modern-look.txt and not in
 // the .tyra (no format change; no file = Classic). Modern offers the viewport
