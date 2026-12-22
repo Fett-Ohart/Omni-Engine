@@ -300,10 +300,13 @@ void main() {
     r.y = abs(r.y);
     float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0);
     vec3 seen = sky(r);
-    if (s.mirrorMore.x >= 0.0) {
+    // Lakes stand at heights of their own, and each may have its picture.
+    int which = abs(vWorld.y - s.sunDir.w) < 3.0 ? int(s.mirrorMore.x) : -1;
+    for (int k = 0; k < 3; k++)
+      if (open <= 0.0 && abs(vWorld.y - s.waterAt[k]) < 0.06) which = k;
+    if (which >= 0) {
       // What stands over the water, broken up by the waves: they stretch it
       // towards the eye, and the higher they are the less of it is left.
-      int which = int(s.mirrorMore.x);
       vec2 at = mirrorShift(n, vec3(0, 1, 0)) * 0.35;
       seen = vec3(0.0);
       for (int k = -2; k <= 2; k++) seen += mirrored(which, at + vec2(0.0, float(k) * 0.006 * rough), rough * 1.4) * (3.0 - abs(float(k)));

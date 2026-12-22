@@ -16,6 +16,7 @@ under it as that release's notes, and the release's own page carries the date.
 - **Painted skies.** A Modern game can ask for tall clouds over the horizon, thin ones drawn out by the wind, a rainbow opposite the sun and northern lights at night (`Scene::heaps`, `streaks`, `rainbow`, `aurora`). All are off unless a game asks.
 - **Running water.** Brooks, rapids and waterfalls for Modern games (`Material::Stream`): the water is drawn out where it is faster, turns white where it is wild, and frays at its edges.
 - **River banks look wet.** The earth just above a river in a Modern game is darker, and no pale band runs along the water at night any more.
+- **Lakes at any height.** Mountain lakes, ponds and pools in a Modern game mirror the world round them, each at its own height, not only the river or sea.
 - **In-between pictures.** A Modern game can show a made-up picture between every two drawn ones: twice as many on the screen for little work. Controls answer a moment later, so it is off unless a game asks for it (`Scene::between`).
 
 ## 2.30.0

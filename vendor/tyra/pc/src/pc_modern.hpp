@@ -176,7 +176,7 @@ struct Scene {
    * for a storm. `blown` = metres it has gone since the start, x and z: add
    * wind * 7 * seconds to it with every picture. Both 0 = the wind of old. */
   float wind[2] = {0, 0}, blown[2] = {0, 0};
-  float water = 0.35F;  // height of the water: the ground turns to sand there
+  float water = 0.35F;  // height of the main water: the ground turns to sand there. Lakes at other heights mirror too
   /** x, y, z, reach: lit at night. As many as you like; those within 250 m
    * shine, and what costs is how many overlap in one spot. */
   std::vector<float> lamps;

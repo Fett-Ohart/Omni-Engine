@@ -347,8 +347,11 @@ validation layers.
   round the eye. Moving whoever goes through is up to the game; it moves the
   camera only once the eye itself passes the doorway. `reflections` is
   the size of the pictures (0 = off), `mirrorGrass` adds grass to them, and
-  `Stats::steps[5]` is what they cost. Water at other heights shows no more than
-  the sky yet.
+  `Stats::steps[5]` is what they cost. Lakes, ponds
+  and pools may lie at any heights: each height is a mirror of its own, up to 8
+  in a picture, and counts as one of `mirrors`. `Scene::water` is only the one
+  that is tried first. Sheets under 2 metres round, or less than 5 cm apart,
+  don't count as another water.
 - **Curved shiny things.** `Scene::around` (dots a side, 128 is plenty; 0 = off,
   the default) keeps a picture of all that lies round `Scene::player`: a cube,
   one side of it drawn anew with every picture, small and with simple shapes.

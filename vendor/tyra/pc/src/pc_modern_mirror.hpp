@@ -21,6 +21,7 @@ struct MirrorView {
   float plane[4] = {};  // what lies behind it isn't drawn
   float rect[4] = {1, 1, -1, -1};  // the part of the screen it covers, -1..1
   bool water = false, door = false;
+  float high = 0;  // where the water stands
   int side = -1;  // one of the six of Scene::around, see lookRound()
   int w = 1, h = 1;  // dots its picture is drawn with
   size_t draw = 0, instance = 0;  // which mirror, unless it is the water
@@ -151,8 +152,9 @@ void chooseMirrors(const Scene& sc, const M4& viewProj, const Eye& seen) {
   mirrorViews.clear();
   int room = std::clamp(sc.mirrors, 0, kMirrorPictures), doors = 0;
   const bool reflects = sc.reflections > 0 && room;
-  MirrorView sea;
-  sea.water = true;
+  // Waters by how high they stand: a picture shows one of them.
+  constexpr size_t kWaters = 8;
+  std::vector<MirrorView> waters;
   for (size_t d = 0; d < draws.size(); d++) {
     const Draw& q = draws[d];
     if (q.material != Material::Mirror && q.material != Material::Water) continue;
@@ -165,10 +167,17 @@ void chooseMirrors(const Scene& sc, const M4& viewProj, const Eye& seen) {
       const V3 centre = placed(at.rows, m.centre);
       if (q.material == Material::Water) {
         if (q.mesh == seaMesh[1] && q.mesh >= 0) continue;  // from far inland the sky's colours do
-        if (std::fabs(centre.y - sc.water) >= 0.01F || m.half.y >= 0.01F) continue;
+        if (m.half.y >= 0.01F || m.radius < 2) continue;  // the shade of a fish is no water
+        if (seen.at.y <= centre.y + 0.02F) continue;
+        auto w = std::find_if(waters.begin(), waters.end(), [&](const MirrorView& v) { return std::fabs(v.high - centre.y) < 0.05F; });
+        if (w == waters.end()) {
+          if (waters.size() == kWaters) continue;
+          w = waters.insert(w, MirrorView{});
+          w->water = true, w->high = centre.y;
+        }
         // Piece by piece: a river's box is mostly land.
-        if (m.parts.empty()) cover(sea.rect, viewProj, m, at);
-        for (const auto& [middle, half] : m.parts) coverSeen(sea.rect, viewProj, seen, at, middle, half);
+        if (m.parts.empty()) cover(w->rect, viewProj, m, at);
+        for (const auto& [middle, half] : m.parts) coverSeen(w->rect, viewProj, seen, at, middle, half);
         continue;
       }
       if (!m.flat) continue;
@@ -188,10 +197,11 @@ void chooseMirrors(const Scene& sc, const M4& viewProj, const Eye& seen) {
     }
   }
   if (doors) room = std::max(room, 1);
-  if (sea.rect[2] > sea.rect[0] && seen.at.y > sc.water + 0.02F) {
-    sea.plane[1] = 1, sea.plane[3] = -sc.water;
-    sea.worth = (sea.rect[2] - sea.rect[0]) * (sea.rect[3] - sea.rect[1]);
-    mirrorViews.push_back(sea);
+  for (MirrorView& w : waters) {
+    if (w.rect[2] <= w.rect[0]) continue;
+    w.plane[1] = 1, w.plane[3] = -w.high;
+    w.worth = (w.rect[2] - w.rect[0]) * (w.rect[3] - w.rect[1]);
+    if (w.worth > 0.002F) mirrorViews.push_back(w);
   }
   std::stable_sort(mirrorViews.begin(), mirrorViews.end(), [](const auto& a, const auto& b) { return a.worth > b.worth; });
   if (mirrorViews.size() > static_cast<size_t>(room)) mirrorViews.resize(static_cast<size_t>(room));

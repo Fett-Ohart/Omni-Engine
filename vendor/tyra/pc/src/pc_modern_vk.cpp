@@ -197,7 +197,7 @@ struct SceneBlock {
       player[4], world[4], cloud[4], disc[4], lampAt[4],
       dark[16][4], darkHow[16], darkMore[4], cel[4], season[4],
       roof[8][4], roofMore[8][4], clip[4], mirrorSize[3][4], mirrorMore[4],
-      moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4], around[4], paint[4];
+      moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4], around[4], paint[4], waterAt[4];
 };
 struct Push {
   int skin, cascade, material;
@@ -2743,6 +2743,7 @@ void render(const Scene& sc) {
     set4(b.around, allRound.at.x, allRound.at.y, allRound.at.z, allRound.much);
   }
   const auto placeOf = [](size_t k) { return mirrorViews[k].side >= 0 ? static_cast<size_t>(kMirrorPictures) : k; };
+  set4(b.waterAt, -1e9F, -1e9F, -1e9F, -1e9F);
   set4(b.mirrorMore, -1, std::clamp(sc.waves, 0.0F, 3.0F), static_cast<float>(mirrorMips - 1), std::clamp(std::hypot(sc.wind[0], sc.wind[1]) * 1.4F - 0.14F, 0.0F, 1.0F));
   for (size_t k = 0; k < mirrorViews.size(); k++) {
     SceneBlock m = b;
@@ -2760,7 +2761,8 @@ void render(const Scene& sc) {
   for (size_t k = 0; k < mirrorViews.size(); k++) {
     const MirrorView& v = mirrorViews[k];
     if (v.side >= 0) continue;
-    if (v.water) b.mirrorMore[0] = static_cast<float>(k);
+    b.waterAt[k] = v.water ? v.high : -1e9F;
+    if (v.water && std::fabs(v.high - sc.water) < 0.05F) b.mirrorMore[0] = static_cast<float>(k);
     const float usedX = static_cast<float>(v.w) / static_cast<float>(mirrorW), usedY = static_cast<float>(v.h) / static_cast<float>(mirrorH);
     set4(b.mirrorSize[k], usedX / static_cast<float>(drawW), usedY / static_cast<float>(drawH), usedX - 1.0F / static_cast<float>(mirrorW), usedY - 1.0F / static_cast<float>(mirrorH));
   }
