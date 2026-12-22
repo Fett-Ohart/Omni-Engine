@@ -224,6 +224,8 @@ validation layers.
   `Scene::motion` smears what moves past, never what is as near as `player`;
   `Scene::hot` and `heat` make the air tremble over fires and far, hot land.
   All are off by default.
+- **Light from below** has the land's colour: grass green, straw, snow. In a
+  town of stone or indoors set `Scene::meadow` to 0, or every wall turns green.
 - **Soft particles.** `Material::Haze` draws smoke, sparks, drops, flames and
   bubbles as cards that never write depth: one mesh from `makeCard()`, one
   instance from `card()` for each, the furthest first. Smoke is lit like

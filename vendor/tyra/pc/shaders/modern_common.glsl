@@ -32,7 +32,8 @@ layout(set = 0, binding = 0, std140) uniform SceneBlock {
   vec4 moon[2];      // where in the sky, how wide in radians (half)
   vec4 moonColor[2]; // w: 0 = new .. 1 = full
   vec4 moonLight;    // of the second one: it throws no shadows; w = moons in the sky
-  vec4 night;        // x = how full of stars, 0..1; y = how much brighter the shade is
+  vec4 night;        // x = how full of stars, 0..1; y = how much brighter the shade is,
+                     // z = how much the land gives back its own colour
   vec4 wind;       // which way and how hard it blows, and how far it has blown
 } s;
 // Drawing what a mirror shows, not what the eye sees.
@@ -224,7 +225,7 @@ vec3 shade(vec3 albedo, vec3 n, vec3 w, float shadow, Stuff m) {
   up = mix(up, 0.30 + 0.55 * smoothstep(0.38, 0.50, up), cel * 0.6);
   vec3 nightSky = kNightSky * s.night.y, nightGround = kNightGround * s.night.y;
   // The ground gives back its own colour: green, straw or white.
-  vec3 ground = kDayGround * mix(vec3(1.0), mix(mix(vec3(0.94, 1.10, 0.76), vec3(1.16, 1.06, 0.72), s.season.y), vec3(1.45, 1.55, 1.85), s.season.w), open);
+  vec3 ground = kDayGround * mix(vec3(1.0), mix(mix(vec3(0.94, 1.10, 0.76), vec3(1.16, 1.06, 0.72), s.season.y), vec3(1.45, 1.55, 1.85), s.season.w), open * s.night.z);
   vec3 ambient = mix(mix(nightGround, ground, day),
                      s.skyTop.rgb * 0.62 + mix(nightSky, kDaySky, day), up);
   if (s.moonLight.w > 1.5) ambient += s.moonLight.rgb * mix(max(dot(n, s.moon[1].xyz), 0.0), smoothstep(0.05, 0.12, dot(n, s.moon[1].xyz)), cel);
