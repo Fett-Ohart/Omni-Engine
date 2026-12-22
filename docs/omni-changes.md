@@ -116,6 +116,7 @@ that only touch the PS2 side are offered back upstream.
 | 105 | The front page: one PlayStation block, with PS2 and PS3 in it, and a picture for each system | Docs (no engine change) |
 | 106 | Modern path: made-up pictures (`Scene::between`) know how wide outlines are at 1080 and 4K, so that they stay on what they belong to (`modern_between.frag`) | PC target |
 | 107 | Modern path: every dot on a moving body's rim knows which way it went (`modern_ways` is drawn for the same corner of a dot as the depth), and made-up pictures count an outline's soft rim to what it belongs to; no more faint dots beside turning bodies at 4K | PC target |
+| 108 | Docs only: how close made-up pictures come while running, measured anew (the earlier number was taken turning on the spot) | none |
 
 ## Platform rule
 
