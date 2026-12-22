@@ -27,6 +27,20 @@ void main() {
     n = mat3(m) * n;
   }
   vec3 w = vec3(dot(iRow0, q), dot(iRow1, q), dot(iRow2, q));
+  bool far = p.material == 2 && aUV.x < 0.0;
+  vec3 turned = vec3(0.0);
+  if (far) {  // a tree's flat stand-in turns to whoever looks, or to the light
+    vec3 foot = vec3(iRow0.w, iRow1.w, iRow2.w), across = vec3(iRow0.x, iRow1.x, iRow2.x), up = vec3(iRow0.y, iRow1.y, iRow2.y);
+    vec3 to = p.cascade >= 0 ? s.sunDir.xyz : normalize(s.eye.xyz - foot - up * aPos.y);
+    float level = max(length(to.xz), 1e-4), size = length(across);
+    vec2 d = to.xz / level;
+    vec3 right = vec3(d.y, 0.0, -d.x);
+    // Seen from above it leans back some of the way, or it would look squashed.
+    vec3 lean = normalize(mix(vec3(0.0, 1.0, 0.0), vec3(-d.x * to.y, level, -d.y * to.y), 0.6));
+    w = foot + right * aPos.x * size + lean * aPos.y * length(up);
+    vec2 own = vec2(-iRow2.x, iRow0.x) / max(size, 1e-4);  // sine and cosine of its turn
+    turned = vec3(fract((atan(d.x, d.y) - atan(own.x, own.y)) / 6.2831853 + 1.0) * 8.0, own);
+  }
   if (p.wind > 0.0) {
     float t = s.eye.w;
     float amount = p.wind * aPos.y * 0.012;
@@ -36,6 +50,7 @@ void main() {
     w.xz += amount * 2.0 * s.wind.xy * max(length(s.wind.xy) - 1.0, 0.0);
   }
   vNormal = vec3(dot(iRow0.xyz, n), dot(iRow1.xyz, n), dot(iRow2.xyz, n));
+  if (far) vNormal = turned;
   vWorld = w;
   vUV = aUV;
   vColor = vec4(aColor.rgb * iTint.rgb, iTint.a);  // a: see modern_fade.glsl
