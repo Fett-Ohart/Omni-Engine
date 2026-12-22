@@ -5620,8 +5620,13 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 30
-#define TYRAX_VERSION_PATCH 2
+#define TYRAX_VERSION_MINOR 31
+#define TYRAX_VERSION_PATCH 0
+// 2.31.0 (Omni): the Modern path on PC grows again - windows that are glass by
+// day, running water, lakes at any height, painted skies, fur, made-up pictures,
+// boats that stay dry, a sound mixer with places - and costs less. All of it is
+// off unless a game asks. New in the editor: Tools > Story Map. Classic games
+// and PS2, Xbox and PS3 builds come out as before. No format change.
 // 2.30.2 (Omni): PS3 only: games are drawn with two samples a pixel
 // (TYRA_PS3_SMOOTH_EDGES), and leaves have no line of sky around them.
 // 2.30.1 (Omni): the full-screen effects (bloom, colour grading, film grain,
