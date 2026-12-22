@@ -60,18 +60,28 @@ things in it, wire up what happens in a visual graph, and press one key to play.
 ### How detailed can it get?
 
 <p align="center">
-  <img src="docs/img/show-street-morning.jpg" alt="A Paris street corner in the morning sun: a green cafe with red awnings, tables and a blue scooter on the cobbles, ivy on a yellow house, black street lamps, and an archway behind them." width="100%">
+  <img src="docs/img/show-street-evening.webp" alt="A walk down a Paris street in the evening: past a green cafe with warm windows, red awnings and tables outside, under strings of coloured bulbs, towards a lit archway. The street lamps light the cobbles and throw shadows." width="100%">
 </p>
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/img/show-street-evening.jpg" alt="The same cafe in the evening: warm light from its windows and round lamps falls on tables and potted bushes, with coloured bulbs strung over a dark street."></td>
-    <td width="50%"><img src="docs/img/show-street-archway.jpg" alt="Looking through a tall stone archway towards a courtyard with an old tree, ivy and flowers on both sides."></td>
+    <td width="50%"><img src="docs/img/show-street-morning.jpg" alt="The same street corner in the morning sun: the green cafe, tables and a blue scooter on the cobbles, ivy on a yellow house, black street lamps, and the archway behind them."></td>
+    <td width="50%"><img src="docs/img/show-street-archway.jpg" alt="Looking through the tall stone archway towards a courtyard with an old tree, ivy and flowers on both sides."></td>
   </tr>
 </table>
 
-**A street in the Modern look**, by morning and by evening, not retouched. Drawn by a test build of the
+**A street in the Modern look**, by evening and by morning, not retouched. Drawn by a test build of the
 next Omni version, which adds see-through glass and lamps that throw shadows.
+
+The same walk, measured live at 4K on a Radeon RX 6800:
+
+| The street | Frames per second, on average | In the slowest 1% |
+|---|---|---|
+| Morning | 111 | 99 |
+| Morning, with [Sharp Enough](#sharp-enough-built-in) | 120 (the test's limit) | no late frame in 3,481 |
+| Evening, 96 lamps | 75 | 53 |
+
+<sub>Measured 2026-12-22 with a Ryzen 7 5800X3D. With Sharp Enough the 3D was drawn at about 80% size; the other two are full 4K. In the evening, 8 of the lamps throw shadows. The clip was saved picture by picture, so it shows the look, not the speed.</sub>
 
 <sub>Scene: [Amazon Lumberyard Bistro](https://developer.nvidia.com/orca/amazon-lumberyard-bistro), Open Research Content Archive (ORCA), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: our own light and camera. The street was made by others and isn't part of a Rune Paw game. What is ours is the engine that draws it.</sub>
 
