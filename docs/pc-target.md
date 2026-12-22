@@ -180,6 +180,8 @@ validation layers.
   both are drawn, each in its own share of the dots, so nothing pops.
   `Stats::steps` is the card's time for each step of a picture; the last,
   `steps[6]`, is smoothing the edges (all of the picture, whatever is in it).
+  With `Scene::depthFirst` the grass comes between finding out what is in front
+  and colouring the rest, so the ground it covers costs nothing.
 - **Behind hills and houses.** `makeHider` takes a simple shape that stays
   inside a hill or a house, `hide` puts it in a frame. The processor draws them
   into a small depth picture (`src/pc_modern_hide.hpp`, 256 x 144) and leaves

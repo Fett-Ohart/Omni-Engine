@@ -15,11 +15,13 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <thread>
 #include <utility>
@@ -315,7 +317,7 @@ VkDescriptorSet depthSet, cornerSet, pairSet;
 VkPipeline pCorner, pSoften;
 VkQueryPool clock_;
 // The start, then the end of each of Stats::steps.
-constexpr uint32_t kMarks = Stats::kSteps + 2;  // the sky's work is in two places
+constexpr uint32_t kMarks = Stats::kSteps + 3;  // the sky's work is in two places, and so is that of things
 bool clockUsed[kFrameSlots] = {};
 float clockStep = 0;  // nanoseconds a tick, 0 = the card has no clock
 Stats counted, shown;
@@ -1668,8 +1670,10 @@ void chooseAll() {
   counted.sortMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count();
 }
 
+// `grass` is called where it costs the least: once the depth of everything else
+// is known (Scene::depthFirst), and before the ground it covers is coloured.
 void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
-              Look& look_) {
+              Look& look_, const std::function<void()>& grass = nullptr) {
   const Eye& eye = look_.eye;
   VkPipeline bound = VK_NULL_HANDLE;
   const Stream& stream = streams[slot];
@@ -1800,7 +1804,10 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       if (cascade < 0 && !water && !eye.set && d.skin >= 0 && all.size() == 1) movers.push_back({n, level ? d.lod[level - 1].mesh : d.mesh, begin});
     }
   }
-  if (!first) return;
+  if (!first) {
+    if (grass) grass();
+    return;
+  }
   // Those without holes before the others: they hide the most and cost the least.
   for (const bool open : {false, true}) {
     size_t last = jobs.size();
@@ -1810,6 +1817,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       draw(f.run);
     }
   }
+  if (grass) grass(), bound = VK_NULL_HANDLE;
   for (const Job& j : jobs) {
     if (j.runs) ready(j.want, j.sets, j.push);
     for (size_t k = 0; k < j.runs; k++) draw(runs[j.from + k]);
@@ -1869,7 +1877,14 @@ void drawGrass(VkCommandBuffer cmd, const Scene& sc, const Ring& ring, const Eye
   const float z0 = (std::floor(mid[2] / step) - static_cast<float>(side / 2)) * step;
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eye.set ? pGrassSeen : pGrass);
   int bound = -1;
+  // The nearest first: what they cover needn't be coloured.
+  static std::array<std::pair<float, int>, kPatches * kPatches> order;
   for (int k = 0; k < kPatches * kPatches; k++) {
+    const float dx = x0 + (static_cast<float>(k % kPatches) + 0.5F) * patch - eye.at.x, dz = z0 + (static_cast<float>(k / kPatches) + 0.5F) * patch - eye.at.z;
+    order[static_cast<size_t>(k)] = {dx * dx + dz * dz, k};
+  }
+  std::sort(order.begin(), order.end());
+  for (const auto& [off, k] : order) {
     const float x = x0 + (static_cast<float>(k % kPatches) + 0.5F) * patch;
     const float z = z0 + (static_cast<float>(k / kPatches) + 0.5F) * patch;
     const float dx = x - mid[0], dz = z - mid[2];
@@ -2549,7 +2564,7 @@ void render(const Scene& sc) {
       const auto ms = [&](uint64_t a, uint64_t b) { return static_cast<float>(static_cast<double>(b - a) * clockStep * 1e-6); };
       shown.betweenMs = betweenTook(slot);
       shown.cardMs = ms(t[0], t[kMarks - 1]) + shown.betweenMs;
-      constexpr int order[kMarks - 1] = {0, 5, 3, 1, 2, 3, 6, 4};  // mirrors come second, then the clouds
+      constexpr int order[kMarks - 1] = {0, 5, 3, 1, 2, 1, 3, 6, 4};  // mirrors come second, then the clouds
       for (float& step : shown.steps) step = 0;
       for (uint32_t k = 0; k + 1 < kMarks; k++) shown.steps[order[k]] += ms(t[k], t[k + 1]);
     }
@@ -3001,20 +3016,23 @@ void render(const Scene& sc) {
   ri.pDepthAttachment = &d;
   vkCmdBeginRendering(cmd, &ri);
   view(cmd, drawW, drawH, true);
-  drawList(cmd, slot, -1, false, views[mainLook]);
-  drawMirrors(cmd, slot, seen, true);
   const VkDescriptorSet sets[2] = {sceneSet[slot], texs[whiteTex].paint};
-  vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2,
-                          sets, 0, nullptr);
   const Push none{-1, -1, 0, 0, {}, {}, {}};
-  vkCmdPushConstants(cmd, layout,
-                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                     sizeof(none), &none);
-  mark(cmd);
-  // Close grass stands three times as thick as the blades asked for would
-  // over the whole circle; the tufts carry on to twice its size.
-  drawGrass(cmd, sc, {sc.grassRadius * 0.55F, 0, side}, seen);
-  drawGrass(cmd, sc, {sc.grassRadius * 2.2F, sc.grassRadius * 0.55F, side}, seen);
+  const auto plain = [&] {
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 0, nullptr);
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(none), &none);
+  };
+  drawList(cmd, slot, -1, false, views[mainLook], [&] {
+    mark(cmd);
+    plain();
+    // Close grass stands three times as thick as the blades asked for would
+    // over the whole circle; the tufts carry on to twice its size.
+    drawGrass(cmd, sc, {sc.grassRadius * 0.55F, 0, side}, seen);
+    drawGrass(cmd, sc, {sc.grassRadius * 2.2F, sc.grassRadius * 0.55F, side}, seen);
+    mark(cmd);
+  });
+  drawMirrors(cmd, slot, seen, true);
+  plain();
   mark(cmd);
   if (apart) {
     const int allH = driftHigh(height), allW = std::max(width * allH / height, 1);
