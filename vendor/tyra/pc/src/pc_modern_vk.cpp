@@ -190,7 +190,7 @@ struct SceneBlock {
       player[4], world[4], cloud[4], disc[4], lampAt[4],
       dark[16][4], darkHow[16], darkMore[4], cel[4], season[4],
       roof[8][4], roofMore[8][4], clip[4], mirrorSize[3][4], mirrorMore[4],
-      moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4];
+      moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4];
 };
 struct Push {
   int skin, cascade, material;
@@ -1436,6 +1436,7 @@ bool behind(const HidePicture& h, const Instance& at, const Mesh& m, float wind)
 }  // namespace Modern
 }  // namespace Platform
 }  // namespace Tyra
+#include "pc_modern_sea.hpp"
 #include "pc_modern_mirror.hpp"
 namespace Tyra {
 namespace Platform {
@@ -2359,6 +2360,7 @@ void drawEverythingOnce(const Scene& sc) {
 
 void render(const Scene& sc) {
   prepare();
+  addSea(sc);
   static int early = 0;
   if (early == 0) drawEverythingOnce(sc);
   if (early < 4) Tyra::Platform::Pc::doing(early == 0 ? "sending the world to the card" : "drawing the first pictures"), early++;
@@ -2536,6 +2538,10 @@ void render(const Scene& sc) {
   }
   if (sc.wind[0] == 0 && sc.wind[1] == 0) set4(b.wind, 0.87F, 0.49F, 6.6F * sc.time, 3.6F * sc.time);
   else set4(b.wind, sc.wind[0], sc.wind[1], sc.blown[0], sc.blown[1]);
+  set4(b.sea, sc.sea.x, sc.sea.z, sc.sea.out[0], sc.sea.out[1]);
+  float runs[2];
+  seaWays(sc.sea, runs);
+  set4(b.seaMore, std::max(sc.sea.high, 0.0F), runs[0], runs[1], 0);
   // Every lamp near enough to matter, once the light goes or where it never
   // came, and for each square of the world the ones that reach it.
   static LampMap lamps;

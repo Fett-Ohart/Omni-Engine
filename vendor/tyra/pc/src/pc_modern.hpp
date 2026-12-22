@@ -248,6 +248,18 @@ struct Scene {
     bool falls = true;
   };
   std::vector<Stir> stirs;
+  /** Open sea at the height of `water`, from a line on to the horizon: its waves
+   * rise and fall, turn to the shore where it gets shallow, break there and run
+   * up the beach. It goes by the ground picture (setGround), so the land may dip
+   * under it as it likes. Lay no water of your own beyond the line, and let the
+   * line lie on land, or where a river flows in; there the sea starts calm.
+   * seaHeight() says how high it stands anywhere. */
+  struct Sea {
+    float high = 0.0F;       // of the largest waves, metres: 0 = no sea, 0.4 = a calm day, 2 = a storm
+    float x = 0, z = 0;      // a spot on the line
+    float out[2] = {0, 1};   // straight out to sea from there, x and z, 1 long
+    float run[2] = {0, 0};   // which way the waves run far out; both 0 = to the shore
+  } sea;
 };
 /** Colours for Scene::grade. Apply one after another with then(). */
 struct Mood {
@@ -283,6 +295,11 @@ struct Stats {
   float hideMs = 0.0F;  // the processor's time for finding that out
   float sortMs = 0.0F;  // and for choosing what to draw, for shadows and mirrors too
 };
+
+/** Metres the sea stands over or under Scene::water at this spot and at the
+ * scene's time, for whatever floats or swims. `deep` = how deep the still water
+ * is there, `steep` = metres it gets deeper in one metre. Needs `sea`, `water` and `time` of the scene, nothing else. */
+float seaHeight(const Scene& scene, float x, float z, float deep, float steep = 0);
 
 /** Meshes go to the graphics card with the next picture, without a pause, so
  * they may be made and freed while playing. */

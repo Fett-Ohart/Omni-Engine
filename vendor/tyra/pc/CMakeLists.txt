@@ -85,6 +85,7 @@ if(TYRA_PC_VULKAN)
   set(_shader_common ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_common.glsl
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_style.glsl
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_leaf.glsl
+                     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_sea.glsl
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_fade.glsl)
   foreach(_s vk_bag.vert vk_bag.frag vk_sprite.vert vk_sprite.frag vk_full.vert
              vk_full.frag modern_mesh.vert modern_mesh.frag modern_shadow.frag
