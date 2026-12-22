@@ -10,7 +10,11 @@ under it as that release's notes, and the release's own page carries the date.
 
 ## 2.29.0
 
+- **Water that moves.** Stones, fish, rain and swimmers make rings and wakes on the water of a Modern game, and gusts run over it in patches.
+- **Doorways to another place.** In a Modern game a doorway can show a place far away, and one can walk right into it.
 - **Ready-packed pictures.** A Modern game can hand over pictures as the blocks a `.dds` file holds (BC1, BC3, BC7), with their smaller sizes: a quarter of the graphics memory or less, and nothing to work out while loading.
+- Everything here is for Modern games on PC. PS2, Xbox and Classic projects are
+  built as before.
 
 ## 2.28.0
 

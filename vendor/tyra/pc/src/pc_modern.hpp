@@ -111,6 +111,12 @@ struct Draw {
     float from = 0.0F;
   } lod[3];
   float gone = 0.0F;
+  /** With Material::Mirror: a doorway. Instead of a mirror's picture it shows
+   * what one would see from where this takes the eye: 3 rows of 4, turning and
+   * moving only, which take a spot at this doorway to the same spot at the one
+   * it leads to. Walking through is up to the game. */
+  bool through = false;
+  float leads[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 };
 
 /** A moon: where it goes, how it looks and how much light it gives. */
@@ -199,6 +205,16 @@ struct Scene {
   /** Blurs what is nearer and further than `focus` metres, 0..1: photos, talks. */
   float focus = 5.0F, blur = 0.0F;
   float flare = 0.0F;  // the sun's light playing in the lens, 0..1
+  /** What touches the water in this picture: rings run out from there, for some
+   * 18 metres round the player. A stone `falls`: name it once, with a push of
+   * 0.05 to 0.2 metres, and ring after ring follows. Whoever swims pushes with
+   * every picture, some 0.5 times the seconds it took, and gets a wake.
+   * `size` = how wide, metres from the middle. */
+  struct Stir {
+    float x = 0, z = 0, size = 0.3F, push = 0.05F;
+    bool falls = true;
+  };
+  std::vector<Stir> stirs;
 };
 /** Colours for Scene::grade. Apply one after another with then(). */
 struct Mood {

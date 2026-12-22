@@ -560,6 +560,7 @@ void openDevice() {
   VkPhysicalDeviceFeatures have;
   vkGetPhysicalDeviceFeatures(gpu, &have);
   features.samplerAnisotropy = have.samplerAnisotropy;
+  features.depthClamp = have.depthClamp;  // a doorway right before the eye
   features.textureCompressionBC = have.textureCompressionBC;  // Modern::makePacked
   const char* swap = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
   VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};

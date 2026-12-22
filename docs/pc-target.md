@@ -238,7 +238,13 @@ validation layers.
   the picture up by `Scene::waves` (0 still, 1 a breeze, 2 a storm). Each of
   these is the scene drawn once more (`src/pc_modern_mirror.hpp`), so only
   `Scene::mirrors` of them, the largest on the screen, get a picture; the rest
-  show the sky's colours, as does a mirror seen in a mirror. `reflections` is
+  show the sky's colours, as does a mirror seen in a mirror.
+  A mirror with `Draw::through` is a doorway instead: `leads` takes a spot at it
+  to the same spot at another place, and that place is what one sees in it, with
+  grass, at full size and also when `reflections` is 0. A doorway gets its
+  picture before any mirror. Things there have no sun shadows, those only lie
+  round the eye. Moving whoever goes through is up to the game; it moves the
+  camera only once the eye itself passes the doorway. `reflections` is
   the size of the pictures (0 = off), `mirrorGrass` adds grass to them, and
   `Stats::steps[5]` is what they cost. Water at other heights, curved metal and
   windows show no more than the sky yet.
@@ -251,6 +257,12 @@ validation layers.
   goes soft, and what is sharp keeps a clean edge. `Scene::flare` lets the sun
   play in the lens while nothing stands before it. All three are off by default
   and then cost nothing.
+- **Moving water.** Name what touches the water in `Scene::stirs` (where, how
+  wide, how hard): what `falls` in makes ring after ring, what pushes with every
+  picture gets a wake. A square of 36 metres round the player really moves
+  (`src/pc_modern_ripples.hpp`, on the processor, and only while something
+  does). Gusts of `Scene::wind` make the waves of `Scene::waves` run over the
+  water in patches; with no wind set they are even, as before.
 - **The time of year.** `Scene::spring`, `autumn`, `bare` and `snow`, each 0 to
   1 and 0 by default: fresher green with more flowers, turning leaves and
   straw, leaves fallen from the trees, and snow on whatever faces up. Nobody
