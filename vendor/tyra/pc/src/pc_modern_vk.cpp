@@ -252,6 +252,7 @@ struct Growing {
 };
 Growing jointBuf[kFrameSlots], lampBuf[kFrameSlots], lampMap[kFrameSlots], rippleBuf[kFrameSlots];
 Img shadowMap;
+constexpr uint32_t kLampShadeAt = 12;  // where shaders find the shadows of lamps
 VkImageView shadowLayer[kCascades];
 Img bounced;  // light from lit things nearby, at a quarter of the size
 VkDescriptorSetLayout finishLayout;
@@ -967,7 +968,8 @@ void prepare() {
   if ((msaa != 2 && msaa != 4 && msaa != 8) || !(can & msaa)) msaa = 1;
 
   pool = makePool();
-  constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kPatchesAt = kHashAt + 1, kSceneBindings = kPatchesAt + 1;
+  constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kPatchesAt = kHashAt + 1, kSceneBindings = kLampShadeAt + 1;
+  static_assert(kLampShadeAt == kPatchesAt + 1);
   VkDescriptorSetLayoutBinding b[kSceneBindings]{};
   for (uint32_t i = 0; i < kSceneBindings; i++) {
     b[i].binding = i;
@@ -1692,6 +1694,13 @@ void view(VkCommandBuffer cmd, int w, int h, bool flip) {
 }
 
 }  // namespace
+}  // namespace Modern
+}  // namespace Platform
+}  // namespace Tyra
+#include "pc_modern_lamp_pass.hpp"
+namespace Tyra {
+namespace Platform {
+namespace Modern {
 
 namespace {
 // -1 for a mesh without joints.
@@ -2351,6 +2360,7 @@ void render(const Scene& sc) {
   // came, and for each square of the world the ones that reach it.
   static LampMap lamps;
   lamps.make(sc.lamps, sc.lampColors, sc.eye, dusk > 0 || shut > 0);
+  lampPass.choose(sc, lamps.all, b, dusk, shut);
   counted.lamps = static_cast<int>(lamps.all.size() / 8);
   give(lampBuf[slot], sceneSet[slot], 4, lamps.all.data(), lamps.all.size() * 4);
   give(lampMap[slot], sceneSet[slot], 5, lamps.map.data(), lamps.map.size() * 4);
@@ -2418,7 +2428,9 @@ void render(const Scene& sc) {
   }
   streamUsed = 0;
 
-  // --- sun shadows
+  // --- the shadows of lamps, then the sun's
+  lampPass.draw(cmd, slot, std::max(sc.lampSides, 1), pictureNo);
+  counted.lampShadows = lampPass.shades.inUse(), counted.lampSides = lampPass.sides;
   barrier(cmd, shadowMap.image, VK_IMAGE_ASPECT_DEPTH_BIT,
           drawnOnce ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
           VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
@@ -2459,6 +2471,7 @@ void render(const Scene& sc) {
       same[q - 1].srcBinding = same[q - 1].dstBinding = q, same[q - 1].descriptorCount = 1;
     }
     vkUpdateDescriptorSets(device(), 0, nullptr, kFirstMirror - 1, same);
+    bindImage(mirrorSet[slot][k], kLampShadeAt, shadowSampler, lampPass.map.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     barrier(cmd, mirrorPic[k].image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, kColor, 0, 1);
     barrier(cmd, mirrorPic[k].image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1);
     barrier(cmd, mirrorDepth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);

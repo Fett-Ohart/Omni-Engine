@@ -13,6 +13,7 @@ under it as that release's notes, and the release's own page carries the date.
 - **Water that moves.** Stones, fish, rain and swimmers make rings and wakes on the water of a Modern game, and gusts run over it in patches.
 - **Towns without a green tint.** A game can say how much of the land's green, straw or white the light from below carries, so stone streets keep their own colours.
 - **The world costs less again.** Patterns on land and walls are looked up instead of worked out, and what faces away from the sun no longer asks for its shadow; nothing looks different.
+- **Lamps throw shadows.** In a Modern game the lamps that matter most in a picture cast real shadows, moving ones too. Off unless a game asks for it, and it chooses how many.
 - **Real glass.** Windows, bottles and lamps in a Modern game can be seen through and catch the sky, the sun and lamplight. Stains and lace may have soft edges.
 - **Doorways to another place.** In a Modern game a doorway can show a place far away, and one can walk right into it.
 - **Ready-packed pictures.** A Modern game can hand over pictures as the blocks a `.dds` file holds (BC1, BC3, BC7), with their smaller sizes: a quarter of the graphics memory or less, and nothing to work out while loading.

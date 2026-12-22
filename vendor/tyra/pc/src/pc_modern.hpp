@@ -162,6 +162,10 @@ struct Scene {
    * shine, and what costs is how many overlap in one spot. */
   std::vector<float> lamps;
   std::vector<float> lampColors;  // red, green, blue a lamp; those without: candlelight, 2.6 1.45 0.6
+  /** So many lamps throw shadows, those that matter most in the picture, 0..8;
+   * 0 = none, and then they cost nothing. While all stands still near a lamp its
+   * shadows are kept, else up to `lampSides` sixths of a lamp are drawn a picture. */
+  int lampShadows = 0, lampSides = 8;
   /** Caves and rooms: balls daylight doesn't get into, softly at the edge, and
    * where lamps shine by day too. x, y, z, reach, how dark 0..1; the nearest 16
    * within 150 m count. Empty costs nothing. */
@@ -263,6 +267,7 @@ struct Stats {
   size_t triangles = 0, blades = 0;  // sent to the card, shadows included
   int drawn = 0, skipped = 0;   // things in the main view
   int lamps = 0;        // shining in this picture
+  int lampShadows = 0, lampSides = 0;  // of those with shadows, and sixths drawn anew
   int hidden = 0;       // of the skipped, those behind a hill or a wall
   int mirrors = 0;      // pictures drawn for mirrors and water
   float hideMs = 0.0F;  // the processor's time for finding that out

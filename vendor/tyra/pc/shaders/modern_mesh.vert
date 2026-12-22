@@ -15,6 +15,13 @@ layout(location = 0) out vec3 vWorld;
 layout(location = 1) out vec3 vNormal;
 layout(location = 2) out vec2 vUV;
 layout(location = 3) out vec4 vColor;
+// One of the six sides of a lamp's box (src/pc_modern_lamp_shade.hpp).
+vec4 lampSide(int which, vec3 w) {
+  vec3 d = w - all.lamp[which / 6].at.xyz;
+  int side = which % 6, a = side / 2;
+  float z = side % 2 == 1 ? -d[a] : d[a];
+  return vec4(d[(a + 1) % 3] / kLampEdge, d[(a + 2) % 3] / kLampEdge, z - kLampNear, z);
+}
 void main() {
   vec4 q = vec4(aPos, 1.0);
   vec3 n = aNormal;
@@ -54,5 +61,5 @@ void main() {
   vWorld = w;
   vUV = aUV;
   vColor = vec4(aColor.rgb * iTint.rgb, iTint.a);  // a: see modern_fade.glsl
-  gl_Position = (p.cascade >= 0 ? s.shadow[p.cascade] : s.viewProj) * vec4(w, 1.0);
+  gl_Position = p.cascade >= 3 ? lampSide(p.cascade - 3, w) : (p.cascade >= 0 ? s.shadow[p.cascade] : s.viewProj) * vec4(w, 1.0);
 }

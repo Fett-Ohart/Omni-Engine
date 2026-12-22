@@ -367,7 +367,9 @@ void main() {
     // Two panes never hang quite straight: the sun flashes wide and soft.
     float flash = pow(max(dot(r, s.sunDir.xyz), 0.0), mix(900.0, 40.0, m.rough)) * mix(9.0, 0.6, m.rough) * shadow * clean;
     vec3 c = air(shade(albedo, n, vWorld, shadow, Stuff(1.0, 0.0, 0.0, 0.0)) + glow, vWorld) * there * (1.0 - f);
-    c += seen * f + clean * (s.sunColor.rgb * flash + lamps(r, vWorld, dark) * 0.12 * (1.0 - m.rough));
+    vec3 onto, back;
+    lamps(n, r, vWorld, dark, onto, back);
+    c += seen * f + clean * (s.sunColor.rgb * flash + back * 0.12 * (1.0 - m.rough));
     outColor = vec4(c, 1.0 - (1.0 - there) * (1.0 - f));
     return;
   }
