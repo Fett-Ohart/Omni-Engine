@@ -9030,7 +9030,7 @@ void App::drawLoadingScreenWindow() {
         {
             bool& logo = project_.settings.showEngineLogo;
             const ImVec2 cp = ImGui::GetCursorScreenPos();
-            if (card("TyraX logo", fs * 9.5f, "TyraX logo", logo ? "4.1 s \xC2\xB7 engine" : "skipped \xC2\xB7 0 s",
+            if (card("TyraX logo", fs * 9.5f, "TyraX Omni logo", logo ? "4.1 s \xC2\xB7 engine" : "skipped \xC2\xB7 0 s",
                      logo ? sem.textDim : sem.warn, false, false, [&](ImVec2 a, ImVec2 b) {
                          dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, 255), 4.0f);
                          const float tfs = IM_TRUNC(fs * 0.6f);

@@ -80,6 +80,7 @@ that only touch the PS2 side are offered back upstream.
 | 67 | Guide: modern, high-poly assets on the PC target ([pc-modern-assets.md](pc-modern-assets.md)) - the current limits, where they live, measured costs and the order to lift them in | Docs (no engine change) |
 | 68 | The TyraX logo at power-on is the animated TyraX Omni logo with its sound (replaces Tyra's still banner): `resources/boot-logo/` linked in by `src/boot_logo.cpp`, written to `res/` and played as the first boot splash; an animated studio splash example in `resources/boot-logo/studio-example/`. 2.22.0 | Editor, codegen (no engine change) |
 | 69 | Release workflow: the macOS jobs are `continue-on-error`, so a GitHub runner shortage on macOS arm64 ("job was not acquired") no longer turns the run red; `docs/updates.md` gains "When a release run is red" with every cause seen so far and its fix | CI, docs (no engine change) |
+| 70 | Classic or Modern, an engine choice per project (Classic for every existing one): the Vulkan 1.3 backend and the modern draw path of the PC target (`TYRA_PC_VULKAN`, off by default), the modern look in the editor's viewport, the editor's own name and icon, and a fix for the PC build freezing when sound starts. 2.23.0 | PC target, editor (no engine change) |
 
 ## Platform rule
 

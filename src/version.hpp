@@ -5618,8 +5618,14 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 22
+#define TYRAX_VERSION_MINOR 23
 #define TYRAX_VERSION_PATCH 0
+// 2.23.0 (TyraX Omni): CLASSIC OR MODERN, PER PROJECT (docs/modern-view.md).
+// ModernView::Look::modern, kept in the project's modern-look.txt and not in
+// the .tyra (no format change; no file = Classic). Modern offers the viewport
+// drawn by tyra-pc-modernview, the Vulkan 1.3 backend of vendor/tyra/pc
+// (-DTYRA_PC_VULKAN=ON, off by default). pc_audio's audsrv_init no longer
+// deadlocks when the device calls back before init returns.
 // 2.22.0 (TyraX Omni): THE ANIMATED TYRAX LOGO (docs/loading-screens.md).
 // resources/boot-logo/tyrax-omni.{tflip,wav} are .incbin'd by src/boot_logo.cpp;
 // refreshGenerated writes them to res/hud/tyrax-omni-logo.tflip and

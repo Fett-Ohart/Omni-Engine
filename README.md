@@ -26,7 +26,7 @@ One editor, one project file, three builds:
 | System | State | Guide |
 |---|---|---|
 | **PlayStation 2** (blue) | Everything TyraX does. PC and Xbox work is checked so it never changes the PS2 build's machine code. | [native toolchain](docs/native-toolchain.md) |
-| **PC** (orange) | Native Linux first, plus Windows and macOS, on OpenGL 3.3. Editor projects build and run, with lights, fog, shadows, camera feeds, mirrors, rain and ground cover. A parity check compares PC frames against PCSX2, so the PC can stand in for quick tests, and soak runs leave it playing for hours. | [pc-target](docs/pc-target.md), [soak-runs](docs/soak-runs.md) |
+| **PC** (orange) | Native Linux first, plus Windows and macOS, on OpenGL 3.3, or Vulkan 1.3 if you build it so. Each project is *Classic* (the same picture on all three systems, the default) or *Modern* (adds sun shadows, grass, water and light per pixel for PC games). Editor projects build and run, with lights, fog, shadows, camera feeds, mirrors, rain and ground cover. A parity check compares PC frames against PCSX2, so the PC can stand in for quick tests, and soak runs leave it playing for hours. | [pc-target](docs/pc-target.md), [Classic or Modern](docs/modern-view.md), [soak-runs](docs/soak-runs.md) |
 | **Original Xbox** (green) | Early but real. Built with the open-source nxdk only. Editor-made examples boot in xemu, up to the Motor District roads example with traffic. Lighting and skinning run on the Xbox GPU, with compressed textures (plus optional sharper Xbox-only ones), 720p/480p/widescreen and 4x anti-aliasing. Xbox controllers (pressure buttons, rumble) and an optional install to the hard drive work. | [xbox-target](docs/xbox-target.md), [hdd-install](docs/hdd-install.md) |
 
 What is still missing on PC and Xbox is tracked in [docs/backlog.md](docs/backlog.md).
@@ -1026,7 +1026,8 @@ architecture guides live under [.claude/skills/](.claude/skills).
 - `vendor/tyra/engine` — the engine: the PS2 runtime every generated game links
   against (versioned in this repo, Apache-2.0).
 - `vendor/tyra/pc` — the [PC target](docs/pc-target.md) prototype: the
-  hardware layer that runs the same engine in a PC window.
+  hardware layer that runs the same engine in a PC window, and the
+  Vulkan path with the modern look. `vendor/cgltf`, `vendor/ffx-fsr1`: headers it uses.
 - `vendor/tyra/xbox` — the [Xbox target](docs/xbox-target.md) proof of concept:
   the original-Xbox layer (nxdk, pbGL) on top of the PC one; `tools/xbox/setup.sh`
   fetches its toolchain.

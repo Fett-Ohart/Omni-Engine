@@ -37,12 +37,16 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -76,7 +80,7 @@ struct Voice {
 std::mutex mixMutex;
 std::condition_variable roomCv;
 ma_device device;
-bool deviceUp = false;
+std::atomic<bool> deviceUp{false};
 int lastError = AUDSRV_ERR_NOERROR;
 
 // --- the PCM stream ---
@@ -248,17 +252,19 @@ bool startDevice() {
   cfg.sampleRate = kRate;
   cfg.periodSizeInFrames = 512;
   cfg.dataCallback = callback;
-  if (ma_device_init(nullptr, &cfg, &device) != MA_SUCCESS) {
+  // TYRA_PC_SILENT=1: as if there were no sound card.
+  const char* silent = std::getenv("TYRA_PC_SILENT");
+  if ((silent && *silent == '1') || ma_device_init(nullptr, &cfg, &device) != MA_SUCCESS) {
     // No sound card: miniaudio's null device still runs the callback in real
     // time, so music keeps streaming and every wait still ends - silently.
     static ma_context nullContext;
     const ma_backend nullOnly[] = {ma_backend_null};
     if (ma_context_init(nullOnly, 1, nullptr, &nullContext) != MA_SUCCESS ||
         ma_device_init(&nullContext, &cfg, &device) != MA_SUCCESS) {
-      std::fprintf(stderr, "TyraX PC: no audio device at all\n");
+      std::fprintf(stderr, "PC: no audio device at all\n");
       return false;
     }
-    std::fprintf(stderr, "TyraX PC: no sound card - audio runs silent\n");
+    std::fprintf(stderr, "PC: no sound card - audio runs silent\n");
   }
   ma_device_start(&device);
   deviceUp = true;
@@ -280,14 +286,42 @@ bool startDevice() {
 }
 #endif
 
+// A sound system that never answers must not keep the game from starting: after
+// a few seconds it goes on in silence, and the sound joins in if it still comes.
+void startSound() {
+  struct Start {
+    std::mutex lock;
+    std::condition_variable bell;
+    bool done = false;
+  };
+  static std::atomic<bool> starting{false};
+  if (deviceUp || starting.exchange(true)) return;
+  const auto start = std::make_shared<Start>();
+  std::thread([start] {
+    startDevice();
+    starting = false;
+    const std::lock_guard<std::mutex> lock(start->lock);
+    start->done = true;
+    start->bell.notify_all();
+  }).detach();
+  std::unique_lock<std::mutex> lock(start->lock);
+  if (!start->bell.wait_for(lock, std::chrono::seconds(4), [&] { return start->done; }))
+    std::fprintf(stderr, "PC: the sound system doesn't answer, going on without sound\n");
+}
+
 }  // namespace
 
 extern "C" {
 
 int audsrv_init() {
-  std::lock_guard<std::mutex> lock(mixMutex);
-  if (ring.empty()) resizeRing();
-  startDevice();  // no sound card is not an error: the game keeps running
+  {
+    std::lock_guard<std::mutex> lock(mixMutex);
+    if (ring.empty()) resizeRing();
+  }
+  // NOT under mixMutex: PulseAudio and PipeWire ask for the first sound while
+  // the device starts, and the callback takes that lock. Holding it here froze
+  // the program on every PC with a desktop's sound system.
+  startSound();  // no sound card is not an error: the game keeps running
   return AUDSRV_ERR_NOERROR;
 }
 

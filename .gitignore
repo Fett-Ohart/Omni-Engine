@@ -231,6 +231,9 @@ vendor/tyra/audsrv/.work/
 # existing checkout's untracked clone does not block pulling this one.
 !vendor/imgui-tyrax/
 !vendor/imgui-tyrax/**
+# Single headers of the Vulkan PC build (docs/pc-target.md).
+!vendor/cgltf/
+!vendor/ffx-fsr1/
 !vendor/vclpp/
 !vendor/vclpp/**
 vendor/tyra/engine/obj/

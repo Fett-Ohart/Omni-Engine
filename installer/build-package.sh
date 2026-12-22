@@ -108,7 +108,7 @@ desktop_entry() {  # desktop_entry <exec path>
     cat <<EOF
 [Desktop Entry]
 Type=Application
-Name=TyraX
+Name=TyraX Omni
 GenericName=PS2 game editor
 Comment=Edit PS2 scenes and flow graphs, then build and run the game
 Exec=$1 %f

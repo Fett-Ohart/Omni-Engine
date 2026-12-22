@@ -276,6 +276,11 @@ a Mac) finds any command, object or window by name.
   title, real 3D icon, slot sizes, save values, RAM checkpoints.
 - [TyraX Omni changes](omni-changes.md) — what this fork (TyraX Omni) adds
   or changes compared with upstream TyraX, one line per merged pull request.
+- [Classic or Modern, and the modern look](modern-view.md) — the engine choice
+  of a project, and the viewport drawn by the Vulkan PC build: shadows, grass,
+  water, and a character to walk about with.
+- [The painterly look: the rules](pc-style.md) — what makes everything in the
+  modern look belong together, and where its numbers live.
 - [The PC target (prototype)](pc-target.md) — the same engine built for
   Windows/Linux/macOS with OpenGL and GLFW under it: what runs on PC today,
   how to build the hello sample, the keyboard map, and the rule that the PS2

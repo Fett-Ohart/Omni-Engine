@@ -72,9 +72,10 @@ file(GLOB_RECURSE ENGINE_SOURCES ${ENGINE_DIR}/src/*.cpp)
 list(FILTER ENGINE_SOURCES EXCLUDE REGEX "/src/file/disc_map\\.cpp$")
 list(FILTER ENGINE_SOURCES EXCLUDE REGEX "/src/renderer/rt/vu0_raytracer\\.cpp$")
 # The PC layer minus its window/GL and GLFW pad files: those are this folder's.
-# pc_soak.cpp (soak runs: POSIX signals, pipes) is PC-only as well.
+# pc_soak.cpp (soak runs: POSIX signals, pipes) is PC-only as well, and so is
+# the Vulkan side (*_vk.cpp).
 file(GLOB PC_SOURCES ${PC_DIR}/src/*.cpp)
-list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_(platform|pad|soak)\\.cpp$")
+list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_(platform|pad|soak|.*_vk)\\.cpp$")
 file(GLOB XBOX_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
 
 # The NV2A vertex programs for lit and skinned bags (docs/xbox-target.md,

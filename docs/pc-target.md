@@ -88,14 +88,99 @@ Environment variables the PC build reads:
 |---|---|
 | `TYRA_PC_WIDTH`, `TYRA_PC_HEIGHT` | Window size (default 1280x720). A window wider than 3:2 switches the engine to widescreen. |
 | `TYRA_PC_FULLSCREEN=1` | Full screen on the main monitor at its own resolution (overrides the size above). |
-| `TYRA_PC_TITLE` | Window title (default `TyraX (PC)`). |
-| `TYRA_PC_SCREENSHOT=path.png@N` | Saves frame N (default 120) as a PNG and exits. Frames are counted from the engine's start, so the first ~120 are the start-up banner. |
+| `TYRA_PC_TITLE` | Window title (default `TyraX Omni (PC)`). |
+| `TYRA_PC_SCREENSHOT=path.png@N` | Saves frame N (default 120) as a PNG and exits. A `%` in the name (`p%.png@N`) saves every frame up to N, numbered. Frames are counted from the engine's start, so the first ~120 are the start-up banner. |
 | `TYRA_PC_DEBUG=1` | Prints the first few static-pipeline draws. |
 | `TYRA_PC_BAGDUMP=N` | Prints every static bag drawn in frame N with what it asks of the GS (texture, colours, env mapping, blend, depth, shadow-mask gate) and the dynamic lights it gets. The first thing to read when the PC picture differs from PCSX2. |
 | `TYRA_PC_SAVE_DIR` | Where memory card saves go (default `pc-memcard`). |
 
 The sample also builds for PS2 with its own `Makefile`
 (`vendor/tyra/pc/samples/hello/Makefile`, instructions inside).
+
+### The Vulkan build
+
+`-DTYRA_PC_VULKAN=ON` swaps the OpenGL backend (`pc_platform.cpp`) for a
+Vulkan 1.3 one (`pc_platform_vk.cpp`). Off, the default, nothing changes. It
+needs the Vulkan loader and headers and `glslangValidator`
+(`libvulkan-dev glslang-tools`). `TYRA_PC_VK_VALIDATE=1` turns on the
+validation layers.
+
+- **The PS2 look** goes through the same seam (`platform/pc.hpp`), so a game
+  made with the editor runs unchanged. The hello sample and the
+  `large-terrain` example match the OpenGL picture to about 0.3 of 255 on
+  average (software renderer).
+- **The modern look** is a second path beside it (`src/pc_modern.hpp`):
+  indexed meshes and instances kept on the card, skinning on the card, light
+  per pixel, three sun shadow maps, 4x anti-aliasing, glow and tone mapping,
+  sky, water and grass. Meshes a view cannot see are left out by their
+  bounding ball. The engine's 2D draws over it. The two paths do not share a
+  depth buffer yet, so use one or the other for the 3D of a scene.
+- **Drawn size and FSR 1.** `Scene::renderScale` draws the 3D smaller than the
+  window; under 1, AMD's FSR 1 (`vendor/ffx-fsr1`) scales it up and sharpens.
+  0 = automatic: the size moves to hold `targetMs`, read from the card's own
+  clock. It cannot help when the processor is what is slow.
+- **Culling and simpler stand-ins.** `Draw::lod` names up to three simpler
+  meshes with the distance each takes over, `Draw::gone` where a thing stops
+  being drawn; far shadows use the next simpler one early. Grass is left out by
+  the patch. Both count for a thing of size
+  1, more for bigger ones. Over the last fifth of a distance (`Scene::fade`)
+  both are drawn, each in its own share of the dots, so nothing pops.
+  `Stats::steps` is the card's time for each step of a picture. Not done: skipping
+  what is hidden behind hills or houses.
+- **Day and night.** `Scene::hour` places the sun or moon and colours sky,
+  light, fog and water. `Scene::lamps` lights the nearest eight at night;
+  lamps cast no shadows.
+- **`tyra-pc-wander`** is its sample: walk a character round a village. Put
+  `hero_walk.glb` and `hero_idle.glb` in the working directory for a rigged
+  character. `WANDER_AT="x,z,yaw,pitch"`, `WANDER_DEMO=1`, `WANDER_STEP`
+  (seconds a frame), `WANDER_GRASS` (blades), `WANDER_HOUR`, `WANDER_SCALE`,
+  `WANDER_DETAIL`, `WANDER_CULL=0`, `WANDER_READOUT=1` and `WANDER_LOG=1` help
+  testing. `WANDER_BENCH=1` walks six times with the savers off and on and
+  writes `speed-report.txt` and `speed-frames.csv` (every frame). At start the
+  Vulkan build prints the graphics cards, drivers and screen it found.
+- **Materials.** `Draw::surface` says what a thing is made of:
+  the names for `surfaceType("wood")` live in `src/pc_style.hpp`, and
+  `makeSurface` adds pictures for colour, bumps, roughness/metal and glow.
+  [The painterly rules](pc-style.md) say which numbers to stay inside.
+- **Land that loads as you go.** `Material::Land` meshes read a ground picture
+  that rolls with the player (`setGroundRolling`, `updateGround`), and meshes
+  can come and go (`freeMesh`, `freeInstances`) without a pause.
+- **Drawn-looking light (cel shading)** is set for four kinds apart, 0 to 1:
+  `Scene::cel` for built things, `celPeople`, `celLand` for ground and plants,
+  `celSky` (-1 = the same as `cel`). `Scene::ink` draws the outlines, round
+  built things only. All 0 = plain painterly light.
+- **Your own game on this path** can live in another folder or repository:
+  `-DTYRA_PC_APP=<folder>` reads that folder's `CMakeLists.txt`, which links
+  `tyra_pc` and includes `vendor/tyra/pc/src/pc_modern.hpp`. Wander is the
+  example to copy.
+
+- **When something goes wrong.** The log names each step of the start with its
+  time. No picture for `TYRA_PC_PATIENCE` seconds (60; 0 = wait for ever) ends
+  the program with `STUCK` and the last step. `TYRA_PC_CARD=second` uses the
+  graphics chip in the processor on a laptop with two (or part of a card's
+  name), `TYRA_PC_SILENT=1` opens no sound device, `TYRA_PC_NO_LOGO=1` skips
+  wander's start animation (any key does too;
+  `samples/common/boot_animation.cpp`), `TYRA_PC_X11=1` stays off
+  Wayland. Test with a sound system running: `audsrv_init` once froze on every
+  desktop with PulseAudio or PipeWire, and a machine without sound hides it.
+
+#### In the editor
+
+The editor's viewport can show a scene this way while it is edited
+([modern-view.md](modern-view.md)): `samples/modernview` draws it with
+`TYRA_PC_HIDDEN=1`, which opens no window and leaves each frame for
+`Pc::grabFrame`. `samples/common` holds what it shares with `wander`.
+
+#### Keeping the old consoles safe
+
+All of it lives in `vendor/tyra/pc` (and `vendor/cgltf`, `vendor/ffx-fsr1`), behind the option.
+The engine's shared sources and the PS2 Makefiles are not touched, and the
+editor offers it only in a project set to *Modern* ([modern-view.md](modern-view.md)).
+To check after a change, build `vendor/tyra/engine` for PS2 from before and
+after in the same folder, unpack both `libtyra.a` files and compare the
+objects: they must be identical. The Xbox target compiles every
+`pc/src/*.cpp` but the window, pad, soak and `*_vk` files, so build it
+([xbox-target.md](xbox-target.md)) after changing any of them.
 
 ## Controls
 

@@ -263,9 +263,9 @@ std::string userName() {
 
 const char* firewallNote() {
 #ifdef _WIN32
-    return "Windows Firewall asks once to allow TyraX on this network.";
+    return "Windows Firewall asks once to allow TyraX Omni on this network.";
 #elif defined(__APPLE__)
-    return "macOS asks once to allow incoming connections for TyraX.";
+    return "macOS asks once to allow incoming connections for TyraX Omni.";
 #else
     return "If a firewall runs here (ufw, firewalld), allow incoming TCP on the session port.";
 #endif
