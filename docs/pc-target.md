@@ -138,6 +138,11 @@ validation layers.
   up again step by step (never above one you gave). For each reason it learns how many times the usual work it brings, so
   it holds at any size and on any card; keep that with `bracesLearned()` and
   `learnBraces()` (lines from before 2.28 are ignored and learned anew).
+  When smaller isn't enough, the far shadows are drawn seldomer and simpler.
+  `M::paceWords()` is a line for a readout. To try other settings:
+  `TYRA_PC_PACE="raiseAt=0.9 window=8"` or `M::tunePace`. Tests: `cmake --build
+  <folder> --target tyra-pc-test-pace`, then run it. Tuned on numbers from a
+  Radeon RX 6800 at 4K and 120 Hz.
 - `keepShaders("shaders-made.bin")` before the first `render()` keeps what the
   driver made of the shaders, so that only the first start waits for it. All of
   them are made at the start, on every core, and each material is drawn once as
@@ -145,11 +150,6 @@ validation layers.
 - What each view shows is chosen on several cores (`pc_modern_crew.hpp`);
   `stats().sortMs` and `hideMs` say how long that took.
 - `Scene::beams`: mist catches the light of the sun and of lamps.
-  When smaller isn't enough, the far shadows are drawn seldomer and simpler.
-  `M::paceWords()` is a line for a readout. To try other settings:
-  `TYRA_PC_PACE="raiseAt=0.9 window=8"` or `M::tunePace`. Tests: `cmake --build
-  <folder> --target tyra-pc-test-pace`, then run it. Tuned on numbers from a
-  Radeon RX 6800 at 4K and 120 Hz.
 - **Packed pictures.** `M::makePacked(w, h, mips, M::Packed::BC7, blocks, bytes)`
   takes what a `.dds` file holds after its header, the largest size first. 265
   pictures up to 4096 wide load in a few seconds that way. It answers -1 on a
