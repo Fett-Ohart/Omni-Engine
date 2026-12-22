@@ -47,6 +47,15 @@ inline Overlay& overlay() {
  * has menus to close and a save to write first. */
 void keepEscape();
 
+/** How hard the first (0) or second (1) controller shakes now, 0..1, its heavy
+ * and its light motor. Say it every picture: left alone, it stops within a
+ * quarter of a second, also when the game is stuck. Linux only. */
+void shake(float heavy, float light, int pad = 0);
+
+/** Whether the keyboard also counts as controller 1 (it does unless told
+ * otherwise): not for a game that reads its keys itself. */
+void padKeys(bool on);
+
 /** Vulkan build: how pictures meet the screen. A game made for 60 a second
  * leaves all this alone; one that measures its own time may ask for more. */
 enum class Screen {

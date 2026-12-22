@@ -28,6 +28,8 @@ namespace {
 
 using Tyra::Platform::Pc::window;
 
+bool keysToo = true;
+
 bool key(int k) {
   GLFWwindow* w = window();
   return w && !Tyra::Platform::Pc::overlay().typing && glfwGetKey(w, k) == GLFW_PRESS;
@@ -49,6 +51,8 @@ void press(padButtonStatus* s, unsigned short bit, unsigned char* pressure) {
 }
 
 }  // namespace
+
+void Tyra::Platform::Pc::padKeys(bool on) { keysToo = on; }
 
 extern "C" {
 
@@ -107,7 +111,7 @@ unsigned char padRead(int port, int, struct padButtonStatus* s) {
     s->rjoy_v = axisToByte(g.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y]);
   }
 
-  if (port == 0) {
+  if (port == 0 && keysToo) {
     if (key(GLFW_KEY_SPACE)) press(s, PAD_CROSS, &s->cross_p);
     if (key(GLFW_KEY_BACKSPACE)) press(s, PAD_CIRCLE, &s->circle_p);
     if (key(GLFW_KEY_R)) press(s, PAD_SQUARE, &s->square_p);
