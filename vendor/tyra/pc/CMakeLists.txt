@@ -85,11 +85,12 @@ if(TYRA_PC_VULKAN)
   set(_shader_common ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_common.glsl
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_style.glsl
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_leaf.glsl
+                     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_sea.glsl
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_fade.glsl)
   foreach(_s vk_bag.vert vk_bag.frag vk_sprite.vert vk_sprite.frag vk_full.vert
-             vk_full.frag modern_mesh.vert modern_mesh.frag modern_shadow.frag
+             vk_full.frag modern_mesh.vert modern_mesh.frag modern_shadow.frag modern_first.frag
              modern_grass.vert modern_grass.frag modern_full.vert
-             modern_sky.frag modern_corner.frag modern_soften.frag modern_tone.frag modern_upscale.frag
+             modern_sky.frag modern_corner.frag modern_soften.frag modern_bounce.frag modern_tone.frag modern_upscale.frag modern_steady.frag modern_ways.vert modern_ways.frag
              modern_sharpen.frag modern_screen.vert modern_screen.frag)
     string(REPLACE "." "_" _n ${_s})
     set(_out ${CMAKE_BINARY_DIR}/vk-shaders/${_n}.h)
@@ -131,6 +132,14 @@ target_include_directories(tyra_pc PRIVATE ${TYRAX_DIR}/vendor/stb ${TYRAX_DIR}/
 # into warnings while those paths are still compiled on PC (phase 2 of the
 # plan moves them behind the platform seam).
 target_compile_options(tyra_pc PUBLIC -fpermissive -w)
+if(WIN32)
+  target_compile_options(tyra_pc PUBLIC "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/shim/pc_windows.h")
+  # Windows has functions of these names too: the consoles' get other ones.
+  set_source_files_properties(${ENGINE_DIR}/src/audio/audio.cpp ${ENGINE_DIR}/src/audio/audio_song.cpp
+    ${ENGINE_DIR}/src/debug/devlink.cpp ${ENGINE_DIR}/src/platform/ps2_install.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/pc_kernel.cpp PROPERTIES
+    COMPILE_DEFINITIONS "CreateThread=tyraCreateThread;ExitThread=tyraExitThread")
+endif()
 find_package(Threads REQUIRED)
 target_link_libraries(tyra_pc PUBLIC glfw PNG::PNG Threads::Threads ${CMAKE_DL_LIBS})
 if(TYRA_PC_VULKAN)

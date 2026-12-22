@@ -21,6 +21,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <thread>
+#include <utility>
 
 #include "modern_full_vert.h"
 #include "modern_grass_frag.h"
@@ -29,19 +31,28 @@
 #include "modern_mesh_vert.h"
 #include "modern_screen_frag.h"
 #include "modern_screen_vert.h"
+#include "modern_first_frag.h"
 #include "modern_shadow_frag.h"
 #include "modern_sharpen_frag.h"
+#include "modern_bounce_frag.h"
+#include "modern_steady_frag.h"
+#include "modern_ways_frag.h"
+#include "modern_ways_vert.h"
 #include "modern_corner_frag.h"
 #include "modern_sky_frag.h"
 #include "modern_soften_frag.h"
 #include "modern_tone_frag.h"
 #include "modern_upscale_frag.h"
 #include "pc_vk_internal.hpp"
+#include "pc_modern_crew.hpp"
 #include "pc_modern_hide.hpp"
+#include "pc_modern_holes.hpp"
 #include "pc_modern_lamps.hpp"
+#include "pc_modern_ripples.hpp"
 #include "pc_modern_simpler.hpp"
 #include "pc_paint.hpp"
 #include "pc_modern_screen.hpp"
+#include "pc_modern_shaders.hpp"
 #include "pc_style.hpp"
 
 namespace Tyra {
@@ -58,7 +69,7 @@ constexpr uint32_t kShadowSize = 2048;
 constexpr int kCascades = 3;
 constexpr int kBloomMips = 6;
 constexpr int kMirrorPictures = 3;  // as in modern_common.glsl, like the binding of the first
-constexpr uint32_t kFirstMirror = 6;  // in the scene's set
+constexpr uint32_t kFirstMirror = 7;  // in the scene's set
 
 void check(VkResult r, const char* what) {
   if (r == VK_SUCCESS) return;
@@ -154,6 +165,7 @@ struct Mesh {
   V3 half{0, 0, 0};    // and a box, which fits closer
   bool flat = false;   // all of it faces one way, so it can be a mirror
   V3 facing{0, 1, 0};
+  std::vector<std::pair<V3, V3>> parts;  // of a level sheet, such as water: boxes round pieces of it, middle and half
   int balls = -1;      // for a body with joints: see Balls
 };
 // What hangs on each joint, as balls: where they are in a pose, the body is.
@@ -167,6 +179,7 @@ struct Tex {
   Img img;
   VkDescriptorSet paint = VK_NULL_HANDLE;  // drawn with nothing but itself
   Span where;  // in picBlocks: a card allows only some thousand pieces of memory
+  bool holes = true;  // may have see-through dots: src/pc_modern_holes.hpp
 };
 // The instances each view can see are picked again every frame and packed into
 // one buffer per frame slot.
@@ -181,7 +194,7 @@ struct SceneBlock {
       player[4], world[4], cloud[4], disc[4], lampAt[4],
       dark[16][4], darkHow[16], darkMore[4], cel[4], season[4],
       roof[8][4], roofMore[8][4], clip[4], mirrorSize[3][4], mirrorMore[4],
-      moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4];
+      moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4];
 };
 struct Push {
   int skin, cascade, material;
@@ -189,6 +202,11 @@ struct Push {
   float look[4];  // roughness, metal, sheen, light through
   float more[4];  // bumps, brush, moss, glowing
   float tint[4];  // w: 1 = has a normal picture
+};
+struct Went {  // modern_ways.vert
+  int skin, was;
+  float shift[2], rows[12];
+  M4 view;
 };
 struct Paint {
   Surface s;
@@ -235,7 +253,7 @@ uint64_t pictureNo = 0;
 bool ready = false;
 bool sceneSetsReady = false;
 VkDescriptorPool pool;
-Img hashes;  // see makeHashes()
+Img hashes, patches;  // see makeHashes() and makePatches()
 VkDescriptorSetLayout sceneLayout, texLayout, paintLayout;
 VkPipelineLayout layout, toneLayout;
 VkSampler texSampler, shadowSampler, groundSampler, rollSampler, toneSampler, pointSampler;
@@ -246,11 +264,43 @@ struct Growing {
   Buf buf;
   VkDeviceSize room = 0;
 };
-Growing jointBuf[kFrameSlots], lampBuf[kFrameSlots], lampMap[kFrameSlots];
+Growing jointBuf[kFrameSlots], lampBuf[kFrameSlots], lampMap[kFrameSlots], rippleBuf[kFrameSlots];
 Img shadowMap;
+constexpr uint32_t kLampShadeAt = 12;  // where shaders find the shadows of lamps
 VkImageView shadowLayer[kCascades];
+Img bounced;  // light from lit things nearby, at a quarter of the size
+VkDescriptorSetLayout finishLayout;
+VkPipelineLayout wayLayout, airLayout;
+// What the last passes want to know, and the smallest copy of the last picture,
+// from which the processor sees how bright it was.
+struct FinishBlock {
+  M4 before;
+  float how[4], more[4], lens[4], hot[8][4];
+};
+Buf finishBuf[kFrameSlots], tinyBuf[kFrameSlots];
+VkDescriptorSet finishSet[kFrameSlots];
+int tinyW[kFrameSlots] = {}, tinyH[kFrameSlots] = {}, tinyRoom[kFrameSlots] = {};
 Img msColor, msDepth, flatDepth, corner, soft, hdr;  // hdr: the resolved picture, with mips for glow
 Img small, big;  // tone-mapped at the drawn size, then scaled up (FSR 1)
+Img kept[2];     // or put together over time: the last one and this one
+VkDescriptorSet keptSet[2], pastSet[2];  // to sharpen it; it and the depth
+int keptNow = 0;
+bool keptThere = false;  // the last picture left one
+M4 lastStraight{};       // what the last picture saw
+// Bodies that move by themselves: where each spot of them was before.
+Img ways;
+struct Mover {
+  size_t draw;
+  int mesh;
+  size_t at;  // in this picture's stream
+};
+std::vector<Mover> movers;
+struct Stood {
+  int skin;
+  Instance at;
+};
+std::map<std::pair<int, int>, Stood> stood;  // by mesh, and the how manieth of it
+std::vector<float> stoodJoints;
 VkDescriptorSet smallSet, bigSet;
 // For the shade in corners: its sources, and what the last pass reads.
 VkDescriptorSetLayout pairLayout;
@@ -265,6 +315,7 @@ Stats counted, shown;
 Pace pace;
 Stream screenBuf[kFrameSlots];
 std::map<int, VkDescriptorSet> screenSets;  // by texture
+std::vector<VkDescriptorSet> pictureSets[kFrameSlots];  // for pictures on the screen, in the order they come
 VkImageView hdrTop;
 // What mirrors and water show: one eye's constants and one picture for each.
 Img mirrorPic[kMirrorPictures], mirrorDepth;
@@ -272,11 +323,13 @@ VkImageView mirrorTop[kMirrorPictures];
 int mirrorW = 0, mirrorH = 0, mirrorMips = 1, mirrorPics = 0;
 Buf mirrorBuf[kFrameSlots][kMirrorPictures];
 VkDescriptorSet mirrorSet[kFrameSlots][kMirrorPictures];
-constexpr int kMaterials = static_cast<int>(Material::Mirror) + 1;
+constexpr int kMaterials = static_cast<int>(Material::Clear) + 1;
 VkPipeline pMesh[kMaterials], pMeshSeen[kMaterials];  // one for each material
 VkPipeline pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
+VkPipeline pFirst, pFirstHoled, pFirstSeen;  // the depth alone, see Scene::depthFirst
+VkPipeline pDoor;  // a doorway in the scene
 int width = 0, height = 0, hdrMips = 1;
-VkPipeline pShadow, pGrass, pSky, pTone, pToneSmall, pUpscale,
+VkPipeline pBounce, pSteady, pWays, pShadow, pGrass, pSky, pTone, pToneSmall, pUpscale,
     pSharpen, pScreen;
 int whiteTex = -1;
 VkDescriptorSet landPaint;
@@ -387,6 +440,7 @@ struct PicCopy {
   VkDeviceSize at;
   VkImage to;
   int w, h, mips;
+  int block = 0;  // bytes of 4 x 4 dots, if packed: then every mip is there
 };
 struct Going {  // let go of, but a picture on its way may still show it
   uint64_t until;
@@ -463,10 +517,29 @@ std::pair<VkBuffer, VkDeviceSize> onWay(const void* data, VkDeviceSize size) {
 }
 
 void blitMips(VkCommandBuffer cmd, VkImage image, int w, int h, int mips);
+VkDeviceSize packedBytes(int w, int h, int block) {
+  return static_cast<VkDeviceSize>((w + 3) / 4) * static_cast<VkDeviceSize>((h + 3) / 4) * static_cast<VkDeviceSize>(block);
+}
 
 void sendAll(VkCommandBuffer cmd) {
   for (const PicCopy& p : picCopies) {
     barrier(cmd, p.to, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    if (p.block) {
+      std::vector<VkBufferImageCopy> all;
+      VkDeviceSize at = p.at;
+      for (int m = 0; m < p.mips; m++) {
+        const int w = std::max(p.w >> m, 1), h = std::max(p.h >> m, 1);
+        VkBufferImageCopy c{};
+        c.bufferOffset = at;
+        c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, static_cast<uint32_t>(m), 0, 1};
+        c.imageExtent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
+        all.push_back(c);
+        at += packedBytes(w, h, p.block);
+      }
+      vkCmdCopyBufferToImage(cmd, p.from, p.to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<uint32_t>(all.size()), all.data());
+      barrier(cmd, p.to, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+      continue;
+    }
     VkBufferImageCopy c{};
     c.bufferOffset = p.at;
     c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -538,7 +611,10 @@ void nextPicture() {
     if (g.tex.where.block >= 0) {
       PicBlock& b = picBlocks[static_cast<size_t>(g.tex.where.block)];
       giveBack(b.room, g.tex.where);
-      if (b.room.size() == 1 && b.room.begin()->second >= kPicBlock) {  // empty: the memory goes back
+      // Empty: the memory goes back, except for two spare ones. Asking the
+      // card for a block takes long enough to be seen.
+      const auto empty = [](const PicBlock& q) { return q.memory && q.room.size() == 1 && q.room.begin()->second >= kPicBlock; };
+      if (empty(b) && std::count_if(picBlocks.begin(), picBlocks.end(), empty) > 2) {
         vkFreeMemory(device(), b.memory, nullptr);
         b = PicBlock{};
       }
@@ -645,6 +721,39 @@ Img makeHashes() {
   return uploadImage(kSide, kSide, 1, VK_FORMAT_R32_SFLOAT, at.data(), at.size() * sizeof(float));
 }
 
+// fbm() in modern_common.glsl made up beforehand: kPatchCells of its cells a
+// side, repeating. Each finer layer is turned and scaled so that whole cells
+// stay whole and the picture's edges meet.
+Img makePatches() {
+  constexpr int kSide = 2048, kPatchCells = 64;
+  static const int turn[4][2] = {{1, 0}, {2, 1}, {4, 2}, {8, 4}};
+  std::vector<float> hash(kPatchCells * kPatchCells * 4);
+  uint32_t roll = 0x9E3779B9;
+  for (float& h : hash) roll ^= roll << 13, roll ^= roll >> 17, roll ^= roll << 5, h = static_cast<float>(roll >> 8) / 16777216.0F;
+  std::vector<unsigned char> at(kSide * kSide);
+  const auto rows = [&](int from, int to) {
+    for (int y = from; y < to; y++)
+      for (int x = 0; x < kSide; x++) {
+        const float u = (static_cast<float>(x) + 0.5F) * kPatchCells / kSide, v = (static_cast<float>(y) + 0.5F) * kPatchCells / kSide;
+        float sum = 0, part = 0.5F;
+        for (int k = 0; k < 4; k++, part *= 0.5F) {
+          const float a = static_cast<float>(turn[k][0]) * u + static_cast<float>(turn[k][1]) * v + 0.37F * static_cast<float>(k);
+          const float b = static_cast<float>(turn[k][0]) * v - static_cast<float>(turn[k][1]) * u + 0.61F * static_cast<float>(k);
+          const int i = static_cast<int>(std::floor(a)), j = static_cast<int>(std::floor(b));
+          float f = a - static_cast<float>(i), g = b - static_cast<float>(j);
+          f = f * f * (3 - 2 * f), g = g * g * (3 - 2 * g);
+          const auto h = [&](int p, int q) { return hash[static_cast<size_t>(((q & (kPatchCells - 1)) * kPatchCells + (p & (kPatchCells - 1))) * 4 + k)]; };
+          sum += part * ((h(i, j) * (1 - f) + h(i + 1, j) * f) * (1 - g) + (h(i, j + 1) * (1 - f) + h(i + 1, j + 1) * f) * g);
+        }
+        at[static_cast<size_t>(y * kSide + x)] = static_cast<unsigned char>(sum * 255 + 0.5F);
+      }
+  };
+  std::vector<std::thread> hands;
+  for (int k = 0; k < 4; k++) hands.emplace_back(rows, kSide / 4 * k, kSide / 4 * (k + 1));
+  for (std::thread& t : hands) t.join();
+  return uploadImage(kSide, kSide, 12, VK_FORMAT_R8_UNORM, at.data(), at.size());
+}
+
 VkDescriptorPool makePool() {
   const VkDescriptorPoolSize sizes[3] = {
       {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16384},
@@ -726,8 +835,13 @@ struct Recipe {
   VkCullModeFlags cull = VK_CULL_MODE_NONE;
   enum { SceneTarget, ShadowTarget, FrameTarget, PictureTarget } into = SceneTarget;
   bool screenInput = false;
-  bool mirrored = false;  // sides swapped, no anti-aliasing
+  bool mirrored = false;  // for a mirror's picture: no anti-aliasing, and which side is the front is set while drawing
   int material = -1;      // the one it is for
+  bool bright = false;    // a picture of light, not of finished colours
+  bool close = false;     // drawn however near the eye is
+  bool ways = false;      // where things went, for what is seen of them
+  bool unseen = false;    // only the depth is kept
+  VkPipelineLayout layout = VK_NULL_HANDLE;
 };
 
 VkPipeline build(const Recipe& r) {
@@ -784,7 +898,14 @@ VkPipeline build(const Recipe& r) {
   VkPipelineRasterizationStateCreateInfo rs{
       VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
   rs.cullMode = r.cull;
-  rs.frontFace = r.mirrored ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  if (r.close) {
+    VkPhysicalDeviceFeatures can;
+    vkGetPhysicalDeviceFeatures(physicalDevice(), &can);
+    rs.depthClampEnable = can.depthClamp;
+  }
+  if (r.ways)  // the depth is that of one corner of each dot
+    rs.depthBiasEnable = VK_TRUE, rs.depthBiasConstantFactor = 8.0F, rs.depthBiasSlopeFactor = 3.0F;
   rs.lineWidth = 1.0F;
   if (r.into == Recipe::ShadowTarget) {
     rs.depthBiasEnable = VK_TRUE;
@@ -793,7 +914,7 @@ VkPipeline build(const Recipe& r) {
   }
   VkPipelineMultisampleStateCreateInfo ms{
       VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-  ms.rasterizationSamples = r.into == Recipe::SceneTarget && !r.mirrored
+  ms.rasterizationSamples = r.into == Recipe::SceneTarget && !r.mirrored && !r.ways
                                 ? static_cast<VkSampleCountFlagBits>(msaa)
                                 : VK_SAMPLE_COUNT_1_BIT;
   VkPipelineDepthStencilStateCreateInfo ds{
@@ -805,7 +926,7 @@ VkPipeline build(const Recipe& r) {
                           ? VK_COMPARE_OP_LESS_OR_EQUAL
                           : VK_COMPARE_OP_GREATER_OR_EQUAL;
   VkPipelineColorBlendAttachmentState ba{};
-  ba.colorWriteMask = 0xF;
+  ba.colorWriteMask = r.unseen ? 0 : 0xF;
   ba.blendEnable = r.blend;
   // The scene's shader hands over colour times alpha, so it can also only add.
   ba.srcColorBlendFactor = r.into == Recipe::SceneTarget ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
@@ -816,13 +937,16 @@ VkPipeline build(const Recipe& r) {
   ba.dstAlphaBlendFactor = r.into == Recipe::SceneTarget ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
   VkPipelineColorBlendStateCreateInfo cb{
       VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+  // Smoke and sparks leave a trace there, for modern_steady.frag: their past
+  // says nothing about their present.
+  if (r.blend && r.material == static_cast<int>(Material::Haze)) ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_CONSTANT_ALPHA, cb.blendConstants[3] = 0.18F;
   cb.attachmentCount = r.into == Recipe::ShadowTarget ? 0 : 1;
   cb.pAttachments = &ba;
-  const VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT,
-                                 VK_DYNAMIC_STATE_SCISSOR};
+  const VkDynamicState dyn[3] = {VK_DYNAMIC_STATE_VIEWPORT,
+                                 VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_FRONT_FACE};
   VkPipelineDynamicStateCreateInfo dy{
       VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-  dy.dynamicStateCount = 2;
+  dy.dynamicStateCount = r.mirrored ? 3 : 2;
   dy.pDynamicStates = dyn;
   const VkFormat frameColor = frameColorFormat();
   VkPipelineRenderingCreateInfo ri{
@@ -830,7 +954,7 @@ VkPipeline build(const Recipe& r) {
   ri.colorAttachmentCount = cb.attachmentCount;
   ri.pColorAttachmentFormats =
       r.into == Recipe::FrameTarget     ? &frameColor
-      : r.into == Recipe::PictureTarget ? &kPicture
+      : r.into == Recipe::PictureTarget ? (r.bright ? &kHdr : &kPicture)
                                         : &kHdr;
   ri.depthAttachmentFormat = r.into == Recipe::FrameTarget ? frameDepthFormat()
                              : r.into == Recipe::PictureTarget
@@ -841,7 +965,7 @@ VkPipeline build(const Recipe& r) {
   VkGraphicsPipelineCreateInfo gi{
       VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
   gi.pNext = &ri;
-  gi.stageCount = 2;
+  gi.stageCount = r.frag ? 2 : 1;
   gi.pStages = st;
   gi.pVertexInputState = &vi;
   gi.pInputAssemblyState = &ia;
@@ -851,9 +975,9 @@ VkPipeline build(const Recipe& r) {
   gi.pDepthStencilState = &ds;
   gi.pColorBlendState = &cb;
   gi.pDynamicState = &dy;
-  gi.layout = layout;
+  gi.layout = r.layout;
   VkPipeline p;
-  check(vkCreateGraphicsPipelines(device(), VK_NULL_HANDLE, 1, &gi, nullptr, &p),
+  check(vkCreateGraphicsPipelines(device(), shaderCache.cache, 1, &gi, nullptr, &p),
         "pipeline");
   return p;
 }
@@ -888,7 +1012,8 @@ void prepare() {
   if ((msaa != 2 && msaa != 4 && msaa != 8) || !(can & msaa)) msaa = 1;
 
   pool = makePool();
-  constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kSceneBindings = kHashAt + 1;
+  constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kPatchesAt = kHashAt + 1, kSceneBindings = kLampShadeAt + 1;
+  static_assert(kLampShadeAt == kPatchesAt + 1);
   VkDescriptorSetLayoutBinding b[kSceneBindings]{};
   for (uint32_t i = 0; i < kSceneBindings; i++) {
     b[i].binding = i;
@@ -912,6 +1037,12 @@ void prepare() {
   li.bindingCount = 2;
   li.pBindings = two;
   check(vkCreateDescriptorSetLayout(device(), &li, nullptr, &pairLayout), "layout");
+  VkDescriptorSetLayoutBinding three[3] = {b[1], b[1], b[1]};
+  three[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  three[1].binding = 1, three[2].binding = 2;
+  li.bindingCount = 3;
+  li.pBindings = three;
+  check(vkCreateDescriptorSetLayout(device(), &li, nullptr, &finishLayout), "layout");
   VkDescriptorSetLayoutBinding four[4];
   for (uint32_t i = 0; i < 4; i++) four[i] = b[1], four[i].binding = i;
   li.bindingCount = 4;
@@ -957,7 +1088,8 @@ void prepare() {
     vi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, i, 1};
     check(vkCreateImageView(device(), &vi, nullptr, &shadowLayer[i]), "view");
   }
-  hashes = makeHashes();
+  hashes = makeHashes(), patches = makePatches();
+  const VkSampler rolling = makeSampler(VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, 1, false, true);
   const VkSampler nearest = makeSampler(VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT, 1, false, false);
   for (int i = 0; i < kFrameSlots; i++) {
     sceneBuf[i] = hostBuf(sizeof(SceneBlock), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
@@ -966,7 +1098,8 @@ void prepare() {
     bindImage(sceneSet[i], 1, shadowSampler, shadowMap.view,
               VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     bindImage(sceneSet[i], kHashAt, nearest, hashes.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    give(jointBuf[i], sceneSet[i], 3, nullptr, 0), give(lampBuf[i], sceneSet[i], 4, nullptr, 0), give(lampMap[i], sceneSet[i], 5, nullptr, 0);
+    bindImage(sceneSet[i], kPatchesAt, rolling, patches.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    give(jointBuf[i], sceneSet[i], 3, nullptr, 0), give(lampBuf[i], sceneSet[i], 4, nullptr, 0), give(lampMap[i], sceneSet[i], 5, nullptr, 0), give(rippleBuf[i], sceneSet[i], 6, nullptr, 0);
   }
   toneSet = newSet(texLayout);
   smallSet = newSet(texLayout);
@@ -974,6 +1107,12 @@ void prepare() {
   depthSet = newSet(texLayout);
   cornerSet = newSet(texLayout);
   pairSet = newSet(pairLayout);
+  for (int k = 0; k < 2; k++) keptSet[k] = newSet(texLayout), pastSet[k] = newSet(pairLayout);
+  for (int i = 0; i < kFrameSlots; i++) {
+    finishSet[i] = newSet(finishLayout);
+    finishBuf[i] = hostBuf(sizeof(FinishBlock), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    bindBuffer(finishSet[i], 0, finishBuf[i].buffer, sizeof(FinishBlock));
+  }
   uint32_t families = 0;
   vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice(), &families, nullptr);
   std::vector<VkQueueFamilyProperties> fp(families);
@@ -995,47 +1134,80 @@ void prepare() {
                        skyF = shader(modern_sky_frag),
                        toneF = shader(modern_tone_frag);
   Tyra::Platform::Pc::doing("building the shaders: ground, houses, people");
-  const auto seen = [](Recipe r) { return r.mirrored = true, build(r); };
+  shaderCache.open(props);
+  // On every core at once: this is most of the start.
+  std::vector<std::future<void>> making;
+  const auto make = [&](VkPipeline& to, Recipe r) {
+    r.layout = layout;
+    making.push_back(std::async(std::launch::async, [&to, r] { to = build(r); }));
+  };
+  Recipe door{meshV, meshF, true};
+  door.close = true, door.material = static_cast<int>(Material::Mirror);
+  make(pDoor, door);
+  const auto seen = [](Recipe r) { return r.mirrored = true, r; };
   for (int i = 0; i < kMaterials; i++) {
-    const bool clear = i == static_cast<int>(Material::Water) || i == static_cast<int>(Material::Haze);
+    const bool clear = i == static_cast<int>(Material::Water) || i == static_cast<int>(Material::Haze) || i == static_cast<int>(Material::Clear);
     Recipe r{meshV, meshF, true, !clear, clear};
     r.material = i;
-    pMesh[i] = build(r), pMeshSeen[i] = seen(r);
+    make(pMesh[i], r), make(pMeshSeen[i], seen(r));
   }
   Tyra::Platform::Pc::doing("building the shaders: shadows, grass, sky");
-  pShadow = build({meshV, shadowF, true, true, false, VK_CULL_MODE_NONE,
-                   Recipe::ShadowTarget});
-  pGrass = build({grassV, grassF});
-  pSky = build({fullV, skyF, false, false});
-  pGrassSeen = seen({grassV, grassF});
-  pSkySeen = seen({fullV, skyF, false, false});
+  make(pShadow, {meshV, shadowF, true, true, false, VK_CULL_MODE_NONE,
+       Recipe::ShadowTarget});
+  Recipe first{meshV, VK_NULL_HANDLE, true};
+  first.unseen = true;
+  make(pFirst, first);
+  first.frag = shader(modern_first_frag);
+  make(pFirstHoled, first), make(pFirstSeen, seen(first));
+  make(pGrass, {grassV, grassF});
+  make(pSky, {fullV, skyF, false, false});
+  make(pGrassSeen, seen({grassV, grassF}));
+  make(pSkySeen, seen({fullV, skyF, false, false}));
   Tyra::Platform::Pc::doing("building the shaders: colour, sharpening, text");
   // The tone pass reads its image from set 0 of its own little layout.
   VkPipelineLayout keep = layout;
   // Set 1 holds the shade in corners and the depth.
-  const VkDescriptorSetLayout toneSets[2] = {texLayout, pairLayout};
-  pl.setLayoutCount = 2;
+  const VkDescriptorSetLayout toneSets[3] = {texLayout, pairLayout, finishLayout};
+  pl.setLayoutCount = 3;
   pl.pSetLayouts = toneSets;
   const VkPushConstantRange small32{
       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 112};
   pl.pPushConstantRanges = &small32;
   check(vkCreatePipelineLayout(device(), &pl, nullptr, &toneLayout), "layout");
+  const VkPushConstantRange moves{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Went)};
+  pl.setLayoutCount = 1, pl.pSetLayouts = &sceneLayout, pl.pPushConstantRanges = &moves;
+  check(vkCreatePipelineLayout(device(), &pl, nullptr, &wayLayout), "layout");
+  const VkDescriptorSetLayout airSets[2] = {texLayout, sceneLayout};
+  pl.setLayoutCount = 2, pl.pSetLayouts = airSets, pl.pPushConstantRanges = &small32;
+  check(vkCreatePipelineLayout(device(), &pl, nullptr, &airLayout), "layout");
+  layout = wayLayout;
+  Recipe went{shader(modern_ways_vert), shader(modern_ways_frag), true, false};
+  went.ways = true;
+  make(pWays, went);
   layout = toneLayout;
-  pTone = build({fullV, toneF, false, false, false, VK_CULL_MODE_NONE,
-                 Recipe::FrameTarget});
-  pToneSmall = build({fullV, toneF, false, false, false, VK_CULL_MODE_NONE,
-                      Recipe::PictureTarget});
-  pCorner = build({fullV, shader(modern_corner_frag), false, false, false,
-                   VK_CULL_MODE_NONE, Recipe::PictureTarget});
-  pSoften = build({fullV, shader(modern_soften_frag), false, false, false,
-                   VK_CULL_MODE_NONE, Recipe::PictureTarget});
-  pUpscale = build({fullV, shader(modern_upscale_frag), false, false, false,
-                    VK_CULL_MODE_NONE, Recipe::PictureTarget});
-  pSharpen = build({fullV, shader(modern_sharpen_frag), false, false, false,
-                    VK_CULL_MODE_NONE, Recipe::FrameTarget});
-  pScreen = build({shader(modern_screen_vert), shader(modern_screen_frag), false,
-                 false, true, VK_CULL_MODE_NONE, Recipe::FrameTarget, true});
+  make(pTone, {fullV, toneF, false, false, false, VK_CULL_MODE_NONE,
+       Recipe::FrameTarget});
+  make(pToneSmall, {fullV, toneF, false, false, false, VK_CULL_MODE_NONE,
+       Recipe::PictureTarget});
+  layout = airLayout;
+  make(pCorner, {fullV, shader(modern_corner_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::PictureTarget});
+  layout = toneLayout;
+  make(pBounce, {fullV, shader(modern_bounce_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
+  make(pSoften, {fullV, shader(modern_soften_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::PictureTarget});
+  make(pUpscale, {fullV, shader(modern_upscale_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::PictureTarget});
+  make(pSteady, {fullV, shader(modern_steady_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
+  make(pSharpen, {fullV, shader(modern_sharpen_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::FrameTarget});
+  make(pScreen, {shader(modern_screen_vert), shader(modern_screen_frag), false,
+       false, true, VK_CULL_MODE_NONE, Recipe::FrameTarget, true});
+  for (auto& m : making) m.get();
   layout = keep;
+  shaderCache.keep();
 
   const unsigned char white[4] = {255, 255, 255, 255};
   whiteTex = makeTexture(1, 1, white);
@@ -1045,6 +1217,7 @@ void prepare() {
       mirrorSet[i][k] = newSet(sceneLayout);
       bindBuffer(mirrorSet[i][k], 0, mirrorBuf[i][k].buffer, sizeof(SceneBlock));
       bindImage(mirrorSet[i][k], kHashAt, nearest, hashes.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+      bindImage(mirrorSet[i][k], kPatchesAt, rolling, patches.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
       for (uint32_t q = 0; q < kMirrorPictures; q++) {  // no mirrors in mirrors
         const auto set = k == 0 ? sceneSet[i] : VK_NULL_HANDLE;
         for (VkDescriptorSet s : {mirrorSet[i][k], set})
@@ -1070,9 +1243,13 @@ void sizeTargets() {
   drop(flatDepth);
   drop(corner);
   drop(soft);
+  drop(bounced);
   if (hdrTop) vkDestroyImageView(device(), hdrTop, nullptr);
   drop(hdr);
   drop(small);
+  for (Img& im : kept) drop(im);
+  drop(ways);
+  keptThere = false;
   drop(big);
   width = w;
   height = h;
@@ -1092,11 +1269,14 @@ void sizeTargets() {
     *im = makeImg(static_cast<uint32_t>(std::max(w / 2, 1)), static_cast<uint32_t>(std::max(h / 2, 1)), 1, 1, VK_SAMPLE_COUNT_1_BIT, kPicture,
                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                   VK_IMAGE_ASPECT_COLOR_BIT);
+  bounced = makeImg(static_cast<uint32_t>(std::max(w / 4, 1)), static_cast<uint32_t>(std::max(h / 4, 1)), 1, 1, VK_SAMPLE_COUNT_1_BIT, kHdr,
+                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
   const auto kReadDepth = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
   const auto kReadColor = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   bindImage(depthSet, 0, pointSampler, flatDepth.view, kReadDepth);
   bindImage(cornerSet, 0, pointSampler, corner.view, kReadColor);
   bindImage(pairSet, 0, groundSampler, soft.view, kReadColor);
+  for (const VkDescriptorSet s : finishSet) bindImage(s, 1, groundSampler, bounced.view, kReadColor);
   bindImage(pairSet, 1, pointSampler, flatDepth.view, kReadDepth);
   hdrMips = kBloomMips;
   while (hdrMips > 1 && (std::min(w, h) >> (hdrMips - 1)) < 1) hdrMips--;
@@ -1117,6 +1297,14 @@ void sizeTargets() {
     *im = makeImg(w, h, 1, 1, VK_SAMPLE_COUNT_1_BIT, kPicture,
                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                   VK_IMAGE_ASPECT_COLOR_BIT);
+  ways = makeImg(w, h, 1, 1, VK_SAMPLE_COUNT_1_BIT, kHdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+  for (const VkDescriptorSet s : finishSet) bindImage(s, 2, pointSampler, ways.view, kReadColor);
+  for (int k = 0; k < 2; k++) {
+    kept[k] = makeImg(w, h, 1, 1, VK_SAMPLE_COUNT_1_BIT, kHdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+    bindImage(keptSet[k], 0, groundSampler, kept[k].view, kReadColor);
+    bindImage(pastSet[k], 0, groundSampler, kept[k].view, kReadColor);
+    bindImage(pastSet[k], 1, pointSampler, flatDepth.view, kReadDepth);
+  }
   bindImage(smallSet, 0, groundSampler, small.view,
             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   bindImage(bigSet, 0, groundSampler, big.view,
@@ -1241,6 +1429,7 @@ struct Eye {
   const HidePicture* hidden = nullptr;  // what is behind this is left out
   VkDescriptorSet set = VK_NULL_HANDLE;  // a mirror's own constants, else the picture's
   bool water = true;  // the water's own picture leaves the water out
+  int first = 0;  // Scene::depthFirst
 };
 bool behind(const HidePicture& h, const Group& g, const Mesh& m) {
   const float room = (std::sqrt(dot(m.centre, m.centre)) + m.radius) * g.biggest + 0.5F;
@@ -1259,16 +1448,23 @@ bool behind(const HidePicture& h, const Instance& at, const Mesh& m, float wind)
 }  // namespace Modern
 }  // namespace Platform
 }  // namespace Tyra
+#include "pc_modern_sea.hpp"
 #include "pc_modern_mirror.hpp"
 namespace Tyra {
 namespace Platform {
 namespace Modern {
 namespace {
-// Draws the hiders in view, as the processor sees them.
+Crew& crew() {
+  static Crew it;
+  return it;
+}
+// Draws the hiders in view, as the processor sees them: each core some of them
+// into a picture of its own.
 void drawHidden(const Scene& sc, const M4& viewProj) {
   const auto from = std::chrono::steady_clock::now();
   const Sides sides = sidesOf(viewProj);
-  hidden.begin(viewProj.m);
+  static std::vector<std::pair<const Hider*, const float*>> all;
+  all.clear();
   for (const auto& [shape, where] : hiding) {
     const Hider& h = hiders[static_cast<size_t>(shape)];
     for (const Instance& at : groups[static_cast<size_t>(where)].list) {
@@ -1281,9 +1477,17 @@ void drawHidden(const Scene& sc, const M4& viewProj) {
                   r[8] * c.x + r[9] * c.y + r[10] * c.z + r[11] - sc.eye[2]};
       const float size = std::sqrt(r[0] * r[0] + r[4] * r[4] + r[8] * r[8]);
       if (h.radius * size < 0.01F * std::sqrt(dot(to, to))) continue;  // a few dots: hides nothing
-      hidden.add(h.points, h.triangles, r);
+      all.push_back({&h, r});
     }
   }
+  constexpr size_t kParts = 4;
+  static HidePicture part[kParts - 1];
+  crew().work(kParts, 1, [&](size_t p) {
+    HidePicture& to = p ? part[p - 1] : hidden;
+    to.begin(viewProj.m);
+    for (size_t k = p; k < all.size(); k += kParts) to.add(all[k].first->points, all[k].first->triangles, all[k].second);
+  });
+  for (const HidePicture& p : part) hidden.join(p);
   hidden.finish();
   counted.hideMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count();
 }
@@ -1295,17 +1499,166 @@ const Surface& bare(bool plain) {
   return plain ? painted : pictured;
 }
 
+// What one view shows of one draw.
+struct Kept {
+  const Instance* at;
+  float shown;  // 1 = all of it; for the shaders, see modern_fade.glsl
+  float far = 0;
+};
+struct Choice {
+  std::vector<Kept> kept[4];  // by how simple a shape
+  size_t total = 0;
+  int hidden = 0;
+};
+void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, Choice& to_) {
+  for (auto& k : to_.kept) k.clear();
+  to_.total = 0, to_.hidden = 0;
+  const Group& group = groups[d.instances];
+  const auto& all = group.list;
+  const bool seeThrough = d.material == Material::Water || d.material == Material::Haze || d.material == Material::Clear;
+  if (all.empty() || d.material == Material::Mirror || (cascade >= 0 && (!d.shadow || seeThrough)) || (!eye.water && d.material == Material::Water)) return;
+  // Small things stop being drawn past a range: the one asked for, or else
+  // where they are smaller than a dot of the picture. Nor does what is smaller
+  // than a dot of a shadow map throw a shadow there.
+  const float gone = d.gone > 0 ? d.gone : whole.balls >= 0 ? 0 : 1400 * whole.radius;
+  constexpr float kDot[3] = {0.0F, 0.03F, 0.11F};
+  const float least = cascade < 0 || whole.balls >= 0 ? 0 : kDot[std::min(cascade, 2)];
+  if (eye.cull && whole.radius * group.biggest < least) return;
+  // A box round all its levels: far trees have fewer, bigger leaves.
+  Mesh box = whole;
+  if (eye.hidden && whole.balls < 0) {
+    V3 lo = sub(whole.centre, whole.half), hi{whole.centre.x + whole.half.x, whole.centre.y + whole.half.y, whole.centre.z + whole.half.z};
+    for (const auto& l : d.lod)
+      if (l.mesh >= 0 && meshes[l.mesh].count) {
+        const Mesh& q = meshes[l.mesh];
+        lo = {std::min(lo.x, q.centre.x - q.half.x), std::min(lo.y, q.centre.y - q.half.y), std::min(lo.z, q.centre.z - q.half.z)};
+        hi = {std::max(hi.x, q.centre.x + q.half.x), std::max(hi.y, q.centre.y + q.half.y), std::max(hi.z, q.centre.z + q.half.z)};
+      }
+    box.centre = {(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2}, box.half = sub(hi, box.centre);
+    box.radius = std::sqrt(dot(box.half, box.half));
+  }
+  const bool cull = eye.cull && (d.skin < 0 || whole.balls >= 0);
+  if (cull && group.radius >= 0) {
+    const float r = group.radius + (std::sqrt(dot(whole.centre, whole.centre)) + whole.radius) * group.biggest;
+    const V3 to = sub(group.centre, eye.at);
+    bool seen = gone <= 0 || (std::sqrt(dot(to, to)) - r) / eye.detail < gone * group.biggest;
+    for (const auto& q : eye.sides.p)
+      seen = seen && q[0] * group.centre.x + q[1] * group.centre.y + q[2] * group.centre.z + q[3] > -r;
+    const bool covered = seen && eye.hidden && behind(*eye.hidden, group, box);
+    if (!seen || covered) {
+      if (covered) to_.hidden = static_cast<int>(all.size());
+      return;
+    }
+  }
+  for (const Instance& at : all) {
+    if (!cull) {
+      to_.kept[0].push_back({&at, 1.0F, 0.0F}), to_.total++;
+      continue;
+    }
+    if (!inside(eye.sides, whole, at)) continue;
+    const float* r = at.rows;
+    const V3 c = whole.centre;
+    const V3 to{r[0] * c.x + r[1] * c.y + r[2] * c.z + r[3] - eye.at.x,
+                r[4] * c.x + r[5] * c.y + r[6] * c.z + r[7] - eye.at.y,
+                r[8] * c.x + r[9] * c.y + r[10] * c.z + r[11] - eye.at.z};
+    const float size = std::sqrt(r[0] * r[0] + r[4] * r[4] + r[8] * r[8]);
+    if (whole.radius * size < least) continue;
+    const float far =
+        std::max(std::sqrt(dot(to, to)) - whole.radius * size, 0.0F) / eye.detail;
+    // Big things matter from further away than small ones.
+    if (gone > 0 && far > gone * size) continue;
+    if (eye.hidden && behind(*eye.hidden, at, box, d.wind)) {
+      to_.hidden++;
+      continue;
+    }
+    int level = 0;
+    for (int k = 0; k < 3; k++)
+      if (d.lod[k].mesh >= 0 && far > d.lod[k].from * size) level = k + 1;
+    // Nothing changes at once: over the last stretch before a distance the
+    // next one's share of the dots grows, and this one's shrinks to match.
+    float shown = 1, next = 0;
+    if (gone > 0) shown = std::min(1.0F, (1 - far / (gone * size)) / eye.fade);
+    if (shown >= 1 && level < 3 && d.lod[level].mesh >= 0)
+      next = std::clamp(1 - (1 - far / (d.lod[level].from * size)) / eye.fade, 0.0F, 1.0F);
+    // Nobody sees a shadow's fine detail beyond the first few metres, nor
+    // that of a body's.
+    const auto drawn = [&](int k) { return (cascade > 0 || (cascade == 0 && whole.balls >= 0)) && k < 3 && d.lod[k].mesh >= 0 ? k + 1 : k; };
+    const int one = drawn(level), two = drawn(level + 1);
+    if (next > 0 && one != two) {
+      to_.kept[one].push_back({&at, 1 - next, far});
+      to_.kept[two].push_back({&at, -next, far});
+    } else {
+      to_.kept[one].push_back({&at, shown, far});
+    }
+    to_.total++;
+  }
+  // The nearest first, so that the card needn't colour what gets covered.
+  if (cascade < 0)
+    for (auto& k : to_.kept)
+      if (k.size() > 1) std::sort(k.begin(), k.end(), [](const Kept& a, const Kept& c) { return a.far < c.far; });
+}
+// Every view of the picture to come, and what each of them shows.
+struct Look {
+  int cascade;  // or -1
+  Eye eye;
+  std::vector<Choice> of;  // for each draw
+};
+std::vector<Look> views;
+size_t looksNow = 0;
+void newLook(int cascade, const Eye& eye) {
+  if (looksNow == views.size()) views.emplace_back();
+  views[looksNow].cascade = cascade, views[looksNow++].eye = eye;
+}
+void chooseAll() {
+  const auto from = std::chrono::steady_clock::now();
+  const size_t many = draws.size();
+  for (size_t k = 0; k < looksNow; k++)
+    if (views[k].of.size() < many) views[k].of.resize(many);
+  crew().work(many * looksNow, 8, [many](size_t k) {
+    Look& l = views[k / many];
+    choose(draws[k % many], stands[k % many], l.cascade, l.eye, l.of[k % many]);
+  });
+  counted.sortMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count();
+}
+
 void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
-              const Eye& eye) {
+              Look& look_) {
+  const Eye& eye = look_.eye;
   VkPipeline bound = VK_NULL_HANDLE;
   const Stream& stream = streams[slot];
   auto* out = static_cast<Instance*>(stream.buf.map);
-  struct Kept {
-    const Instance* at;
-    float shown;  // 1 = all of it; for the shaders, see modern_fade.glsl
-    float far = 0;
+  struct Run {
+    const Mesh* mesh;
+    size_t from, many;  // in the stream
   };
-  static std::vector<Kept> kept[4];
+  struct Job {
+    VkPipeline want;
+    VkDescriptorSet sets[2];
+    Push push;
+    size_t from, runs;
+  };
+  struct First {
+    bool open;
+    size_t job;
+    Run run;
+  };
+  static std::vector<Run> runs;
+  static std::vector<Job> jobs;
+  static std::vector<First> firsts;
+  runs.clear(), jobs.clear(), firsts.clear();
+  const bool first = eye.first > 0 && cascade < 0 && !water;
+  const auto ready = [&](VkPipeline want, const VkDescriptorSet* sets, const Push& push) {
+    if (want != bound) vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, want), bound = want;
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 0, nullptr);
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
+  };
+  const auto draw = [&](const Run& r) {
+    const VkBuffer bufs[2] = {blocks[r.mesh->v.block].buffer, stream.buf.buffer};
+    const VkDeviceSize offs[2] = {r.mesh->v.at, r.from * sizeof(Instance)};
+    vkCmdBindVertexBuffers(cmd, 0, 2, bufs, offs);
+    vkCmdBindIndexBuffer(cmd, blocks[r.mesh->i.block].buffer, r.mesh->i.at, VK_INDEX_TYPE_UINT32);
+    vkCmdDrawIndexed(cmd, r.mesh->count, static_cast<uint32_t>(r.many), 0, 0, 0);
+  };
   // The nearest first, so that the card needn't colour what gets covered; the
   // ground, which lies under everything, last.
   static std::vector<std::pair<float, size_t>> order;
@@ -1313,132 +1666,106 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
   for (size_t n = 0; n < draws.size(); n++) {
     const Draw& d = draws[n];
     const Group& g = groups[d.instances];
-    const V3 to = sub(g.centre, eye.at);
+    V3 to = sub(g.centre, eye.at);
+    float near = std::sqrt(dot(to, to)) - std::max(g.radius, 0.0F);
+    if (g.radius < 0 && cascade < 0) {  // a few by themselves: the nearest of them
+      const Mesh& m = meshes[static_cast<size_t>(d.mesh)];
+      near = 1e9F;
+      for (const Instance& at : g.list) {
+        const float* r = at.rows;
+        const V3 c = m.centre;
+        to = {r[0] * c.x + r[1] * c.y + r[2] * c.z + r[3] - eye.at.x, r[4] * c.x + r[5] * c.y + r[6] * c.z + r[7] - eye.at.y, r[8] * c.x + r[9] * c.y + r[10] * c.z + r[11] - eye.at.z};
+        near = std::min(near, std::sqrt(dot(to, to)) - m.radius * std::sqrt(r[0] * r[0] + r[4] * r[4] + r[8] * r[8]));
+      }
+    }
     const bool land = d.material == Material::Land || d.material == Material::Terrain;
-    order.push_back({cascade >= 0 || water ? 0 : land ? 1e9F : d.skin >= 0 ? 0 : std::sqrt(dot(to, to)) - std::max(g.radius, 0.0F), n});
+    order.push_back({cascade >= 0 || (water && d.material != Material::Clear) ? 0 : land ? 1e9F : d.skin >= 0 ? 0 : near, n});
+  }
+  // What is seen through, the furthest first, before smoke and sparks.
+  if (water) {
+    const auto rank = [](const auto& a) {
+      const Material m = draws[a.second].material;
+      return m == Material::Haze ? 1e9F : m == Material::Clear ? 1e8F - a.first : -1.0F;
+    };
+    if (std::any_of(order.begin(), order.end(), [](const auto& a) { return draws[a.second].material == Material::Clear; }))
+      std::stable_sort(order.begin(), order.end(), [&](const auto& a, const auto& c) { return rank(a) < rank(c); });
   }
   if (cascade < 0 && !water && eye.cull) std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& c) { return a.first < c.first; });
   for (const auto& [away, n] : order) {
     const Draw& d = draws[n];
-    const bool isWater = d.material == Material::Water || d.material == Material::Haze;
+    const bool isWater = d.material == Material::Water || d.material == Material::Haze || d.material == Material::Clear;
     if (cascade >= 0 ? (!d.shadow || isWater) : isWater != water || d.material == Material::Mirror) continue;
     if (!eye.water && d.material == Material::Water) continue;
-    const Mesh& whole = stands[n];
-    const Group& group = groups[d.instances];
-    const auto& all = group.list;
+    const auto& all = groups[d.instances].list;
     if (all.empty()) continue;
-    // A box round all its levels: far trees have fewer, bigger leaves.
-    Mesh box = whole;
-    if (eye.hidden && whole.balls < 0) {
-      V3 lo = sub(whole.centre, whole.half), hi{whole.centre.x + whole.half.x, whole.centre.y + whole.half.y, whole.centre.z + whole.half.z};
-      for (const auto& l : d.lod)
-        if (l.mesh >= 0 && meshes[l.mesh].count) {
-          const Mesh& q = meshes[l.mesh];
-          lo = {std::min(lo.x, q.centre.x - q.half.x), std::min(lo.y, q.centre.y - q.half.y), std::min(lo.z, q.centre.z - q.half.z)};
-          hi = {std::max(hi.x, q.centre.x + q.half.x), std::max(hi.y, q.centre.y + q.half.y), std::max(hi.z, q.centre.z + q.half.z)};
-        }
-      box.centre = {(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2}, box.half = sub(hi, box.centre);
-      box.radius = std::sqrt(dot(box.half, box.half));
-    }
-    const bool cull = eye.cull && (d.skin < 0 || whole.balls >= 0);
-    if (cull && group.radius >= 0) {
-      const float r = group.radius + (std::sqrt(dot(whole.centre, whole.centre)) + whole.radius) * group.biggest;
-      const V3 to = sub(group.centre, eye.at);
-      bool seen = d.gone <= 0 || (std::sqrt(dot(to, to)) - r) / eye.detail < d.gone * group.biggest;
-      for (const auto& q : eye.sides.p)
-        seen = seen && q[0] * group.centre.x + q[1] * group.centre.y + q[2] * group.centre.z + q[3] > -r;
-      const bool covered = seen && eye.hidden && behind(*eye.hidden, group, box);
-      if (!seen || covered) {
-        if (cascade < 0) counted.skipped += static_cast<int>(all.size());
-        if (covered) counted.hidden += static_cast<int>(all.size());
-        continue;
-      }
-    }
-    for (auto& k : kept) k.clear();
-    size_t total = 0;
-    for (const Instance& at : all) {
-      if (!cull) {
-        kept[0].push_back({&at, 1.0F, 0.0F}), total++;
-        continue;
-      }
-      if (!inside(eye.sides, whole, at)) continue;
-      const float* r = at.rows;
-      const V3 c = whole.centre;
-      const V3 to{r[0] * c.x + r[1] * c.y + r[2] * c.z + r[3] - eye.at.x,
-                  r[4] * c.x + r[5] * c.y + r[6] * c.z + r[7] - eye.at.y,
-                  r[8] * c.x + r[9] * c.y + r[10] * c.z + r[11] - eye.at.z};
-      const float size = std::sqrt(r[0] * r[0] + r[4] * r[4] + r[8] * r[8]);
-      const float far =
-          std::max(std::sqrt(dot(to, to)) - whole.radius * size, 0.0F) / eye.detail;
-      // Big things matter from further away than small ones.
-      if (d.gone > 0 && far > d.gone * size) continue;
-      if (eye.hidden && behind(*eye.hidden, at, box, d.wind)) {
-        counted.hidden++;
-        continue;
-      }
-      int level = 0;
-      for (int k = 0; k < 3; k++)
-        if (d.lod[k].mesh >= 0 && far > d.lod[k].from * size) level = k + 1;
-      // Nothing changes at once: over the last stretch before a distance the
-      // next one's share of the dots grows, and this one's shrinks to match.
-      float shown = 1, next = 0;
-      if (d.gone > 0) shown = std::min(1.0F, (1 - far / (d.gone * size)) / eye.fade);
-      if (shown >= 1 && level < 3 && d.lod[level].mesh >= 0)
-        next = std::clamp(1 - (1 - far / (d.lod[level].from * size)) / eye.fade, 0.0F, 1.0F);
-      // Nobody sees a shadow's fine detail beyond the first few metres, nor
-      // that of a body's.
-      const auto drawn = [&](int k) { return (cascade > 0 || (cascade == 0 && whole.balls >= 0)) && k < 3 && d.lod[k].mesh >= 0 ? k + 1 : k; };
-      const int one = drawn(level), two = drawn(level + 1);
-      if (next > 0 && one != two) {
-        kept[one].push_back({&at, 1 - next, far});
-        kept[two].push_back({&at, -next, far});
-      } else {
-        kept[one].push_back({&at, shown, far});
-      }
-      total++;
-    }
+    Choice& picked = look_.of[n];
+    auto& kept = picked.kept;
+    const size_t total = picked.total;
+    counted.hidden += picked.hidden;
     if (cascade < 0) {
       counted.drawn += static_cast<int>(total);
       counted.skipped += static_cast<int>(all.size() - total);
     }
     if (!total) continue;
     const VkPipeline want = cascade >= 0 ? pShadow : (eye.set ? pMeshSeen : pMesh)[static_cast<int>(d.material)];
-    if (want != bound) {
-      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, want);
-      bound = want;
-    }
     const Surface& look = d.surface >= 0 ? paints[d.surface].s : bare(d.texture < 0);
     const VkDescriptorSet sets[2] = {
         eye.set ? eye.set : sceneSet[slot], (d.material == Material::Land || d.material == Material::Terrain) && d.surface < 0 && d.texture < 0 ? landPaint
                         : d.surface >= 0 ? paints[d.surface].set
                                        : texs[d.texture < 0 ? whiteTex : d.texture].paint};
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2,
-                            sets, 0, nullptr);
+    // For whoever has a skin, moss has no meaning: below 0 it is mud (hundredths) and wetness.
+    const float worn = d.skin >= 0 && (d.mud > 0.005F || d.wet > 0.005F) ? -(std::floor(std::clamp(d.mud, 0.0F, 1.0F) * 100) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F) : 0;
     const Push p{d.skin, cascade, static_cast<int>(d.material), d.wind,
                  {look.roughness, look.metal, look.sheen, look.through},
-                 {look.bumps, look.brush, look.moss, look.glowing},
+                 {look.bumps, look.brush, worn < 0 ? worn : look.moss, look.glowing},
                  {look.tint[0], look.tint[1], look.tint[2], look.normal >= 0 ? 1.0F : 0.0F}};
-    vkCmdPushConstants(cmd, layout,
-                       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                       0, sizeof(p), &p);
+    const bool twice = first && d.material != Material::Clear;
+    const int color = d.surface >= 0 ? paints[d.surface].s.color : d.texture;
+    const bool holed = d.material == Material::Leaves || (d.material == Material::Plain && color >= 0 && texs[static_cast<size_t>(color)].holes);
+    if (!twice) ready(want, sets, p);
+    else jobs.push_back({want, {sets[0], sets[1]}, p, runs.size(), 0});
     for (int level = 0; level < 4; level++) {
       if (kept[level].empty()) continue;
       const Mesh& m = meshes[level ? d.lod[level - 1].mesh : d.mesh];
-      const size_t first = streamUsed;
-      if (cascade < 0 && kept[level].size() > 1) std::sort(kept[level].begin(), kept[level].end(), [](const Kept& a, const Kept& c) { return a.far < c.far; });
+      const size_t begin = streamUsed;
+      if (d.material == Material::Clear) std::reverse(kept[level].begin(), kept[level].end());
       for (const Kept& k : kept[level]) {
         out[streamUsed] = *k.at;
         out[streamUsed++].tint[3] = k.shown;
       }
       if (!m.count) continue;
-      const VkBuffer bufs[2] = {blocks[m.v.block].buffer, stream.buf.buffer};
-      const VkDeviceSize offs[2] = {m.v.at, first * sizeof(Instance)};
-      vkCmdBindVertexBuffers(cmd, 0, 2, bufs, offs);
-      vkCmdBindIndexBuffer(cmd, blocks[m.i.block].buffer, m.i.at, VK_INDEX_TYPE_UINT32);
-      vkCmdDrawIndexed(cmd, m.count, static_cast<uint32_t>(streamUsed - first),
-                       0, 0, 0);
-      counted.triangles += m.count / 3 * (streamUsed - first);
+      const Run all_{&m, begin, streamUsed - begin};
+      if (twice) {
+        runs.push_back(all_), jobs.back().runs++;
+        // Those half faded in or out have holes too.
+        const auto whole_ = [&](const Kept& k) { return k.shown > 0.999F; };
+        for (size_t a = 0; a < kept[level].size();) {
+          size_t e = a + 1;
+          while (e < kept[level].size() && whole_(kept[level][e]) == whole_(kept[level][a])) e++;
+          const bool open = holed || !whole_(kept[level][a]);
+          if (!open || eye.first > 1) firsts.push_back({open, jobs.size() - 1, {&m, begin + a, e - a}});
+          a = e;
+        }
+      } else {
+        draw(all_);
+      }
+      counted.triangles += m.count / 3 * (streamUsed - begin);
+      if (cascade < 0 && !water && !eye.set && d.skin >= 0 && all.size() == 1) movers.push_back({n, level ? d.lod[level - 1].mesh : d.mesh, begin});
     }
+  }
+  if (!first) return;
+  // Those without holes before the others: they hide the most and cost the least.
+  for (const bool open : {false, true}) {
+    size_t last = jobs.size();
+    for (const First& f : firsts) {
+      if (f.open != open) continue;
+      if (f.job != last) ready(eye.set ? pFirstSeen : open ? pFirstHoled : pFirst, jobs[f.job].sets, jobs[f.job].push), last = f.job;
+      draw(f.run);
+    }
+  }
+  for (const Job& j : jobs) {
+    if (j.runs) ready(j.want, j.sets, j.push);
+    for (size_t k = 0; k < j.runs; k++) draw(runs[j.from + k]);
   }
 }
 
@@ -1455,8 +1782,8 @@ void drawMirrors(VkCommandBuffer cmd, int slot, const Eye& eye, bool pictures) {
       if (eye.cull && (!inside(eye.sides, m, all[i]) || (eye.hidden && behind(*eye.hidden, all[i], m, 0)))) continue;
       int own = 0;
       for (size_t v = 0; pictures && v < mirrorViews.size(); v++)
-        if (!mirrorViews[v].water && mirrorViews[v].draw == k && mirrorViews[v].instance == i) own = static_cast<int>(v) + 1;
-      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, (eye.set ? pMeshSeen : pMesh)[static_cast<int>(d.material)]);
+        if (!mirrorViews[v].water && mirrorViews[v].draw == k && mirrorViews[v].instance == i) own = (static_cast<int>(v) + 1) * (d.through ? -1 : 1);
+      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d.through && !eye.set ? pDoor : (eye.set ? pMeshSeen : pMesh)[static_cast<int>(d.material)]);
       const VkDescriptorSet sets[2] = {eye.set ? eye.set : sceneSet[slot],
                                        d.surface >= 0 ? paints[static_cast<size_t>(d.surface)].set : texs[static_cast<size_t>(d.texture < 0 ? whiteTex : d.texture)].paint};
       vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 0, nullptr);
@@ -1484,20 +1811,21 @@ struct Ring {
   float radius, inner;
   int side;
 };
-void drawGrass(VkCommandBuffer cmd, const Scene& sc, const Ring& ring, const Eye& eye) {
+void drawGrass(VkCommandBuffer cmd, const Scene& sc, const Ring& ring, const Eye& eye, const float* round = nullptr) {
+  const float* mid = round ? round : sc.player;
   const int side = ring.side;
   if (side < kPatches) return;
   const int cells = side / kPatches;
   const float step = 2.0F * ring.radius / static_cast<float>(side);
   const float patch = step * static_cast<float>(cells);
-  const float x0 = (std::floor(sc.player[0] / step) - static_cast<float>(side / 2)) * step;
-  const float z0 = (std::floor(sc.player[2] / step) - static_cast<float>(side / 2)) * step;
+  const float x0 = (std::floor(mid[0] / step) - static_cast<float>(side / 2)) * step;
+  const float z0 = (std::floor(mid[2] / step) - static_cast<float>(side / 2)) * step;
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eye.set ? pGrassSeen : pGrass);
   int bound = -1;
   for (int k = 0; k < kPatches * kPatches; k++) {
     const float x = x0 + (static_cast<float>(k % kPatches) + 0.5F) * patch;
     const float z = z0 + (static_cast<float>(k / kPatches) + 0.5F) * patch;
-    const float dx = x - sc.player[0], dz = z - sc.player[2];
+    const float dx = x - mid[0], dz = z - mid[2];
     const float away = std::sqrt(dx * dx + dz * dz);
     int simple = 0;
     if (eye.cull) {
@@ -1506,7 +1834,7 @@ void drawGrass(VkCommandBuffer cmd, const Scene& sc, const Ring& ring, const Eye
       bool seen = true;
       for (int q = 0; q < 2 && seen; q++) {
         const float* p = eye.sides.p[q];
-        seen = p[0] * x + p[1] * sc.player[1] + p[2] * z + p[3] >
+        seen = p[0] * x + p[1] * mid[1] + p[2] * z + p[3] >
                -(patch * 0.75F + 1.0F + std::fabs(p[1]) * 20.0F);
       }
       if (!seen) continue;
@@ -1529,6 +1857,10 @@ void drawGrass(VkCommandBuffer cmd, const Scene& sc, const Ring& ring, const Eye
 
 // Pictures for `many` mirrors, as large as this part of the window.
 void sizeMirrors(VkCommandBuffer cmd, int many, float part) {
+  // Once there was a doorway there may be one again: don't stop for it twice.
+  static bool doors = false;
+  for (const MirrorView& v : mirrorViews) doors = doors || v.door;
+  if (doors) many = std::max(many, 1), part = 1;
   const int w = many ? std::max(static_cast<int>(std::ceil(static_cast<float>(width) * part)), 16) : 0;
   const int h = many ? std::max(static_cast<int>(std::ceil(static_cast<float>(height) * part)), 16) : 0;
   if (w == mirrorW && h == mirrorH && many <= mirrorPics) return;
@@ -1573,6 +1905,13 @@ void view(VkCommandBuffer cmd, int w, int h, bool flip) {
 }
 
 }  // namespace
+}  // namespace Modern
+}  // namespace Platform
+}  // namespace Tyra
+#include "pc_modern_lamp_pass.hpp"
+namespace Tyra {
+namespace Platform {
+namespace Modern {
 
 namespace {
 // -1 for a mesh without joints.
@@ -1648,6 +1987,7 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
     m.facing = {v[0].normal[0], v[0].normal[1], v[0].normal[2]};
     m.flat = true;
     for (const Vertex& q : v) m.flat = m.flat && dot(m.facing, {q.normal[0], q.normal[1], q.normal[2]}) > 0.9999F * dot(m.facing, m.facing);
+    if (m.flat && m.facing.y > 0.99F && m.half.y < 0.01F && m.radius > 4) m.parts = partsOf(m, v, i);
   }
   m.balls = ballsOf(v);
   return m;
@@ -1709,18 +2049,17 @@ void setMesh(int mesh, const std::vector<Vertex>& v,
 }
 
 namespace {
-Tex onItsWay(int w, int h, const unsigned char* rgba) {
-  int mips = 1;
-  while ((std::max(w, h) >> mips) > 0) mips++;
+// An empty picture in the shared blocks.
+Tex roomFor(int w, int h, int mips, VkFormat format, VkImageUsageFlags more) {
   Tex t;
   VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   ii.imageType = VK_IMAGE_TYPE_2D;
-  ii.format = VK_FORMAT_R8G8B8A8_UNORM;
+  ii.format = format;
   ii.extent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
   ii.mipLevels = static_cast<uint32_t>(mips);
   ii.arrayLayers = 1;
   ii.samples = VK_SAMPLE_COUNT_1_BIT;
-  ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+  ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | more;
   check(vkCreateImage(device(), &ii, nullptr, &t.img.image), "image");
   VkMemoryRequirements req;
   vkGetImageMemoryRequirements(device(), t.img.image, &req);
@@ -1732,15 +2071,17 @@ Tex onItsWay(int w, int h, const unsigned char* rgba) {
   vi.format = ii.format;
   vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, ii.mipLevels, 0, 1};
   check(vkCreateImageView(device(), &vi, nullptr, &t.img.view), "image view");
+  return t;
+}
+Tex onItsWay(int w, int h, const unsigned char* rgba) {
+  int mips = 1;
+  while ((std::max(w, h) >> mips) > 0) mips++;
+  const Tex t = roomFor(w, h, mips, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
   const auto [from, at] = onWay(rgba, static_cast<VkDeviceSize>(w) * static_cast<VkDeviceSize>(h) * 4);
   picCopies.push_back({from, at, t.img.image, w, h, mips});
   return t;
 }
-}  // namespace
-
-int makeTexture(int w, int h, const unsigned char* rgba) {
-  prepare();
-  const Tex t = onItsWay(w, h, rgba);
+int keep(const Tex& t) {
   int id = static_cast<int>(texs.size());
   if (freeTexs.empty()) texs.push_back(t);
   else id = freeTexs.back(), freeTexs.pop_back(), texs[static_cast<size_t>(id)] = t;
@@ -1753,12 +2094,46 @@ int makeTexture(int w, int h, const unsigned char* rgba) {
   else sendIfMuch();
   return id;
 }
+}  // namespace
 
-void setTexture(int texture, int w, int h, const unsigned char* rgba) {
+int makeTexture(int w, int h, const unsigned char* rgba) {
+  prepare();
+  Tex t = onItsWay(w, h, rgba);
+  t.holes = holesIn(rgba, static_cast<size_t>(w) * static_cast<size_t>(h));
+  return keep(t);
+}
+
+bool packs() {
+  static const bool can = [] {
+    prepare();
+    VkPhysicalDeviceFeatures f;
+    vkGetPhysicalDeviceFeatures(physicalDevice(), &f);
+    return f.textureCompressionBC == VK_TRUE;
+  }();
+  return can;
+}
+
+namespace {
+// No image in it: this card can't, or something about it is not right.
+Tex packedOnItsWay(int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes) {
+  const VkFormat format = how == Packed::BC1 ? VK_FORMAT_BC1_RGBA_UNORM_BLOCK : how == Packed::BC3 ? VK_FORMAT_BC3_UNORM_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
+  const int block = how == Packed::BC1 ? 8 : 16;
+  if (!packs() || w < 1 || h < 1 || w % 4 || h % 4 || mips < 1 || (std::max(w, h) >> (mips - 1)) < 1) return {};
+  VkDeviceSize need = 0;
+  for (int m = 0; m < mips; m++) need += packedBytes(std::max(w >> m, 1), std::max(h >> m, 1), block);
+  if (bytes < need) return {};
+  Tex t = roomFor(w, h, mips, format, 0);
+  t.holes = holesInPacked(blocks, static_cast<size_t>(w / 4) * static_cast<size_t>(h / 4), how == Packed::BC1 ? 1 : how == Packed::BC3 ? 3 : 7);
+  const auto [from, at] = onWay(blocks, need);
+  picCopies.push_back({from, at, t.img.image, w, h, mips, block});
+  return t;
+}
+
+void inItsPlace(int texture, const Tex& now) {
   Tex& was = texs[static_cast<size_t>(texture)];
   std::erase_if(picCopies, [&](const PicCopy& p) { return p.to == was.img.image; });
   going.push_back({pictureNo + kFrameSlots, was});
-  was = onItsWay(w, h, rgba);
+  was = now;
   Surface own;
   own.color = texture;
   was.paint = paintSet(own);
@@ -1769,6 +2144,25 @@ void setTexture(int texture, int w, int h, const unsigned char* rgba) {
   }
   if (!pictureNo) sendNow();
   else sendIfMuch();
+}
+}  // namespace
+
+int makePacked(int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes) {
+  prepare();
+  const Tex t = packedOnItsWay(w, h, mips, how, blocks, bytes);
+  return t.img.image ? keep(t) : -1;
+}
+
+void setTexture(int texture, int w, int h, const unsigned char* rgba) { 
+  Tex t = onItsWay(w, h, rgba);
+  t.holes = holesIn(rgba, static_cast<size_t>(w) * static_cast<size_t>(h));
+  inItsPlace(texture, t);
+}
+
+bool setPacked(int texture, int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes) {
+  const Tex t = packedOnItsWay(w, h, mips, how, blocks, bytes);
+  if (!t.img.image) return false;
+  return inItsPlace(texture, t), true;
 }
 
 void freeTexture(int texture) {
@@ -1984,9 +2378,67 @@ void hide(int hider, int instances) {
   if (hider >= 0 && instances >= 0) hiding.push_back({hider, instances});
 }
 
+float halfToFloat(uint16_t h) {
+  const int e = h >> 10 & 31, m = h & 1023;
+  const float v = e == 0 ? std::ldexp(static_cast<float>(m), -24) : e == 31 ? 65504.0F : std::ldexp(static_cast<float>(m | 1024), e - 25);
+  return h & 0x8000 ? -v : v;
+}
+// How much brighter or darker to show the picture while the eyes get used to a
+// new place. What it settles on is always 1, so the painted look stays as it is.
+float eyes(const Scene& sc, int slot) {
+  static float used = 0, now = 0;  // both in doublings of light
+  static bool known = false;
+  static std::chrono::steady_clock::time_point last;
+  const auto t = std::chrono::steady_clock::now();
+  const float dt = std::clamp(std::chrono::duration<float>(t - last).count(), 0.0F, 0.1F);
+  last = t;
+  const int w = std::exchange(tinyW[slot], 0), h = tinyH[slot];
+  if (sc.adjust <= 0) return known = false, 1.0F;
+  if (w) {  // this slot's last picture is finished
+    const auto* p = static_cast<const uint16_t*>(tinyBuf[slot].map);
+    float sum = 0, all = 0;
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++, p += 4) {
+        const float dx = (static_cast<float>(x) + 0.5F) / static_cast<float>(w) - 0.5F, dy = (static_cast<float>(y) + 0.5F) / static_cast<float>(h) - 0.5F;
+        const float k = 1.2F - 2 * (dx * dx + dy * dy);  // the middle counts most
+        const float light = 0.30F * halfToFloat(p[0]) + 0.59F * halfToFloat(p[1]) + 0.11F * halfToFloat(p[2]);
+        sum += k * std::log2(std::clamp(light, 0.004F, 4.0F)), all += k;
+      }
+    now = sum / all;
+    if (!known) used = now, known = true;
+  }
+  if (!known) return 1.0F;
+  // Quicker towards the light than into the dark, as real ones are.
+  used += (now - used) * (1 - std::exp(-dt * (now > used ? 1.3F : 0.8F)));
+  const float off = now - used, felt = std::copysign(std::max(std::fabs(off) - 0.35F, 0.0F), off);  // a turn of the head is not felt
+  return std::exp2(std::clamp(felt * 0.55F * std::min(sc.adjust, 1.0F), -1.1F, 0.95F));
+}
+
+// Drivers put off some of their work until something is first drawn, and then
+// the picture stops for a moment. So every material is drawn at once at the
+// start, as a speck nobody can see.
+void drawEverythingOnce(const Scene& sc) {
+  Vertex v[3]{};
+  v[1].pos[0] = v[2].pos[1] = 1;
+  for (Vertex& q : v) q.normal[1] = 1;
+  const int speck = makeMesh({v, v + 3}, {0, 1, 2});
+  const float way[3] = {sc.look[0] - sc.eye[0], sc.look[1] - sc.eye[1], sc.look[2] - sc.eye[2]};
+  const float far = std::max(std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]), 1e-3F);
+  Instance at{};
+  for (int k = 0; k < 3; k++) at.rows[k * 5] = 1e-4F, at.rows[k * 4 + 3] = sc.eye[k] + way[k] / far;
+  const int where = makeInstances({at});
+  for (int i = 0; i < kMaterials; i++) {
+    Draw d;
+    d.mesh = speck, d.instances = where, d.material = static_cast<Material>(i);
+    if (d.material != Material::Mirror) add(d);
+  }
+}
+
 void render(const Scene& sc) {
   prepare();
+  addSea(sc);
   static int early = 0;
+  if (early == 0) drawEverythingOnce(sc);
   if (early < 4) Tyra::Platform::Pc::doing(early == 0 ? "sending the world to the card" : "drawing the first pictures"), early++;
   if (!sceneSetsReady) setGround(1, 1.0F, {0, 0, 0, 0});
   VkCommandBuffer cmd = outsidePass();
@@ -2061,7 +2513,7 @@ void render(const Scene& sc) {
   }
   // Starlight has no direction: it lifts the shade and the sky itself.
   const float starry = std::clamp(sc.starlight, 0.0F, 1.0F) * now.stars;
-  b.night[0] = starry, b.night[1] = 1 + 4.5F * starry;
+  b.night[0] = starry, b.night[1] = 1 + 4.5F * starry, b.night[2] = std::clamp(sc.meadow, 0.0F, 1.0F);
   for (int c = 0; c < 3; c++) now.top[c] *= 1 + 1.2F * starry, now.horizon[c] *= 1 + 1.5F * starry;
   // The light itself never lies flat, or shadows would run to the horizon.
   const V3 sun = unit({disc.x, std::max(disc.y, 0.16F), disc.z});
@@ -2074,7 +2526,24 @@ void render(const Scene& sc) {
   proj.m[5] = 1.0F / tanY;
   proj.m[11] = -1.0F;
   proj.m[14] = nearAt;
-  b.viewProj = mul(proj, lookAt(eye, {sc.look[0], sc.look[1], sc.look[2]}, {0, 1, 0}));
+  const M4 looks = lookAt(eye, {sc.look[0], sc.look[1], sc.look[2]}, {0, 1, 0});
+  const M4 straight = mul(proj, looks);
+  // Each picture from a slightly other spot inside its dots, evenly spread.
+  const bool steady = sc.steady && scale < 1.0F;
+  float shift[2] = {0, 0};
+  if (steady) {
+    static uint32_t turn = 0;
+    const auto many = static_cast<uint32_t>(std::ceil(8 / (scale * scale)));
+    turn = (turn + 1) % many;
+    for (int k = 0; k < 2; k++) {
+      const uint32_t base = k ? 3 : 2;
+      float part = 1;
+      for (uint32_t n = turn + 1; n; n /= base) part /= static_cast<float>(base), shift[k] += part * static_cast<float>(n % base);
+      shift[k] -= 0.5F;
+    }
+    proj.m[8] = -2 * shift[0] / static_cast<float>(drawW), proj.m[9] = 2 * shift[1] / static_cast<float>(drawH);
+  }
+  b.viewProj = mul(proj, looks);
   b.invViewProj = inverse(b.viewProj);
   const float ends[4] = {nearAt, 14.0F, 55.0F, 220.0F};
   // The far shadow maps take turns: what they show hardly moves from one picture
@@ -2145,13 +2614,21 @@ void render(const Scene& sc) {
   }
   if (sc.wind[0] == 0 && sc.wind[1] == 0) set4(b.wind, 0.87F, 0.49F, 6.6F * sc.time, 3.6F * sc.time);
   else set4(b.wind, sc.wind[0], sc.wind[1], sc.blown[0], sc.blown[1]);
+  set4(b.sea, sc.sea.x, sc.sea.z, sc.sea.out[0], sc.sea.out[1]);
+  float runs[2];
+  seaWays(sc.sea, runs);
+  set4(b.seaMore, std::max(sc.sea.high, 0.0F), runs[0], runs[1], 0);
   // Every lamp near enough to matter, once the light goes or where it never
   // came, and for each square of the world the ones that reach it.
   static LampMap lamps;
   lamps.make(sc.lamps, sc.lampColors, sc.eye, dusk > 0 || shut > 0);
+  lampPass.choose(sc, lamps.all, b, dusk, shut);
   counted.lamps = static_cast<int>(lamps.all.size() / 8);
   give(lampBuf[slot], sceneSet[slot], 4, lamps.all.data(), lamps.all.size() * 4);
   give(lampMap[slot], sceneSet[slot], 5, lamps.map.data(), lamps.map.size() * 4);
+  static Ripples ripples;
+  ripples.pass(sc.time, sc.player, sc.stirs);
+  give(rippleBuf[slot], sceneSet[slot], 6, ripples.out.data(), ripples.out.size() * 4);
   set4(b.lampAt, lamps.x, lamps.z, 0, 0);
   set4(b.cloud, now.cloud[0], now.cloud[1], now.cloud[2], static_cast<float>(counted.lamps));
   set4(b.player, sc.player[0], sc.player[1], sc.player[2], sc.grassRadius);
@@ -2161,23 +2638,27 @@ void render(const Scene& sc) {
        now.stars);
   const bool hides = sc.hide && sc.cull && !hiding.empty();
   if (hides) drawHidden(sc, b.viewProj);
-  const Eye seen{sidesOf(b.viewProj), eye, sc.detail, sc.cull, std::max(sc.fade, 1e-4F), hides ? &hidden : nullptr};
+  const Eye seen{sidesOf(b.viewProj), eye, sc.detail, sc.cull, std::max(sc.fade, 1e-4F), hides ? &hidden : nullptr, VK_NULL_HANDLE, true, sc.depthFirst};
   // What mirrors and water show. Their pictures follow the 3D's own size.
   chooseMirrors(sc, b.viewProj, seen);
   const float share = std::clamp(sc.reflections, 0.0F, 1.0F);
   sizeMirrors(cmd, share > 0 ? std::clamp(sc.mirrors, 0, kMirrorPictures) : 0, std::min(share * 2, 1.0F));
   for (MirrorView& v : mirrorViews) {
-    const float size = v.water ? share : std::min(share * 2, 1.0F);
+    const float size = v.door ? 1.0F : v.water ? share : std::min(share * 2, 1.0F);
     v.w = std::clamp(static_cast<int>(static_cast<float>(drawW) * size), 1, mirrorW);
     v.h = std::clamp(static_cast<int>(static_cast<float>(drawH) * size), 1, mirrorH);
   }
   counted.mirrors = static_cast<int>(mirrorViews.size());
-  set4(b.mirrorMore, -1, std::clamp(sc.waves, 0.0F, 3.0F), static_cast<float>(mirrorMips - 1), 0);
+  set4(b.mirrorMore, -1, std::clamp(sc.waves, 0.0F, 3.0F), static_cast<float>(mirrorMips - 1), std::clamp(std::hypot(sc.wind[0], sc.wind[1]) * 1.4F - 0.14F, 0.0F, 1.0F));
   for (size_t k = 0; k < mirrorViews.size(); k++) {
     SceneBlock m = b;
     const MirrorView& v = mirrorViews[k];
     m.viewProj = v.viewProj, m.invViewProj = inverse(v.viewProj);
     set4(m.eye, v.eye.x, v.eye.y, v.eye.z, sc.time);
+    if (v.door) {  // grass grows round whoever looks
+      const V3 on = placed(draws[v.draw].leads, {sc.player[0], sc.player[1], sc.player[2]});
+      set4(m.player, on.x, on.y, on.z, sc.grassRadius);
+    }
     std::copy(v.plane, v.plane + 4, m.clip);
     std::memcpy(mirrorBuf[slot][k].map, &m, sizeof(m));
   }
@@ -2188,7 +2669,11 @@ void render(const Scene& sc) {
     set4(b.mirrorSize[k], usedX / static_cast<float>(drawW), usedY / static_cast<float>(drawH), usedX - 1.0F / static_cast<float>(mirrorW), usedY - 1.0F / static_cast<float>(mirrorH));
   }
   std::memcpy(sceneBuf[slot].map, &b, sizeof(b));
+  const int nowJoints = static_cast<int>(joints.size() / 16);
+  if (steady) joints.insert(joints.end(), stoodJoints.begin(), stoodJoints.end());
   give(jointBuf[slot], sceneSet[slot], 3, joints.data(), joints.size() * 4);
+  joints.resize(static_cast<size_t>(nowJoints) * 16);
+  movers.clear();
   stands.clear();
   for (const Draw& q : draws) {
     const Mesh& m = meshes[q.mesh];
@@ -2208,8 +2693,24 @@ void render(const Scene& sc) {
                          VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
   }
   streamUsed = 0;
+  // What each view shows, on several cores at once.
+  looksNow = 0;
+  size_t lookOf[kCascades] = {};
+  for (int i = 0; i < kCascades; i++)
+    if (redraw[i]) lookOf[i] = looksNow, newLook(i, {sidesOf(b.shadow[i]), eye, sc.detail * (i && pace.strained && sc.renderScale <= 0 ? 0.6F : 1.0F), sc.cull, std::max(sc.fade, 1e-4F)});
+  const size_t mirrorLooks = looksNow;
+  // Simpler shapes will do in a mirror.
+  for (size_t k = 0; k < mirrorViews.size(); k++) {
+    const MirrorView& v = mirrorViews[k];
+    newLook(-1, {sidesOf(v), v.eye, sc.detail * (v.door ? 1.0F : 0.6F), sc.cull, std::max(sc.fade, 1e-4F), nullptr, mirrorSet[slot][k], !v.water, sc.depthFirst});
+  }
+  const size_t mainLook = looksNow;
+  newLook(-1, seen);
+  chooseAll();
 
-  // --- sun shadows
+  // --- the shadows of lamps, then the sun's
+  lampPass.draw(cmd, slot, std::max(sc.lampSides, 1), pictureNo);
+  counted.lampShadows = lampPass.shades.inUse(), counted.lampSides = lampPass.sides;
   barrier(cmd, shadowMap.image, VK_IMAGE_ASPECT_DEPTH_BIT,
           drawnOnce ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
           VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
@@ -2228,7 +2729,7 @@ void render(const Scene& sc) {
     ri.pDepthAttachment = &d;
     vkCmdBeginRendering(cmd, &ri);
     view(cmd, kShadowSize, kShadowSize, false);
-    drawList(cmd, slot, i, false, {sidesOf(b.shadow[i]), eye, sc.detail * (i && pace.strained && sc.renderScale <= 0 ? 0.6F : 1.0F), sc.cull, std::max(sc.fade, 1e-4F)});
+    drawList(cmd, slot, i, false, views[lookOf[i]]);
     vkCmdEndRendering(cmd);
   }
   barrier(cmd, shadowMap.image, VK_IMAGE_ASPECT_DEPTH_BIT,
@@ -2250,6 +2751,7 @@ void render(const Scene& sc) {
       same[q - 1].srcBinding = same[q - 1].dstBinding = q, same[q - 1].descriptorCount = 1;
     }
     vkUpdateDescriptorSets(device(), 0, nullptr, kFirstMirror - 1, same);
+    bindImage(mirrorSet[slot][k], kLampShadeAt, shadowSampler, lampPass.map.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     barrier(cmd, mirrorPic[k].image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, kColor, 0, 1);
     barrier(cmd, mirrorPic[k].image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1);
     barrier(cmd, mirrorDepth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
@@ -2275,18 +2777,24 @@ void render(const Scene& sc) {
     const VkRect2D cut{{x0, y0}, {static_cast<uint32_t>(std::min(x1, seenW) - std::min(x0, seenW - 1)), static_cast<uint32_t>(std::min(y1, seenH) - std::min(y0, seenH - 1))}};
     vkCmdSetScissor(cmd, 0, 1, &cut);
     const int drawn = counted.drawn, skipped = counted.skipped;
-    // Simpler shapes will do.
-    const Eye own{sidesOf(v), v.eye, sc.detail * 0.6F, sc.cull, std::max(sc.fade, 1e-4F), nullptr, mirrorSet[slot][k], !v.water};
-    drawList(cmd, slot, -1, false, own);
+    Look& mine = views[mirrorLooks + k];
+    const Eye& own = mine.eye;
+    vkCmdSetFrontFace(cmd, v.door ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE);
+    drawList(cmd, slot, -1, false, mine);
     drawMirrors(cmd, slot, own, false);
     const VkDescriptorSet sets[2] = {own.set, texs[static_cast<size_t>(whiteTex)].paint};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 0, nullptr);
-    if (sc.mirrorGrass) drawGrass(cmd, sc, {sc.grassRadius * 2.2F, 0.01F, side}, own);
+    if (v.door) {
+      const V3 on = placed(draws[v.draw].leads, {sc.player[0], sc.player[1], sc.player[2]});
+      const float round[3] = {on.x, on.y, on.z};
+      drawGrass(cmd, sc, {sc.grassRadius * 0.55F, 0, side}, own, round);
+      drawGrass(cmd, sc, {sc.grassRadius * 2.2F, sc.grassRadius * 0.55F, side}, own, round);
+    } else if (sc.mirrorGrass) drawGrass(cmd, sc, {sc.grassRadius * 2.2F, 0.01F, side}, own);
     const Push plain{-1, -1, 0, 0, {}, {}, {}};
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(plain), &plain);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pSkySeen);
     vkCmdDraw(cmd, 3, 1, 0, 0);
-    drawList(cmd, slot, -1, true, own);
+    drawList(cmd, slot, -1, true, mine);
     vkCmdEndRendering(cmd);
     counted.drawn = drawn, counted.skipped = skipped;  // those count the main view
     barrier(cmd, mirrorPic[k].image, VK_IMAGE_ASPECT_COLOR_BIT, kColor, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1);
@@ -2340,7 +2848,7 @@ void render(const Scene& sc) {
   ri.pDepthAttachment = &d;
   vkCmdBeginRendering(cmd, &ri);
   view(cmd, drawW, drawH, true);
-  drawList(cmd, slot, -1, false, seen);
+  drawList(cmd, slot, -1, false, views[mainLook]);
   drawMirrors(cmd, slot, seen, true);
   const VkDescriptorSet sets[2] = {sceneSet[slot], texs[whiteTex].paint};
   vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2,
@@ -2357,8 +2865,67 @@ void render(const Scene& sc) {
   mark(cmd);
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pSky);
   vkCmdDraw(cmd, 3, 1, 0, 0);
-  drawList(cmd, slot, -1, true, seen);
+  drawList(cmd, slot, -1, true, views[mainLook]);
   vkCmdEndRendering(cmd);
+  // Which way moving bodies went, where one sees them. Everything else stands
+  // still: how far that went follows from the camera alone.
+  if (steady) {
+    barrier(cmd, flatDepth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    barrier(cmd, ways.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, kColor);
+    VkRenderingAttachmentInfo to{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}, deep{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    to.imageView = ways.view, to.imageLayout = kColor;
+    to.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, to.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    deep.imageView = flatDepth.view, deep.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    deep.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, deep.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    ri.pColorAttachments = &to, ri.pDepthAttachment = &deep;
+    vkCmdBeginRendering(cmd, &ri);
+    view(cmd, drawW, drawH, true);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pWays);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, wayLayout, 0, 1, &sceneSet[slot], 0, nullptr);
+    std::map<std::pair<int, int>, Stood> now_;
+    std::map<int, int> many;
+    for (const Draw& q : draws)
+      if (q.skin >= 0 && groups[q.instances].list.size() == 1) now_[{q.mesh, many[q.mesh]++}] = {q.skin, groups[q.instances].list[0]};
+    // Whose joints are whose: the same mesh, the same turn, and not far off.
+    std::map<size_t, const Stood*> was;
+    many.clear();
+    for (size_t k = 0; k < draws.size(); k++) {
+      const Draw& q = draws[k];
+      if (q.skin < 0 || groups[q.instances].list.size() != 1) continue;
+      const auto it = stood.find({q.mesh, many[q.mesh]++});
+      if (it == stood.end() || static_cast<size_t>(it->second.skin + 1) * 16 > stoodJoints.size()) continue;
+      const auto place = [](const Instance& at, const float* joint) {
+        V3 p;
+        float* to_[3] = {&p.x, &p.y, &p.z};
+        for (int r = 0; r < 3; r++) *to_[r] = at.rows[r * 4] * joint[12] + at.rows[r * 4 + 1] * joint[13] + at.rows[r * 4 + 2] * joint[14] + at.rows[r * 4 + 3];
+        return p;
+      };
+      const V3 off = sub(place(groups[q.instances].list[0], &joints[static_cast<size_t>(q.skin) * 16]), place(it->second.at, &stoodJoints[static_cast<size_t>(it->second.skin) * 16]));
+      if (dot(off, off) < 4) was[k] = &it->second;
+    }
+    Went w{};
+    w.shift[0] = 2 * shift[0] / static_cast<float>(drawW), w.shift[1] = -2 * shift[1] / static_cast<float>(drawH);
+    w.view = lastStraight;
+    for (const Mover& q : movers) {
+      const auto it = was.find(q.draw);
+      if (it == was.end()) continue;
+      w.skin = draws[q.draw].skin, w.was = nowJoints + it->second->skin;
+      std::memcpy(w.rows, it->second->at.rows, sizeof w.rows);
+      vkCmdPushConstants(cmd, wayLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof w, &w);
+      const Mesh& m = meshes[static_cast<size_t>(q.mesh)];
+      const VkBuffer bufs[2] = {blocks[static_cast<size_t>(m.v.block)].buffer, streams[slot].buf.buffer};
+      const VkDeviceSize offs[2] = {m.v.at, q.at * sizeof(Instance)};
+      vkCmdBindVertexBuffers(cmd, 0, 2, bufs, offs);
+      vkCmdBindIndexBuffer(cmd, blocks[static_cast<size_t>(m.i.block)].buffer, m.i.at, VK_INDEX_TYPE_UINT32);
+      vkCmdDrawIndexed(cmd, m.count, 1, 0, 0, 0);
+    }
+    vkCmdEndRendering(cmd);
+    barrier(cmd, ways.image, VK_IMAGE_ASPECT_COLOR_BIT, kColor, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    stood = std::move(now_), stoodJoints = joints;
+  } else {
+    stood.clear(), stoodJoints.clear();
+  }
+  lastStraight = straight;
   mark(cmd);
 
   // --- glow and tone mapping, into the engine's frame
@@ -2367,6 +2934,66 @@ void render(const Scene& sc) {
   barrier(cmd, hdr.image, VK_IMAGE_ASPECT_COLOR_BIT, kColor,
           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
   blitMips(cmd, hdr.image, drawW, drawH, hdrMips);
+  FinishBlock f{};
+  f.how[0] = eyes(sc, slot);
+  if (sc.adjust > 0) {
+    const auto level = static_cast<uint32_t>(hdrMips - 1);
+    tinyW[slot] = std::max(drawW >> level, 1), tinyH[slot] = std::max(drawH >> level, 1);
+    if (const int need = tinyW[slot] * tinyH[slot] * 8; need > tinyRoom[slot]) {
+      if (tinyBuf[slot].buffer) vkDestroyBuffer(device(), tinyBuf[slot].buffer, nullptr), vkFreeMemory(device(), tinyBuf[slot].memory, nullptr);
+      tinyBuf[slot] = hostBuf(static_cast<VkDeviceSize>(need), VK_BUFFER_USAGE_TRANSFER_DST_BIT), tinyRoom[slot] = need;
+    }
+    barrier(cmd, hdr.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, level, 1);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+    c.imageExtent = {static_cast<uint32_t>(tinyW[slot]), static_cast<uint32_t>(tinyH[slot]), 1};
+    vkCmdCopyImageToBuffer(cmd, hdr.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tinyBuf[slot].buffer, 1, &c);
+    barrier(cmd, hdr.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, level, 1);
+    VkMemoryBarrier2 m{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    m.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT, m.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    m.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT, m.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    VkDependencyInfo d2{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    d2.memoryBarrierCount = 1, d2.pMemoryBarriers = &m;
+    vkCmdPipelineBarrier2(cmd, &d2);
+  }
+  M4 before;       // from this picture to the last
+  bool follows = false;
+  {
+    // Where everything was on the last picture; after a leap to elsewhere, or
+    // while time stands still, nothing has moved.
+    static M4 lastView;
+    static V3 lastEye{1e9F, 0, 0};
+    static float lastTime = 0;
+    const float passed = sc.time - lastTime, went = std::hypot(eye.x - lastEye.x, eye.y - lastEye.y, eye.z - lastEye.z);
+    follows = passed >= 0 && passed < 0.25F && went < 4;
+    before = mul(lastView, inverse(straight));
+    const bool goes = sc.motion > 0 && passed > 0 && follows;
+    if (goes) f.before = before;
+    // The shutter stays open as long at any number of pictures a second.
+    f.how[1] = goes ? std::min(sc.motion, 1.0F) * std::min(1.0F, 0.016F / passed) : 0.0F;
+    lastView = straight, lastEye = eye, lastTime = sc.time;
+  }
+  f.how[2] = std::fmod(sc.time, 628.3F), f.how[3] = std::clamp(sc.heat, 0.0F, 1.0F);
+  f.more[0] = std::clamp(sc.bounce, 0.0F, 1.0F);
+  f.more[1] = nearAt / (std::hypot(sc.player[0] - eye.x, sc.player[1] + 1 - eye.y, sc.player[2] - eye.z) + 1.3F);
+  f.more[3] = aspect;
+  f.lens[0] = tanY * aspect, f.lens[1] = tanY, f.lens[2] = nearAt, f.lens[3] = steady ? 1.0F : 0.0F;
+  {
+    std::vector<std::pair<float, std::array<float, 4>>> near;
+    for (size_t k = 0; k + 3 < sc.hot.size(); k += 4) {
+      const float p[4] = {sc.hot[k], sc.hot[k + 1], sc.hot[k + 2], 1};
+      float at[4] = {0, 0, 0, 0};
+      for (int r = 0; r < 4; r++)
+        for (int e = 0; e < 4; e++) at[r] += b.viewProj.m[e * 4 + r] * p[e];
+      if (at[3] < 0.3F || at[3] > 40) continue;
+      near.push_back({at[3], {at[0] / at[3] * 0.5F + 0.5F, 0.5F - at[1] / at[3] * 0.5F, sc.hot[k + 3] / at[3] / tanY * 0.5F, nearAt / at[3]}});
+    }
+    std::sort(near.begin(), near.end());
+    const size_t many = std::min<size_t>(near.size(), 8);
+    for (size_t k = 0; k < many; k++) std::copy(near[k].second.begin(), near[k].second.end(), f.hot[k]);
+    f.more[2] = static_cast<float>(many);
+  }
+  std::memcpy(finishBuf[slot].map, &f, sizeof f);
   const auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
   const float* extra = nullptr;
   uint32_t extraSize = 32;
@@ -2401,6 +3028,8 @@ void render(const Scene& sc) {
   };
   const float sizes[4] = {static_cast<float>(drawW), static_cast<float>(drawH),
                           static_cast<float>(width), static_cast<float>(height)};
+  const VkDescriptorSet others[2] = {pairSet, finishSet[slot]};
+  static VkImage bouncedNew = VK_NULL_HANDLE;
   // Shade in corners and rays of sunlight, at half the size.
   float sunU = 0.5F, sunV = 0.5F, sunThere = 0;
   {
@@ -2417,14 +3046,19 @@ void render(const Scene& sc) {
     }
     sunU = u, sunV = v;
     sunThere = at[3] > 0.05F && isDay && std::max({-u, u - 1, -v, v - 1}) < 0 ? 1 - std::min(sc.clouds, 1.0F) : 0.0F;
-    const float lens[8] = {tanY * aspect, tanY, nearAt, rays, u, v, rays, 0};
+    const float lens[8] = {tanY * aspect, tanY, nearAt, std::clamp(sc.corners, 0.0F, 1.0F), u, v, rays, std::clamp(sc.beams, 0.0F, 4.0F)};
     const int halfW = std::max(width / 2, 1), halfH = std::max(height / 2, 1);
     const int partW = std::clamp(drawW / 2, 1, halfW), partH = std::clamp(drawH / 2, 1, halfH);
     extra = lens;
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, airLayout, 1, 1, &sceneSet[slot], 0, nullptr);
     into(corner, partW, partH, pCorner, depthSet, sizes);
     extra = nullptr;
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 1, 1, &pairSet, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 1, 2, others, 0, nullptr);
     into(soft, partW, partH, pSoften, cornerSet, sizes);
+    if (f.more[0] > 0) into(bounced, std::clamp(drawW / 4, 1, std::max(width / 4, 1)), std::clamp(drawH / 4, 1, std::max(height / 4, 1)), pBounce, toneSet, sizes);
+    else if (bouncedNew != bounced.image)  // read by nobody, but it must be readable
+      barrier(cmd, bounced.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    bouncedNew = bounced.image;
   }
   // Low sun colours the rays most.
   const float strong = 0.16F + 0.30F * std::clamp(1 - disc.y * 1.6F, 0.0F, 1.0F);
@@ -2437,14 +3071,33 @@ void render(const Scene& sc) {
   if (scale < 1.0F) {
     into(small, drawW, drawH, pToneSmall, toneSet, sizes);
     extra = nullptr;
-    into(big, width, height, pUpscale, smallSet, sizes);
+    if (steady) {
+      float more[20];
+      std::memcpy(more, before.m, 64);
+      const float rest[4] = {shift[0], shift[1], keptThere && follows ? 1.0F : 0.0F, 0};
+      std::memcpy(more + 16, rest, sizeof rest);
+      const int past = keptNow;
+      keptNow ^= 1;
+      if (!keptThere)  // read by nobody, but it must be readable
+        barrier(cmd, kept[past].image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 1, 1, &pastSet[past], 0, nullptr);
+      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 2, 1, &finishSet[slot], 0, nullptr);
+      extra = more, extraSize = sizeof more;
+      into(kept[keptNow], width, height, pSteady, smallSet, sizes);
+      extra = nullptr;
+    } else {
+      into(big, width, height, pUpscale, smallSet, sizes);
+    }
     cmd = framePass();
-    fullScreen(pSharpen, bigSet, sizes);
+    const float sharp = steady ? 0.0F : 0.35F;  // 0 is the most
+    extra = &sharp, extraSize = sizeof sharp;
+    fullScreen(pSharpen, steady ? keptSet[keptNow] : bigSet, sizes);
   } else {
     cmd = framePass();
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 1, 1, &pairSet, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 1, 2, others, 0, nullptr);
     fullScreen(pTone, toneSet, sizes);
   }
+  keptThere = steady;
   mark(cmd);
   if (!screenList.empty()) {
     Stream& t = screenBuf[slot];
@@ -2465,7 +3118,18 @@ void render(const Scene& sc) {
     view(cmd, width, height, false);
     const float map[4] = {2.0F / static_cast<float>(width), 2.0F / static_cast<float>(height), -1, -1};
     vkCmdPushConstants(cmd, toneLayout, stages, 0, 16, map);
+    size_t pictures = 0;
     for (const ScreenBatch& b : screenBatches) {
+      if (b.page < -1) {  // it may be another image with every frame
+        const Tex& t2 = texs[static_cast<size_t>(-2 - b.page)];
+        if (!t2.img.image) continue;
+        if (pictures == pictureSets[slot].size()) pictureSets[slot].push_back(newSet(texLayout));
+        const VkDescriptorSet set = pictureSets[slot][pictures++];
+        bindImage(set, 0, toneSampler, t2.img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 0, 1, &set, 0, nullptr);
+        vkCmdDraw(cmd, b.count, 1, b.first, 0);
+        continue;
+      }
       const int tex = b.page < 0 ? whiteTex : fontPages[static_cast<size_t>(b.page)].texture;
       const auto [set, fresh] = screenSets.try_emplace(tex);  // font pages: never let go of
       if (fresh) {

@@ -45,6 +45,14 @@ class HidePicture {
     for (size_t k = 0; k + 2 < corners.size(); k += 3) triangle(moved[corners[k]], moved[corners[k + 1]], moved[corners[k + 2]]);
   }
 
+  // What another one drew of the same view.
+  void join(const HidePicture& o) {
+    std::vector<float>& mine = levels[0].near;
+    const std::vector<float>& its = o.levels[0].near;
+    for (size_t k = 0; k < mine.size(); k++) mine[k] = std::max(mine[k], its[k]);
+    triangles += o.triangles;
+  }
+
   // After the last add(): each level keeps the furthest of the four below it.
   void finish() {
     for (size_t l = 1; l < levels.size(); l++) {

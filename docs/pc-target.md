@@ -143,6 +143,18 @@ validation layers.
   `TYRA_PC_PACE="raiseAt=0.9 window=8"` or `M::tunePace`. Tests: `cmake --build
   <folder> --target tyra-pc-test-pace`, then run it. Tuned on numbers from a
   Radeon RX 6800 at 4K and 120 Hz.
+- `keepShaders("shaders-made.bin")` before the first `render()` keeps what the
+  driver made of the shaders, so that only the first start waits for it. All of
+  them are made at the start, on every core, and each material is drawn once as
+  a speck: nothing stops the picture when it is first seen.
+- What each view shows is chosen on several cores (`pc_modern_crew.hpp`);
+  `stats().sortMs` and `hideMs` say how long that took.
+- `Scene::beams`: mist catches the light of the sun and of lamps.
+- **Packed pictures.** `M::makePacked(w, h, mips, M::Packed::BC7, blocks, bytes)`
+  takes what a `.dds` file holds after its header, the largest size first. 265
+  pictures up to 4096 wide load in a few seconds that way. It answers -1 on a
+  card without them (phones; `M::packs()` tells beforehand), so keep a plain one
+  for that case. `setPacked` puts one in the place of another, as `setTexture`.
 - **A pipeline for each material.** `kMaterial` in `modern_common.glsl` leaves out
   of the big mesh shader what a material doesn't need; use `MATERIAL` there, not
   `p.material`. `noise()` reads its random numbers from a small picture
@@ -175,13 +187,35 @@ validation layers.
   for 32 thousand triangles and ten thousand things; `Stats::hidden` and
   `Stats::hideMs` tell. Without a hider nothing changes. Test:
   `tools/verify-hide-picture.cpp`.
+- **What is in front, first.** With `Scene::depthFirst` the things in view are
+  drawn into the depth before anything is coloured, so a dot is coloured once
+  and not once for everything behind it: 1 = things without holes, which need
+  no picture for it, 2 = leaves, cut-out pictures and things fading in or out
+  too (`modern_first.frag`, which must leave out the same dots as
+  `modern_mesh.frag`). Whether a picture has holes is looked up when it is made
+  (`src/pc_modern_holes.hpp`; test: `tools/verify-holes.cpp`). The picture is
+  the same to the dot. It costs each triangle in view a second time: worth it
+  where much stands behind much or many lamps shine. Off by default. What
+  mirrors and water show follows the same setting. In the detailed street of 3
+  million triangles in view a dot was coloured 3.4 times without it. On an RX
+  6800 at 3840 x 2160 the evening went from 77.5 frames a second to 92.3 (1) and
+  94.2 (2).
 - **Day and night.** `Scene::hour` places the sun or moon and colours sky,
   light, fog and water. `Scene::lamps` shine at night
   and in the dark, each in its own colour (`Scene::lampColors`), as many as
   there are within 250 m: the world is cut into 8 m squares and a dot asks only
   for the lamps that reach its square (`src/pc_modern_lamps.hpp`; test:
-  `tools/verify-lamp-map.cpp`). What costs is how many overlap in one spot.
-  Lamps cast no shadows.
+  `tools/verify-lamp-map.cpp`). A square with more than six is cut again into
+  blocks of 2 m. What costs is how many overlap in one spot.
+  `Scene::lampShadows` (0..8, 0 by default) lets the few that matter most in
+  the picture throw shadows, each into six small pictures of 512 dots a side
+  (48 MB on the card once any are asked for). A side is drawn anew only when
+  something in it moved, at most `Scene::lampSides` a picture, and shadows come
+  and go softly as one walks past more lamps than that. Land casts none, and a
+  lantern or lamp post isn't in the way of its own light; a spot is a flame, so put the lamp
+  where the flame is. `Stats::lampShadows` and `lampSides` tell what was done.
+  Which and when: `src/pc_modern_lamp_shade.hpp` (test:
+  `tools/verify-lamp-shade.cpp`); drawing them: `src/pc_modern_lamp_pass.hpp`.
 - **Pictures while playing.** `makeTexture` no longer waits for the card: the
   picture travels with the next `render()`. `setTexture` puts another one in
   its place (a small one first, the sharp one when somebody comes near), and
@@ -214,10 +248,46 @@ validation layers.
   the names for `surfaceType("wood")` live in `src/pc_style.hpp`, and
   `makeSurface` adds pictures for colour, bumps, roughness/metal and glow.
   [The painterly rules](pc-style.md) say which numbers to stay inside.
+- **Patterns.** In the shaders `patchy()` is `fbm()` made up beforehand, for a
+  fraction of the work: take it for colours, and `fbm()` for waves and clouds.
+- **Glass.** `Material::Clear` is seen through: panes, bottles, lamp covers.
+  `surfaceType("glass")` is clear; less `Surface::through` makes it milky, the
+  tint colours what isn't clear. It catches the sky, passing clouds, the sun and
+  lamps, more the flatter one looks at it. With `through` 0 the picture's alpha
+  says what is there, with soft edges: stains on a wall, lace, a torn poster.
+  Clear things are drawn the furthest first, one draw after the other, never
+  hide anything behind them and throw no shadow. What stands opposite isn't seen
+  in them: that takes `Material::Mirror`.
+- **Flat stand-ins for far trees.** `makeStandIn` (`pc_modern_stand.hpp`) draws
+  a tree from eight sides while loading and gives a card of two triangles that
+  turns to the eye, or to the sun for its shadow. Make it the last `Draw::lod`
+  of the leaves, put its surface on that same Draw, and let the trunk end
+  (`gone`) where it begins. Light, autumn, bare winter branches and snow stay
+  as on the real tree. The trunk has to stand at x = z = 0.
+- **Scaling up over time.** With `Scene::steady`, a picture drawn smaller than
+  the window is put together from the last few, each drawn from a slightly
+  other spot (`modern_steady.frag`), instead of FSR 1 guessing from one. The
+  world is followed by the camera's own movement; every body with joints that
+  is drawn once is drawn a second time into a small picture of which way each
+  spot went (`modern_ways`). Smoke, sparks and whatever has just come out from
+  behind something take only the present. At half size it is closer to a
+  full-size picture than FSR 1, standing (27.7 against 27.0 dB) and turning
+  (27.2 against 27.0). Things without joints that move, and grass in the wind,
+  are not followed and get a little softer.
+- **Light that lives.** `Scene::bounce` lets lit walls and ground shine back on
+  what is beside them, from the picture itself; `Scene::adjust` dazzles for a
+  moment after a dark place (it always settles on the painted look);
+  `Scene::motion` smears what moves past, never what is as near as `player`;
+  `Scene::hot` and `heat` make the air tremble over fires and far, hot land.
+  All are off by default.
+- **Light from below** has the land's colour: grass green, straw, snow. In a
+  town of stone or indoors set `Scene::meadow` to 0, or every wall turns green.
 - **Soft particles.** `Material::Haze` draws smoke, sparks, drops, flames and
   bubbles as cards that never write depth: one mesh from `makeCard()`, one
   instance from `card()` for each, the furthest first. Smoke is lit like
-  everything else; `shining` ones only add their light.
+  everything else; `shining` ones only add their light. Four kinds needn't face
+  the camera: a paw print and a ring on water lie flat, leaves and wings turn
+  any way (`Card::Print`, `Ripple`, `Leaf`, `Wing`).
 - **Land that loads as you go.** `Material::Land` meshes read a ground picture
   that rolls with the player (`setGroundRolling`, `updateGround`), and meshes
   can come and go (`freeMesh`, `freeInstances`) without a pause.
@@ -232,7 +302,16 @@ validation layers.
   the picture up by `Scene::waves` (0 still, 1 a breeze, 2 a storm). Each of
   these is the scene drawn once more (`src/pc_modern_mirror.hpp`), so only
   `Scene::mirrors` of them, the largest on the screen, get a picture; the rest
-  show the sky's colours, as does a mirror seen in a mirror. `reflections` is
+  show the sky's colours, as does a mirror seen in a mirror.
+  Only the part of the screen the surface covers is drawn. A sheet of water is
+  looked at in pieces for that, and pieces behind a hider (`hide()`) don't
+  count: a river's sheet may run on under the land without costing more.
+  A mirror with `Draw::through` is a doorway instead: `leads` takes a spot at it
+  to the same spot at another place, and that place is what one sees in it, with
+  grass, at full size and also when `reflections` is 0. A doorway gets its
+  picture before any mirror. Things there have no sun shadows, those only lie
+  round the eye. Moving whoever goes through is up to the game; it moves the
+  camera only once the eye itself passes the doorway. `reflections` is
   the size of the pictures (0 = off), `mirrorGrass` adds grass to them, and
   `Stats::steps[5]` is what they cost. Water at other heights, curved metal and
   windows show no more than the sky yet.
@@ -245,6 +324,28 @@ validation layers.
   goes soft, and what is sharp keeps a clean edge. `Scene::flare` lets the sun
   play in the lens while nothing stands before it. All three are off by default
   and then cost nothing.
+- **The sea.** `Scene::sea` turns the water beyond a line on the map (a point
+  and the way out) into a sea: rolling waves that come in sets, stand up in the
+  shallows, break and leave a lace of foam, over sand that stays wet as far as
+  they reach. `high` is how high they are in metres (0 = no sea), `run` the way
+  they roll. The engine makes the mesh itself, finer near the eye, and leaves
+  it out where nobody can see it; the game only stops its own water at the
+  line. `M::seaHeight()` answers how high the water stands at a spot this
+  moment, so that swimmers, boats and barrels ride the waves one sees: it has
+  the same sums as `shaders/modern_sea.glsl`, so change both. Far waves are
+  part of the shading only, and the sea reflects in the picture `Scene::water`
+  already pays for.
+- **Moving water.** Name what touches the water in `Scene::stirs` (where, how
+  wide, how hard): what `falls` in makes ring after ring, what pushes with every
+  picture gets a wake. A square of 36 metres round the player really moves
+  (`src/pc_modern_ripples.hpp`, on the processor, and only while something
+  does). Gusts of `Scene::wind` make the waves of `Scene::waves` run over the
+  water in patches; with no wind set they are even, as before.
+- **Pictures on the screen.** `picture()` lays a texture over the 3D, among
+  `panel()` and `text()` in the order they were called: a map, a portrait, or,
+  with `sharp`, a small picture whose every dot stays a square. With
+  `setTexture()` before it, it can be another one every time, such as a little
+  old-console game inside the game.
 - **The time of year.** `Scene::spring`, `autumn`, `bare` and `snow`, each 0 to
   1 and 0 by default: fresher green with more flowers, turning leaves and
   straw, leaves fallen from the trees, and snow on whatever faces up. Nobody
@@ -334,7 +435,8 @@ where PCSX2 shows stone, and is on the list.
 | Split screen ([multiplayer.md](multiplayer.md)), OpenGL and Vulkan | Works (tested: the two-players example); scenes of the Modern path are not split |
 | Post effects, BLSS, particles | Not yet (`Platform::Pc::postFx` is the hook: a no-op on PC; the Xbox target draws bloom and grading there) |
 | Soak runs (`TYRAX_SOAK`, `soak.log`, crash and hang reports) | Works on Linux ([soak-runs.md](soak-runs.md)); the Windows half is written but not built |
-| Windows and macOS | Written for (the hardware shadow uses `VirtualAlloc` on Windows) but only Linux is tested |
+| Windows | Builds from Linux with MinGW-w64 (Vulkan) and runs under Wine; not tried on a real Windows PC. What the consoles' code takes for granted is in `shim/pc_windows.h` |
+| macOS | Written for, never tried |
 
 Linux is the main PC target: the game is a native Linux program using OpenGL,
 which every Linux graphics driver supports, the Steam Deck included.

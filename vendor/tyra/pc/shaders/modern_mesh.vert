@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "modern_common.glsl"
+#include "modern_sea.glsl"
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUV;
@@ -11,10 +12,20 @@ layout(location = 6) in vec4 iRow0;
 layout(location = 7) in vec4 iRow1;
 layout(location = 8) in vec4 iRow2;
 layout(location = 9) in vec4 iTint;
+// Drawn twice with Scene::depthFirst: both times at the very same place.
+invariant gl_Position;
 layout(location = 0) out vec3 vWorld;
 layout(location = 1) out vec3 vNormal;
 layout(location = 2) out vec2 vUV;
 layout(location = 3) out vec4 vColor;
+layout(location = 4) out vec2 vRest;  // how high up the body, however it stands; how thin it is there
+// One of the six sides of a lamp's box (src/pc_modern_lamp_shade.hpp).
+vec4 lampSide(int which, vec3 w) {
+  vec3 d = w - all.lamp[which / 6].at.xyz;
+  int side = which % 6, a = side / 2;
+  float z = side % 2 == 1 ? -d[a] : d[a];
+  return vec4(d[(a + 1) % 3] / kLampEdge, d[(a + 2) % 3] / kLampEdge, z - kLampNear, z);
+}
 void main() {
   vec4 q = vec4(aPos, 1.0);
   vec3 n = aNormal;
@@ -27,6 +38,20 @@ void main() {
     n = mat3(m) * n;
   }
   vec3 w = vec3(dot(iRow0, q), dot(iRow1, q), dot(iRow2, q));
+  bool far = p.material == 2 && aUV.x < 0.0;
+  vec3 turned = vec3(0.0);
+  if (far) {  // a tree's flat stand-in turns to whoever looks, or to the light
+    vec3 foot = vec3(iRow0.w, iRow1.w, iRow2.w), across = vec3(iRow0.x, iRow1.x, iRow2.x), up = vec3(iRow0.y, iRow1.y, iRow2.y);
+    vec3 to = p.cascade >= 0 ? s.sunDir.xyz : normalize(s.eye.xyz - foot - up * aPos.y);
+    float level = max(length(to.xz), 1e-4), size = length(across);
+    vec2 d = to.xz / level;
+    vec3 right = vec3(d.y, 0.0, -d.x);
+    // Seen from above it leans back some of the way, or it would look squashed.
+    vec3 lean = normalize(mix(vec3(0.0, 1.0, 0.0), vec3(-d.x * to.y, level, -d.y * to.y), 0.6));
+    w = foot + right * aPos.x * size + lean * aPos.y * length(up);
+    vec2 own = vec2(-iRow2.x, iRow0.x) / max(size, 1e-4);  // sine and cosine of its turn
+    turned = vec3(fract((atan(d.x, d.y) - atan(own.x, own.y)) / 6.2831853 + 1.0) * 8.0, own);
+  }
   if (p.wind > 0.0) {
     float t = s.eye.w;
     float amount = p.wind * aPos.y * 0.012;
@@ -35,9 +60,15 @@ void main() {
     // Hard wind holds it over to one side.
     w.xz += amount * 2.0 * s.wind.xy * max(length(s.wind.xy) - 1.0, 0.0);
   }
+  if (p.material == 3 && seaHere() && seaOut(w.xz) > 0.0) {
+    float deep = seaDeep(w.xz);
+    w.y += seaHigh(w.xz, deep, seaSteep(w.xz, deep), distance(w.xz, s.eye.xz), 1.0).x;
+  }
   vNormal = vec3(dot(iRow0.xyz, n), dot(iRow1.xyz, n), dot(iRow2.xyz, n));
+  if (far) vNormal = turned;
   vWorld = w;
   vUV = aUV;
+  vRest = vec2(aPos.y, p.skin >= 0 ? 1.0 - aColor.a : 0.0);
   vColor = vec4(aColor.rgb * iTint.rgb, iTint.a);  // a: see modern_fade.glsl
-  gl_Position = (p.cascade >= 0 ? s.shadow[p.cascade] : s.viewProj) * vec4(w, 1.0);
+  gl_Position = p.cascade >= 3 ? lampSide(p.cascade - 3, w) : (p.cascade >= 0 ? s.shadow[p.cascade] : s.viewProj) * vec4(w, 1.0);
 }
