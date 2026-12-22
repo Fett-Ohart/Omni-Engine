@@ -29,7 +29,9 @@ void main() {
   float size = g.y * grow;
   // None right against the camera, where one blade would fill the view.
   size *= smoothstep(0.8, 2.0, distance(s.eye.xyz, vec3(xz.x, g.x + 0.2, xz.y)));
-  if (size < 0.10 || hash(cell + 41.7) > g.y * 1.2) {
+  // Blades stick out of the snow, fewer and shorter the deeper it lies.
+  float under = s.season.w > 0.0 ? snowOn(vec3(xz.x, g.x + 0.02, xz.y), vec3(0.0, 1.0, 0.0)) : 0.0;
+  if (size < 0.10 || hash(cell + 41.7) > g.y * 1.2 || r1 < under * 0.55) {
     gl_Position = vec4(0, 0, -1, 1);
     vWorld = vNormal = vec3(0);
     vColor = vec4(0);
@@ -37,6 +39,8 @@ void main() {
   }
   float tall = (0.09 + 0.12 * r3) * (0.7 + 0.6 * patches) + meadow * (0.20 + 0.32 * r3);
   tall *= size;
+  tall *= mix(1.0, 0.55, under);
+  tall *= 1.0 - 0.25 * s.season.z;
   float wide = 0.0075 + 0.005 * r1 + meadow * 0.006 + off_ * 0.0006;
   if (inner > 0.0) {
     wide = 0.035 + off_ * 0.0011;
@@ -62,7 +66,7 @@ void main() {
   vec3 w = vec3(xz.x, g.x - 0.02, xz.y);
   // Flowers grow in company: a thin stem with a small wide head.
   float bloom = smoothstep(0.52, 0.66, noise(xz * 0.23 + 7.0)) * smoothstep(0.30, 0.55, noise(xz * 0.03 + 31.0));
-  bool flower = inner <= 0.0 && r1 > 1.0 - 0.055 * bloom;
+  bool flower = inner <= 0.0 && r1 > 1.0 - 0.055 * bloom * (1.0 + 2.2 * s.season.x) * (1.0 - s.season.y) * (1.0 - s.season.z);
   if (flower) {
     wide = c >= 4 ? 0.022 : 0.004;
     tall = max(tall * 1.2, 0.16 + 0.10 * r3);
@@ -83,6 +87,7 @@ void main() {
   vec3 tip = tint * vec3(1.32, 1.26, 1.10) + vec3(0.035, 0.03, 0.0) + meadow * vec3(0.05, 0.03, 0.0);
   tip = mix(tip, tint * 1.10, flat_ * 0.7);
   vColor = vec4(mix(tint * mix(0.80, 0.96, flat_), tip * (1.0 + 0.14 * mix(wind, smoothstep(0.45, 0.55, wind), flat_)), up), mix(up, 0.7, flat_));
+  vColor.rgb = mix(vColor.rgb, kSnow, under * mix(0.75, 0.25, up));
   if (flower && c >= 4) {
     float kind = noise(xz * 0.05 + 3.0);
     vColor.rgb = kind > 0.6 ? vec3(0.95, 0.93, 0.88) : kind > 0.4 ? vec3(0.96, 0.76, 0.22) : vec3(0.56, 0.52, 0.92);

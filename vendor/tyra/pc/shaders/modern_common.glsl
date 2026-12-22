@@ -20,6 +20,9 @@ layout(set = 0, binding = 0, std140) uniform SceneBlock {
   vec4 darkMore;   // x = balls in use, y = how far lamps shine outside them, 0..1
   // How cel shaded each kind is: built things, people, land and plants, sky.
   vec4 cel;
+  vec4 season;       // spring, autumn, leaves fallen, snow lying
+  vec4 roof[8];      // x, z, half width, half depth
+  vec4 roofMore[8];  // cosine and sine of its turn, height, 1 = in use
 } s;
 layout(set = 0, binding = 1) uniform sampler2DArrayShadow uShadow;
 layout(set = 0, binding = 2) uniform sampler2D uGround;
@@ -86,7 +89,30 @@ vec3 grassTint(vec2 xz) {
   float k = clamp(big * 1.15 - 0.08 + (mid - 0.5) * 0.35, 0.0, 1.0);
   // Drawn: three greens, in patches with an edge.
   k = mix(k, 0.30 + 0.28 * smoothstep(0.40, 0.42, k) + 0.28 * smoothstep(0.56, 0.58, k), drawn());
-  return mix(kGrassDeep, kGrassBright, k);
+  vec3 c = mix(kGrassDeep, kGrassBright, k);
+  c *= mix(vec3(1.0), kSpringGrass, s.season.x);
+  c = mix(c, kStraw * (0.75 + 0.55 * k), max(s.season.y * 0.70, s.season.z * 0.62));
+  return c;
+}
+// Out in the open, not under one of the roofs.
+bool outside(vec3 w) {
+  for (int i = 0; i < 8 && s.roofMore[i].w > 0.0; i++) {
+    vec2 d = w.xz - s.roof[i].xy, t = s.roofMore[i].xy;
+    vec2 q = abs(vec2(d.x * t.x - d.y * t.y, d.x * t.y + d.y * t.x));
+    if (q.x < s.roof[i].z && q.y < s.roof[i].w && w.y < s.roofMore[i].z) return false;
+  }
+  return true;
+}
+float darkness(vec3 w);
+// How much snow lies here, 0..1: first on what is flat, later on slopes too.
+float snowOn(vec3 w, vec3 n) {
+  float deep = s.season.w;
+  if (deep <= 0.0 || n.y < 0.2) return 0.0;
+  float uneven = (noise(w.xz * 1.9) - 0.5) * 0.22 + (noise(w.xz * 0.31) - 0.5) * 0.30;
+  float from = mix(1.05, 0.42, deep);
+  float lies = smoothstep(from, from + mix(0.22, 0.10, drawn()), n.y + uneven * (1.0 - deep * 0.55));
+  if (lies <= 0.0 || !outside(w)) return 0.0;
+  return lies * (1.0 - darkness(w));
 }
 
 float sunlight(vec3 w, vec3 n) {

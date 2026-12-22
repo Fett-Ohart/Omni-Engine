@@ -159,7 +159,8 @@ struct SceneBlock {
   M4 viewProj, invViewProj, shadow[3];
   float eye[4], sunDir[4], sunColor[4], skyTop[4], skyHorizon[4], cascade[4],
       player[4], world[4], cloud[4], disc[4], lamp[8][4],
-      dark[16][4], darkHow[16], darkMore[4], cel[4];
+      dark[16][4], darkHow[16], darkMore[4], cel[4], season[4],
+      roof[8][4], roofMore[8][4];
 };
 struct Push {
   int skin, cascade, material;
@@ -1528,6 +1529,19 @@ void render(const Scene& sc) {
   set4(b.darkMore, static_cast<float>(shut), dusk, 0, 0);
   const auto cel = [&](float own) { return std::clamp(own < 0 ? sc.cel : own, 0.0F, 1.0F); };
   set4(b.cel, cel(sc.cel), cel(sc.celPeople), cel(sc.celLand), cel(sc.celSky));
+  const auto part01 = [](float v) { return std::clamp(v, 0.0F, 1.0F); };
+  set4(b.season, part01(sc.spring), part01(sc.autumn), part01(sc.bare), part01(sc.snow));
+  if (sc.snow > 0) {
+    std::vector<std::pair<float, size_t>> near;
+    for (size_t k = 0; k + 5 < sc.roofs.size(); k += 6)
+      near.push_back({std::hypot(sc.roofs[k] - sc.player[0], sc.roofs[k + 1] - sc.player[2]), k});
+    std::sort(near.begin(), near.end());
+    for (size_t k = 0; k < 8 && k < near.size(); k++) {
+      const float* r = &sc.roofs[near[k].second];
+      set4(b.roof[k], r[0], r[1], r[2], r[3]);
+      set4(b.roofMore[k], std::cos(r[4]), std::sin(r[4]), r[5], 1);
+    }
+  }
   // The nearest lamps, once the light goes, or where it never came.
   int lit = 0;
   if (dusk > 0 || shut > 0) {
