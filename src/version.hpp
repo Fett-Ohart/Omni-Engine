@@ -5621,7 +5621,11 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 29
-#define TYRAX_VERSION_PATCH 2
+#define TYRAX_VERSION_PATCH 3
+// 2.29.3 (Omni): a streamed road chunk built or dropped bumps the road revision
+// class (src/roadstream.cpp). Without it the retained draw records kept the
+// bag of a freed chunk and drew it: big-city crashed while driving. Generated
+// road-streaming code changes on every platform. No format change.
 // 2.29.2 (Omni): runtime procedural volumes are drawn on PC, Xbox and PS3:
 // StaPipCore::canPackGeometry says no there, because only VU1 decodes packed
 // slices. The road streamer (src/roadstream.cpp) compiles off the PS2 and
