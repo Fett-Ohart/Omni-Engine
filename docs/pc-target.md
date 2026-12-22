@@ -181,6 +181,12 @@ validation layers.
   `Scene::cel` for built things, `celPeople`, `celLand` for ground and plants,
   `celSky` (-1 = the same as `cel`). `Scene::ink` draws the outlines, round
   built things only. All 0 = plain painterly light.
+- **The time of year.** `Scene::spring`, `autumn`, `bare` and `snow`, each 0 to
+  1 and 0 by default: fresher green with more flowers, turning leaves and
+  straw, leaves fallen from the trees, and snow on whatever faces up. Nobody
+  with a skeleton is snowed in, and no snow lies in `Scene::dark` or under the
+  boxes in `Scene::roofs`. The colours are in `modern_style.glsl`. Every
+  `Material::Leaves` mesh turns and falls; there are no evergreens yet.
 - **Your own game on this path** can live in another folder or repository:
   `-DTYRA_PC_APP=<folder>` reads that folder's `CMakeLists.txt`, which links
   `tyra_pc` and includes `vendor/tyra/pc/src/pc_modern.hpp`. Wander is the

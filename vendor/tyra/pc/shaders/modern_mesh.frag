@@ -178,6 +178,15 @@ void main() {
     if (leafHole(vUV)) discard;
     m.through = 0.45;
     albedo *= mix(0.85 + 0.3 * hash(floor(vUV)), 1.0, flat_ * 0.8);
+    albedo *= mix(vec3(1.0), vec3(1.02, 1.18, 0.80), s.season.x);
+    float year = max(s.season.y, s.season.z);
+    if (year > 0.0) {
+      // Trees turn one by one, and on each some leaves before the others.
+      float own = noise(vWorld.xz * 0.09 + 11.0), turn = clamp(year * 1.9 - own * 0.6 - hash(floor(vUV) + 5.1) * 0.35, 0.0, 1.0);
+      float hue = clamp(noise(vWorld.xz * 0.055) * 1.5 - 0.35 + (hash(floor(vUV) + 8.8) - 0.5) * 0.35, 0.0, 1.0);
+      vec3 leaf = mix(mix(kLeafFirst, kLeafThen, smoothstep(0.0, 0.5, hue)), kLeafLast, smoothstep(0.5, 1.0, hue));
+      albedo = mix(albedo, linear(leaf) * clamp(dot(albedo, vec3(0.25, 0.65, 0.10)) / 0.16, 0.6, 1.4), turn);
+    }
   } else if (p.material == 4) {
     outColor = vec4(air(albedo * mix(5.5, 3.2, s.world.z), vWorld), 1.0);
     return;
@@ -206,6 +215,15 @@ void main() {
       float damp = smoothstep(0.9, 0.0, up + (fbm(q * 2.1) - 0.5) * 1.6) * (1.0 - a.y * 0.5);
       if (up > -0.5) albedo = mix(albedo, vec3(0.055, 0.085, 0.022), damp * 0.7 * p.more.z);
     }
+  }
+  if (p.skin < 0 && s.season.w > 0.0) {
+    float lies = snowOn(vWorld, n);
+    // Where people walk it is thin and trodden.
+    if (p.material == 5) lies *= 1.0 - 0.55 * smoothstep(0.35, 0.75, vColor.r);
+    if (p.material == 1) lies *= 1.0 - 0.55 * smoothstep(0.35, 0.75, ground(vWorld.xz).z);
+    albedo = mix(albedo, linear(kSnow * (0.93 + 0.12 * noise(vWorld.xz * 0.35))), lies);
+    m = Stuff(mix(m.rough, 1.0, lies), m.metal * (1.0 - lies), m.sheen, m.through * (1.0 - 0.7 * lies));
+    glow *= 1.0 - lies;
   }
   float shadow = sunlight(vWorld, n);
   // Alpha: may be given an outline (modern_tone.frag).

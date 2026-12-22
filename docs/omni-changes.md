@@ -85,6 +85,7 @@ that only touch the PS2 side are offered back upstream.
 | 72 | The editor's own look: visible name Omni, the Rune Paw (default), Storybook and Ember themes, Lexend as the interface font, the opening at start, centred workspace tabs, a Plugins tab, and updates, release notes and issue links pointing at this repository; a README that starts with Omni | Editor, docs (no engine change) |
 | 73 | The Xbox build starts again: since #70 `audsrv_init` opened the sound device on a second thread, and the console stayed on a black screen; Xbox opens it directly as before. `tools/xbox/setup.sh` builds nxdk's `vp20compiler`, without which a fresh Xbox build stopped at configure. Docs: the code Classic and Modern share and how to check it ([classic-modern-shared-code.md](classic-modern-shared-code.md)). 2.24.1 | Xbox target, docs (no engine change) |
 | 74 | Modern path: Sharp Enough built in (the 3D's size follows the graphics card's own time; heads-ups with `brace` and `release`), any frame rate and adaptive sync with `Pc::frameRate()`, soft particles (`Material::Haze`) | PC target (no engine change) |
+| 76 | Modern path: the time of year. `Scene::spring`, `autumn`, `bare` and `snow` (0 by default, so nothing changes for a game that leaves them alone) tint grass and leaves, drop leaves and lay snow on what faces up; `Scene::roofs` keeps it out from under roofs | PC target |
 
 ## Platform rule
 

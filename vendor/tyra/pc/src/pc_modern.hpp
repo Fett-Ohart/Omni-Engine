@@ -139,6 +139,13 @@ struct Scene {
   float rays = 1.0F;     // sunlight streaming past trees and roofs, 0..1
   float fade = 0.22F;   // the part of a distance spent changing; 0 = at once
   bool hide = true;     // leave out what is behind the shapes given to hide()
+  /** The time of year, each 0..1 and all 0 by default: fresh green and more
+   * flowers, turning leaves and straw, leaves fallen from the trees, and snow
+   * lying on whatever faces up (nobody with a skeleton is snowed in). */
+  float spring = 0.0F, autumn = 0.0F, bare = 0.0F, snow = 0.0F;
+  /** Under a roof no snow lies. Boxes: x, z, half width, half depth, turn, and
+   * the height of the roof's underside; the nearest 8 are used. */
+  std::vector<float> roofs;
 };
 
 /** What the last measured frame cost. */
