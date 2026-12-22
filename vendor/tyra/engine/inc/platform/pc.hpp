@@ -59,8 +59,8 @@ void alphaMask(AlphaMaskStep step);
 /** Full-screen post effects (RendererCore::applyPostFx, and what is left at
  * endFrame): `passes` is a RendererCorePostFx::Pass mask, already narrowed
  * to the passes not yet applied this frame and known to draw something.
- * The Xbox draws heat haze, bloom and colour grading; the PC does nothing
- * yet. */
+ * The OpenGL PC and the PS3 draw all of them (pc/src/pc_postfx.hpp), the Xbox
+ * heat haze, bloom and colour grading, the Vulkan PC nothing yet. */
 void postFx(RendererCore* core, const RendererCorePostFx& fx, int passes);
 
 /** Draws one 2D sprite over the 3D scene (Renderer2D::render). */

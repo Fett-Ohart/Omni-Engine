@@ -8,6 +8,11 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.30.1
+
+- **Bloom, colour grading, film grain, motion blur, depth of field, god rays and heat haze are drawn on PC and PS3.** On PC this is a choice per project, off until you make it, so existing PC games keep their look: *Preferences > Picture > Screen effects on PC*. PS3 games always have them. PC games that draw with Vulkan do not have them yet, and Xbox still has only bloom, grading and heat haze. Seen on PC and in the PS3 emulator, not on a real PS3.
+- **Build for PS3 also makes a `.pkg`** beside the game's folder, to install it like any other homebrew. It installs and runs in the RPCS3 emulator; it has never been installed on a real console.
+
 ## 2.30.0
 
 - **Pictures on the screen.** A Modern game can lay a picture over its 3D, soft or with every dot a sharp square: maps, portraits, or a small old-console game inside the game.

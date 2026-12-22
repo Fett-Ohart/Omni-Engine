@@ -110,6 +110,7 @@ int screenWidth() { return screens[0].width; }
 int screenHeight() { return screens[0].height; }
 float screenAspect() { return aspect; }
 const Surface& backBuffer() { return screens[back]; }
+const Surface* frontBuffer() { return shownOne ? &screens[back ^ 1] : nullptr; }
 
 bool running() {
   sysUtilCheckCallback();
@@ -380,7 +381,7 @@ void bindTexture(int unit, const TextureImage& t, bool clampS, bool clampT,
   tex.height = t.height;
   tex.depth = 1;
   tex.location = GCM_LOCATION_RSX;
-  tex.pitch = t.linear ? t.width * 4 : 0;
+  tex.pitch = !t.linear ? 0 : t.pitch ? t.pitch : t.width * 4;
   tex.offset = t.offset;
   rsxLoadTexture(context, unit, &tex);
   rsxTextureControl(context, unit, GCM_TRUE, 0 << 8, (t.levels - 1) << 8,
