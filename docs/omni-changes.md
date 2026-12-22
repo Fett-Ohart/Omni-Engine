@@ -110,6 +110,7 @@ that only touch the PS2 side are offered back upstream.
 | 99 | The front page: new speeds for the detailed street, with 2.30.0 | Docs (no engine change) |
 | 100 | The full-screen effects (bloom, colour grading, grain, motion blur, depth of field, god rays, heat haze) are drawn on PS3, and on PC with OpenGL for a project that turns them on (*Screen effects on PC*, off by default): one shared list, `pc_postfx.hpp`. *Build for PS3* also makes a `.pkg`. 2.30.1 | PC and PS3 targets, editor |
 | 102 | PS3 games are drawn with two samples a pixel (`TYRA_PS3_SMOOTH_EDGES`), and a cutout texture's soft edge is drawn after its solid part, so leaves have no line of sky around them. 2.30.2 | PS3 target |
+| 105 | The front page: one PlayStation block, with PS2 and PS3 in it, and a picture for each system | Docs (no engine change) |
 
 ## Platform rule
 
