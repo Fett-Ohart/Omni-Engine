@@ -1589,9 +1589,11 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
                                        : texs[d.texture < 0 ? whiteTex : d.texture].paint};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2,
                             sets, 0, nullptr);
+    // For whoever has a skin, moss has no meaning: below 0 it is mud (hundredths) and wetness.
+    const float worn = d.skin >= 0 && (d.mud > 0.005F || d.wet > 0.005F) ? -(std::floor(std::clamp(d.mud, 0.0F, 1.0F) * 100) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F) : 0;
     const Push p{d.skin, cascade, static_cast<int>(d.material), d.wind,
                  {look.roughness, look.metal, look.sheen, look.through},
-                 {look.bumps, look.brush, look.moss, look.glowing},
+                 {look.bumps, look.brush, worn < 0 ? worn : look.moss, look.glowing},
                  {look.tint[0], look.tint[1], look.tint[2], look.normal >= 0 ? 1.0F : 0.0F}};
     vkCmdPushConstants(cmd, layout,
                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,

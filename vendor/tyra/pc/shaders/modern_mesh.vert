@@ -15,6 +15,7 @@ layout(location = 0) out vec3 vWorld;
 layout(location = 1) out vec3 vNormal;
 layout(location = 2) out vec2 vUV;
 layout(location = 3) out vec4 vColor;
+layout(location = 4) out vec2 vRest;  // how high up the body, however it stands; how thin it is there
 // One of the six sides of a lamp's box (src/pc_modern_lamp_shade.hpp).
 vec4 lampSide(int which, vec3 w) {
   vec3 d = w - all.lamp[which / 6].at.xyz;
@@ -60,6 +61,7 @@ void main() {
   if (far) vNormal = turned;
   vWorld = w;
   vUV = aUV;
+  vRest = vec2(aPos.y, p.skin >= 0 ? 1.0 - aColor.a : 0.0);
   vColor = vec4(aColor.rgb * iTint.rgb, iTint.a);  // a: see modern_fade.glsl
   gl_Position = p.cascade >= 3 ? lampSide(p.cascade - 3, w) : (p.cascade >= 0 ? s.shadow[p.cascade] : s.viewProj) * vec4(w, 1.0);
 }

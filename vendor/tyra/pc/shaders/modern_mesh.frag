@@ -11,6 +11,7 @@ layout(location = 0) in vec3 vWorld;
 layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec2 vUV;
 layout(location = 3) in vec4 vColor;
+layout(location = 4) in vec2 vRest;
 layout(location = 0) out vec4 outColor;
 
 // The world as a mirror or the water shows it, `shift` screens beside the spot
@@ -307,6 +308,18 @@ void main() {
       }
       albedo *= mix(1.0, uneven, p.more.y);
     }
+    // Mud and water on somebody: it stays with the fur when they move.
+    if (p.skin >= 0 && p.more.z < 0.0) {
+      float mud = floor(-p.more.z) * 0.01, wet = fract(-p.more.z), spot = patchy(vUV * 34.0 + 3.0), fine = patchy(vUV * 110.0 + 9.0);
+      float up = vRest.x + (spot - 0.5) * 0.9 + (fine - 0.5) * 0.35;
+      // Thick up to a ragged line, and flecks for some way above it.
+      float thick = smoothstep(mud + 0.03, mud - 0.05, up) * smoothstep(0.0, 0.12, mud);
+      float flecks = smoothstep(0.60, 0.64, fine) * smoothstep(mud * 1.9 + 0.1, mud, vRest.x) * smoothstep(0.1, 0.4, mud);
+      float lies = max(thick * 0.88, flecks * 0.8);
+      albedo = mix(albedo, linear(vec3(0.40, 0.30, 0.19)) * (0.75 + 0.5 * fine), lies);
+      albedo *= 1.0 - 0.48 * wet;
+      m = Stuff(mix(mix(m.rough, 0.95, lies), 0.34, wet * 0.8), m.metal * (1.0 - lies), m.sheen * (1.0 - max(wet, lies)), m.through);
+    }
     // Moss and damp creep up from the ground.
     if (p.more.z > 0.0) {
       float up = vWorld.y - ground(vWorld.xz).x;
@@ -346,6 +359,15 @@ void main() {
   float shadow = MATERIAL != 8 && m.through <= 0.0 && dot(n, s.sunDir.xyz) < -0.06
                      ? 0.0
                      : sunlight(MATERIAL == 2 && vUV.x < 0.0 ? vWorld + s.sunDir.xyz * 4.0 : vWorld, n);
+  // Somebody with the sun behind them: it shines red through their ears.
+  if (p.skin >= 0 && vRest.y > 0.02) {
+    float behind = dot(-view, s.sunDir.xyz) * 0.5 + 0.5, past = max(-dot(n, s.sunDir.xyz), 0.0);
+    if (past > 0.0) {
+      // The ear itself is no shade to it: look from just past it.
+      float sun = sunlight(vWorld + s.sunDir.xyz * 0.12, s.sunDir.xyz) * (1.0 - darkness(vWorld));
+      glow += s.sunColor.rgb * mix(albedo, vec3(0.75, 0.17, 0.07), 0.55) * past * behind * behind * sun * vRest.y;
+    }
+  }
   if (MATERIAL == 7 && p.more.w > 0.0) {  // a mirror with a picture of its own
     vec3 even = normalize(vNormal);
     vec2 at = mirrorShift(n, gl_FrontFacing ? even : -even) * 0.5;

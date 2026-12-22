@@ -21,7 +21,8 @@ struct Vertex {
   float pos[3];
   float normal[3];
   float uv[2];
-  uint8_t color[4];   // multiplies the texture, display (sRGB) values
+  uint8_t color[4];   // multiplies the texture, display (sRGB) values; the 4th, on
+                      // somebody with a skin: 255 = solid, 0 = thin, light shines through (ears)
   uint8_t joints[4];
   uint8_t weights[4];  // sum 255
 };
@@ -105,6 +106,9 @@ struct Draw {
   int surface = -1;    // from makeSurface; replaces `texture`
   Material material = Material::Plain;
   int skin = -1;  // from addSkin, this frame
+  /** Somebody with a skin: mud from the feet up (1 = as high as one metre of
+   * the standing body), and how wet the fur or cloth is, 0..1 each. */
+  float mud = 0.0F, wet = 0.0F;
   bool shadow = true;
   float wind = 0.0F;
   // Simpler stand-ins from these distances on (metres, 0 = none), and the
