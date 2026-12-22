@@ -15,6 +15,7 @@ under it as that release's notes, and the release's own page carries the date.
 - **More than 60 pictures a second.** A Modern game may follow the screen's own rate, with a setting for screens with adaptive sync.
 
 - **Real reflections.** In a Modern game a mirror shows the world in front of it, your own character included, and so does water: clear when it is still, broken up and blurry when it is wavy. Bronze and polished stone show it softly. A game can turn it down or off.
+- **Doorways to another place.** In a Modern game a doorway can show a place far away, and one can walk right into it.
 - **Seasons.** A Modern game can turn the year with four dials: fresh spring green with more flowers, autumn leaves, bare trees, and snow that lies on the ground and roofs but not under them.
 
 ## 2.24.1

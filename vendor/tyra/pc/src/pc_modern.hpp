@@ -107,6 +107,12 @@ struct Draw {
     float from = 0.0F;
   } lod[3];
   float gone = 0.0F;
+  /** With Material::Mirror: a doorway. Instead of a mirror's picture it shows
+   * what one would see from where this takes the eye: 3 rows of 4, turning and
+   * moving only, which take a spot at this doorway to the same spot at the one
+   * it leads to. Walking through is up to the game. */
+  bool through = false;
+  float leads[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 };
 
 /** A moon: where it goes, how it looks and how much light it gives. */

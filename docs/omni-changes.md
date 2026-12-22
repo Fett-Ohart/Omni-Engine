@@ -88,6 +88,7 @@ that only touch the PS2 side are offered back upstream.
 | 76 | Modern path: the time of year. `Scene::spring`, `autumn`, `bare` and `snow` (0 by default, so nothing changes for a game that leaves them alone) tint grass and leaves, drop leaves and lay snow on what faces up; `Scene::roofs` keeps it out from under roofs | PC target |
 | next | Modern path: fog that lies low (`Scene::mist`), wet surfaces and puddles (`Scene::wet`), and a wind with a direction and a strength (`Scene::wind`, `Scene::blown`); all 0 by default, which looks as before | PC target (no engine change) |
 | 80 | Modern path: reflections. `Material::Mirror` and water draw the scene once more from behind the surface (`src/pc_modern_mirror.hpp`), up to three a picture; `Scene::mirrors`, `reflections`, `mirrorGrass`, `waves`, `Stats::steps[5]` | PC target |
+| NN | Modern path: doorways. A `Material::Mirror` with `Draw::through` shows the place `Draw::leads` takes the eye to (`src/pc_modern_mirror.hpp`); `depthClamp` is switched on where there is one, so that it holds right before the eye | PC target |
 
 ## Platform rule
 

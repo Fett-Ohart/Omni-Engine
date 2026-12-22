@@ -260,6 +260,10 @@ void main() {
     albedo *= 1.0 - soaks * open;
     if (p.material != 1 && p.material != 5) m.rough = mix(m.rough, min(m.rough, 0.38), open);
   }
+  if (p.material == 7 && p.more.w < 0.0) {  // a doorway: the other place, as it is
+    outColor = vec4(mirrored(int(-p.more.w) - 1, vec2(0.0), 0.0), 0.0);
+    return;
+  }
   float shadow = sunlight(vWorld, n);
   if (p.material == 7 && p.more.w > 0.0) {  // a mirror with a picture of its own
     vec3 even = normalize(vNormal);

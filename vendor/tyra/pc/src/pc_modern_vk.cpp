@@ -269,6 +269,7 @@ int mirrorW = 0, mirrorH = 0, mirrorMips = 1, mirrorPics = 0;
 Buf mirrorBuf[kFrameSlots][kMirrorPictures];
 VkDescriptorSet mirrorSet[kFrameSlots][kMirrorPictures];
 VkPipeline pMeshSeen, pWaterSeen, pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
+VkPipeline pDoor;  // a doorway in the scene
 int width = 0, height = 0, hdrMips = 1;
 VkPipeline pMesh, pWater, pShadow, pGrass, pSky, pTone, pToneSmall, pUpscale,
     pSharpen, pScreen;
@@ -623,7 +624,8 @@ struct Recipe {
   VkCullModeFlags cull = VK_CULL_MODE_NONE;
   enum { SceneTarget, ShadowTarget, FrameTarget, PictureTarget } into = SceneTarget;
   bool screenInput = false;
-  bool mirrored = false;  // sides swapped, no anti-aliasing
+  bool mirrored = false;  // for a mirror's picture: no anti-aliasing, and which side is the front is set while drawing
+  bool close = false;     // drawn however near the eye is
 };
 
 VkPipeline build(const Recipe& r) {
@@ -679,7 +681,12 @@ VkPipeline build(const Recipe& r) {
   VkPipelineRasterizationStateCreateInfo rs{
       VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
   rs.cullMode = r.cull;
-  rs.frontFace = r.mirrored ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  if (r.close) {
+    VkPhysicalDeviceFeatures can;
+    vkGetPhysicalDeviceFeatures(physicalDevice(), &can);
+    rs.depthClampEnable = can.depthClamp;
+  }
   rs.lineWidth = 1.0F;
   if (r.into == Recipe::ShadowTarget) {
     rs.depthBiasEnable = VK_TRUE;
@@ -713,11 +720,11 @@ VkPipeline build(const Recipe& r) {
       VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
   cb.attachmentCount = r.into == Recipe::ShadowTarget ? 0 : 1;
   cb.pAttachments = &ba;
-  const VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT,
-                                 VK_DYNAMIC_STATE_SCISSOR};
+  const VkDynamicState dyn[3] = {VK_DYNAMIC_STATE_VIEWPORT,
+                                 VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_FRONT_FACE};
   VkPipelineDynamicStateCreateInfo dy{
       VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-  dy.dynamicStateCount = 2;
+  dy.dynamicStateCount = r.mirrored ? 3 : 2;
   dy.pDynamicStates = dyn;
   const VkFormat frameColor = frameColorFormat();
   VkPipelineRenderingCreateInfo ri{
@@ -889,6 +896,9 @@ void prepare() {
   Tyra::Platform::Pc::doing("building the shaders: ground, houses, people");
   pMesh = build({meshV, meshF, true});
   pWater = build({meshV, meshF, true, false, true});
+  Recipe door{meshV, meshF, true};
+  door.close = true;
+  pDoor = build(door);
   const auto seen = [](Recipe r) { return r.mirrored = true, build(r); };
   pMeshSeen = seen({meshV, meshF, true});
   pWaterSeen = seen({meshV, meshF, true, false, true});
@@ -1344,8 +1354,8 @@ void drawMirrors(VkCommandBuffer cmd, int slot, const Eye& eye, bool pictures) {
       if (eye.cull && (!inside(eye.sides, m, all[i]) || (eye.hidden && behind(*eye.hidden, all[i], m, 0)))) continue;
       int own = 0;
       for (size_t v = 0; pictures && v < mirrorViews.size(); v++)
-        if (!mirrorViews[v].water && mirrorViews[v].draw == k && mirrorViews[v].instance == i) own = static_cast<int>(v) + 1;
-      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eye.set ? pMeshSeen : pMesh);
+        if (!mirrorViews[v].water && mirrorViews[v].draw == k && mirrorViews[v].instance == i) own = (static_cast<int>(v) + 1) * (d.through ? -1 : 1);
+      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eye.set ? pMeshSeen : d.through ? pDoor : pMesh);
       const VkDescriptorSet sets[2] = {eye.set ? eye.set : sceneSet[slot],
                                        d.surface >= 0 ? paints[static_cast<size_t>(d.surface)].set : texs[static_cast<size_t>(d.texture < 0 ? whiteTex : d.texture)].paint};
       vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 0, nullptr);
@@ -1373,20 +1383,21 @@ struct Ring {
   float radius, inner;
   int side;
 };
-void drawGrass(VkCommandBuffer cmd, const Scene& sc, const Ring& ring, const Eye& eye) {
+void drawGrass(VkCommandBuffer cmd, const Scene& sc, const Ring& ring, const Eye& eye, const float* round = nullptr) {
+  const float* mid = round ? round : sc.player;
   const int side = ring.side;
   if (side < kPatches) return;
   const int cells = side / kPatches;
   const float step = 2.0F * ring.radius / static_cast<float>(side);
   const float patch = step * static_cast<float>(cells);
-  const float x0 = (std::floor(sc.player[0] / step) - static_cast<float>(side / 2)) * step;
-  const float z0 = (std::floor(sc.player[2] / step) - static_cast<float>(side / 2)) * step;
+  const float x0 = (std::floor(mid[0] / step) - static_cast<float>(side / 2)) * step;
+  const float z0 = (std::floor(mid[2] / step) - static_cast<float>(side / 2)) * step;
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eye.set ? pGrassSeen : pGrass);
   int bound = -1;
   for (int k = 0; k < kPatches * kPatches; k++) {
     const float x = x0 + (static_cast<float>(k % kPatches) + 0.5F) * patch;
     const float z = z0 + (static_cast<float>(k / kPatches) + 0.5F) * patch;
-    const float dx = x - sc.player[0], dz = z - sc.player[2];
+    const float dx = x - mid[0], dz = z - mid[2];
     const float away = std::sqrt(dx * dx + dz * dz);
     int simple = 0;
     if (eye.cull) {
@@ -1395,7 +1406,7 @@ void drawGrass(VkCommandBuffer cmd, const Scene& sc, const Ring& ring, const Eye
       bool seen = true;
       for (int q = 0; q < 2 && seen; q++) {
         const float* p = eye.sides.p[q];
-        seen = p[0] * x + p[1] * sc.player[1] + p[2] * z + p[3] >
+        seen = p[0] * x + p[1] * mid[1] + p[2] * z + p[3] >
                -(patch * 0.75F + 1.0F + std::fabs(p[1]) * 20.0F);
       }
       if (!seen) continue;
@@ -1418,6 +1429,10 @@ void drawGrass(VkCommandBuffer cmd, const Scene& sc, const Ring& ring, const Eye
 
 // Pictures for `many` mirrors, as large as this part of the window.
 void sizeMirrors(VkCommandBuffer cmd, int many, float part) {
+  // Once there was a doorway there may be one again: don't stop for it twice.
+  static bool doors = false;
+  for (const MirrorView& v : mirrorViews) doors = doors || v.door;
+  if (doors) many = std::max(many, 1), part = 1;
   const int w = many ? std::max(static_cast<int>(std::ceil(static_cast<float>(width) * part)), 16) : 0;
   const int h = many ? std::max(static_cast<int>(std::ceil(static_cast<float>(height) * part)), 16) : 0;
   if (w == mirrorW && h == mirrorH && many <= mirrorPics) return;
@@ -1984,7 +1999,7 @@ void render(const Scene& sc) {
   const float share = std::clamp(sc.reflections, 0.0F, 1.0F);
   sizeMirrors(cmd, share > 0 ? std::clamp(sc.mirrors, 0, kMirrorPictures) : 0, std::min(share * 2, 1.0F));
   for (MirrorView& v : mirrorViews) {
-    const float size = v.water ? share : std::min(share * 2, 1.0F);
+    const float size = v.door ? 1.0F : v.water ? share : std::min(share * 2, 1.0F);
     v.w = std::clamp(static_cast<int>(static_cast<float>(drawW) * size), 1, mirrorW);
     v.h = std::clamp(static_cast<int>(static_cast<float>(drawH) * size), 1, mirrorH);
   }
@@ -1995,6 +2010,10 @@ void render(const Scene& sc) {
     const MirrorView& v = mirrorViews[k];
     m.viewProj = v.viewProj, m.invViewProj = inverse(v.viewProj);
     set4(m.eye, v.eye.x, v.eye.y, v.eye.z, sc.time);
+    if (v.door) {  // grass grows round whoever looks
+      const V3 on = placed(draws[v.draw].leads, {sc.player[0], sc.player[1], sc.player[2]});
+      set4(m.player, on.x, on.y, on.z, sc.grassRadius);
+    }
     std::copy(v.plane, v.plane + 4, m.clip);
     std::memcpy(mirrorBuf[slot][k].map, &m, sizeof(m));
   }
@@ -2093,12 +2112,18 @@ void render(const Scene& sc) {
     vkCmdSetScissor(cmd, 0, 1, &cut);
     const int drawn = counted.drawn, skipped = counted.skipped;
     // Simpler shapes will do.
-    const Eye own{sidesOf(v), v.eye, sc.detail * 0.6F, sc.cull, std::max(sc.fade, 1e-4F), nullptr, mirrorSet[slot][k], !v.water};
+    const Eye own{sidesOf(v), v.eye, sc.detail * (v.door ? 1.0F : 0.6F), sc.cull, std::max(sc.fade, 1e-4F), nullptr, mirrorSet[slot][k], !v.water};
+    vkCmdSetFrontFace(cmd, v.door ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE);
     drawList(cmd, slot, -1, false, own);
     drawMirrors(cmd, slot, own, false);
     const VkDescriptorSet sets[2] = {own.set, texs[static_cast<size_t>(whiteTex)].paint};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 0, nullptr);
-    if (sc.mirrorGrass) drawGrass(cmd, sc, {sc.grassRadius * 2.2F, 0.01F, side}, own);
+    if (v.door) {
+      const V3 on = placed(draws[v.draw].leads, {sc.player[0], sc.player[1], sc.player[2]});
+      const float round[3] = {on.x, on.y, on.z};
+      drawGrass(cmd, sc, {sc.grassRadius * 0.55F, 0, side}, own, round);
+      drawGrass(cmd, sc, {sc.grassRadius * 2.2F, sc.grassRadius * 0.55F, side}, own, round);
+    } else if (sc.mirrorGrass) drawGrass(cmd, sc, {sc.grassRadius * 2.2F, 0.01F, side}, own);
     const Push plain{-1, -1, 0, 0, {}, {}, {}};
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(plain), &plain);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pSkySeen);

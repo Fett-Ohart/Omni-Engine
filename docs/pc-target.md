@@ -219,7 +219,13 @@ validation layers.
   the picture up by `Scene::waves` (0 still, 1 a breeze, 2 a storm). Each of
   these is the scene drawn once more (`src/pc_modern_mirror.hpp`), so only
   `Scene::mirrors` of them, the largest on the screen, get a picture; the rest
-  show the sky's colours, as does a mirror seen in a mirror. `reflections` is
+  show the sky's colours, as does a mirror seen in a mirror.
+  A mirror with `Draw::through` is a doorway instead: `leads` takes a spot at it
+  to the same spot at another place, and that place is what one sees in it, with
+  grass, at full size and also when `reflections` is 0. A doorway gets its
+  picture before any mirror. Things there have no sun shadows, those only lie
+  round the eye. Moving whoever goes through is up to the game; it moves the
+  camera only once the eye itself passes the doorway. `reflections` is
   the size of the pictures (0 = off), `mirrorGrass` adds grass to them, and
   `Stats::steps[5]` is what they cost. Water at other heights, curved metal and
   windows show no more than the sky yet.
