@@ -93,15 +93,21 @@ that only touch the PS2 side are offered back upstream.
 | 82 | The front page clips saved again without blocky leftovers | Docs (no engine change) |
 | 83 | Conversations: *Tools > Conversations* (parts, answers, conditions on saved values and World Facts, voice recordings, Try it), a *Conversation* choice in Properties, three flow nodes, `--talk`, and `examples/conversations`. The player is generated game code, only in projects that have one, so it runs on PS2, Xbox and PC. 2.27.0 | Editor, codegen (no engine change) |
 | 85 | Modern path, all off or unchanged by default: Sharp Enough built in (the 3D's size follows the graphics card's own time; heads-ups with `brace` and `release`), any frame rate and adaptive sync with `Pc::frameRate()`, far shadows by turns, a pipeline for each material, soft particles (`Material::Haze`), reflections (`Material::Mirror`, water, `Scene::mirrors`), the time of year (`Scene::spring`, `autumn`, `bare`, `snow`, `roofs`), low fog, wet ground and wind (`Scene::mist`, `wet`, `wind`), colour moods, background blur and lens flare. 2.28.0 | PC target (no PS2 or Xbox change) |
+| 86 | Modern path: doorways. A `Material::Mirror` with `Draw::through` shows the place `Draw::leads` takes the eye to (`src/pc_modern_mirror.hpp`); `depthClamp` is switched on where there is one, so that it holds right before the eye | PC target |
+| 86 | Modern path: rings, wakes and gusts on the water. `Scene::stirs`, `src/pc_modern_ripples.hpp`; one more buffer in the scene set | PC target |
 | 87 | The front page: a detailed street in the Modern look, and Sharp Enough measured as a plugin and built in | Docs (no engine change) |
 | 88 | The front page: newer pictures of the detailed street, with see-through glass | Docs (no engine change) |
+| 89 | Modern path: `picture()` lays a texture flat on the screen, soft or with sharp square dots (`pc_modern_screen.hpp`, `modern_screen.frag`) | PC target |
 | 90 | The PS3 target, an experiment: `vendor/tyra/ps3` (PSL1GHT), `tools/ps3`, *Build > Build for PS3* and `--build-ps3`; loaders turn numbers round on a big-endian console and bare register addresses go through `TYRA_HW_REGISTER` (both nothing elsewhere). Cars draw their wheels again: since #83 a wheel model that kept only its strip was skipped | PS3 target; fix in generated code for every platform (PS2 engine code the same but for line numbers in asserts) |
 | 91 | The front page: the street by evening again, with lamps that throw shadows | Docs (no engine change) |
-| 93 | The front page: a walk down the street by evening, and its measured speed | Docs (no engine change) |
 | 92 | Split screen on PC (OpenGL and Vulkan), Xbox and PS3: `RendererCoreSplitView` calls the platform's new `Pc::splitView`; both halves were drawn over each other. 2.29.1 | PC, Xbox and PS3 targets (PS2 machine code the same) |
+| 93 | The front page: a walk down the street by evening, and its measured speed | Docs (no engine change) |
+| 94 | Modern path: `Scene::sea`, a sea with rolling and breaking waves on a mesh of its own round the eye (`pc_modern_sea.hpp`, `modern_sea.glsl`), and `M::seaHeight()` for what floats on it | PC target |
 | 95 | Runtime procedural volumes are drawn off the PS2 (`StaPipCore::canPackGeometry` says no there); the road streamer compiles and reads its rows on a big-endian console; the raytraced mirror's stand-in writes bytes. 2.29.2 | PC, Xbox and PS3 targets; generated road code (PS2 engine code the same but for line numbers in asserts) |
 | 96 | Streamed road chunks bump the road revision class when they are built or dropped; the retained draw records kept a freed chunk's bag and big-city crashed while driving. 2.29.3 | Fix in generated code for every platform (no engine change) |
 | 97 | The raytraced mirror traces its reflection off the PS2 too: `vu0_raytracer_pc.cpp` follows the VU0 kernel's rules in plain C++ instead of painting the sky. 2.29.4 | PC, Xbox and PS3 targets |
+| 98 | 2.30.0, Modern path only, all off or unchanged by default unless said: shadows of lamps (`Scene::lampShadows`), see-through glass (`Material::Clear`), packed pictures (`makePacked`: BC1, BC3, BC7), `Scene::depthFirst` (what is in front first), lamps kept by blocks of 2 m where they crowd, water mirrored only where it shows, patterns looked up instead of worked out; what each view shows is chosen on several cores | PC target |
+| 99 | The front page: new speeds for the detailed street, with 2.30.0 | Docs (no engine change) |
 
 ## Platform rule
 

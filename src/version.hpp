@@ -5620,13 +5620,17 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 29
-#define TYRAX_VERSION_PATCH 5
+#define TYRAX_VERSION_MINOR 30
+#define TYRAX_VERSION_PATCH 1
 // 2.30.1 (Omni): the full-screen effects (bloom, colour grading, film grain,
 // motion blur, depth of field, god rays, heat haze) are drawn on PC with OpenGL
 // and on PS3: one list of blended rectangles, vendor/tyra/pc/src/pc_postfx.hpp,
 // and a small Device in each target. Build for PS3 also makes a .pkg
 // (tools/ps3/build.sh). PS2 machine code is the same. No format change.
+// 2.30.0 (Omni): the Modern path on PC grows - a sea, moving water, doorways,
+// real glass, lamps that throw shadows, pictures on the screen - and costs
+// less (Scene::depthFirst, lamps by blocks, reflections only where they show).
+// Nothing outside vendor/tyra/pc changes, and there only the Vulkan build.
 // 2.29.4 (Omni): the raytraced mirror traces its reflection on PC, Xbox and PS3
 // too: vendor/tyra/pc/src/vu0_raytracer_pc.cpp follows the VU0 kernel's rules in
 // plain C++ instead of painting the sky. Nothing generated changes; the PS2

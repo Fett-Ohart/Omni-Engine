@@ -1,6 +1,7 @@
 /*
  * What a flat mirror or still water shows: the same world, seen by an eye that
- * stands as far behind the surface as the real one stands in front of it. This
+ * stands as far behind the surface as the real one stands in front of it. A
+ * doorway to another place is the same with an eye that stands there. This
  * part works out which surfaces get a picture of their own and what each sees;
  * pc_modern_vk.cpp includes it, after its maths and its culling, and draws
  * them before the scene.
@@ -19,7 +20,7 @@ struct MirrorView {
   V3 eye{};
   float plane[4] = {};  // what lies behind it isn't drawn
   float rect[4] = {1, 1, -1, -1};  // the part of the screen it covers, -1..1
-  bool water = false;
+  bool water = false, door = false;
   int w = 1, h = 1;  // dots its picture is drawn with
   size_t draw = 0, instance = 0;  // which mirror, unless it is the water
   float worth = 0;
@@ -31,6 +32,65 @@ V3 placed(const float* r, V3 q) {
           r[8] * q.x + r[9] * q.y + r[10] * q.z + r[11]};
 }
 float over(const float* plane, V3 q) { return plane[0] * q.x + plane[1] * q.y + plane[2] * q.z + plane[3]; }
+
+// The way back of one that only turns and moves.
+M4 back(const float* r) {
+  M4 o;
+  for (int c = 0; c < 3; c++)
+    for (int k = 0; k < 3; k++) o.m[c * 4 + k] = r[c * 4 + k];
+  for (int k = 0; k < 3; k++) o.m[12 + k] = -(r[k] * r[3] + r[4 + k] * r[7] + r[8 + k] * r[11]);
+  return o;
+}
+
+// The same for a piece of a level sheet, cut off where it reaches past the eye.
+void coverSheet(float* rect, const M4& vp, const Mesh& m, const Instance& at) {
+  constexpr float kNear = 0.05F;
+  float s[4][3];  // across, up, how far in front
+  for (int k = 0; k < 4; k++) {
+    const V3 q = placed(at.rows, {m.centre.x + (k == 1 || k == 2 ? m.half.x : -m.half.x), m.centre.y, m.centre.z + (k > 1 ? m.half.z : -m.half.z)});
+    for (int c = 0; c < 3; c++) {
+      const int r = c == 2 ? 3 : c;
+      s[k][c] = vp.m[r] * q.x + vp.m[r + 4] * q.y + vp.m[r + 8] * q.z + vp.m[r + 12];
+    }
+  }
+  float own[4] = {1e30F, 1e30F, -1e30F, -1e30F};
+  const auto grow = [&](float x, float y, float w) {
+    const float v[2] = {x / w, y / w};
+    for (int c = 0; c < 2; c++) own[c] = std::min(own[c], v[c]), own[c + 2] = std::max(own[c + 2], v[c]);
+  };
+  for (int k = 0; k < 4; k++) {
+    const float *a = s[k], *b = s[(k + 1) % 4];
+    if (a[2] >= kNear) grow(a[0], a[1], a[2]);
+    if ((a[2] >= kNear) == (b[2] >= kNear)) continue;
+    const float t = (kNear - a[2]) / (b[2] - a[2]);
+    grow(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, kNear);
+  }
+  if (own[0] >= 1 || own[1] >= 1 || own[2] <= -1 || own[3] <= -1) return;  // beside the screen
+  for (int c = 0; c < 2; c++) rect[c] = std::min(rect[c], std::max(own[c], -1.0F)), rect[c + 2] = std::max(rect[c + 2], std::min(own[c + 2], 1.0F));
+}
+
+// A level sheet in up to 8x8 pieces, by where its triangles have their middles.
+std::vector<std::pair<V3, V3>> partsOf(const Mesh& m, const std::vector<Vertex>& v, const std::vector<uint32_t>& corners) {
+  constexpr int kSide = 8;
+  struct Box {
+    float x0 = 1e30F, z0 = 1e30F, x1 = -1e30F, z1 = -1e30F;
+  };
+  std::vector<Box> box(kSide * kSide);
+  const auto cell = [](float at, float centre, float half) { return std::clamp(static_cast<int>((at - centre + half) / std::max(half * 2, 1e-3F) * kSide), 0, kSide - 1); };
+  for (size_t k = 0; k + 2 < corners.size(); k += 3) {
+    float x = 0, z = 0;
+    for (size_t e = 0; e < 3; e++) x += v[corners[k + e]].pos[0] / 3, z += v[corners[k + e]].pos[2] / 3;
+    Box& b = box[static_cast<size_t>(cell(z, m.centre.z, m.half.z) * kSide + cell(x, m.centre.x, m.half.x))];
+    for (size_t e = 0; e < 3; e++) {
+      const float* q = v[corners[k + e]].pos;
+      b.x0 = std::min(b.x0, q[0]), b.x1 = std::max(b.x1, q[0]), b.z0 = std::min(b.z0, q[2]), b.z1 = std::max(b.z1, q[2]);
+    }
+  }
+  std::vector<std::pair<V3, V3>> out;
+  for (const Box& b : box)
+    if (b.x1 >= b.x0) out.push_back({{(b.x0 + b.x1) / 2, m.centre.y, (b.z0 + b.z1) / 2}, {(b.x1 - b.x0) / 2, m.half.y, (b.z1 - b.z0) / 2}});
+  return out;
+}
 
 // Swaps the two sides of a plane.
 M4 reflection(const float* p) {
@@ -71,17 +131,31 @@ Sides sidesOf(const MirrorView& v) {
   return s;
 }
 
+// Grows the rectangle by what can be seen of a piece of water, down to pieces a
+// few steps wide: most of a river's sheet lies under land.
+void coverSeen(float* rect, const M4& vp, const Eye& seen, const Instance& at, V3 middle, V3 half) {
+  Mesh piece;
+  piece.centre = middle, piece.half = half, piece.radius = std::sqrt(dot(half, half));
+  if (!inside(seen.sides, piece, at) || (seen.hidden && behind(*seen.hidden, at, piece, 0))) return;
+  const V3 from = sub(placed(at.rows, middle), seen.at);
+  const float wide = std::max(half.x, half.z);
+  if (!seen.hidden || wide < 0.6F || wide < 0.03F * std::sqrt(dot(from, from))) return coverSheet(rect, vp, piece, at);
+  for (int k = 0; k < 4; k++)
+    coverSeen(rect, vp, seen, at, {middle.x + (k & 1 ? 0.5F : -0.5F) * half.x, middle.y, middle.z + (k & 2 ? 0.5F : -0.5F) * half.z}, {half.x / 2, half.y, half.z / 2});
+}
+
 /** Picks the surfaces that get a picture: the water, and the mirrors that
  * fill most of the screen. */
 void chooseMirrors(const Scene& sc, const M4& viewProj, const Eye& seen) {
   mirrorViews.clear();
-  const int room = std::clamp(sc.mirrors, 0, kMirrorPictures);
-  if (sc.reflections <= 0 || !room) return;
+  int room = std::clamp(sc.mirrors, 0, kMirrorPictures), doors = 0;
+  const bool reflects = sc.reflections > 0 && room;
   MirrorView sea;
   sea.water = true;
   for (size_t d = 0; d < draws.size(); d++) {
     const Draw& q = draws[d];
     if (q.material != Material::Mirror && q.material != Material::Water) continue;
+    if (!reflects && !q.through) continue;
     const Mesh& m = meshes[static_cast<size_t>(q.mesh)];
     const auto& list = groups[static_cast<size_t>(q.instances)].list;
     for (size_t i = 0; i < list.size(); i++) {
@@ -89,7 +163,11 @@ void chooseMirrors(const Scene& sc, const M4& viewProj, const Eye& seen) {
       if (!inside(seen.sides, m, at) || (seen.hidden && behind(*seen.hidden, at, m, 0))) continue;
       const V3 centre = placed(at.rows, m.centre);
       if (q.material == Material::Water) {
-        if (std::fabs(centre.y - sc.water) < 0.01F && m.half.y < 0.01F) cover(sea.rect, viewProj, m, at);
+        if (q.mesh == seaMesh[1] && q.mesh >= 0) continue;  // from far inland the sky's colours do
+        if (std::fabs(centre.y - sc.water) >= 0.01F || m.half.y >= 0.01F) continue;
+        // Piece by piece: a river's box is mostly land.
+        if (m.parts.empty()) cover(sea.rect, viewProj, m, at);
+        for (const auto& [middle, half] : m.parts) coverSeen(sea.rect, viewProj, seen, at, middle, half);
         continue;
       }
       if (!m.flat) continue;
@@ -101,11 +179,14 @@ void chooseMirrors(const Scene& sc, const M4& viewProj, const Eye& seen) {
       if (over(v.plane, seen.at) < 0.02F) continue;  // seen from behind
       cover(v.rect, viewProj, m, at);
       v.draw = d, v.instance = i;
-      // Without its picture a mirror looks broken, water only plain.
-      v.worth = 3 * (v.rect[2] - v.rect[0]) * (v.rect[3] - v.rect[1]);
-      if (v.worth > 0.002F) mirrorViews.push_back(v);
+      // Without its picture a mirror looks broken, water only plain, and a
+      // doorway leads nowhere: that one gets its picture first.
+      v.door = q.through;
+      v.worth = (q.through ? 1000 : 3) * (v.rect[2] - v.rect[0]) * (v.rect[3] - v.rect[1]);
+      if (v.worth > (q.through ? 0.0F : 0.002F)) mirrorViews.push_back(v), doors += q.through;
     }
   }
+  if (doors) room = std::max(room, 1);
   if (sea.rect[2] > sea.rect[0] && seen.at.y > sc.water + 0.02F) {
     sea.plane[1] = 1, sea.plane[3] = -sc.water;
     sea.worth = (sea.rect[2] - sea.rect[0]) * (sea.rect[3] - sea.rect[1]);
@@ -114,6 +195,15 @@ void chooseMirrors(const Scene& sc, const M4& viewProj, const Eye& seen) {
   std::stable_sort(mirrorViews.begin(), mirrorViews.end(), [](const auto& a, const auto& b) { return a.worth > b.worth; });
   if (mirrorViews.size() > static_cast<size_t>(room)) mirrorViews.resize(static_cast<size_t>(room));
   for (MirrorView& v : mirrorViews) {
+    if (v.door) {
+      const float* to = draws[v.draw].leads;
+      v.viewProj = mul(viewProj, back(to)), v.eye = placed(to, seen.at);
+      // Out there it is what lies behind the doorway that is seen.
+      const V3 n{v.plane[0], v.plane[1], v.plane[2]}, at = placed(to, {-n.x * v.plane[3], -n.y * v.plane[3], -n.z * v.plane[3]});
+      const V3 out{-(to[0] * n.x + to[1] * n.y + to[2] * n.z), -(to[4] * n.x + to[5] * n.y + to[6] * n.z), -(to[8] * n.x + to[9] * n.y + to[10] * n.z)};
+      v.plane[0] = out.x, v.plane[1] = out.y, v.plane[2] = out.z, v.plane[3] = -dot(out, at) - 0.002F;
+      continue;
+    }
     v.viewProj = mul(viewProj, reflection(v.plane));
     const float far = 2 * over(v.plane, seen.at);
     v.eye = {seen.at.x - far * v.plane[0], seen.at.y - far * v.plane[1], seen.at.z - far * v.plane[2]};

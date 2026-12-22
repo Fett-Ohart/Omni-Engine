@@ -11,15 +11,17 @@ void main() {
   vec2 top = part - px * 0.5;
   float d = textureLod(uDepth, vUV * part, 0.0).r;
   float shut = 0.0, w = 0.0, rays = 0.0;
+  vec2 air = vec2(0.0);
   for (int y = -2; y < 2; y++)
     for (int x = -2; x < 2; x++) {
       vec2 uv = min(vUV * part + (vec2(x, y) + 0.5) * px, top);
-      vec2 c = textureLod(uCorner, uv, 0.0).rg;
+      vec4 c = textureLod(uCorner, uv, 0.0);
       float q = textureLod(uDepth, uv, 0.0).r;
       float k = max(1.0 - abs(q - d) / max(d, 1e-6) * 14.0, 0.0) + 1e-4;
       shut += c.r * k;
+      air += c.ba * c.ba * k;
       w += k;
       rays += c.g;
     }
-  outColor = vec4(shut / w, rays / 16.0, 0.0, 1.0);
+  outColor = vec4(shut / w, rays / 16.0, sqrt(air / w));
 }
