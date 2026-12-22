@@ -332,7 +332,8 @@ void Vu0Raytracer::trace(const Vec4& origin, const Vec4& du, const Vec4& dv,
       if (hitTri >= 0) {
         float n[3];
         std::memcpy(n, tri[hitTri * 4 + 1], sizeof(n));
-        const float ni = (dot3(n, rd) > 0.0F ? -1.0F : 1.0F) / sqrtf(dot3(n, n));
+        const float ni =
+            (dot3(n, rd) > 0.0F ? -1.0F : 1.0F) / sqrtf(dot3(n, n));
         for (float& v : n) v *= ni;
         const float shade = lambert(n, light) * (255.0F / 256.0F);
         if (grpTex[hitGroup] != nullptr) {
