@@ -93,6 +93,7 @@ VkInstance instance = VK_NULL_HANDLE;
 VkSurfaceKHR surface = VK_NULL_HANDLE;
 VkPhysicalDevice gpu = VK_NULL_HANDLE;
 VkPhysicalDeviceMemoryProperties memProps;
+Pc::Card chosenCard;  // what card() tells
 VkPhysicalDeviceLimits limits;
 VkDevice device = VK_NULL_HANDLE;
 VkQueue queue = VK_NULL_HANDLE;
@@ -525,6 +526,12 @@ void openDevice() {
     double own = 0;
     for (uint32_t k = 0; k < m.memoryHeapCount; k++)
       if (m.memoryHeaps[k].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) own += static_cast<double>(m.memoryHeaps[k].size);
+    if (d == gpu)
+      chosenCard = {p.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU     ? Pc::Card::Kind::Own
+                    : p.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? Pc::Card::Kind::BuiltIn
+                    : p.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU            ? Pc::Card::Kind::None
+                                                                                        : Pc::Card::Kind::Other,
+                    p.properties.deviceName, std::string(about.driverName) + " " + about.driverInfo, static_cast<float>(own / (1 << 30))};
     std::printf("Graphics: %s (%s), Vulkan %u.%u.%u, driver %s %s, %.1f GB%s\n", p.properties.deviceName, kind(p.properties.deviceType),
                 VK_API_VERSION_MAJOR(p.properties.apiVersion), VK_API_VERSION_MINOR(p.properties.apiVersion),
                 VK_API_VERSION_PATCH(p.properties.apiVersion), about.driverName, about.driverInfo, own / (1 << 30),
@@ -619,6 +626,7 @@ void doing(const char* what) {
 
 // Megabytes of graphics memory this program uses, and how many it may; -1 when
 // the driver won't tell.
+const Card& card() { return chosenCard; }
 void graphicsMemory(float* used, float* most) {
   *used = *most = -1;
   uint32_t n = 0;

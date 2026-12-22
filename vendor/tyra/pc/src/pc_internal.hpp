@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include <string>
+
 struct GLFWwindow;
 
 namespace Tyra {
@@ -89,6 +91,15 @@ void doing(const char* what);
 /** Vulkan build: megabytes of graphics memory in use and allowed, -1 when the
  * driver won't tell. */
 void graphicsMemory(float* used, float* most);
+
+/** Vulkan build: the graphics card the window draws with, once there is a
+ * window. For a first guess at settings, or a report of a problem. */
+struct Card {
+  enum class Kind { Own, BuiltIn, None, Other } kind = Kind::Other;  // None: the processor draws
+  std::string name, driver;
+  float gigabytes = 0;  // of the memory it counts as its own
+};
+const Card& card();
 
 /** Soak runs (pc_soak.cpp, docs/soak-runs.md): called once per presented
  * frame from endFrame - the watchdog's tick and the per-minute summary. */
