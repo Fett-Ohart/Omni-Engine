@@ -115,7 +115,7 @@ if(TYRA_PC_VULKAN)
   endforeach()
   file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/vk-shaders/modern_fonts.h CONTENT "${_fonts}")
 else()
-  list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_(platform|modern)_vk\\.cpp$")
+  list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_((platform|modern)_vk|modern_sound|modern_speaker)\\.cpp$")
 endif()
 
 add_library(tyra_pc STATIC ${ENGINE_SOURCES} ${PC_SOURCES} ${VK_SHADER_HEADERS})
@@ -188,6 +188,10 @@ if(TYRA_PC_VULKAN)
   # Sharp Enough's rules, tested without a window.
   add_executable(tyra-pc-test-pace EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/tests/pace.cpp)
   target_include_directories(tyra-pc-test-pace PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  # The mixer of a Modern game, without a sound card.
+  add_executable(tyra-pc-test-sound EXCLUDE_FROM_ALL ${CMAKE_CURRENT_SOURCE_DIR}/tests/sound.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/pc_modern_sound.cpp)
+  target_include_directories(tyra-pc-test-sound PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
   add_executable(tyra-pc-wander ${CMAKE_CURRENT_SOURCE_DIR}/samples/wander/main.cpp ${BOOT_ANIMATION})
   target_link_libraries(tyra-pc-wander PRIVATE tyra_pc)
   target_include_directories(tyra-pc-wander PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src

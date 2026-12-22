@@ -290,6 +290,9 @@ a Mac) finds any command, object or window by name.
 - [Classic or Modern, and the modern look](modern-view.md) — the engine choice
   of a project, and the viewport drawn by the Vulkan PC build: shadows, grass,
   water, and a character to walk about with.
+- [Sound in a Modern game](modern-sound.md) — the mixer of Modern PC games:
+  sounds in full quality from a place in the world, walls, rooms, loops, and
+  people who speak.
 - [What Classic and Modern share](classic-modern-shared-code.md) — the code both
   engines depend on, what a change there can break, and the check that keeps
   Classic games the same.
