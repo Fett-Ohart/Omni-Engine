@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <thread>
 #include <utility>
 
 #include "modern_full_vert.h"
@@ -238,7 +239,7 @@ uint64_t pictureNo = 0;
 bool ready = false;
 bool sceneSetsReady = false;
 VkDescriptorPool pool;
-Img hashes;  // see makeHashes()
+Img hashes, patches;  // see makeHashes() and makePatches()
 VkDescriptorSetLayout sceneLayout, texLayout, paintLayout;
 VkPipelineLayout layout, toneLayout;
 VkSampler texSampler, shadowSampler, groundSampler, rollSampler, toneSampler, pointSampler;
@@ -680,6 +681,39 @@ Img makeHashes() {
   return uploadImage(kSide, kSide, 1, VK_FORMAT_R32_SFLOAT, at.data(), at.size() * sizeof(float));
 }
 
+// fbm() in modern_common.glsl made up beforehand: kPatchCells of its cells a
+// side, repeating. Each finer layer is turned and scaled so that whole cells
+// stay whole and the picture's edges meet.
+Img makePatches() {
+  constexpr int kSide = 2048, kPatchCells = 64;
+  static const int turn[4][2] = {{1, 0}, {2, 1}, {4, 2}, {8, 4}};
+  std::vector<float> hash(kPatchCells * kPatchCells * 4);
+  uint32_t roll = 0x9E3779B9;
+  for (float& h : hash) roll ^= roll << 13, roll ^= roll >> 17, roll ^= roll << 5, h = static_cast<float>(roll >> 8) / 16777216.0F;
+  std::vector<unsigned char> at(kSide * kSide);
+  const auto rows = [&](int from, int to) {
+    for (int y = from; y < to; y++)
+      for (int x = 0; x < kSide; x++) {
+        const float u = (static_cast<float>(x) + 0.5F) * kPatchCells / kSide, v = (static_cast<float>(y) + 0.5F) * kPatchCells / kSide;
+        float sum = 0, part = 0.5F;
+        for (int k = 0; k < 4; k++, part *= 0.5F) {
+          const float a = static_cast<float>(turn[k][0]) * u + static_cast<float>(turn[k][1]) * v + 0.37F * static_cast<float>(k);
+          const float b = static_cast<float>(turn[k][0]) * v - static_cast<float>(turn[k][1]) * u + 0.61F * static_cast<float>(k);
+          const int i = static_cast<int>(std::floor(a)), j = static_cast<int>(std::floor(b));
+          float f = a - static_cast<float>(i), g = b - static_cast<float>(j);
+          f = f * f * (3 - 2 * f), g = g * g * (3 - 2 * g);
+          const auto h = [&](int p, int q) { return hash[static_cast<size_t>(((q & (kPatchCells - 1)) * kPatchCells + (p & (kPatchCells - 1))) * 4 + k)]; };
+          sum += part * ((h(i, j) * (1 - f) + h(i + 1, j) * f) * (1 - g) + (h(i, j + 1) * (1 - f) + h(i + 1, j + 1) * f) * g);
+        }
+        at[static_cast<size_t>(y * kSide + x)] = static_cast<unsigned char>(sum * 255 + 0.5F);
+      }
+  };
+  std::vector<std::thread> hands;
+  for (int k = 0; k < 4; k++) hands.emplace_back(rows, kSide / 4 * k, kSide / 4 * (k + 1));
+  for (std::thread& t : hands) t.join();
+  return uploadImage(kSide, kSide, 12, VK_FORMAT_R8_UNORM, at.data(), at.size());
+}
+
 VkDescriptorPool makePool() {
   const VkDescriptorPoolSize sizes[3] = {
       {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16384},
@@ -930,7 +964,7 @@ void prepare() {
   if ((msaa != 2 && msaa != 4 && msaa != 8) || !(can & msaa)) msaa = 1;
 
   pool = makePool();
-  constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kSceneBindings = kHashAt + 1;
+  constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kPatchesAt = kHashAt + 1, kSceneBindings = kPatchesAt + 1;
   VkDescriptorSetLayoutBinding b[kSceneBindings]{};
   for (uint32_t i = 0; i < kSceneBindings; i++) {
     b[i].binding = i;
@@ -1001,7 +1035,8 @@ void prepare() {
     vi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, i, 1};
     check(vkCreateImageView(device(), &vi, nullptr, &shadowLayer[i]), "view");
   }
-  hashes = makeHashes();
+  hashes = makeHashes(), patches = makePatches();
+  const VkSampler rolling = makeSampler(VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, 1, false, true);
   const VkSampler nearest = makeSampler(VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT, 1, false, false);
   for (int i = 0; i < kFrameSlots; i++) {
     sceneBuf[i] = hostBuf(sizeof(SceneBlock), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
@@ -1010,6 +1045,7 @@ void prepare() {
     bindImage(sceneSet[i], 1, shadowSampler, shadowMap.view,
               VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     bindImage(sceneSet[i], kHashAt, nearest, hashes.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    bindImage(sceneSet[i], kPatchesAt, rolling, patches.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     give(jointBuf[i], sceneSet[i], 3, nullptr, 0), give(lampBuf[i], sceneSet[i], 4, nullptr, 0), give(lampMap[i], sceneSet[i], 5, nullptr, 0), give(rippleBuf[i], sceneSet[i], 6, nullptr, 0);
   }
   toneSet = newSet(texLayout);
@@ -1099,6 +1135,7 @@ void prepare() {
       mirrorSet[i][k] = newSet(sceneLayout);
       bindBuffer(mirrorSet[i][k], 0, mirrorBuf[i][k].buffer, sizeof(SceneBlock));
       bindImage(mirrorSet[i][k], kHashAt, nearest, hashes.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+      bindImage(mirrorSet[i][k], kPatchesAt, rolling, patches.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
       for (uint32_t q = 0; q < kMirrorPictures; q++) {  // no mirrors in mirrors
         const auto set = k == 0 ? sceneSet[i] : VK_NULL_HANDLE;
         for (VkDescriptorSet s : {mirrorSet[i][k], set})

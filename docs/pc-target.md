@@ -218,6 +218,8 @@ validation layers.
   the names for `surfaceType("wood")` live in `src/pc_style.hpp`, and
   `makeSurface` adds pictures for colour, bumps, roughness/metal and glow.
   [The painterly rules](pc-style.md) say which numbers to stay inside.
+- **Patterns.** In the shaders `patchy()` is `fbm()` made up beforehand, for a
+  fraction of the work: take it for colours, and `fbm()` for waves and clouds.
 - **Glass.** `Material::Clear` is seen through: panes, bottles, lamp covers.
   `surfaceType("glass")` is clear; less `Surface::through` makes it milky, the
   tint colours what isn't clear. It catches the sky, passing clouds, the sun and
