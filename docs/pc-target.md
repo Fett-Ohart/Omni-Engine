@@ -250,7 +250,8 @@ validation layers.
   the second only gives light. Left alone, both are the one moon of before.
 - **Crowds.** Any number of bodies with joints. Each is left out when it is out
   of view, with the balls round what hangs on its joints as its outline, so no
-  raised arm is cut off. `makeSimpler` makes the simpler meshes for `Draw::lod`
+  raised arm is cut off. `makeSimpler` (or `simplerShape`, on
+  any thread, then `makeMesh`) makes the simpler meshes for `Draw::lod`
   by itself (meshoptimizer, optional: without `vendor/meshoptimizer` it makes
   none). A game of 60 foxes of 45 thousand triangles went from 12.6 to 5.0
   million triangles a picture, 2.7 of them the village.

@@ -2117,6 +2117,10 @@ int makeMesh(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   return static_cast<int>(meshes.size()) - 1;
 }
 
+bool simplerShape(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, std::vector<Vertex>& outV, std::vector<uint32_t>& outI) {
+  return simpler(v, i, part, most, outV, outI);
+}
+
 int makeSimpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most) {
   std::vector<Vertex> few;
   std::vector<uint32_t> ix;
@@ -2814,10 +2818,10 @@ void render(const Scene& sc) {
   for (int i = 0; i < kCascades; i++)
     if (redraw[i]) lookOf[i] = looksNow, newLook(i, {sidesOf(b.shadow[i]), eye, sc.detail * (i && pace.strained && sc.renderScale <= 0 ? 0.6F : 1.0F), sc.cull, std::max(sc.fade, 1e-4F)});
   const size_t mirrorLooks = looksNow;
-  // Simpler shapes will do in a mirror.
+  // Simpler shapes will do in a mirror, more so in water, which is never still.
   for (size_t k = 0; k < mirrorViews.size(); k++) {
     const MirrorView& v = mirrorViews[k];
-    newLook(-1, {sidesOf(v), v.eye, sc.detail * (v.door ? 1.0F : v.side >= 0 ? 0.3F : 0.6F), sc.cull, std::max(sc.fade, 1e-4F), nullptr, mirrorSet[slot][placeOf(k)], !v.water, sc.depthFirst, v.side >= 0});
+    newLook(-1, {sidesOf(v), v.eye, sc.detail * (v.door ? 1.0F : v.side >= 0 ? 0.3F : v.water ? 0.35F : 0.6F), sc.cull, std::max(sc.fade, 1e-4F), nullptr, mirrorSet[slot][placeOf(k)], !v.water, sc.depthFirst, v.side >= 0});
   }
   const size_t mainLook = looksNow;
   newLook(-1, seen);
