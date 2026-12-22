@@ -307,7 +307,10 @@ validation layers.
   To judge it: `TYRA_PC_BETWEEN_CHECK=1` with `TYRA_PC_SCREENSHOT=p%.png@60`
   makes pictures of moments that were drawn too, `p00012-before.png` for
   `p00011.png`. Running and turning in the RPG's village they came out at 30.7
-  dB, against 22.9 for the picture before shown twice.
+  dB, against 22.9 for the picture before shown twice. Look at 4K
+  as well: drawn outlines (`Scene::ink`) are three dots wide there, one at 720.
+  On a Radeon RX 6800 at 4K a made-up picture takes 2.0 to 2.4 ms, and turning
+  round, 60 drawn a second came out as 120 evenly spaced ones.
 - **Light that lives.** `Scene::bounce` lets lit walls and ground shine back on
   what is beside them, from the picture itself; `Scene::adjust` dazzles for a
   moment after a dark place (it always settles on the painted look);
