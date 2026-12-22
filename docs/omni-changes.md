@@ -86,7 +86,7 @@ that only touch the PS2 side are offered back upstream.
 | 73 | The Xbox build starts again: since #70 `audsrv_init` opened the sound device on a second thread, and the console stayed on a black screen; Xbox opens it directly as before. `tools/xbox/setup.sh` builds nxdk's `vp20compiler`, without which a fresh Xbox build stopped at configure. Docs: the code Classic and Modern share and how to check it ([classic-modern-shared-code.md](classic-modern-shared-code.md)). 2.24.1 | Xbox target, docs (no engine change) |
 | 74 | The name Omni Engine: the renamed repository in the README, guides, installers and the update check | Editor, docs (no engine change) |
 | 75 | Plugins for PC games: `vendor/tyra/pc/plugins` loads folders with a `plugin.json` and a Lua script (`TYRA_PC_PLUGINS`, on by default, does nothing without a `plugins` folder); four ready-made ones in `examples/plugin-lab`; one hook at the end of a picture, `Pc::overlay()`. 2.25.0 | PC target (no PS2 or Xbox change) |
-| 76 | The front page shows Omni moving: a village in the Modern look, day turning to night, house insides, Motor District and Aster, with a short list of reasons to use it | Docs (no engine change) |
+| 79 | The front page shows Omni moving: a village in the Modern look, day turning to night, house insides, Motor District and Aster, with a short list of reasons to use it | Docs (no engine change) |
 
 ## Platform rule
 
