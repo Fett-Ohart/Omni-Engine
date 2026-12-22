@@ -40,7 +40,7 @@ things in it, wire up what happens in a visual graph, and press one key to play.
 ## See it running
 
 <p align="center">
-  <img src="docs/img/show-village-walk.webp" alt="A fox in a red scarf walks through a village of timber-framed houses with red and mossy roofs. Long grass moves in the wind, a campfire burns and trees and mountains stand in the distance." width="100%">
+  <img src="docs/img/show-village-walk.webp" alt="A fox in a red scarf walks through a village of timber-framed houses with red and mossy roofs. Long grass moves in the wind, a campfire burns and the walk leads between two houses, out to open fields and a river." width="100%">
   <br>
   <sub><b>The Modern look, on PC.</b> The village of Rune Paw's own RPG, early in development. Grass that moves, sun shadows, water, clouds and drawn outlines on buildings.</sub>
 </p>
@@ -56,6 +56,24 @@ things in it, wire up what happens in a visual graph, and press one key to play.
   <br>
   <sub><b>Every house has an inside.</b> Six rooms from the same village, with fires that light the room.</sub>
 </p>
+
+<p align="center">
+  <img src="docs/img/show-detailed-models.webp" alt="A stone courtyard in sunlight. The camera glides round a leather flight helmet with goggles and a breathing hose on a wooden stand. A dark science fiction helmet, a wooden lamp post, a red chair, a toy car and a corset on a stand are around it." width="100%">
+  <br>
+  <sub><b>Finely detailed models.</b> Leather, metal, glass and wood that each catch the light their own way.</sub>
+</p>
+
+How much of this can it draw? We filled the courtyard with models like these and
+measured it at 4K on a Radeon RX 6800:
+
+| Models in the courtyard | Triangles drawn per frame | Frames per second |
+|---|---|---|
+| 23 | 4.4 million | 120 (the test's limit) |
+| 67 | 12.0 million | 112 |
+| 133 | 24.2 million | 87 |
+| 265 | 46.3 million | 54 |
+
+<sub>Measured 2026-12-21 at full 4K, shadows included, with a build of the next Omni version. The clip is a smaller arrangement, filmed separately. Models: CC0, from [Khronos' glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets).</sub>
 
 <table>
   <tr>
@@ -134,7 +152,8 @@ Every change, one row per merged pull request, is listed in
 [docs/omni-changes.md](docs/omni-changes.md).
 
 Pictures on this page come from the engine's example projects, except the village
-and its rooms, which are from Rune Paw's own RPG.
+and its rooms, which are from Rune Paw's own RPG, and the courtyard, which is a
+speed test.
 
 ---
 
