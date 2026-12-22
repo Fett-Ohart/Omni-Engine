@@ -58,6 +58,10 @@ layout(set = 0, binding = 9) uniform sampler2D uMirror2;
 layout(set = 0, binding = 10) uniform sampler2D uHash;
 // fbm() made up beforehand, 64 cells a side, repeating (makePatches()).
 layout(set = 0, binding = 11) uniform sampler2D uPatches;
+// The shadows of the lamps that matter most, six sides each.
+layout(set = 0, binding = 12) uniform sampler2DArrayShadow uLampShade;
+const float kLampNear = 0.08, kLampEdge = 1.03;  // src/pc_modern_lamp_shade.hpp
+#ifndef OWN_PUSH
 layout(push_constant) uniform P {
   int skin;      // first joint, or -1
   int cascade;   // shadow map being drawn, or -1
@@ -68,6 +72,7 @@ layout(push_constant) uniform P {
   vec4 tint;  // w: has a normal picture
 } p;
 #define MATERIAL (kMaterial >= 0 ? kMaterial : p.material)
+#endif
 
 float hash(vec2 v) {
   vec3 q = fract(vec3(v.xyx) * 0.1031);
@@ -188,12 +193,29 @@ float darkness(vec3 w) {
   }
   return 1.0 - open;
 }
-// Light from windows and lanterns, at night and in the dark.
-vec3 lamps(vec3 n, vec3 w, float dark) {
-  vec3 sum = vec3(0.0);
-  if (s.cloudColor.w < 0.5) return sum;
+// How much of a lamp's light gets here, 0..1.
+float lampShade(Lamp l, vec3 n, vec3 w) {
+  int place = int(l.color.w) - 1;
+  vec3 d = w - l.at.xyz, far = abs(d);
+  d += n * (0.012 + 0.010 * max(far.x, max(far.y, far.z)));
+  far = abs(d);
+  int a = far.x >= far.y && far.x >= far.z ? 0 : far.y >= far.z ? 1 : 2;
+  float z = far[a], deep = 1.0 - kLampNear / max(z * 0.996, kLampNear);
+  vec2 uv = vec2(d[(a + 1) % 3], d[(a + 2) % 3]) / (z * kLampEdge) * 0.5 + 0.5;
+  float layer = float(place * 6 + a * 2 + (d[a] < 0.0 ? 1 : 0)), sum = 0.0;
+  for (int k = 0; k < 4; k++) {
+    vec2 to = vec2(k < 2 ? -0.5 : 0.5, (k & 1) == 0 ? -1.0 : 1.0);
+    sum += texture(uLampShade, vec4(uv + (k < 2 ? to : to.yx * vec2(1.0, 0.5)) * 1.6 / 512.0, layer, deep));
+  }
+  return mix(1.0, sum * 0.25, min(fract(l.color.w) / 0.98, 1.0));
+}
+// Light from windows and lanterns, at night and in the dark: on a surface that
+// faces n, and what it shines back towards r.
+void lamps(vec3 n, vec3 r, vec3 w, float dark, out vec3 light, out vec3 shine) {
+  light = shine = vec3(0.0);
+  if (s.cloudColor.w < 0.5) return;
   ivec2 square = ivec2(floor((w.xz - s.lampAt.xy) / 8.0));
-  if (any(lessThan(square, ivec2(0))) || any(greaterThanEqual(square, ivec2(64)))) return sum;
+  if (any(lessThan(square, ivec2(0))) || any(greaterThanEqual(square, ivec2(64)))) return;
   uint here = uint(square.y * 64 + square.x) * 2u, first = lampMap.of[here], last = first + lampMap.of[here + 1u];
   for (uint i = first; i < last; i++) {
     Lamp l = all.lamp[lampMap.of[i]];
@@ -201,10 +223,11 @@ vec3 lamps(vec3 n, vec3 w, float dark) {
     float d2 = dot(to, to), reach = l.at.w * mix(s.darkMore.y, 1.0, dark);
     float fade = clamp(1.0 - d2 / max(reach * reach, 0.0001), 0.0, 1.0);
     if (fade <= 0.0) continue;
-    float face = dot(n, to) * inversesqrt(d2 + 0.0001) * 0.7 + 0.3;
-    sum += l.color.rgb * (fade * fade / (0.6 + d2 * 0.35) * max(face, 0.0));
+    vec2 face = max(vec2(dot(n, to), dot(r, to)) * inversesqrt(d2 + 0.0001) * 0.7 + 0.3, 0.0);
+    vec3 much = l.color.rgb * (fade * fade / (0.6 + d2 * 0.35));
+    if (l.color.w >= 1.0) much *= lampShade(l, n, w);
+    light += much * face.x, shine += much * face.y;
   }
-  return sum;
 }
 // What the surface is made of, for shade().
 struct Stuff {
@@ -242,11 +265,13 @@ vec3 shade(vec3 albedo, vec3 n, vec3 w, float shadow, Stuff m) {
   float facing = clamp(dot(n, v), 0.0, 1.0);
   float rim = mix(pow(1.0 - facing, 4.0), smoothstep(0.62, 0.74, 1.0 - facing) * 0.55, cel) * (kRim + m.sheen) * (0.35 + 0.65 * shadow);
   rim = mix(rim, smoothstep(0.70, 0.73, 1.0 - facing) * 0.5 * step(0.07, d) * shadow * m_rim(m), flat_);
-  vec3 c = albedo * (1.0 - m.metal) * (s.sunColor.rgb * lit + ambient + lamps(n, w, dark)) +
+  vec3 r = reflect(-v, n), fromLamps, shineLamps;
+  lamps(n, r, w, dark, fromLamps, shineLamps);
+  vec3 c = albedo * (1.0 - m.metal) * (s.sunColor.rgb * lit + ambient + fromLamps) +
            rim * open * albedo * s.skyHorizon.rgb;
   if (m.rough > 0.97) return c;
   // The highlight: a real one in size and place, with a drawn edge.
-  vec3 h = normalize(v + s.sunDir.xyz), r = reflect(-v, n);
+  vec3 h = normalize(v + s.sunDir.xyz);
   float a = max(m.rough * m.rough, 0.02), nh = max(dot(n, h), 0.0);
   float q = nh * nh * (a * a - 1.0) + 1.0;
   float shine = min(a * a / (3.1416 * q * q), 40.0) * max(d, 0.0) * shadow;
@@ -259,7 +284,7 @@ vec3 shade(vec3 albedo, vec3 n, vec3 w, float shadow, Stuff m) {
   vec3 seen = mix(mix(kNightGround, kDayGround, day) * 1.4, sky(vec3(r.x, abs(r.y), r.z)),
                   smoothstep(-0.25 - m.rough, 0.15 + m.rough, r.y)) * open;
   seen = mix(seen, ambient * 1.3, m.rough * m.rough);
-  return c + f * (s.sunColor.rgb * shine + seen * mix(0.55, 1.0, m.metal) + lamps(r, w, dark) * (1.0 - m.rough));
+  return c + f * (s.sunColor.rgb * shine + seen * mix(0.55, 1.0, m.metal) + shineLamps * (1.0 - m.rough));
 }
 vec3 shade(vec3 albedo, vec3 n, vec3 w, float shadow, float through) {
   return shade(albedo, n, w, shadow, Stuff(1.0, 0.0, 0.0, through));

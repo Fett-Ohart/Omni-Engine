@@ -186,7 +186,15 @@ validation layers.
   there are within 250 m: the world is cut into 8 m squares and a dot asks only
   for the lamps that reach its square (`src/pc_modern_lamps.hpp`; test:
   `tools/verify-lamp-map.cpp`). What costs is how many overlap in one spot.
-  Lamps cast no shadows.
+  `Scene::lampShadows` (0..8, 0 by default) lets the few that matter most in
+  the picture throw shadows, each into six small pictures of 512 dots a side
+  (48 MB on the card once any are asked for). A side is drawn anew only when
+  something in it moved, at most `Scene::lampSides` a picture, and shadows come
+  and go softly as one walks past more lamps than that. Land casts none, and a
+  lantern isn't in the way of its own light; a spot is a flame, so put the lamp
+  where the flame is. `Stats::lampShadows` and `lampSides` tell what was done.
+  Which and when: `src/pc_modern_lamp_shade.hpp` (test:
+  `tools/verify-lamp-shade.cpp`); drawing them: `src/pc_modern_lamp_pass.hpp`.
 - **Pictures while playing.** `makeTexture` no longer waits for the card: the
   picture travels with the next `render()`. `setTexture` puts another one in
   its place (a small one first, the sharp one when somebody comes near), and
@@ -235,6 +243,16 @@ validation layers.
   of the leaves, put its surface on that same Draw, and let the trunk end
   (`gone`) where it begins. Light, autumn, bare winter branches and snow stay
   as on the real tree. The trunk has to stand at x = z = 0.
+- **Scaling up over time.** With `Scene::steady`, a picture drawn smaller than
+  the window is put together from the last few, each drawn from a slightly
+  other spot (`modern_steady.frag`), instead of FSR 1 guessing from one. The
+  world is followed by the camera's own movement; every body with joints that
+  is drawn once is drawn a second time into a small picture of which way each
+  spot went (`modern_ways`). Smoke, sparks and whatever has just come out from
+  behind something take only the present. At half size it is closer to a
+  full-size picture than FSR 1, standing (27.7 against 27.0 dB) and turning
+  (27.2 against 27.0). Things without joints that move, and grass in the wind,
+  are not followed and get a little softer.
 - **Light that lives.** `Scene::bounce` lets lit walls and ground shine back on
   what is beside them, from the picture itself; `Scene::adjust` dazzles for a
   moment after a dark place (it always settles on the painted look);

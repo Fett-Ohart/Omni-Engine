@@ -34,6 +34,9 @@
 #include "modern_shadow_frag.h"
 #include "modern_sharpen_frag.h"
 #include "modern_bounce_frag.h"
+#include "modern_steady_frag.h"
+#include "modern_ways_frag.h"
+#include "modern_ways_vert.h"
 #include "modern_corner_frag.h"
 #include "modern_sky_frag.h"
 #include "modern_soften_frag.h"
@@ -194,6 +197,11 @@ struct Push {
   float more[4];  // bumps, brush, moss, glowing
   float tint[4];  // w: 1 = has a normal picture
 };
+struct Went {  // modern_ways.vert
+  int skin, was;
+  float shift[2], rows[12];
+  M4 view;
+};
 struct Paint {
   Surface s;
   VkDescriptorSet set = VK_NULL_HANDLE;
@@ -252,9 +260,11 @@ struct Growing {
 };
 Growing jointBuf[kFrameSlots], lampBuf[kFrameSlots], lampMap[kFrameSlots], rippleBuf[kFrameSlots];
 Img shadowMap;
+constexpr uint32_t kLampShadeAt = 12;  // where shaders find the shadows of lamps
 VkImageView shadowLayer[kCascades];
 Img bounced;  // light from lit things nearby, at a quarter of the size
 VkDescriptorSetLayout finishLayout;
+VkPipelineLayout wayLayout;
 // What the last passes want to know, and the smallest copy of the last picture,
 // from which the processor sees how bright it was.
 struct FinishBlock {
@@ -266,6 +276,25 @@ VkDescriptorSet finishSet[kFrameSlots];
 int tinyW[kFrameSlots] = {}, tinyH[kFrameSlots] = {}, tinyRoom[kFrameSlots] = {};
 Img msColor, msDepth, flatDepth, corner, soft, hdr;  // hdr: the resolved picture, with mips for glow
 Img small, big;  // tone-mapped at the drawn size, then scaled up (FSR 1)
+Img kept[2];     // or put together over time: the last one and this one
+VkDescriptorSet keptSet[2], pastSet[2];  // to sharpen it; it and the depth
+int keptNow = 0;
+bool keptThere = false;  // the last picture left one
+M4 lastStraight{};       // what the last picture saw
+// Bodies that move by themselves: where each spot of them was before.
+Img ways;
+struct Mover {
+  size_t draw;
+  int mesh;
+  size_t at;  // in this picture's stream
+};
+std::vector<Mover> movers;
+struct Stood {
+  int skin;
+  Instance at;
+};
+std::map<std::pair<int, int>, Stood> stood;  // by mesh, and the how manieth of it
+std::vector<float> stoodJoints;
 VkDescriptorSet smallSet, bigSet;
 // For the shade in corners: its sources, and what the last pass reads.
 VkDescriptorSetLayout pairLayout;
@@ -293,7 +322,7 @@ VkPipeline pMesh[kMaterials], pMeshSeen[kMaterials];  // one for each material
 VkPipeline pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
 VkPipeline pDoor;  // a doorway in the scene
 int width = 0, height = 0, hdrMips = 1;
-VkPipeline pBounce, pShadow, pGrass, pSky, pTone, pToneSmall, pUpscale,
+VkPipeline pBounce, pSteady, pWays, pShadow, pGrass, pSky, pTone, pToneSmall, pUpscale,
     pSharpen, pScreen;
 int whiteTex = -1;
 VkDescriptorSet landPaint;
@@ -803,6 +832,7 @@ struct Recipe {
   int material = -1;      // the one it is for
   bool bright = false;    // a picture of light, not of finished colours
   bool close = false;     // drawn however near the eye is
+  bool ways = false;      // where things went, for what is seen of them
 };
 
 VkPipeline build(const Recipe& r) {
@@ -865,6 +895,8 @@ VkPipeline build(const Recipe& r) {
     vkGetPhysicalDeviceFeatures(physicalDevice(), &can);
     rs.depthClampEnable = can.depthClamp;
   }
+  if (r.ways)  // the depth is that of one corner of each dot
+    rs.depthBiasEnable = VK_TRUE, rs.depthBiasConstantFactor = 8.0F, rs.depthBiasSlopeFactor = 3.0F;
   rs.lineWidth = 1.0F;
   if (r.into == Recipe::ShadowTarget) {
     rs.depthBiasEnable = VK_TRUE;
@@ -873,7 +905,7 @@ VkPipeline build(const Recipe& r) {
   }
   VkPipelineMultisampleStateCreateInfo ms{
       VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-  ms.rasterizationSamples = r.into == Recipe::SceneTarget && !r.mirrored
+  ms.rasterizationSamples = r.into == Recipe::SceneTarget && !r.mirrored && !r.ways
                                 ? static_cast<VkSampleCountFlagBits>(msaa)
                                 : VK_SAMPLE_COUNT_1_BIT;
   VkPipelineDepthStencilStateCreateInfo ds{
@@ -896,6 +928,9 @@ VkPipeline build(const Recipe& r) {
   ba.dstAlphaBlendFactor = r.into == Recipe::SceneTarget ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
   VkPipelineColorBlendStateCreateInfo cb{
       VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+  // Smoke and sparks leave a trace there, for modern_steady.frag: their past
+  // says nothing about their present.
+  if (r.blend && r.material == static_cast<int>(Material::Haze)) ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_CONSTANT_ALPHA, cb.blendConstants[3] = 0.18F;
   cb.attachmentCount = r.into == Recipe::ShadowTarget ? 0 : 1;
   cb.pAttachments = &ba;
   const VkDynamicState dyn[3] = {VK_DYNAMIC_STATE_VIEWPORT,
@@ -968,7 +1003,8 @@ void prepare() {
   if ((msaa != 2 && msaa != 4 && msaa != 8) || !(can & msaa)) msaa = 1;
 
   pool = makePool();
-  constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kPatchesAt = kHashAt + 1, kSceneBindings = kPatchesAt + 1;
+  constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kPatchesAt = kHashAt + 1, kSceneBindings = kLampShadeAt + 1;
+  static_assert(kLampShadeAt == kPatchesAt + 1);
   VkDescriptorSetLayoutBinding b[kSceneBindings]{};
   for (uint32_t i = 0; i < kSceneBindings; i++) {
     b[i].binding = i;
@@ -992,7 +1028,11 @@ void prepare() {
   li.bindingCount = 2;
   li.pBindings = two;
   check(vkCreateDescriptorSetLayout(device(), &li, nullptr, &pairLayout), "layout");
-  two[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  VkDescriptorSetLayoutBinding three[3] = {b[1], b[1], b[1]};
+  three[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  three[1].binding = 1, three[2].binding = 2;
+  li.bindingCount = 3;
+  li.pBindings = three;
   check(vkCreateDescriptorSetLayout(device(), &li, nullptr, &finishLayout), "layout");
   VkDescriptorSetLayoutBinding four[4];
   for (uint32_t i = 0; i < 4; i++) four[i] = b[1], four[i].binding = i;
@@ -1058,6 +1098,7 @@ void prepare() {
   depthSet = newSet(texLayout);
   cornerSet = newSet(texLayout);
   pairSet = newSet(pairLayout);
+  for (int k = 0; k < 2; k++) keptSet[k] = newSet(texLayout), pastSet[k] = newSet(pairLayout);
   for (int i = 0; i < kFrameSlots; i++) {
     finishSet[i] = newSet(finishLayout);
     finishBuf[i] = hostBuf(sizeof(FinishBlock), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
@@ -1112,6 +1153,13 @@ void prepare() {
       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 112};
   pl.pPushConstantRanges = &small32;
   check(vkCreatePipelineLayout(device(), &pl, nullptr, &toneLayout), "layout");
+  const VkPushConstantRange moves{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Went)};
+  pl.setLayoutCount = 1, pl.pSetLayouts = &sceneLayout, pl.pPushConstantRanges = &moves;
+  check(vkCreatePipelineLayout(device(), &pl, nullptr, &wayLayout), "layout");
+  layout = wayLayout;
+  Recipe went{shader(modern_ways_vert), shader(modern_ways_frag), true, false};
+  went.ways = true;
+  pWays = build(went);
   layout = toneLayout;
   pTone = build({fullV, toneF, false, false, false, VK_CULL_MODE_NONE,
                  Recipe::FrameTarget});
@@ -1125,6 +1173,8 @@ void prepare() {
                    VK_CULL_MODE_NONE, Recipe::PictureTarget});
   pUpscale = build({fullV, shader(modern_upscale_frag), false, false, false,
                     VK_CULL_MODE_NONE, Recipe::PictureTarget});
+  pSteady = build({fullV, shader(modern_steady_frag), false, false, false,
+                   VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
   pSharpen = build({fullV, shader(modern_sharpen_frag), false, false, false,
                     VK_CULL_MODE_NONE, Recipe::FrameTarget});
   pScreen = build({shader(modern_screen_vert), shader(modern_screen_frag), false,
@@ -1169,6 +1219,9 @@ void sizeTargets() {
   if (hdrTop) vkDestroyImageView(device(), hdrTop, nullptr);
   drop(hdr);
   drop(small);
+  for (Img& im : kept) drop(im);
+  drop(ways);
+  keptThere = false;
   drop(big);
   width = w;
   height = h;
@@ -1216,6 +1269,14 @@ void sizeTargets() {
     *im = makeImg(w, h, 1, 1, VK_SAMPLE_COUNT_1_BIT, kPicture,
                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                   VK_IMAGE_ASPECT_COLOR_BIT);
+  ways = makeImg(w, h, 1, 1, VK_SAMPLE_COUNT_1_BIT, kHdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+  for (const VkDescriptorSet s : finishSet) bindImage(s, 2, pointSampler, ways.view, kReadColor);
+  for (int k = 0; k < 2; k++) {
+    kept[k] = makeImg(w, h, 1, 1, VK_SAMPLE_COUNT_1_BIT, kHdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+    bindImage(keptSet[k], 0, groundSampler, kept[k].view, kReadColor);
+    bindImage(pastSet[k], 0, groundSampler, kept[k].view, kReadColor);
+    bindImage(pastSet[k], 1, pointSampler, flatDepth.view, kReadDepth);
+  }
   bindImage(smallSet, 0, groundSampler, small.view,
             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   bindImage(bigSet, 0, groundSampler, big.view,
@@ -1553,6 +1614,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       vkCmdDrawIndexed(cmd, m.count, static_cast<uint32_t>(streamUsed - first),
                        0, 0, 0);
       counted.triangles += m.count / 3 * (streamUsed - first);
+      if (cascade < 0 && !water && !eye.set && d.skin >= 0 && all.size() == 1) movers.push_back({n, level ? d.lod[level - 1].mesh : d.mesh, first});
     }
   }
 }
@@ -1693,6 +1755,13 @@ void view(VkCommandBuffer cmd, int w, int h, bool flip) {
 }
 
 }  // namespace
+}  // namespace Modern
+}  // namespace Platform
+}  // namespace Tyra
+#include "pc_modern_lamp_pass.hpp"
+namespace Tyra {
+namespace Platform {
+namespace Modern {
 
 namespace {
 // -1 for a mesh without joints.
@@ -2277,7 +2346,24 @@ void render(const Scene& sc) {
   proj.m[5] = 1.0F / tanY;
   proj.m[11] = -1.0F;
   proj.m[14] = nearAt;
-  b.viewProj = mul(proj, lookAt(eye, {sc.look[0], sc.look[1], sc.look[2]}, {0, 1, 0}));
+  const M4 looks = lookAt(eye, {sc.look[0], sc.look[1], sc.look[2]}, {0, 1, 0});
+  const M4 straight = mul(proj, looks);
+  // Each picture from a slightly other spot inside its dots, evenly spread.
+  const bool steady = sc.steady && scale < 1.0F;
+  float shift[2] = {0, 0};
+  if (steady) {
+    static uint32_t turn = 0;
+    const auto many = static_cast<uint32_t>(std::ceil(8 / (scale * scale)));
+    turn = (turn + 1) % many;
+    for (int k = 0; k < 2; k++) {
+      const uint32_t base = k ? 3 : 2;
+      float part = 1;
+      for (uint32_t n = turn + 1; n; n /= base) part /= static_cast<float>(base), shift[k] += part * static_cast<float>(n % base);
+      shift[k] -= 0.5F;
+    }
+    proj.m[8] = -2 * shift[0] / static_cast<float>(drawW), proj.m[9] = 2 * shift[1] / static_cast<float>(drawH);
+  }
+  b.viewProj = mul(proj, looks);
   b.invViewProj = inverse(b.viewProj);
   const float ends[4] = {nearAt, 14.0F, 55.0F, 220.0F};
   // The far shadow maps take turns: what they show hardly moves from one picture
@@ -2352,6 +2438,7 @@ void render(const Scene& sc) {
   // came, and for each square of the world the ones that reach it.
   static LampMap lamps;
   lamps.make(sc.lamps, sc.lampColors, sc.eye, dusk > 0 || shut > 0);
+  lampPass.choose(sc, lamps.all, b, dusk, shut);
   counted.lamps = static_cast<int>(lamps.all.size() / 8);
   give(lampBuf[slot], sceneSet[slot], 4, lamps.all.data(), lamps.all.size() * 4);
   give(lampMap[slot], sceneSet[slot], 5, lamps.map.data(), lamps.map.size() * 4);
@@ -2398,7 +2485,11 @@ void render(const Scene& sc) {
     set4(b.mirrorSize[k], usedX / static_cast<float>(drawW), usedY / static_cast<float>(drawH), usedX - 1.0F / static_cast<float>(mirrorW), usedY - 1.0F / static_cast<float>(mirrorH));
   }
   std::memcpy(sceneBuf[slot].map, &b, sizeof(b));
+  const int nowJoints = static_cast<int>(joints.size() / 16);
+  if (steady) joints.insert(joints.end(), stoodJoints.begin(), stoodJoints.end());
   give(jointBuf[slot], sceneSet[slot], 3, joints.data(), joints.size() * 4);
+  joints.resize(static_cast<size_t>(nowJoints) * 16);
+  movers.clear();
   stands.clear();
   for (const Draw& q : draws) {
     const Mesh& m = meshes[q.mesh];
@@ -2419,7 +2510,9 @@ void render(const Scene& sc) {
   }
   streamUsed = 0;
 
-  // --- sun shadows
+  // --- the shadows of lamps, then the sun's
+  lampPass.draw(cmd, slot, std::max(sc.lampSides, 1), pictureNo);
+  counted.lampShadows = lampPass.shades.inUse(), counted.lampSides = lampPass.sides;
   barrier(cmd, shadowMap.image, VK_IMAGE_ASPECT_DEPTH_BIT,
           drawnOnce ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
           VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
@@ -2460,6 +2553,7 @@ void render(const Scene& sc) {
       same[q - 1].srcBinding = same[q - 1].dstBinding = q, same[q - 1].descriptorCount = 1;
     }
     vkUpdateDescriptorSets(device(), 0, nullptr, kFirstMirror - 1, same);
+    bindImage(mirrorSet[slot][k], kLampShadeAt, shadowSampler, lampPass.map.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     barrier(cmd, mirrorPic[k].image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, kColor, 0, 1);
     barrier(cmd, mirrorPic[k].image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1);
     barrier(cmd, mirrorDepth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
@@ -2575,6 +2669,65 @@ void render(const Scene& sc) {
   vkCmdDraw(cmd, 3, 1, 0, 0);
   drawList(cmd, slot, -1, true, seen);
   vkCmdEndRendering(cmd);
+  // Which way moving bodies went, where one sees them. Everything else stands
+  // still: how far that went follows from the camera alone.
+  if (steady) {
+    barrier(cmd, flatDepth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    barrier(cmd, ways.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, kColor);
+    VkRenderingAttachmentInfo to{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}, deep{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    to.imageView = ways.view, to.imageLayout = kColor;
+    to.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, to.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    deep.imageView = flatDepth.view, deep.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    deep.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, deep.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    ri.pColorAttachments = &to, ri.pDepthAttachment = &deep;
+    vkCmdBeginRendering(cmd, &ri);
+    view(cmd, drawW, drawH, true);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pWays);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, wayLayout, 0, 1, &sceneSet[slot], 0, nullptr);
+    std::map<std::pair<int, int>, Stood> now_;
+    std::map<int, int> many;
+    for (const Draw& q : draws)
+      if (q.skin >= 0 && groups[q.instances].list.size() == 1) now_[{q.mesh, many[q.mesh]++}] = {q.skin, groups[q.instances].list[0]};
+    // Whose joints are whose: the same mesh, the same turn, and not far off.
+    std::map<size_t, const Stood*> was;
+    many.clear();
+    for (size_t k = 0; k < draws.size(); k++) {
+      const Draw& q = draws[k];
+      if (q.skin < 0 || groups[q.instances].list.size() != 1) continue;
+      const auto it = stood.find({q.mesh, many[q.mesh]++});
+      if (it == stood.end() || static_cast<size_t>(it->second.skin + 1) * 16 > stoodJoints.size()) continue;
+      const auto place = [](const Instance& at, const float* joint) {
+        V3 p;
+        float* to_[3] = {&p.x, &p.y, &p.z};
+        for (int r = 0; r < 3; r++) *to_[r] = at.rows[r * 4] * joint[12] + at.rows[r * 4 + 1] * joint[13] + at.rows[r * 4 + 2] * joint[14] + at.rows[r * 4 + 3];
+        return p;
+      };
+      const V3 off = sub(place(groups[q.instances].list[0], &joints[static_cast<size_t>(q.skin) * 16]), place(it->second.at, &stoodJoints[static_cast<size_t>(it->second.skin) * 16]));
+      if (dot(off, off) < 4) was[k] = &it->second;
+    }
+    Went w{};
+    w.shift[0] = 2 * shift[0] / static_cast<float>(drawW), w.shift[1] = -2 * shift[1] / static_cast<float>(drawH);
+    w.view = lastStraight;
+    for (const Mover& q : movers) {
+      const auto it = was.find(q.draw);
+      if (it == was.end()) continue;
+      w.skin = draws[q.draw].skin, w.was = nowJoints + it->second->skin;
+      std::memcpy(w.rows, it->second->at.rows, sizeof w.rows);
+      vkCmdPushConstants(cmd, wayLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof w, &w);
+      const Mesh& m = meshes[static_cast<size_t>(q.mesh)];
+      const VkBuffer bufs[2] = {blocks[static_cast<size_t>(m.v.block)].buffer, streams[slot].buf.buffer};
+      const VkDeviceSize offs[2] = {m.v.at, q.at * sizeof(Instance)};
+      vkCmdBindVertexBuffers(cmd, 0, 2, bufs, offs);
+      vkCmdBindIndexBuffer(cmd, blocks[static_cast<size_t>(m.i.block)].buffer, m.i.at, VK_INDEX_TYPE_UINT32);
+      vkCmdDrawIndexed(cmd, m.count, 1, 0, 0, 0);
+    }
+    vkCmdEndRendering(cmd);
+    barrier(cmd, ways.image, VK_IMAGE_ASPECT_COLOR_BIT, kColor, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    stood = std::move(now_), stoodJoints = joints;
+  } else {
+    stood.clear(), stoodJoints.clear();
+  }
+  lastStraight = straight;
   mark(cmd);
 
   // --- glow and tone mapping, into the engine's frame
@@ -2605,6 +2758,8 @@ void render(const Scene& sc) {
     d2.memoryBarrierCount = 1, d2.pMemoryBarriers = &m;
     vkCmdPipelineBarrier2(cmd, &d2);
   }
+  M4 before;       // from this picture to the last
+  bool follows = false;
   {
     // Where everything was on the last picture; after a leap to elsewhere, or
     // while time stands still, nothing has moved.
@@ -2612,17 +2767,19 @@ void render(const Scene& sc) {
     static V3 lastEye{1e9F, 0, 0};
     static float lastTime = 0;
     const float passed = sc.time - lastTime, went = std::hypot(eye.x - lastEye.x, eye.y - lastEye.y, eye.z - lastEye.z);
-    const bool goes = sc.motion > 0 && passed > 0 && passed < 0.25F && went < 4;
-    if (goes) f.before = mul(lastView, b.invViewProj);
+    follows = passed >= 0 && passed < 0.25F && went < 4;
+    before = mul(lastView, inverse(straight));
+    const bool goes = sc.motion > 0 && passed > 0 && follows;
+    if (goes) f.before = before;
     // The shutter stays open as long at any number of pictures a second.
     f.how[1] = goes ? std::min(sc.motion, 1.0F) * std::min(1.0F, 0.016F / passed) : 0.0F;
-    lastView = b.viewProj, lastEye = eye, lastTime = sc.time;
+    lastView = straight, lastEye = eye, lastTime = sc.time;
   }
   f.how[2] = std::fmod(sc.time, 628.3F), f.how[3] = std::clamp(sc.heat, 0.0F, 1.0F);
   f.more[0] = std::clamp(sc.bounce, 0.0F, 1.0F);
   f.more[1] = nearAt / (std::hypot(sc.player[0] - eye.x, sc.player[1] + 1 - eye.y, sc.player[2] - eye.z) + 1.3F);
   f.more[3] = aspect;
-  f.lens[0] = tanY * aspect, f.lens[1] = tanY, f.lens[2] = nearAt;
+  f.lens[0] = tanY * aspect, f.lens[1] = tanY, f.lens[2] = nearAt, f.lens[3] = steady ? 1.0F : 0.0F;
   {
     std::vector<std::pair<float, std::array<float, 4>>> near;
     for (size_t k = 0; k + 3 < sc.hot.size(); k += 4) {
@@ -2715,14 +2872,33 @@ void render(const Scene& sc) {
   if (scale < 1.0F) {
     into(small, drawW, drawH, pToneSmall, toneSet, sizes);
     extra = nullptr;
-    into(big, width, height, pUpscale, smallSet, sizes);
+    if (steady) {
+      float more[20];
+      std::memcpy(more, before.m, 64);
+      const float rest[4] = {shift[0], shift[1], keptThere && follows ? 1.0F : 0.0F, 0};
+      std::memcpy(more + 16, rest, sizeof rest);
+      const int past = keptNow;
+      keptNow ^= 1;
+      if (!keptThere)  // read by nobody, but it must be readable
+        barrier(cmd, kept[past].image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 1, 1, &pastSet[past], 0, nullptr);
+      vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 2, 1, &finishSet[slot], 0, nullptr);
+      extra = more, extraSize = sizeof more;
+      into(kept[keptNow], width, height, pSteady, smallSet, sizes);
+      extra = nullptr;
+    } else {
+      into(big, width, height, pUpscale, smallSet, sizes);
+    }
     cmd = framePass();
-    fullScreen(pSharpen, bigSet, sizes);
+    const float sharp = steady ? 0.0F : 0.35F;  // 0 is the most
+    extra = &sharp, extraSize = sizeof sharp;
+    fullScreen(pSharpen, steady ? keptSet[keptNow] : bigSet, sizes);
   } else {
     cmd = framePass();
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 1, 2, others, 0, nullptr);
     fullScreen(pTone, toneSet, sizes);
   }
+  keptThere = steady;
   mark(cmd);
   if (!screenList.empty()) {
     Stream& t = screenBuf[slot];
