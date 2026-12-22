@@ -28,6 +28,9 @@ alignas(16) unsigned char tyraPs3Registers[4][0x10000];
 }
 int tyraPcHardwareShadow = 1;
 
+extern "C" int tyraPs3EarlyLibrary;  // ps3_early.c: keeps it in the program
+int* tyraPs3KeepEarly = &tyraPs3EarlyLibrary;
+
 namespace Tyra {
 namespace Platform {
 

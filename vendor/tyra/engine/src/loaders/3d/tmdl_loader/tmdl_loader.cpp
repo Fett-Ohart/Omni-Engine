@@ -62,10 +62,10 @@ struct Reader {
     return true;
   }
   /** `count` floats or ints. */
-  bool numbers(void* dst, size_t count) {
-    if (!bytes(dst, count * 4)) return false;
-    Platform::fromFile4(dst, count);
-    return true;
+  __attribute__((always_inline)) bool numbers(void* dst, size_t count) {
+    const bool ok = bytes(dst, count * 4);
+    if (ok) Platform::fromFile4(dst, count);
+    return ok;
   }
   bool u32le(u32* dst) { return numbers(dst, 1); }
   bool f32le(float* dst) { return numbers(dst, 1); }
