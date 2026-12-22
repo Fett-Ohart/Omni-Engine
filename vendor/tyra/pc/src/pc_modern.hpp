@@ -109,6 +109,16 @@ struct Draw {
   float gone = 0.0F;
 };
 
+/** A moon: where it goes, how it looks and how much light it gives. */
+struct Moon {
+  float size = 1.0F;    // 1 = as wide as the one moon of old, about 4 degrees
+  float behind = 0.0F;  // hours it rises after sunset; below 0 = before it
+  float lean = 0.45F;   // how far its road leans from straight overhead, 0..1
+  float full = 1.0F;    // 0 = new, 0.5 = half, 1 = full
+  float color[3] = {1.0F, 1.03F, 1.07F};
+  float light = 1.0F;   // 1 = as the one moon; it shrinks with `full` by itself
+};
+
 struct Scene {
   float eye[3], look[3];
   float fovY = 0.9F;
@@ -118,6 +128,11 @@ struct Scene {
   int grassBlades = 120000;  // 0 = no grass
   /** Hour of the day, 0..24: places the sun or moon and colours the light. */
   float hour = 15.0F;
+  /** The first throws the shadows, the second only light. More are not drawn.
+   * Empty = one full moon that rises at sunset. */
+  std::vector<Moon> moons;
+  /** 0 = a dark night, 1 = a sky so full of stars that one can walk by it. */
+  float starlight = 0.0F;
   float clouds = 0.0F;  // 0 = fair weather, 1 = a low grey sky and no sun
   /** Fog lying on the land: 0 = none, 1 = one sees some 25 metres. It thins out
    * going up, so from a mountain one looks over it. */

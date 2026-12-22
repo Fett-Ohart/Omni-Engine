@@ -162,6 +162,10 @@ validation layers.
   for the lamps that reach its square (`src/pc_modern_lamps.hpp`; test:
   `tools/verify-lamp-map.cpp`). What costs is how many overlap in one spot.
   Lamps cast no shadows.
+- **Nights.** `Scene::starlight` fills the sky with stars and lifts the dark
+  until one can walk without a torch. `Scene::moons` takes up to two, each with
+  its own size, colour, phase and time of rising; the first throws the shadows,
+  the second only gives light. Left alone, both are the one moon of before.
 - **Crowds.** Any number of bodies with joints. Each is left out when it is out
   of view, with the balls round what hangs on its joints as its outline, so no
   raised arm is cut off. `makeSimpler` makes the simpler meshes for `Draw::lod`
