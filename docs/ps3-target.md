@@ -17,14 +17,15 @@ PS3 yet**.
 
 | What | Emulator | Notes |
 |---|---|---|
-| Cube, party, hello | yes, also on a desktop graphics card | cube and party hold 60 frames a second there |
+| Cube, party, hello | yes | a steady 60 frames a second on a desktop graphics card, like the seven games tried there |
 | Editor-made games: showcase, two-players, mirror-room, conversations, particle-lab, cube, vehicle-playground (driving, damage, traffic) | yes | the picture matches the PC target's |
 | Textures, fog, vertex lights, baked light, additive glow, text, menus, water | yes | |
 | Skeletal animation | yes | on the main processor, like the PC |
 | Mirrors | yes | render targets |
-| Sound effects and music | yes | read back from the emulator's own output, not yet judged by ear |
+| Sound effects and music | yes | looping engine sounds too, from builds made with *Build for PS3* |
+| Conversations | yes | |
 | Controller: sticks, buttons | yes | rumble and real button pressure are written, not tried |
-| Saves | writes a file beside the game | not `dev_hdd0/savedata`; loading not tried |
+| Saves | saved, restarted, loaded | files beside the game, not `dev_hdd0/savedata`; the messages still say memory card (PS2) |
 | Hardware shadow, two controllers, split screen | not tried | |
 | Anti-aliasing, the SPUs, a `.pkg` to install | not written | |
 
