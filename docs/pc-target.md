@@ -398,7 +398,8 @@ where PCSX2 shows stone, and is on the list.
 | Mirrors (re-drawn geometry) and camera feeds / hand mirrors (render to texture: `beginTarget`/`endTarget` on an FBO with depth + stencil) | Works (texture-feeds and mirror-room examples match PCSX2's pictures); the raytraced mirror is a sky-only stand-in |
 | Post effects, BLSS, particles | Not yet (`Platform::Pc::postFx` is the hook: a no-op on PC; the Xbox target draws bloom and grading there) |
 | Soak runs (`TYRAX_SOAK`, `soak.log`, crash and hang reports) | Works on Linux ([soak-runs.md](soak-runs.md)); the Windows half is written but not built |
-| Windows and macOS | Written for (the hardware shadow uses `VirtualAlloc` on Windows) but only Linux is tested |
+| Windows | Builds from Linux with MinGW-w64 (Vulkan) and runs under Wine; not tried on a real Windows PC. What the consoles' code takes for granted is in `shim/pc_windows.h` |
+| macOS | Written for, never tried |
 
 Linux is the main PC target: the game is a native Linux program using OpenGL,
 which every Linux graphics driver supports, the Steam Deck included.
