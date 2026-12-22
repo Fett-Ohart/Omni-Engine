@@ -1328,7 +1328,9 @@ void showTarget(Texture* texture, unsigned int shownAddress) {
 
 void endFrame(RendererCore* core) {
   Vif1Queue::beforeForeignWork();  // nothing recorded is lost
+  overlay().drawScene(core);
   if (overlay().draw) overlay().draw(core);
+  overlay().next();
   frameNo++;
   lastSign = sinceStart();
   soakFrame();  // pc_soak.cpp: watchdog tick, per-minute summary
@@ -1508,6 +1510,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   static Platform::BillboardExpander billboards;
   bag = billboards.expand(bag);
   if (!bag || bag->count == 0 || !bag->vertices) return;
+  if (target == &mainTarget) overlay().drew();
 
   const bool textured =
       bag->texture && bag->texture->coordinates && bag->texture->texture;
@@ -1706,6 +1709,7 @@ void postFx(RendererCore*, const RendererCorePostFx&, int) {}
 
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
   Vif1Queue::beforeForeignWork();  // the 3D recorded before it goes first
+  if (target == &mainTarget && maskMode == MaskMode::Colour) overlay().drawScene(core);
   const VkDescriptorSet texSet = bindable(texture);
   VkCommandBuffer cmd = startRendering();
   const auto& settings = core->getSettings();

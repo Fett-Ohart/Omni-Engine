@@ -14,6 +14,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,11 @@ struct Plugin {
   std::string trouble;                       // why it can't run, "" = fine
   Value saved;
   std::shared_ptr<Script> script;  // while it runs
+  // What it brought and used so far, by path in the folder.
+  std::map<std::string, std::shared_ptr<const Model>> models;
+  std::map<std::string, std::shared_ptr<const Picture>> pictures;
+  std::map<std::string, std::shared_ptr<const Sound>> sounds;
+  std::set<std::string> things;  // it has in the world
 };
 
 struct Command {
@@ -92,6 +98,9 @@ class Plugins {
     double left;
   };
   void read(Plugin& p);
+  /** A file in its folder, whole. */
+  std::string bring(const Plugin& p, const std::string& path, std::string& why) const;
+  std::string where(const Plugin& p, const std::string& path) const;  // "" = not one of its own
   void run(Plugin& p);
   void failed(Plugin& p, const std::string& why);
   void stopped(Plugin& p);

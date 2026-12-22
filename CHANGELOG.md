@@ -8,6 +8,12 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.26.0
+
+- **Plugins bring their own models, pictures and sounds.** A plugin for a PC game can put `.glb` models into a scene, with bones and moving parts, make them usable, draw its own pictures on the screen and play its own WAV sounds and music, all from its folder ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/plugins-for-games.md#its-own-models-pictures-and-sounds)). The game's light falls on the models; the player walks through them.
+- **A fifth ready-made plugin, *Treasures***: coins to pick up and chests that open, placed with one line of text each. It is in the *plugin-lab* example.
+- *Conversations* also works for characters that another plugin brought. PS2 and Xbox games are not affected.
+
 ## 2.25.0
 
 - **PC games can load plugins.** Put a folder in the game's `plugins` folder, turn it on, start the game: nothing is built again. A plugin is a few text files and a short Lua script; one that makes a mistake is turned off with a message, and the game goes on ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/plugins-for-games.md)).
