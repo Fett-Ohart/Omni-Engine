@@ -14,6 +14,7 @@ under it as that release's notes, and the release's own page carries the date.
 - **The last step of a picture costs less.** The glow round bright things, and the light that mist catches from the sun and from lamps, are worked out smaller in a Modern game. The picture is the same, and mist no longer speckles where it meets trees far away.
 - **Skies, reflections and shadows cost less.** On large screens clouds are worked out on fewer dots, a reflection only touches the part of the picture where the water is, and shadows are looked at closely only along their edges. The picture looks the same.
 - **Controllers shake on PC (Linux).** `Pc::shake` drives a controller's heavy and light motor, and `Pc::padKeys(false)` keeps the keyboard out of controller 1, for a game that reads its keys itself. Existing games play as before.
+- **Windows are glass by day.** In a Modern game, windows that glow at night can show a room with curtains and furniture by day, behind glass that mirrors the sky and the street (`Surface::room`). The room costs no triangles. Off unless a game asks for it.
 - **Boats stay dry.** `Scene::hulls` takes the rim of a boat, and no water shows inside it, however deep it floats or leans.
 - Rings on water, paw prints and other flat cards without a `seed` no longer flicker into one another.
 - **Ground under grass isn't coloured.** With `Scene::depthFirst`, grass is drawn once it is known what stands in front, the nearest patches first, and the land and houses after it: about a fifth less to colour in a meadow, and the same picture.

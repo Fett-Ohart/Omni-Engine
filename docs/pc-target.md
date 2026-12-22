@@ -366,6 +366,15 @@ validation layers.
   in a picture, and counts as one of `mirrors`. `Scene::water` is only the one
   that is tried first. Sheets under 2 metres round, or less than 5 cm apart,
   don't count as another water.
+- **Windows.** A mesh of `Material::Glow` glows day and night. With a surface
+  whose `room` is above 0, it is glass by day: the sky, clouds and houses
+  across the street (`Scene::around`, here up to 60 metres away) lie on it, and
+  behind it is a room with curtains, a cupboard or a shelf, that shifts as one
+  walks past. Nothing of the room is built; it is worked out in
+  `shaders/modern_window.glsl`, for less than half of what a dot of wall costs.
+  The picture's place of each corner says where on which window it is, see
+  `Surface::room` in `src/pc_modern.hpp`; it also tells coloured glass and
+  lanterns apart. At night all of it glows as it did.
 - **Curved shiny things.** `Scene::around` (dots a side, 128 is plenty; 0 = off,
   the default) keeps a picture of all that lies round `Scene::player`: a cube,
   one side of it drawn anew with every picture, small and with simple shapes.

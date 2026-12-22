@@ -262,6 +262,7 @@ bool inHull(vec3 w) {
   }
   return false;
 }
+#include "modern_window.glsl"
 void main() {
   if (kMirrored && dot(s.clip, vec4(vWorld, 1.0)) < 0.0) discard;
   // Trees sway in the wind, so their trunks count as plants.
@@ -395,7 +396,10 @@ void main() {
       albedo = mix(albedo, linear(leaf) * clamp(dot(albedo, vec3(0.25, 0.65, 0.10)) / 0.16, 0.6, 1.4), turn * leafy);
     }
   } else if (MATERIAL == 4) {
-    outColor = vec4(air(albedo * mix(5.5, 3.2, s.world.z), vWorld), 1.0);
+    vec3 c = albedo * mix(5.5, 3.2, s.world.z);
+    float glass = p.look.w * smoothstep(0.25, 0.75, s.world.z) * step(1.0, abs(vUV.x));
+    if (glass > 0.0) c = mix(c, window(albedo, gl_FrontFacing ? n : -n, view), glass);
+    outColor = vec4(air(c, vWorld), 1.0);
     return;
   } else {
     if (base.a < (MATERIAL == 8 ? 0.004 : 0.4)) discard;

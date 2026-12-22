@@ -47,6 +47,8 @@ enum class Material : int {
   Terrain,  // land that reads path and rock from the ground picture
   Leaves,
   Water,  // vertex red = depth / 8 m, used beyond the ground picture
+  /** Gives light, in its corners' colours. With Surface::room it is a window:
+   * see there. */
   Glow,
   Land,  // land that carries them itself: vertex red = path, green = rock
   Haze,  // soft particles, from makeCard() and card(): never solid, no shadow
@@ -86,6 +88,13 @@ struct Surface {
   float bumps = 1.0F;    // strength of the normal picture
   float brush = 0.0F;    // painted unevenness, for plain-coloured things
   float moss = 0.0F;     // moss and damp creeping up from the ground
+  /** Material::Glow only: windows that glow by night, and by day (0..1, how
+   * much) are glass with a room behind that isn't really there. The picture's
+   * place says where on the window a corner is: u = metres from its middle
+   * plus 16 x the window's number (1, 2, ...: no two rooms alike), v = metres
+   * up from its middle. A number below 0 is coloured glass, which nothing is
+   * seen through; one with u 0 just glows, like a lantern in the same mesh. */
+  float room = 0.0F;
 };
 
 /** A flat card for one particle: smoke, a spark, a drop. Put it in instances

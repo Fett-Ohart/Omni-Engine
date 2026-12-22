@@ -260,11 +260,11 @@ void lamps(vec3 n, vec3 r, vec3 w, float dark, out vec3 light, out vec3 shine) {
 // thing shows a lot of the world in a few dots.
 float mirrorSpread = 0.0;
 // What a shiny surface at `w` shows towards `r`, or `sky_` where that isn't known.
-vec3 around(vec3 w, vec3 r, float rough, vec3 sky_) {
+vec3 around(vec3 w, vec3 r, float rough, vec3 sky_, float near, float far) {
   float much = s.around.w * (1.0 - smoothstep(0.55, 0.85, rough));
   if (much <= 0.0) return sky_;
   vec3 from = w - s.around.xyz;
-  much *= 1.0 - smoothstep(12.0, 20.0, length(from));
+  much *= 1.0 - smoothstep(near, far, length(from));
   if (much <= 0.0) return sky_;
   // Taken at one spot, used at others: as if all stood a room's width away,
   // and the ground where it is.
@@ -273,6 +273,7 @@ vec3 around(vec3 w, vec3 r, float rough, vec3 sky_) {
   float wide = max(rough * rough * 1.2, mirrorSpread) * float(textureSize(uAround, 0).x) / 1.57;
   return mix(sky_, textureLod(uAround, from + r * reach, log2(max(wide, 1.0))).rgb, much);
 }
+vec3 around(vec3 w, vec3 r, float rough, vec3 sky_) { return around(w, r, rough, sky_, 12.0, 20.0); }
 // What the surface is made of, for shade().
 struct Stuff {
   float rough, metal, sheen, through;
