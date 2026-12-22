@@ -111,6 +111,12 @@ struct Draw {
     float from = 0.0F;
   } lod[3];
   float gone = 0.0F;
+  /** With Material::Mirror: a doorway. Instead of a mirror's picture it shows
+   * what one would see from where this takes the eye: 3 rows of 4, turning and
+   * moving only, which take a spot at this doorway to the same spot at the one
+   * it leads to. Walking through is up to the game. */
+  bool through = false;
+  float leads[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 };
 
 /** A moon: where it goes, how it looks and how much light it gives. */
@@ -210,6 +216,16 @@ struct Scene {
    * and how much it trembles far off over hot ground, 0..1. */
   std::vector<float> hot;
   float heat = 0.0F;
+  /** What touches the water in this picture: rings run out from there, for some
+   * 18 metres round the player. A stone `falls`: name it once, with a push of
+   * 0.05 to 0.2 metres, and ring after ring follows. Whoever swims pushes with
+   * every picture, some 0.5 times the seconds it took, and gets a wake.
+   * `size` = how wide, metres from the middle. */
+  struct Stir {
+    float x = 0, z = 0, size = 0.3F, push = 0.05F;
+    bool falls = true;
+  };
+  std::vector<Stir> stirs;
 };
 /** Colours for Scene::grade. Apply one after another with then(). */
 struct Mood {
@@ -256,6 +272,14 @@ void freeMesh(int mesh);
 int makeSimpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most = 0.05F);
 /** Nothing waits for the card: the picture travels with the next render(). */
 int makeTexture(int w, int h, const unsigned char* rgba);
+/** A picture already packed into blocks of 4 x 4 dots, as .dds files hold it:
+ * a quarter of the memory on the card, or an eighth, and nothing to work out.
+ * `blocks` holds the mips one after another, the largest first, `bytes` in all;
+ * fewer than there could be is fine. BC1 has no soft alpha, BC7 looks best.
+ * Colours are read as display values, like makeTexture's, so sRGB files too.
+ * -1 = this card can't, or too few bytes (then nothing is made). */
+enum class Packed { BC1, BC3, BC7 };
+int makePacked(int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes);
 /** Another picture in its place, for everything that shows it: a small one first,
  * then the sharp one when somebody comes near. */
 void setTexture(int texture, int w, int h, const unsigned char* rgba);
