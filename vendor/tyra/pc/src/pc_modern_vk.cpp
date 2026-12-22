@@ -44,6 +44,7 @@
 #include "modern_tone_frag.h"
 #include "modern_upscale_frag.h"
 #include "pc_vk_internal.hpp"
+#include "pc_modern_crew.hpp"
 #include "pc_modern_hide.hpp"
 #include "pc_modern_holes.hpp"
 #include "pc_modern_lamps.hpp"
@@ -51,6 +52,7 @@
 #include "pc_modern_simpler.hpp"
 #include "pc_paint.hpp"
 #include "pc_modern_screen.hpp"
+#include "pc_modern_shaders.hpp"
 #include "pc_style.hpp"
 
 namespace Tyra {
@@ -838,6 +840,7 @@ struct Recipe {
   bool close = false;     // drawn however near the eye is
   bool ways = false;      // where things went, for what is seen of them
   bool unseen = false;    // only the depth is kept
+  VkPipelineLayout layout = VK_NULL_HANDLE;
 };
 
 VkPipeline build(const Recipe& r) {
@@ -971,9 +974,9 @@ VkPipeline build(const Recipe& r) {
   gi.pDepthStencilState = &ds;
   gi.pColorBlendState = &cb;
   gi.pDynamicState = &dy;
-  gi.layout = layout;
+  gi.layout = r.layout;
   VkPipeline p;
-  check(vkCreateGraphicsPipelines(device(), VK_NULL_HANDLE, 1, &gi, nullptr, &p),
+  check(vkCreateGraphicsPipelines(device(), shaderCache.cache, 1, &gi, nullptr, &p),
         "pipeline");
   return p;
 }
@@ -1130,28 +1133,35 @@ void prepare() {
                        skyF = shader(modern_sky_frag),
                        toneF = shader(modern_tone_frag);
   Tyra::Platform::Pc::doing("building the shaders: ground, houses, people");
+  shaderCache.open(props);
+  // On every core at once: this is most of the start.
+  std::vector<std::future<void>> making;
+  const auto make = [&](VkPipeline& to, Recipe r) {
+    r.layout = layout;
+    making.push_back(std::async(std::launch::async, [&to, r] { to = build(r); }));
+  };
   Recipe door{meshV, meshF, true};
   door.close = true, door.material = static_cast<int>(Material::Mirror);
-  pDoor = build(door);
-  const auto seen = [](Recipe r) { return r.mirrored = true, build(r); };
+  make(pDoor, door);
+  const auto seen = [](Recipe r) { return r.mirrored = true, r; };
   for (int i = 0; i < kMaterials; i++) {
     const bool clear = i == static_cast<int>(Material::Water) || i == static_cast<int>(Material::Haze) || i == static_cast<int>(Material::Clear);
     Recipe r{meshV, meshF, true, !clear, clear};
     r.material = i;
-    pMesh[i] = build(r), pMeshSeen[i] = seen(r);
+    make(pMesh[i], r), make(pMeshSeen[i], seen(r));
   }
   Tyra::Platform::Pc::doing("building the shaders: shadows, grass, sky");
-  pShadow = build({meshV, shadowF, true, true, false, VK_CULL_MODE_NONE,
-                   Recipe::ShadowTarget});
+  make(pShadow, {meshV, shadowF, true, true, false, VK_CULL_MODE_NONE,
+       Recipe::ShadowTarget});
   Recipe first{meshV, VK_NULL_HANDLE, true};
   first.unseen = true;
-  pFirst = build(first);
+  make(pFirst, first);
   first.frag = shader(modern_first_frag);
-  pFirstHoled = build(first);
-  pGrass = build({grassV, grassF});
-  pSky = build({fullV, skyF, false, false});
-  pGrassSeen = seen({grassV, grassF});
-  pSkySeen = seen({fullV, skyF, false, false});
+  make(pFirstHoled, first);
+  make(pGrass, {grassV, grassF});
+  make(pSky, {fullV, skyF, false, false});
+  make(pGrassSeen, seen({grassV, grassF}));
+  make(pSkySeen, seen({fullV, skyF, false, false}));
   Tyra::Platform::Pc::doing("building the shaders: colour, sharpening, text");
   // The tone pass reads its image from set 0 of its own little layout.
   VkPipelineLayout keep = layout;
@@ -1172,29 +1182,31 @@ void prepare() {
   layout = wayLayout;
   Recipe went{shader(modern_ways_vert), shader(modern_ways_frag), true, false};
   went.ways = true;
-  pWays = build(went);
+  make(pWays, went);
   layout = toneLayout;
-  pTone = build({fullV, toneF, false, false, false, VK_CULL_MODE_NONE,
-                 Recipe::FrameTarget});
-  pToneSmall = build({fullV, toneF, false, false, false, VK_CULL_MODE_NONE,
-                      Recipe::PictureTarget});
+  make(pTone, {fullV, toneF, false, false, false, VK_CULL_MODE_NONE,
+       Recipe::FrameTarget});
+  make(pToneSmall, {fullV, toneF, false, false, false, VK_CULL_MODE_NONE,
+       Recipe::PictureTarget});
   layout = airLayout;
-  pCorner = build({fullV, shader(modern_corner_frag), false, false, false,
-                   VK_CULL_MODE_NONE, Recipe::PictureTarget});
+  make(pCorner, {fullV, shader(modern_corner_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::PictureTarget});
   layout = toneLayout;
-  pBounce = build({fullV, shader(modern_bounce_frag), false, false, false,
-                   VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
-  pSoften = build({fullV, shader(modern_soften_frag), false, false, false,
-                   VK_CULL_MODE_NONE, Recipe::PictureTarget});
-  pUpscale = build({fullV, shader(modern_upscale_frag), false, false, false,
-                    VK_CULL_MODE_NONE, Recipe::PictureTarget});
-  pSteady = build({fullV, shader(modern_steady_frag), false, false, false,
-                   VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
-  pSharpen = build({fullV, shader(modern_sharpen_frag), false, false, false,
-                    VK_CULL_MODE_NONE, Recipe::FrameTarget});
-  pScreen = build({shader(modern_screen_vert), shader(modern_screen_frag), false,
-                 false, true, VK_CULL_MODE_NONE, Recipe::FrameTarget, true});
+  make(pBounce, {fullV, shader(modern_bounce_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
+  make(pSoften, {fullV, shader(modern_soften_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::PictureTarget});
+  make(pUpscale, {fullV, shader(modern_upscale_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::PictureTarget});
+  make(pSteady, {fullV, shader(modern_steady_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
+  make(pSharpen, {fullV, shader(modern_sharpen_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::FrameTarget});
+  make(pScreen, {shader(modern_screen_vert), shader(modern_screen_frag), false,
+       false, true, VK_CULL_MODE_NONE, Recipe::FrameTarget, true});
+  for (auto& m : making) m.get();
   layout = keep;
+  shaderCache.keep();
 
   const unsigned char white[4] = {255, 255, 255, 255};
   whiteTex = makeTexture(1, 1, white);
@@ -1441,11 +1453,17 @@ namespace Tyra {
 namespace Platform {
 namespace Modern {
 namespace {
-// Draws the hiders in view, as the processor sees them.
+Crew& crew() {
+  static Crew it;
+  return it;
+}
+// Draws the hiders in view, as the processor sees them: each core some of them
+// into a picture of its own.
 void drawHidden(const Scene& sc, const M4& viewProj) {
   const auto from = std::chrono::steady_clock::now();
   const Sides sides = sidesOf(viewProj);
-  hidden.begin(viewProj.m);
+  static std::vector<std::pair<const Hider*, const float*>> all;
+  all.clear();
   for (const auto& [shape, where] : hiding) {
     const Hider& h = hiders[static_cast<size_t>(shape)];
     for (const Instance& at : groups[static_cast<size_t>(where)].list) {
@@ -1458,9 +1476,17 @@ void drawHidden(const Scene& sc, const M4& viewProj) {
                   r[8] * c.x + r[9] * c.y + r[10] * c.z + r[11] - sc.eye[2]};
       const float size = std::sqrt(r[0] * r[0] + r[4] * r[4] + r[8] * r[8]);
       if (h.radius * size < 0.01F * std::sqrt(dot(to, to))) continue;  // a few dots: hides nothing
-      hidden.add(h.points, h.triangles, r);
+      all.push_back({&h, r});
     }
   }
+  constexpr size_t kParts = 4;
+  static HidePicture part[kParts - 1];
+  crew().work(kParts, 1, [&](size_t p) {
+    HidePicture& to = p ? part[p - 1] : hidden;
+    to.begin(viewProj.m);
+    for (size_t k = p; k < all.size(); k += kParts) to.add(all[k].first->points, all[k].first->triangles, all[k].second);
+  });
+  for (const HidePicture& p : part) hidden.join(p);
   hidden.finish();
   counted.hideMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count();
 }
@@ -1472,17 +1498,134 @@ const Surface& bare(bool plain) {
   return plain ? painted : pictured;
 }
 
+// What one view shows of one draw.
+struct Kept {
+  const Instance* at;
+  float shown;  // 1 = all of it; for the shaders, see modern_fade.glsl
+  float far = 0;
+};
+struct Choice {
+  std::vector<Kept> kept[4];  // by how simple a shape
+  size_t total = 0;
+  int hidden = 0;
+};
+void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, Choice& to_) {
+  for (auto& k : to_.kept) k.clear();
+  to_.total = 0, to_.hidden = 0;
+  const Group& group = groups[d.instances];
+  const auto& all = group.list;
+  const bool seeThrough = d.material == Material::Water || d.material == Material::Haze || d.material == Material::Clear;
+  if (all.empty() || d.material == Material::Mirror || (cascade >= 0 && (!d.shadow || seeThrough)) || (!eye.water && d.material == Material::Water)) return;
+  // Small things stop being drawn past a range: the one asked for, or else
+  // where they are smaller than a dot of the picture. Nor does what is smaller
+  // than a dot of a shadow map throw a shadow there.
+  const float gone = d.gone > 0 ? d.gone : whole.balls >= 0 ? 0 : 1400 * whole.radius;
+  constexpr float kDot[3] = {0.0F, 0.03F, 0.11F};
+  const float least = cascade < 0 || whole.balls >= 0 ? 0 : kDot[std::min(cascade, 2)];
+  if (eye.cull && whole.radius * group.biggest < least) return;
+  // A box round all its levels: far trees have fewer, bigger leaves.
+  Mesh box = whole;
+  if (eye.hidden && whole.balls < 0) {
+    V3 lo = sub(whole.centre, whole.half), hi{whole.centre.x + whole.half.x, whole.centre.y + whole.half.y, whole.centre.z + whole.half.z};
+    for (const auto& l : d.lod)
+      if (l.mesh >= 0 && meshes[l.mesh].count) {
+        const Mesh& q = meshes[l.mesh];
+        lo = {std::min(lo.x, q.centre.x - q.half.x), std::min(lo.y, q.centre.y - q.half.y), std::min(lo.z, q.centre.z - q.half.z)};
+        hi = {std::max(hi.x, q.centre.x + q.half.x), std::max(hi.y, q.centre.y + q.half.y), std::max(hi.z, q.centre.z + q.half.z)};
+      }
+    box.centre = {(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2}, box.half = sub(hi, box.centre);
+    box.radius = std::sqrt(dot(box.half, box.half));
+  }
+  const bool cull = eye.cull && (d.skin < 0 || whole.balls >= 0);
+  if (cull && group.radius >= 0) {
+    const float r = group.radius + (std::sqrt(dot(whole.centre, whole.centre)) + whole.radius) * group.biggest;
+    const V3 to = sub(group.centre, eye.at);
+    bool seen = gone <= 0 || (std::sqrt(dot(to, to)) - r) / eye.detail < gone * group.biggest;
+    for (const auto& q : eye.sides.p)
+      seen = seen && q[0] * group.centre.x + q[1] * group.centre.y + q[2] * group.centre.z + q[3] > -r;
+    const bool covered = seen && eye.hidden && behind(*eye.hidden, group, box);
+    if (!seen || covered) {
+      if (covered) to_.hidden = static_cast<int>(all.size());
+      return;
+    }
+  }
+  for (const Instance& at : all) {
+    if (!cull) {
+      to_.kept[0].push_back({&at, 1.0F, 0.0F}), to_.total++;
+      continue;
+    }
+    if (!inside(eye.sides, whole, at)) continue;
+    const float* r = at.rows;
+    const V3 c = whole.centre;
+    const V3 to{r[0] * c.x + r[1] * c.y + r[2] * c.z + r[3] - eye.at.x,
+                r[4] * c.x + r[5] * c.y + r[6] * c.z + r[7] - eye.at.y,
+                r[8] * c.x + r[9] * c.y + r[10] * c.z + r[11] - eye.at.z};
+    const float size = std::sqrt(r[0] * r[0] + r[4] * r[4] + r[8] * r[8]);
+    if (whole.radius * size < least) continue;
+    const float far =
+        std::max(std::sqrt(dot(to, to)) - whole.radius * size, 0.0F) / eye.detail;
+    // Big things matter from further away than small ones.
+    if (gone > 0 && far > gone * size) continue;
+    if (eye.hidden && behind(*eye.hidden, at, box, d.wind)) {
+      to_.hidden++;
+      continue;
+    }
+    int level = 0;
+    for (int k = 0; k < 3; k++)
+      if (d.lod[k].mesh >= 0 && far > d.lod[k].from * size) level = k + 1;
+    // Nothing changes at once: over the last stretch before a distance the
+    // next one's share of the dots grows, and this one's shrinks to match.
+    float shown = 1, next = 0;
+    if (gone > 0) shown = std::min(1.0F, (1 - far / (gone * size)) / eye.fade);
+    if (shown >= 1 && level < 3 && d.lod[level].mesh >= 0)
+      next = std::clamp(1 - (1 - far / (d.lod[level].from * size)) / eye.fade, 0.0F, 1.0F);
+    // Nobody sees a shadow's fine detail beyond the first few metres, nor
+    // that of a body's.
+    const auto drawn = [&](int k) { return (cascade > 0 || (cascade == 0 && whole.balls >= 0)) && k < 3 && d.lod[k].mesh >= 0 ? k + 1 : k; };
+    const int one = drawn(level), two = drawn(level + 1);
+    if (next > 0 && one != two) {
+      to_.kept[one].push_back({&at, 1 - next, far});
+      to_.kept[two].push_back({&at, -next, far});
+    } else {
+      to_.kept[one].push_back({&at, shown, far});
+    }
+    to_.total++;
+  }
+  // The nearest first, so that the card needn't colour what gets covered.
+  if (cascade < 0)
+    for (auto& k : to_.kept)
+      if (k.size() > 1) std::sort(k.begin(), k.end(), [](const Kept& a, const Kept& c) { return a.far < c.far; });
+}
+// Every view of the picture to come, and what each of them shows.
+struct Look {
+  int cascade;  // or -1
+  Eye eye;
+  std::vector<Choice> of;  // for each draw
+};
+std::vector<Look> views;
+size_t looksNow = 0;
+void newLook(int cascade, const Eye& eye) {
+  if (looksNow == views.size()) views.emplace_back();
+  views[looksNow].cascade = cascade, views[looksNow++].eye = eye;
+}
+void chooseAll() {
+  const auto from = std::chrono::steady_clock::now();
+  const size_t many = draws.size();
+  for (size_t k = 0; k < looksNow; k++)
+    if (views[k].of.size() < many) views[k].of.resize(many);
+  crew().work(many * looksNow, 8, [many](size_t k) {
+    Look& l = views[k / many];
+    choose(draws[k % many], stands[k % many], l.cascade, l.eye, l.of[k % many]);
+  });
+  counted.sortMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count();
+}
+
 void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
-              const Eye& eye) {
+              Look& look_) {
+  const Eye& eye = look_.eye;
   VkPipeline bound = VK_NULL_HANDLE;
   const Stream& stream = streams[slot];
   auto* out = static_cast<Instance*>(stream.buf.map);
-  struct Kept {
-    const Instance* at;
-    float shown;  // 1 = all of it; for the shaders, see modern_fade.glsl
-    float far = 0;
-  };
-  static std::vector<Kept> kept[4];
   struct Run {
     const Mesh* mesh;
     size_t from, many;  // in the stream
@@ -1524,7 +1667,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     const Group& g = groups[d.instances];
     V3 to = sub(g.centre, eye.at);
     float near = std::sqrt(dot(to, to)) - std::max(g.radius, 0.0F);
-    if (g.radius < 0 && cascade < 0 && !water) {  // a few by themselves: the nearest of them
+    if (g.radius < 0 && cascade < 0) {  // a few by themselves: the nearest of them
       const Mesh& m = meshes[static_cast<size_t>(d.mesh)];
       near = 1e9F;
       for (const Instance& at : g.list) {
@@ -1535,7 +1678,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       }
     }
     const bool land = d.material == Material::Land || d.material == Material::Terrain;
-    order.push_back({cascade >= 0 || water ? 0 : land ? 1e9F : d.skin >= 0 ? 0 : near, n});
+    order.push_back({cascade >= 0 || (water && d.material != Material::Clear) ? 0 : land ? 1e9F : d.skin >= 0 ? 0 : near, n});
   }
   // What is seen through, the furthest first, before smoke and sparks.
   if (water) {
@@ -1543,12 +1686,6 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       const Material m = draws[a.second].material;
       return m == Material::Haze ? 1e9F : m == Material::Clear ? 1e8F - a.first : -1.0F;
     };
-    for (auto& a : order)
-      if (draws[a.second].material == Material::Clear) {
-        const Group& g = groups[draws[a.second].instances];
-        const V3 to = sub(g.centre, eye.at);
-        a.first = std::sqrt(dot(to, to));
-      }
     if (std::any_of(order.begin(), order.end(), [](const auto& a) { return draws[a.second].material == Material::Clear; }))
       std::stable_sort(order.begin(), order.end(), [&](const auto& a, const auto& c) { return rank(a) < rank(c); });
   }
@@ -1558,80 +1695,12 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     const bool isWater = d.material == Material::Water || d.material == Material::Haze || d.material == Material::Clear;
     if (cascade >= 0 ? (!d.shadow || isWater) : isWater != water || d.material == Material::Mirror) continue;
     if (!eye.water && d.material == Material::Water) continue;
-    const Mesh& whole = stands[n];
-    const Group& group = groups[d.instances];
-    const auto& all = group.list;
+    const auto& all = groups[d.instances].list;
     if (all.empty()) continue;
-    // A box round all its levels: far trees have fewer, bigger leaves.
-    Mesh box = whole;
-    if (eye.hidden && whole.balls < 0) {
-      V3 lo = sub(whole.centre, whole.half), hi{whole.centre.x + whole.half.x, whole.centre.y + whole.half.y, whole.centre.z + whole.half.z};
-      for (const auto& l : d.lod)
-        if (l.mesh >= 0 && meshes[l.mesh].count) {
-          const Mesh& q = meshes[l.mesh];
-          lo = {std::min(lo.x, q.centre.x - q.half.x), std::min(lo.y, q.centre.y - q.half.y), std::min(lo.z, q.centre.z - q.half.z)};
-          hi = {std::max(hi.x, q.centre.x + q.half.x), std::max(hi.y, q.centre.y + q.half.y), std::max(hi.z, q.centre.z + q.half.z)};
-        }
-      box.centre = {(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2}, box.half = sub(hi, box.centre);
-      box.radius = std::sqrt(dot(box.half, box.half));
-    }
-    const bool cull = eye.cull && (d.skin < 0 || whole.balls >= 0);
-    if (cull && group.radius >= 0) {
-      const float r = group.radius + (std::sqrt(dot(whole.centre, whole.centre)) + whole.radius) * group.biggest;
-      const V3 to = sub(group.centre, eye.at);
-      bool seen = d.gone <= 0 || (std::sqrt(dot(to, to)) - r) / eye.detail < d.gone * group.biggest;
-      for (const auto& q : eye.sides.p)
-        seen = seen && q[0] * group.centre.x + q[1] * group.centre.y + q[2] * group.centre.z + q[3] > -r;
-      const bool covered = seen && eye.hidden && behind(*eye.hidden, group, box);
-      if (!seen || covered) {
-        if (cascade < 0) counted.skipped += static_cast<int>(all.size());
-        if (covered) counted.hidden += static_cast<int>(all.size());
-        continue;
-      }
-    }
-    for (auto& k : kept) k.clear();
-    size_t total = 0;
-    for (const Instance& at : all) {
-      if (!cull) {
-        kept[0].push_back({&at, 1.0F, 0.0F}), total++;
-        continue;
-      }
-      if (!inside(eye.sides, whole, at)) continue;
-      const float* r = at.rows;
-      const V3 c = whole.centre;
-      const V3 to{r[0] * c.x + r[1] * c.y + r[2] * c.z + r[3] - eye.at.x,
-                  r[4] * c.x + r[5] * c.y + r[6] * c.z + r[7] - eye.at.y,
-                  r[8] * c.x + r[9] * c.y + r[10] * c.z + r[11] - eye.at.z};
-      const float size = std::sqrt(r[0] * r[0] + r[4] * r[4] + r[8] * r[8]);
-      const float far =
-          std::max(std::sqrt(dot(to, to)) - whole.radius * size, 0.0F) / eye.detail;
-      // Big things matter from further away than small ones.
-      if (d.gone > 0 && far > d.gone * size) continue;
-      if (eye.hidden && behind(*eye.hidden, at, box, d.wind)) {
-        counted.hidden++;
-        continue;
-      }
-      int level = 0;
-      for (int k = 0; k < 3; k++)
-        if (d.lod[k].mesh >= 0 && far > d.lod[k].from * size) level = k + 1;
-      // Nothing changes at once: over the last stretch before a distance the
-      // next one's share of the dots grows, and this one's shrinks to match.
-      float shown = 1, next = 0;
-      if (d.gone > 0) shown = std::min(1.0F, (1 - far / (d.gone * size)) / eye.fade);
-      if (shown >= 1 && level < 3 && d.lod[level].mesh >= 0)
-        next = std::clamp(1 - (1 - far / (d.lod[level].from * size)) / eye.fade, 0.0F, 1.0F);
-      // Nobody sees a shadow's fine detail beyond the first few metres, nor
-      // that of a body's.
-      const auto drawn = [&](int k) { return (cascade > 0 || (cascade == 0 && whole.balls >= 0)) && k < 3 && d.lod[k].mesh >= 0 ? k + 1 : k; };
-      const int one = drawn(level), two = drawn(level + 1);
-      if (next > 0 && one != two) {
-        kept[one].push_back({&at, 1 - next, far});
-        kept[two].push_back({&at, -next, far});
-      } else {
-        kept[one].push_back({&at, shown, far});
-      }
-      total++;
-    }
+    Choice& picked = look_.of[n];
+    auto& kept = picked.kept;
+    const size_t total = picked.total;
+    counted.hidden += picked.hidden;
     if (cascade < 0) {
       counted.drawn += static_cast<int>(total);
       counted.skipped += static_cast<int>(all.size() - total);
@@ -1658,7 +1727,6 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       if (kept[level].empty()) continue;
       const Mesh& m = meshes[level ? d.lod[level - 1].mesh : d.mesh];
       const size_t begin = streamUsed;
-      if (cascade < 0 && kept[level].size() > 1) std::sort(kept[level].begin(), kept[level].end(), [](const Kept& a, const Kept& c) { return a.far < c.far; });
       if (d.material == Material::Clear) std::reverse(kept[level].begin(), kept[level].end());
       for (const Kept& k : kept[level]) {
         out[streamUsed] = *k.at;
@@ -2344,10 +2412,31 @@ float eyes(const Scene& sc, int slot) {
   return std::exp2(std::clamp(felt * 0.55F * std::min(sc.adjust, 1.0F), -1.1F, 0.95F));
 }
 
+// Drivers put off some of their work until something is first drawn, and then
+// the picture stops for a moment. So every material is drawn at once at the
+// start, as a speck nobody can see.
+void drawEverythingOnce(const Scene& sc) {
+  Vertex v[3]{};
+  v[1].pos[0] = v[2].pos[1] = 1;
+  for (Vertex& q : v) q.normal[1] = 1;
+  const int speck = makeMesh({v, v + 3}, {0, 1, 2});
+  const float way[3] = {sc.look[0] - sc.eye[0], sc.look[1] - sc.eye[1], sc.look[2] - sc.eye[2]};
+  const float far = std::max(std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]), 1e-3F);
+  Instance at{};
+  for (int k = 0; k < 3; k++) at.rows[k * 5] = 1e-4F, at.rows[k * 4 + 3] = sc.eye[k] + way[k] / far;
+  const int where = makeInstances({at});
+  for (int i = 0; i < kMaterials; i++) {
+    Draw d;
+    d.mesh = speck, d.instances = where, d.material = static_cast<Material>(i);
+    if (d.material != Material::Mirror) add(d);
+  }
+}
+
 void render(const Scene& sc) {
   prepare();
   addSea(sc);
   static int early = 0;
+  if (early == 0) drawEverythingOnce(sc);
   if (early < 4) Tyra::Platform::Pc::doing(early == 0 ? "sending the world to the card" : "drawing the first pictures"), early++;
   if (!sceneSetsReady) setGround(1, 1.0F, {0, 0, 0, 0});
   VkCommandBuffer cmd = outsidePass();
@@ -2602,6 +2691,20 @@ void render(const Scene& sc) {
                          VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
   }
   streamUsed = 0;
+  // What each view shows, on several cores at once.
+  looksNow = 0;
+  size_t lookOf[kCascades] = {};
+  for (int i = 0; i < kCascades; i++)
+    if (redraw[i]) lookOf[i] = looksNow, newLook(i, {sidesOf(b.shadow[i]), eye, sc.detail * (i && pace.strained && sc.renderScale <= 0 ? 0.6F : 1.0F), sc.cull, std::max(sc.fade, 1e-4F)});
+  const size_t mirrorLooks = looksNow;
+  // Simpler shapes will do in a mirror.
+  for (size_t k = 0; k < mirrorViews.size(); k++) {
+    const MirrorView& v = mirrorViews[k];
+    newLook(-1, {sidesOf(v), v.eye, sc.detail * (v.door ? 1.0F : 0.6F), sc.cull, std::max(sc.fade, 1e-4F), nullptr, mirrorSet[slot][k], !v.water});
+  }
+  const size_t mainLook = looksNow;
+  newLook(-1, seen);
+  chooseAll();
 
   // --- the shadows of lamps, then the sun's
   lampPass.draw(cmd, slot, std::max(sc.lampSides, 1), pictureNo);
@@ -2624,7 +2727,7 @@ void render(const Scene& sc) {
     ri.pDepthAttachment = &d;
     vkCmdBeginRendering(cmd, &ri);
     view(cmd, kShadowSize, kShadowSize, false);
-    drawList(cmd, slot, i, false, {sidesOf(b.shadow[i]), eye, sc.detail * (i && pace.strained && sc.renderScale <= 0 ? 0.6F : 1.0F), sc.cull, std::max(sc.fade, 1e-4F)});
+    drawList(cmd, slot, i, false, views[lookOf[i]]);
     vkCmdEndRendering(cmd);
   }
   barrier(cmd, shadowMap.image, VK_IMAGE_ASPECT_DEPTH_BIT,
@@ -2672,10 +2775,10 @@ void render(const Scene& sc) {
     const VkRect2D cut{{x0, y0}, {static_cast<uint32_t>(std::min(x1, seenW) - std::min(x0, seenW - 1)), static_cast<uint32_t>(std::min(y1, seenH) - std::min(y0, seenH - 1))}};
     vkCmdSetScissor(cmd, 0, 1, &cut);
     const int drawn = counted.drawn, skipped = counted.skipped;
-    // Simpler shapes will do.
-    const Eye own{sidesOf(v), v.eye, sc.detail * (v.door ? 1.0F : 0.6F), sc.cull, std::max(sc.fade, 1e-4F), nullptr, mirrorSet[slot][k], !v.water};
+    Look& mine = views[mirrorLooks + k];
+    const Eye& own = mine.eye;
     vkCmdSetFrontFace(cmd, v.door ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE);
-    drawList(cmd, slot, -1, false, own);
+    drawList(cmd, slot, -1, false, mine);
     drawMirrors(cmd, slot, own, false);
     const VkDescriptorSet sets[2] = {own.set, texs[static_cast<size_t>(whiteTex)].paint};
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 0, nullptr);
@@ -2689,7 +2792,7 @@ void render(const Scene& sc) {
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(plain), &plain);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pSkySeen);
     vkCmdDraw(cmd, 3, 1, 0, 0);
-    drawList(cmd, slot, -1, true, own);
+    drawList(cmd, slot, -1, true, mine);
     vkCmdEndRendering(cmd);
     counted.drawn = drawn, counted.skipped = skipped;  // those count the main view
     barrier(cmd, mirrorPic[k].image, VK_IMAGE_ASPECT_COLOR_BIT, kColor, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, 1);
@@ -2743,7 +2846,7 @@ void render(const Scene& sc) {
   ri.pDepthAttachment = &d;
   vkCmdBeginRendering(cmd, &ri);
   view(cmd, drawW, drawH, true);
-  drawList(cmd, slot, -1, false, seen);
+  drawList(cmd, slot, -1, false, views[mainLook]);
   drawMirrors(cmd, slot, seen, true);
   const VkDescriptorSet sets[2] = {sceneSet[slot], texs[whiteTex].paint};
   vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2,
@@ -2760,7 +2863,7 @@ void render(const Scene& sc) {
   mark(cmd);
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pSky);
   vkCmdDraw(cmd, 3, 1, 0, 0);
-  drawList(cmd, slot, -1, true, seen);
+  drawList(cmd, slot, -1, true, views[mainLook]);
   vkCmdEndRendering(cmd);
   // Which way moving bodies went, where one sees them. Everything else stands
   // still: how far that went follows from the camera alone.

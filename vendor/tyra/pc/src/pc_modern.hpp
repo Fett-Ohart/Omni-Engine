@@ -119,7 +119,7 @@ struct Draw {
     int mesh = -1;
     float from = 0.0F;
   } lod[3];
-  float gone = 0.0F;
+  float gone = 0.0F;  // 0 = where it is smaller than a dot of the picture
   /** With Material::Mirror: a doorway. Instead of a mirror's picture it shows
    * what one would see from where this takes the eye: 3 rows of 4, turning and
    * moving only, which take a spot at this doorway to the same spot at the one
@@ -298,6 +298,7 @@ struct Stats {
   int hidden = 0;       // of the skipped, those behind a hill or a wall
   int mirrors = 0;      // pictures drawn for mirrors and water
   float hideMs = 0.0F;  // the processor's time for finding that out
+  float sortMs = 0.0F;  // and for choosing what to draw, for shadows and mirrors too
 };
 
 /** Metres the sea stands over or under Scene::water at this spot and at the
@@ -404,6 +405,9 @@ void release(int token);
 void releaseBraces();
 std::string bracesLearned();
 void learnBraces(const std::string& lines);
+/** A file for what the driver makes of the shaders, so that only the first
+ * start has to wait for it. Before the first render(). */
+void keepShaders(const std::string& file);
 /** What it is doing, in a line for a readout. */
 std::string paceWords();
 /** Starts Sharp Enough afresh with other settings, by the names in
