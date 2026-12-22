@@ -21,7 +21,7 @@ namespace update {
 // The repository releases are read from. One string: the API call, the "open
 // the release page" fallback and the docs all quote this, so a fork or a rename
 // is one edit.
-inline constexpr const char* kRepo = "Fett-Ohart/TyraX-Omni";
+inline constexpr const char* kRepo = "Fett-Ohart/Omni-Engine";
 
 // Semantic-version compare over "1.51.0"-shaped strings: <0, 0, >0. Missing
 // components read as 0 ("1.51" == "1.51.0") and a leading "v" is ignored, so a
