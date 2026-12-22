@@ -219,6 +219,16 @@ validation layers.
   the names for `surfaceType("wood")` live in `src/pc_style.hpp`, and
   `makeSurface` adds pictures for colour, bumps, roughness/metal and glow.
   [The painterly rules](pc-style.md) say which numbers to stay inside.
+- **Patterns.** In the shaders `patchy()` is `fbm()` made up beforehand, for a
+  fraction of the work: take it for colours, and `fbm()` for waves and clouds.
+- **Glass.** `Material::Clear` is seen through: panes, bottles, lamp covers.
+  `surfaceType("glass")` is clear; less `Surface::through` makes it milky, the
+  tint colours what isn't clear. It catches the sky, passing clouds, the sun and
+  lamps, more the flatter one looks at it. With `through` 0 the picture's alpha
+  says what is there, with soft edges: stains on a wall, lace, a torn poster.
+  Clear things are drawn the furthest first, one draw after the other, never
+  hide anything behind them and throw no shadow. What stands opposite isn't seen
+  in them: that takes `Material::Mirror`.
 - **Flat stand-ins for far trees.** `makeStandIn` (`pc_modern_stand.hpp`) draws
   a tree from eight sides while loading and gives a card of two triangles that
   turns to the eye, or to the sun for its shadow. Make it the last `Draw::lod`

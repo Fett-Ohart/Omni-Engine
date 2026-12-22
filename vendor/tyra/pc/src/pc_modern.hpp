@@ -44,6 +44,11 @@ enum class Material : int {
    * pane; roughness blurs it, a normal picture bends it, the tint colours it.
    * See Scene::mirrors for how many get this in one picture. */
   Mirror,
+  /** Seen through. Panes and bottles: Surface::through says how clear they are,
+   * 0..1; what isn't is the tint's, and all of it catches the sky and lamps.
+   * With `through` 0 the picture's alpha says what is there: stains on a wall,
+   * lace, a torn poster. Never solid, no shadow. */
+  Clear,
 };
 
 /** What something is made of. Start from surfaceType() ("wood", "iron",
