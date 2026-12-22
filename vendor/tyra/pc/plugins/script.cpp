@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <cstdio>
 #include <cstdlib>
 
@@ -233,8 +234,15 @@ struct Script::Calls {
   // ------------------------------------------------------------- the things
 
   static int thing(lua_State* L) {
-    const std::string name = word(L, 1);
-    if (!world(L).has(name)) return lua_pushnil(L), 1;
+    std::string name = word(L, 1);
+    if (!world(L).has(name)) {
+      // One it brought itself may go by its short name.
+      name = me(L).plugin_.info.folder + ":" + name;
+      if (!world(L).has(name)) return lua_pushnil(L), 1;
+    }
+    return handle(L, name);
+  }
+  static int handle(lua_State* L, const std::string& name) {
     lua_createtable(L, 0, 1);
     lua_pushlstring(L, name.data(), name.size());
     lua_setfield(L, -2, "name");
@@ -250,6 +258,40 @@ struct Script::Calls {
     lua_pop(L, 1);
     return s;
   }
+  template <class T>
+  static std::shared_ptr<const T> brought(lua_State* L, std::map<std::string, std::shared_ptr<const T>>& all, const std::string& file) {
+    auto& one = all[file];
+    if (one) return one;
+    std::string why;
+    const std::string bytes = me(L).all_.bring(me(L).plugin_, file, why);
+    if (why.empty() && !(one = T::read(bytes, why))) why = file + ": " + why;
+    if (!one) wrong(L, why);
+    return one;
+  }
+  static int add(lua_State* L) {
+    Plugin& p = me(L).plugin_;
+    const auto model = brought(L, p.models, word(L, 1));
+    const std::string name = word(L, 2);
+    if (name.empty() || name.find(':') != std::string::npos) wrong(L, "a thing needs a name, without a :");
+    const std::string full = p.info.folder + ":" + name;
+    if (p.things.size() >= 1000 && !p.things.count(full)) wrong(L, "more than 1000 things of its own");
+    if (!world(L).add(full, model, place(L, 3))) wrong(L, "this game can't show models of plugins");
+    p.things.insert(full);
+    return handle(L, full);
+  }
+  /** Of a call that only works for what plugins brought. */
+  static std::string own(lua_State* L) {
+    const std::string n = which(L);
+    if (n.rfind(me(L).plugin_.info.folder + ":", 0) != 0) wrong(L, "only what this plugin added with game.add can do that, not " + n);
+    return n;
+  }
+  static int thing_remove(lua_State* L) {
+    const std::string n = own(L);
+    return world(L).remove(n), me(L).plugin_.things.erase(n), 0;
+  }
+  static int thing_size(lua_State* L) { return world(L).size(own(L), std::clamp(num(L, 2), 0.001, 1000.0)), 0; }
+  static int thing_usable(lua_State* L) { return world(L).usable(own(L), truth(L, 2)), 0; }
+  static int thing_clips(lua_State* L) { return give(L, world(L).clips(which(L))); }
   static int things(lua_State* L) { return give(L, world(L).things()); }
   static int thing_there(lua_State* L) { return lua_pushboolean(L, world(L).has(which(L))), 1; }
   static int thing_where(lua_State* L) {
@@ -331,8 +373,25 @@ struct Script::Calls {
     return 1;
   }
   static int send(lua_State* L) { return lua_pushboolean(L, world(L).send(word(L, 1), luaL_optnumber(L, 2, 0))), 1; }
-  static int sound(lua_State* L) { return lua_pushboolean(L, world(L).sound(word(L, 1), static_cast<int>(std::clamp(luaL_optnumber(L, 2, 100), 0.0, 100.0)))), 1; }
-  static int music(lua_State* L) { return lua_pushboolean(L, world(L).music(luaL_optstring(L, 1, ""))), 1; }
+  static bool wav(const std::string& name) { return name.size() > 4 && name.compare(name.size() - 4, 4, ".wav") == 0; }
+  static int sound(lua_State* L) {
+    const std::string name = word(L, 1);
+    const int loud = static_cast<int>(std::clamp(luaL_optnumber(L, 2, 100), 0.0, 100.0));
+    if (wav(name)) return lua_pushboolean(L, world(L).play(brought(L, me(L).plugin_.sounds, name), loud)), 1;
+    return lua_pushboolean(L, world(L).sound(name, loud)), 1;
+  }
+  static int music(lua_State* L) {
+    const std::string name = luaL_optstring(L, 1, "");
+    if (!wav(name)) return lua_pushboolean(L, world(L).music(name)), 1;
+    const std::string at = me(L).all_.where(me(L).plugin_, name);
+    if (at.empty()) wrong(L, "there is no " + name + " in the plugin's folder");
+    std::string head(4096, 0);
+    std::ifstream f(at, std::ios::binary);
+    f.read(head.data(), static_cast<std::streamsize>(head.size()));
+    head.resize(static_cast<size_t>(f.gcount()));
+    if (!Sound::streams(head)) wrong(L, name + ": save music as a plain WAV, 8 or 16 bit, up to 48000 Hz");
+    return lua_pushboolean(L, world(L).playFile(at)), 1;
+  }
 
   // ------------------------------------------------------------------- keys
 
@@ -386,6 +445,16 @@ struct Script::Calls {
     Mark m{.kind = Mark::Kind::Line, .x = at(L, 1), .y = at(L, 2), .w = at(L, 3), .h = at(L, 4)};
     options(L, 5, m, 2);
     return put(L, std::move(m)), 0;
+  }
+  static int picture(lua_State* L) {
+    Mark m{.kind = Mark::Kind::Picture, .x = at(L, 2), .y = at(L, 3), .w = at(L, 4), .h = at(L, 5)};
+    m.picture = brought(L, me(L).plugin_.pictures, word(L, 1));
+    options(L, 6, m, 0);
+    return put(L, std::move(m)), 0;
+  }
+  static int picture_size(lua_State* L) {
+    const auto p = brought(L, me(L).plugin_.pictures, word(L, 1));
+    return lua_pushinteger(L, p->w), lua_pushinteger(L, p->h), 2;
   }
   static Mark letters(lua_State* L, int first) {
     Mark m{.kind = Mark::Kind::Text};
@@ -503,10 +572,10 @@ bool Script::begin(std::string& why) {
 #define THING(name) {#name, &Calls::thing_##name}
     static const luaL_Reg calls[] = {
         CALL(on), CALL(every), CALL(after), CALL(tell), CALL(time), CALL(setting), CALL(read), CALL(files), CALL(command), CALL(commands), CALL(run_command),
-        CALL(thing), CALL(things), CALL(player), CALL(eye), CALL(look), CALL(put_player), CALL(hold_player), CALL(camera), CALL(shake), CALL(fade), CALL(hud), CALL(on_screen),
+        CALL(thing), CALL(things), CALL(add), CALL(player), CALL(eye), CALL(look), CALL(put_player), CALL(hold_player), CALL(camera), CALL(shake), CALL(fade), CALL(hud), CALL(on_screen),
         CALL(ground), CALL(ray), CALL(scene), CALL(scenes), CALL(go), CALL(values), CALL(value), CALL(send), CALL(sound), CALL(music),
-        CALL(pressed), CALL(held), CALL(key), CALL(typing), CALL(screen), CALL(box), CALL(line), CALL(text), CALL(text_size), CALL(say), CALL(show), {nullptr, nullptr}};
-    static const luaL_Reg of_things[] = {THING(there), THING(where), THING(move_to), THING(facing), THING(turn_to), THING(seen), THING(show), THING(color), THING(animate), THING(talk), THING(mood), {nullptr, nullptr}};
+        CALL(pressed), CALL(held), CALL(key), CALL(typing), CALL(screen), CALL(box), CALL(line), CALL(picture), CALL(picture_size), CALL(text), CALL(text_size), CALL(say), CALL(show), {nullptr, nullptr}};
+    static const luaL_Reg of_things[] = {THING(there), THING(where), THING(move_to), THING(facing), THING(turn_to), THING(seen), THING(show), THING(color), THING(animate), THING(talk), THING(mood), THING(remove), THING(size), THING(usable), THING(clips), {nullptr, nullptr}};
 #undef CALL
 #undef THING
     luaL_newmetatable(L, "thing");

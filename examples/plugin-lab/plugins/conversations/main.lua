@@ -251,7 +251,8 @@ local function go_on()
 end
 
 local function begin(name)
-  local talk = talks[name]
+  -- A thing another plugin brought is called <plugin>:<name>.
+  local talk = talks[name] or talks[tostring(name):match(":(.+)$") or name]
   if not talk or now then return false end
   now = { talk = talk, part = talk.parts[talk.first], at = 1 }
   fresh = true

@@ -24,6 +24,9 @@ struct Toy : World {
     double yaw = 0;
     bool shown = true;
     std::string clip, color;
+    std::shared_ptr<const Model> model;
+    double size = 1;
+    bool usable = false;
   };
   std::map<std::string, Thing> all;
   std::map<std::string, double> saves = {{"coins", 3}};
@@ -84,6 +87,17 @@ struct Toy : World {
   bool setValue(const std::string& n, double v) override { return saves.count(n) ? saves[n] = v, true : false; }
   bool send(const std::string& n, double) override { return log.push_back("send " + n), n == "alarm"; }
   bool pressed(const std::string& n) override { return down.count(n); }
+  bool add(const std::string& n, std::shared_ptr<const Model> m, const Place& p) override {
+    all[n] = {};
+    all[n].at = p, all[n].model = std::move(m);
+    return true;
+  }
+  void remove(const std::string& n) override { all.erase(n); }
+  void size(const std::string& n, double s) override { all[n].size = s; }
+  void usable(const std::string& n, bool on) override { all[n].usable = on; }
+  std::vector<std::string> clips(const std::string& n) override { return has(n) && all[n].model ? all[n].model->clips : std::vector<std::string>(); }
+  bool play(const std::shared_ptr<const Sound>& s, int v) override { return log.push_back("play " + std::to_string(s->rate) + " " + std::to_string(v)), true; }
+  bool playFile(const std::string& f) override { return log.push_back("song " + fs::path(f).filename().string()), true; }
 };
 
 fs::path temp;
@@ -409,13 +423,215 @@ void examples(const fs::path& from) {
   CHECK(all.named("minds")->script && all.named("cameras")->script);
 }
 
+std::string number_(uint32_t v, int n) {
+  std::string s;
+  for (; n--; v >>= 8) s += static_cast<char>(v & 255);
+  return s;
+}
+std::string wav(int rate, int channels, int bits, const std::string& data) {
+  const std::string f = number_(1, 2) + number_(static_cast<uint32_t>(channels), 2) + number_(static_cast<uint32_t>(rate), 4) + number_(static_cast<uint32_t>(rate * channels * bits / 8), 4) + number_(static_cast<uint32_t>(channels * bits / 8), 2) + number_(static_cast<uint32_t>(bits), 2);
+  return "RIFF" + number_(static_cast<uint32_t>(36 + data.size()), 4) + "WAVEfmt " + number_(16, 4) + f + "data" + number_(static_cast<uint32_t>(data.size()), 4) + data;
+}
+
+/** Models, pictures and sounds of a plugin's own. */
+void brought(const std::string& folder) {
+  const fs::path from = fs::path(folder) / "treasures";
+  const auto whole = [&](const char* name) {
+    std::ifstream f(from / name, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), {});
+  };
+  std::string why;
+
+  // A model: its lid opens, and the rest stays where it is.
+  const std::string glb = whole("chest.glb");
+  const auto chest = Model::read(glb, why);
+  CHECK(chest && chest->parts.size() == 7 && chest->clips.size() == 2);
+  if (!chest) return void(std::printf("  %s\n", why.c_str()));
+  CHECK(chest->clip("open") == 0 && chest->clip("nope") == -1 && std::fabs(chest->length(0) - 0.9) < 1e-5);
+  const auto top = [&](const Model::Moment& was, const Model::Moment& is, double mix) {
+    std::vector<Model::Shape> out;
+    chest->pose(was, is, mix, out);
+    float y = -1e9F;
+    for (const auto& s : out)
+      for (size_t i = 0; i < s.at.size(); i += 3) y = std::max(y, s.at[i + 1]);
+    for (const auto& s : out)
+      for (size_t i = 0; i < s.normal.size(); i += 3)
+        if (std::fabs(std::hypot(s.normal[i], s.normal[i + 1], s.normal[i + 2]) - 1) > 1e-3) return -1.0F;
+    return y;
+  };
+  const float shut = top({}, {}, 1), open = top({}, {0, 0.9}, 1);
+  CHECK(std::fabs(shut - chest->high[1]) < 1e-5 && open > shut + 0.2F);
+  CHECK(std::fabs(top({}, {0, 0.9}, 0) - shut) < 1e-4 && top({}, {0, 0.9}, 0.5) > shut);
+  CHECK(std::fabs(top({}, {0, 99}, 1) - open) < 1e-5);
+
+  // Cut short or scrambled it is refused, or read; never a crash.
+  for (size_t k = 0; k < 60; k++) (void)Model::read(glb.substr(0, glb.size() * k / 60), why);
+  unsigned int dice = 7;
+  int refused = 0;
+  const size_t head = 20 + (static_cast<unsigned char>(glb[12]) | static_cast<unsigned char>(glb[13]) << 8);
+  for (int k = 0; k < 400; k++) {
+    std::string bad = glb;
+    for (int j = 0; j < 3; j++) {
+      dice = dice * 1103515245 + 12345;
+      const size_t at = 20 + (dice >> 8) % (head - 20);
+      bad[at] = static_cast<char>('0' + (dice >> 4) % 10);
+    }
+    const auto m = Model::read(bad, why);
+    refused += !m;
+    std::vector<Model::Shape> out;
+    if (m) m->pose({}, {0, 0.4}, 0.5, out);
+  }
+  CHECK(refused > 50);
+
+  // A sound comes back out of its packing as it went in.
+  std::string data;
+  for (int i = 0; i < 4000; i++) data += number_(static_cast<uint32_t>(static_cast<int>(9000 * std::sin(i * 0.11) + 4000 * std::sin(i * 0.031))), 2);
+  const auto s = Sound::read(wav(32000, 1, 16, data), why);
+  CHECK(s && s->pcm.size() == 4000);
+  const auto packed = s->packed();
+  CHECK(packed.size() == 16 + 143 * 16 && packed[16 + 142 * 16 + 1] == 1 && packed[17] == 0);
+  static const int kFilter[5][2] = {{0, 0}, {60, 0}, {115, -52}, {98, -55}, {122, -60}};
+  double off = 0, loud = 0;
+  int a = 0, b = 0;
+  for (size_t i = 0; i < 4000; i++) {
+    const uint8_t* block = &packed[16 + i / 28 * 16];
+    const int nib = block[2 + i % 28 / 2] >> (i % 28 % 2 * 4) & 15, *f = kFilter[block[0] >> 4];
+    const int got = (nib > 7 ? nib - 16 : nib) * (1 << (12 - (block[0] & 15))) + (a * f[0] + b * f[1] + 32) / 64;
+    b = a, a = std::clamp(got, -32768, 32767);
+    off += std::pow(a - s->pcm[i], 2), loud += std::pow(s->pcm[i], 2);
+  }
+  CHECK(off < loud * 1e-3);
+  CHECK(Sound::read(wav(8000, 2, 8, std::string(200, static_cast<char>(200))), why)->pcm.size() == 100);
+  CHECK(!Sound::read(wav(32000, 1, 24, data), why) && !Sound::read("RIFF", why) && !Sound::read(wav(32000, 0, 16, data), why));
+  CHECK(Sound::streams(wav(44100, 2, 16, data)) && !Sound::streams(wav(44100, 2, 24, data)) && !Sound::streams(wav(96000, 2, 16, data)) && !Sound::streams("x"));
+
+  // A picture, made smaller, on the screen.
+  const auto coin = Picture::read(whole("coin.png"), why);
+  CHECK(coin && coin->w == 96 && coin->h == 96 && !Picture::read("not one", why));
+  Screen screen;
+  screen.draw({{.kind = Mark::Kind::Picture, .x = 100, .y = 100, .w = 48, .h = 48, .picture = coin}}, 1280, 720);
+  const auto dot = [&](int x, int y) {
+    const auto& t = screen.tiles()[static_cast<size_t>(y / Screen::kTile * screen.across() + x / Screen::kTile)];
+    return t.used ? &t.rgba[static_cast<size_t>((y % Screen::kTile * Screen::kTile + x % Screen::kTile) * 4)] : nullptr;
+  };
+  CHECK(dot(124, 124) && dot(124, 124)[0] > 200 && dot(124, 124)[3] == 255 && dot(100, 100)[3] == 0 && dot(150, 124)[3] == 0);
+
+  // From a script.
+  const auto with = [&](const std::string& code) {
+    script(code);
+    for (const char* f : {"chest.glb", "coin.png", "coin.wav"}) fs::copy_file(from / f, temp / "p" / f);
+    put("song.wav", "outside");
+    put("p/bad.glb", "glTF");
+  };
+  const auto fails = [&](const std::string& code) {
+    with(code);
+    Toy toy;
+    Plugins all(toy);
+    all.start(temp.string(), "");
+    all.happened("start", table());
+    run(all, 0.1);
+    return all.named("p")->trouble;
+  };
+  CHECK(says(fails("game.add('../song.wav', 'a', 0, 0, 0)"), "there is no"));
+  CHECK(says(fails("game.add('/etc/passwd', 'a', 0, 0, 0)"), "there is no"));
+  CHECK(says(fails("game.sound('../song.wav')"), "there is no"));
+  CHECK(says(fails("game.music('../song.wav')"), "there is no"));
+  CHECK(says(fails("game.add('bad.glb', 'a', 0, 0, 0)"), "bad.glb: it is not"));
+  CHECK(says(fails("game.add('coin.png', 'a', 0, 0, 0)"), "not a .glb"));
+  CHECK(says(fails("game.add('chest.glb', 'a:b', 0, 0, 0)"), "without a :"));
+  CHECK(says(fails("game.picture('chest.glb', 0, 0, 9, 9)"), "not a PNG"));
+  CHECK(says(fails("game.sound('coin.png')").empty() ? "no such sound is not a mistake" : "", "mistake"));
+  with(R"(
+game.on('start', function()
+  local t = game.add('chest.glb', 'box', 1, 2, 3)
+  t:size(2) t:usable(true) t:turn_to(90) t:animate('open', false)
+  assert(#t:clips() == 2 and game.thing('box').name == 'p:box' and game.thing('p:box'))
+  assert(game.sound('coin.wav', 50) and game.music('coin.wav'))
+  local w, h = game.picture_size('coin.png')
+  assert(w == 96 and h == 96)
+end)
+game.on('draw', function() game.picture('coin.png', 1, 2, 3, 4, { alpha = 0.5 }) end)
+game.command('gone', '', function() game.thing('box'):remove() end)
+game.command('bell', '', function() game.thing('bell'):remove() end)
+)");
+  Toy toy;
+  toy.all["bell"] = {};
+  Plugins all(toy);
+  all.start(temp.string(), "");
+  all.happened("start", table());
+  run(all, 0.1);
+  CHECK(all.named("p")->trouble.empty());
+  if (!all.named("p")->trouble.empty()) std::printf("  %s\n", all.named("p")->trouble.c_str());
+  CHECK(toy.all.count("p:box") && toy.all["p:box"].size == 2 && toy.all["p:box"].usable && toy.all["p:box"].clip == "open");
+  CHECK(toy.log == std::vector<std::string>({"play 32000 50", "song coin.wav"}));
+  CHECK(!all.marks().empty() && all.marks().back().picture);
+  all.command("gone");
+  CHECK(!toy.all.count("p:box"));
+  all.again("p");
+  run(all, 0.1);
+  CHECK(toy.all.count("p:box"));
+  all.command("bell");
+  run(all, 0.1);
+  CHECK(says(all.named("p")->trouble, "only what this plugin added"));
+  CHECK(!toy.all.count("p:box") && toy.all.count("bell"));  // it left, with its things
+}
+
+/** The ready-made Treasures. */
+void treasures(const std::string& folder) {
+  fresh();
+  fs::copy(fs::path(folder) / "treasures", temp / "treasures", fs::copy_options::recursive);
+  put("plugins.json", R"({ "treasures": { "on": true } })");
+  const std::string keep = (temp / "kept.json").string();
+  Toy toy;
+  toy.me = {50, 0, 50};
+  const auto many = [&](const std::string& part) {
+    int n = 0;
+    for (const auto& t : toy.all) n += t.first.find(part) != std::string::npos;
+    return n;
+  };
+  {
+    Plugins all(toy);
+    all.start(temp.string(), keep);
+    all.happened("start", table({{"scene", words("main")}}));
+    run(all, 0.1);
+    if (!all.named("treasures")->script) std::printf("  %s\n", all.named("treasures")->trouble.c_str());
+    CHECK(many("coin_") == 12 && many("chest_") == 2);
+    toy.me = {7, 0, 1.5};
+    run(all, 0.2);
+    CHECK(many("coin_") == 11 && toy.saves["coins"] == 4 && shows(all, "+1"));
+    std::string box;
+    for (const auto& t : toy.all)
+      if (t.second.usable) box = t.first;
+    all.happened("used", table({{"thing", words(box)}}));
+    all.happened("used", table({{"thing", words(box)}}));
+    run(all, 1);
+    CHECK(toy.all[box].clip == "open" && !toy.all[box].usable && toy.saves["coins"] > 13);
+    all.keep();
+  }
+  const double had = toy.saves["coins"];
+  toy = Toy();
+  toy.me = {50, 0, 50};
+  Plugins all(toy);
+  all.start(temp.string(), keep);
+  all.happened("start", table({{"scene", words("main")}}));
+  run(all, 0.1);
+  CHECK(many("coin_") == 11 && toy.saves["coins"] == had);
+  all.command("treasures again");
+  run(all, 0.1);
+  CHECK(many("coin_") == 12);
+  put("treasures/treasures.txt", "[main]\nchest at 3\n");
+  all.again("treasures");
+  run(all, 0.1);
+  CHECK(says(all.named("treasures")->trouble, "treasures.txt, line 2: at wants 2 numbers"));
+}
+
 }  // namespace
 
 int main(int n, char** a) {
   temp = fs::temp_directory_path() / ("omni-plugins-test-" + std::to_string(std::hash<std::string>()(fs::current_path().string()) % 100000));
   guards();
   calls();
-  if (n > 1) examples(a[1]);
+  if (n > 1) examples(a[1]), brought(a[1]), treasures(a[1]);
   fs::remove_all(temp);
   std::printf("plugins: right %d, wrong %d\n", right, wrong);
   return wrong != 0;
