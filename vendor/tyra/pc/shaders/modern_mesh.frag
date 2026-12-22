@@ -190,7 +190,7 @@ void main() {
   float flat_ = drawn();
   vec4 base = texture(uTex, vUV);
   if (flat_ > 0.0 && p.material == 0) base.rgb = mix(base.rgb, texture(uTex, vUV, 3.0).rgb, p.skin < 0 ? flat_ * 0.7 : 0.0);
-  vec3 albedo = linear(base.rgb * vColor.rgb * p.tint.rgb);
+  vec3 albedo = linear(base.rgb * min(vColor.rgb, 1.0) * p.tint.rgb);
   Stuff m = Stuff(1.0, 0.0, 0.0, 0.0);
   vec3 glow = vec3(0.0);
   if (p.material == 1) {
@@ -252,8 +252,8 @@ void main() {
   if (s.darkMore.z > 0.0 && p.skin < 0 && p.material != 2 && outside(vWorld)) {
     float open = s.darkMore.z * (1.0 - darkness(vWorld)) * smoothstep(-0.3, 0.6, n.y) * (1.0 - snowOn(vWorld, n));
     float soaks = p.material == 1 || p.material == 5 ? 0.30 : 0.45;
-    if (p.material == 1 && n.y > 0.97) {
-      float path = ground(vWorld.xz).z, low = fbm(vWorld.xz * 0.45 + 17.0);
+    if ((p.material == 1 || p.material == 5) && n.y > 0.97) {
+      float path = p.material == 5 ? vColor.r : ground(vWorld.xz).z, low = fbm(vWorld.xz * 0.45 + 17.0);
       float pool = smoothstep(0.56, 0.60, low + 0.10 * path) * smoothstep(0.25, 0.7, path) * smoothstep(0.3, 0.9, open) * smoothstep(0.97, 0.99, n.y);
       if (pool > 0.0) n = normalize(mix(n, vec3(0.0, 1.0, 0.0), pool)), albedo *= 1.0 - 0.45 * pool, m.rough = mix(m.rough, 0.06, pool);
     }

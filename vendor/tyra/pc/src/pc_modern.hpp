@@ -158,6 +158,9 @@ struct Scene {
   float targetMs = 0.0F;  // time a picture may take; 0 = by Pc::frameRate()
   float leastScale = 0.75F, leastBraced = 0.65F;  // every day, in a heads-up
   float detail = 1.0F;  // multiplies every lod and gone distance
+  /** The two far sun shadow maps are drawn anew every so many pictures, by
+   * turns: 0 = every second one, seldomer while the card is short of time. */
+  int shadowEvery = 0;
   bool cull = true;     // off: draw everything, everywhere (to compare)
   /** Cel shading: 0 = soft light, 1 = light and shade with a drawn edge. */
   float cel = 0.6F;
@@ -305,6 +308,10 @@ std::string bracesLearned();
 void learnBraces(const std::string& lines);
 /** What it is doing, in a line for a readout. */
 std::string paceWords();
+/** Starts Sharp Enough afresh with other settings, by the names in
+ * pc_modern_pace.hpp: "raiseAt=0.9 settle=6". The environment's TYRA_PC_PACE
+ * takes the same words. What it learned is forgotten: learnBraces after it. */
+void tunePace(const std::string& settings);
 
 /** Draws everything added since the last call, under the engine's 2D. */
 void render(const Scene& scene);
