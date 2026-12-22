@@ -17,6 +17,7 @@ layout(set = 2, binding = 0, std140) uniform F {
   vec4 hot[8];  // where on the picture, half width in heights, depth
 } f;
 layout(set = 2, binding = 1) uniform sampler2D uBounce;
+layout(set = 2, binding = 4) uniform sampler2D uGlow;
 float depth(vec2 uv) { return textureLod(uDepth, uv, 0.0).r; }
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
@@ -135,17 +136,11 @@ void main() {
     line *= (1.0 - min(soft * 3.0, 1.0)) * (1.0 - smear);
     c *= mix(vec3(1.0), vec3(0.12, 0.09, 0.10), line);
   }
-  vec3 glow = vec3(0.0);
-  for (int i = 2; i < 6; i++) {
-    vec2 px = 0.5 / vec2(textureSize(uScene, i));
-    for (int k = 0; k < 4; k++) {
-      vec2 at = uv + px * vec2(k % 2 == 0 ? -1 : 1, k < 2 ? -1 : 1);
-      glow += textureLod(uScene, min(at, max(part - px * 2.0, px)), float(i)).rgb;
-    }
-  }
-  c = mix(c, glow / 16.0, 0.10);
+  // modern_glow.frag; never from beyond the part that is drawn.
+  vec2 last = part - 0.5 / vec2(textureSize(uGlow, 0));
+  c = mix(c, textureLod(uGlow, min(uv, last), 0.0).rgb, 0.10);
   c += p.sun.rgb * corner.g * p.how.y;
-  // What the air caught: modern_corner.frag.
+  // What the air caught: modern_air.frag.
   c += p.sun.rgb * corner.b * corner.b * 16.0 + vec3(1.0, 0.60, 0.26) * corner.a * corner.a * 4.0;
   if (p.lens.z > 0.0) c += flare(vUV);
   c *= 0.92 * f.how.x;

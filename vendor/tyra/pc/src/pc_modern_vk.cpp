@@ -25,6 +25,7 @@
 #include <utility>
 
 #include "modern_full_vert.h"
+#include "modern_glow_frag.h"
 #include "modern_grass_frag.h"
 #include "modern_grass_vert.h"
 #include "modern_mesh_frag.h"
@@ -34,6 +35,7 @@
 #include "modern_first_frag.h"
 #include "modern_shadow_frag.h"
 #include "modern_sharpen_frag.h"
+#include "modern_air_frag.h"
 #include "modern_bounce_frag.h"
 #include "modern_steady_frag.h"
 #include "modern_ways_frag.h"
@@ -269,7 +271,9 @@ Img shadowMap;
 constexpr uint32_t kAroundAt = 13;     // and what lies round the player
 constexpr uint32_t kLampShadeAt = 12;  // where shaders find the shadows of lamps
 VkImageView shadowLayer[kCascades];
-Img bounced;  // light from lit things nearby, at a quarter of the size
+// At a quarter of the size: light from lit things nearby, the glow round
+// bright ones, and what the air catches on the way.
+Img bounced, glowed, airy;
 VkDescriptorSetLayout finishLayout;
 VkPipelineLayout wayLayout, airLayout;
 // What the last passes want to know, and the smallest copy of the last picture,
@@ -334,7 +338,7 @@ VkPipeline pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
 VkPipeline pFirst, pFirstHoled, pFirstSeen;  // the depth alone, see Scene::depthFirst
 VkPipeline pDoor;  // a doorway in the scene
 int width = 0, height = 0, hdrMips = 1;
-VkPipeline pBounce, pSteady, pWays, pShadow, pGrass, pSky, pTone, pToneSmall, pUpscale,
+VkPipeline pBounce, pGlow, pAir, pSteady, pWays, pShadow, pGrass, pSky, pTone, pToneSmall, pUpscale,
     pSharpen, pScreen;
 int whiteTex = -1;
 VkDescriptorSet landPaint;
@@ -1043,11 +1047,12 @@ void prepare() {
   li.bindingCount = 2;
   li.pBindings = two;
   check(vkCreateDescriptorSetLayout(device(), &li, nullptr, &pairLayout), "layout");
-  VkDescriptorSetLayoutBinding three[3] = {b[1], b[1], b[1]};
-  three[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-  three[1].binding = 1, three[2].binding = 2;
-  li.bindingCount = 3;
-  li.pBindings = three;
+  // How to finish; bounced light, ways, air, glow.
+  VkDescriptorSetLayoutBinding five[5];
+  for (uint32_t i = 0; i < 5; i++) five[i] = b[1], five[i].binding = i;
+  five[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  li.bindingCount = 5;
+  li.pBindings = five;
   check(vkCreateDescriptorSetLayout(device(), &li, nullptr, &finishLayout), "layout");
   VkDescriptorSetLayoutBinding four[4];
   for (uint32_t i = 0; i < 4; i++) four[i] = b[1], four[i].binding = i;
@@ -1197,9 +1202,13 @@ void prepare() {
        Recipe::PictureTarget});
   layout = airLayout;
   make(pCorner, {fullV, shader(modern_corner_frag), false, false, false,
-       VK_CULL_MODE_NONE, Recipe::PictureTarget});
+       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
+  make(pAir, {fullV, shader(modern_air_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
   layout = toneLayout;
   make(pBounce, {fullV, shader(modern_bounce_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
+  make(pGlow, {fullV, shader(modern_glow_frag), false, false, false,
        VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
   make(pSoften, {fullV, shader(modern_soften_frag), false, false, false,
        VK_CULL_MODE_NONE, Recipe::PictureTarget});
@@ -1253,7 +1262,7 @@ void sizeTargets() {
   drop(flatDepth);
   drop(corner);
   drop(soft);
-  drop(bounced);
+  for (Img* im : {&bounced, &glowed, &airy}) drop(*im);
   if (hdrTop) vkDestroyImageView(device(), hdrTop, nullptr);
   drop(hdr);
   drop(small);
@@ -1276,17 +1285,18 @@ void sizeTargets() {
                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                       VK_IMAGE_ASPECT_DEPTH_BIT);
   for (Img* im : {&corner, &soft})
-    *im = makeImg(static_cast<uint32_t>(std::max(w / 2, 1)), static_cast<uint32_t>(std::max(h / 2, 1)), 1, 1, VK_SAMPLE_COUNT_1_BIT, kPicture,
+    *im = makeImg(static_cast<uint32_t>(std::max(w / 2, 1)), static_cast<uint32_t>(std::max(h / 2, 1)), 1, 1, VK_SAMPLE_COUNT_1_BIT, im == &corner ? kHdr : kPicture,
                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                   VK_IMAGE_ASPECT_COLOR_BIT);
-  bounced = makeImg(static_cast<uint32_t>(std::max(w / 4, 1)), static_cast<uint32_t>(std::max(h / 4, 1)), 1, 1, VK_SAMPLE_COUNT_1_BIT, kHdr,
+  for (Img* im : {&bounced, &glowed, &airy})
+    *im = makeImg(static_cast<uint32_t>(std::max(w / 4, 1)), static_cast<uint32_t>(std::max(h / 4, 1)), 1, 1, VK_SAMPLE_COUNT_1_BIT, kHdr,
                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
   const auto kReadDepth = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
   const auto kReadColor = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   bindImage(depthSet, 0, pointSampler, flatDepth.view, kReadDepth);
   bindImage(cornerSet, 0, pointSampler, corner.view, kReadColor);
   bindImage(pairSet, 0, groundSampler, soft.view, kReadColor);
-  for (const VkDescriptorSet s : finishSet) bindImage(s, 1, groundSampler, bounced.view, kReadColor);
+  for (const VkDescriptorSet s : finishSet) bindImage(s, 1, groundSampler, bounced.view, kReadColor), bindImage(s, 3, pointSampler, airy.view, kReadColor), bindImage(s, 4, groundSampler, glowed.view, kReadColor);
   bindImage(pairSet, 1, pointSampler, flatDepth.view, kReadDepth);
   hdrMips = kBloomMips;
   while (hdrMips > 1 && (std::min(w, h) >> (hdrMips - 1)) < 1) hdrMips--;
@@ -3101,7 +3111,7 @@ void render(const Scene& sc) {
   const float sizes[4] = {static_cast<float>(drawW), static_cast<float>(drawH),
                           static_cast<float>(width), static_cast<float>(height)};
   const VkDescriptorSet others[2] = {pairSet, finishSet[slot]};
-  static VkImage bouncedNew = VK_NULL_HANDLE;
+  static VkImage bouncedNew = VK_NULL_HANDLE, airyNew = VK_NULL_HANDLE;
   // Shade in corners and rays of sunlight, at half the size.
   float sunU = 0.5F, sunV = 0.5F, sunThere = 0;
   {
@@ -3124,12 +3134,19 @@ void render(const Scene& sc) {
     extra = lens;
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, airLayout, 1, 1, &sceneSet[slot], 0, nullptr);
     into(corner, partW, partH, pCorner, depthSet, sizes);
-    extra = nullptr;
+    const int fourthW = std::clamp(drawW / 4, 1, std::max(width / 4, 1)), fourthH = std::clamp(drawH / 4, 1, std::max(height / 4, 1));
+    const auto unread = [&](Img& im, VkImage& was) {  // read by nobody, but it must be readable
+      if (was != im.image) barrier(cmd, im.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    };
+    if (lens[7] > 0) into(airy, fourthW, fourthH, pAir, depthSet, sizes);
+    else unread(airy, airyNew);
+    airyNew = airy.image;
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 1, 2, others, 0, nullptr);
     into(soft, partW, partH, pSoften, cornerSet, sizes);
-    if (f.more[0] > 0) into(bounced, std::clamp(drawW / 4, 1, std::max(width / 4, 1)), std::clamp(drawH / 4, 1, std::max(height / 4, 1)), pBounce, toneSet, sizes);
-    else if (bouncedNew != bounced.image)  // read by nobody, but it must be readable
-      barrier(cmd, bounced.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    extra = nullptr;
+    into(glowed, fourthW, fourthH, pGlow, toneSet, sizes);
+    if (f.more[0] > 0) into(bounced, fourthW, fourthH, pBounce, toneSet, sizes);
+    else unread(bounced, bouncedNew);
     bouncedNew = bounced.image;
   }
   // Low sun colours the rays most.

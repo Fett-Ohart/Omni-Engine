@@ -16,6 +16,8 @@
 #if __has_include("meshoptimizer.h")
 #include "meshoptimizer.h"
 #define TYRA_PC_SIMPLER 1
+#else
+#pragma message("pc_modern_simpler.hpp: meshoptimizer.h isn't on the include path (vendor/meshoptimizer/src), so no shape gets simpler")
 #endif
 
 namespace Tyra {
