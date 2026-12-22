@@ -279,10 +279,13 @@ int makeTexture(int w, int h, const unsigned char* rgba);
  * Colours are read as display values, like makeTexture's, so sRGB files too.
  * -1 = this card can't, or too few bytes (then nothing is made). */
 enum class Packed { BC1, BC3, BC7 };
+/** Does this card take packed pictures at all? */
+bool packs();
 int makePacked(int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes);
 /** Another picture in its place, for everything that shows it: a small one first,
  * then the sharp one when somebody comes near. */
 void setTexture(int texture, int w, int h, const unsigned char* rgba);
+bool setPacked(int texture, int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes);
 /** For what is far behind. First let go of the surfaces that use it. */
 void freeTexture(int texture);
 void freeSurface(int surface);

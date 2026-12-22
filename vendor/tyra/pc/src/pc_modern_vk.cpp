@@ -1824,27 +1824,36 @@ int makeTexture(int w, int h, const unsigned char* rgba) {
   return keep(onItsWay(w, h, rgba));
 }
 
-int makePacked(int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes) {
-  prepare();
+bool packs() {
+  static const bool can = [] {
+    prepare();
+    VkPhysicalDeviceFeatures f;
+    vkGetPhysicalDeviceFeatures(physicalDevice(), &f);
+    return f.textureCompressionBC == VK_TRUE;
+  }();
+  return can;
+}
+
+namespace {
+// No image in it: this card can't, or something about it is not right.
+Tex packedOnItsWay(int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes) {
   const VkFormat format = how == Packed::BC1 ? VK_FORMAT_BC1_RGBA_UNORM_BLOCK : how == Packed::BC3 ? VK_FORMAT_BC3_UNORM_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
-  VkPhysicalDeviceFeatures can;
-  vkGetPhysicalDeviceFeatures(physicalDevice(), &can);
   const int block = how == Packed::BC1 ? 8 : 16;
-  if (!can.textureCompressionBC || w < 1 || h < 1 || w % 4 || h % 4 || mips < 1 || (std::max(w, h) >> (mips - 1)) < 1) return -1;
+  if (!packs() || w < 1 || h < 1 || w % 4 || h % 4 || mips < 1 || (std::max(w, h) >> (mips - 1)) < 1) return {};
   VkDeviceSize need = 0;
   for (int m = 0; m < mips; m++) need += packedBytes(std::max(w >> m, 1), std::max(h >> m, 1), block);
-  if (bytes < need) return -1;
+  if (bytes < need) return {};
   const Tex t = roomFor(w, h, mips, format, 0);
   const auto [from, at] = onWay(blocks, need);
   picCopies.push_back({from, at, t.img.image, w, h, mips, block});
-  return keep(t);
+  return t;
 }
 
-void setTexture(int texture, int w, int h, const unsigned char* rgba) {
+void inItsPlace(int texture, const Tex& now) {
   Tex& was = texs[static_cast<size_t>(texture)];
   std::erase_if(picCopies, [&](const PicCopy& p) { return p.to == was.img.image; });
   going.push_back({pictureNo + kFrameSlots, was});
-  was = onItsWay(w, h, rgba);
+  was = now;
   Surface own;
   own.color = texture;
   was.paint = paintSet(own);
@@ -1855,6 +1864,21 @@ void setTexture(int texture, int w, int h, const unsigned char* rgba) {
   }
   if (!pictureNo) sendNow();
   else sendIfMuch();
+}
+}  // namespace
+
+int makePacked(int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes) {
+  prepare();
+  const Tex t = packedOnItsWay(w, h, mips, how, blocks, bytes);
+  return t.img.image ? keep(t) : -1;
+}
+
+void setTexture(int texture, int w, int h, const unsigned char* rgba) { inItsPlace(texture, onItsWay(w, h, rgba)); }
+
+bool setPacked(int texture, int w, int h, int mips, Packed how, const unsigned char* blocks, size_t bytes) {
+  const Tex t = packedOnItsWay(w, h, mips, how, blocks, bytes);
+  if (!t.img.image) return false;
+  return inItsPlace(texture, t), true;
 }
 
 void freeTexture(int texture) {

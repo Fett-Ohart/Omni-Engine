@@ -146,7 +146,8 @@ validation layers.
 - **Packed pictures.** `M::makePacked(w, h, mips, M::Packed::BC7, blocks, bytes)`
   takes what a `.dds` file holds after its header, the largest size first. 265
   pictures up to 4096 wide load in a few seconds that way. It answers -1 on a
-  card without them (phones), so keep a plain one for that case.
+  card without them (phones; `M::packs()` tells beforehand), so keep a plain one
+  for that case. `setPacked` puts one in the place of another, as `setTexture`.
 - **A pipeline for each material.** `kMaterial` in `modern_common.glsl` leaves out
   of the big mesh shader what a material doesn't need; use `MATERIAL` there, not
   `p.material`. `noise()` reads its random numbers from a small picture
