@@ -8,6 +8,12 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.29.2
+
+- **Worlds a game makes while it runs can be seen on PC, Xbox and PS3.** The ground, blocks and props of a *Runtime* procedural volume were there to stand on but never drawn. Seen on PC and in the PS3 emulator; built for Xbox but not tried on one. Build the game again to get it.
+- **Large worlds with streamed roads build for PC and PS3** (the big-city example): one line meant only for the PS2's processor stopped the build. Not tried for Xbox.
+- PS3: the stand-in picture of a raytraced mirror has the right colours.
+
 ## 2.29.1
 
 - **Split screen works on PC, Xbox and PS3.** A two-player game drew both players' views on top of each other there; each now has its own half, as on the PS2. Seen on PC and in the PS3 emulator; built for Xbox but not tried on one. Scenes in the Modern look are not split yet. Build the game again to get it.

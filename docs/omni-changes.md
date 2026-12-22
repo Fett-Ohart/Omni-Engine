@@ -99,6 +99,7 @@ that only touch the PS2 side are offered back upstream.
 | 91 | The front page: the street by evening again, with lamps that throw shadows | Docs (no engine change) |
 | 93 | The front page: a walk down the street by evening, and its measured speed | Docs (no engine change) |
 | 92 | Split screen on PC (OpenGL and Vulkan), Xbox and PS3: `RendererCoreSplitView` calls the platform's new `Pc::splitView`; both halves were drawn over each other. 2.29.1 | PC, Xbox and PS3 targets (PS2 machine code the same) |
+| 95 | Runtime procedural volumes are drawn off the PS2 (`StaPipCore::canPackGeometry` says no there); the road streamer compiles and reads its rows on a big-endian console; the raytraced mirror's stand-in writes bytes. 2.29.2 | PC, Xbox and PS3 targets; generated road code (PS2 engine code the same but for line numbers in asserts) |
 
 ## Platform rule
 

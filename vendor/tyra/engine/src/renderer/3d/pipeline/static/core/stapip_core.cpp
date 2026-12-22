@@ -590,6 +590,12 @@ void StaPipCore::ensureEnvNormalsUnit(StaPipBag* bag) {
 // game runs >10 us of its own code between any two bags and evicts the stamp
 // path every time. A queued run replays them back to back.
 bool StaPipCore::canPackGeometry(const StaPipBag& bag) {
+#if defined(TYRA_PC)
+  // Modified by Omni: only the VU1 decodes packed slices. The other platforms
+  // draw the float arrays, so a bag must keep them.
+  (void)bag;
+  return false;
+#endif
   if (!qbufferRenderer.isVU1ClippingEnabled() ||
       qbufferRenderer.hasProgramOverrides() || bag.stripped || bag.lighting ||
       bag.billboard || !bag.info || !bag.color || bag.color->single ||
