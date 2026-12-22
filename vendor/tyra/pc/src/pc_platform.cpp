@@ -443,7 +443,9 @@ void showTarget(Texture* target, unsigned int shownAddress) {
 
 void endFrame(RendererCore* core) {
   Vif1Queue::beforeForeignWork();  // as alphaMask: nothing recorded is lost
+  overlay().drawScene(core);
   if (overlay().draw) overlay().draw(core);
+  overlay().next();
   keepShownFrame();
   if (const char* dump = std::getenv("TYRA_PC_BAGDUMP"))
     if (frameNo == std::atoi(dump)) std::printf("ENDFRAME %d\n", frameNo);
@@ -668,6 +670,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   static Platform::BillboardExpander billboards;
   bag = billboards.expand(bag);
   if (!bag || bag->count == 0 || !bag->vertices) return;
+  if (targetSize == 0) overlay().drew();
   if (std::getenv("TYRA_PC_DEBUG")) {
     static int shown = 0;
     if (shown++ < 3) {
@@ -933,6 +936,7 @@ void postFx(RendererCore*, const RendererCorePostFx&, int) {}
 
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
   Vif1Queue::beforeForeignWork();  // the 3D recorded before it goes first
+  if (targetSize == 0 && maskMode == MaskMode::Colour) overlay().drawScene(core);
   if (!spriteProgram) buildSpriteProgram();
   const auto& settings = core->getSettings();
   const float texW = static_cast<float>(texture->getWidth());

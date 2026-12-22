@@ -207,6 +207,33 @@ void Screen::words(const Mark& m, float s) {
   }
 }
 
+// Each dot is the average of what lies under it, so a large picture made small
+// stays clean; the color tints it.
+void Screen::picture(const Mark& m, float s) {
+  const float x0 = m.x * s, y0 = m.y * s, w = m.w * s, h = m.h * s;
+  if (!m.picture || w < 0.5F || h < 0.5F) return;
+  const Picture& p = *m.picture;
+  const float su = static_cast<float>(p.w) / w, sv = static_cast<float>(p.h) / h;
+  const int nu = std::clamp(static_cast<int>(std::ceil(su)), 1, 8), nv = std::clamp(static_cast<int>(std::ceil(sv)), 1, 8);
+  for (int y = std::max(0, static_cast<int>(y0)); y < std::min(static_cast<float>(height_), std::ceil(y0 + h)); y++)
+    for (int x = std::max(0, static_cast<int>(x0)); x < std::min(static_cast<float>(width_), std::ceil(x0 + w)); x++) {
+      float sum[4] = {};
+      for (int j = 0; j < nv; j++)
+        for (int i = 0; i < nu; i++) {
+          const float u = (static_cast<float>(x) - x0 + (static_cast<float>(i) + 0.5F) / static_cast<float>(nu)) * su;
+          const float v = (static_cast<float>(y) - y0 + (static_cast<float>(j) + 0.5F) / static_cast<float>(nv)) * sv;
+          if (u < 0 || v < 0 || u >= static_cast<float>(p.w) || v >= static_cast<float>(p.h)) continue;
+          const uint8_t* d = &p.rgba[(static_cast<size_t>(v) * static_cast<size_t>(p.w) + static_cast<size_t>(u)) * 4];
+          for (int c = 0; c < 3; c++) sum[c] += static_cast<float>(d[c]) * static_cast<float>(d[3]);
+          sum[3] += d[3];
+        }
+      if (sum[3] <= 0) continue;
+      uint32_t color = 0;
+      for (int c = 0; c < 3; c++) color = color << 8 | static_cast<uint32_t>(sum[c] / sum[3] * static_cast<float>(m.color >> (16 - 8 * c) & 255) / 255.0F + 0.5F);
+      dot(x, y, color, sum[3] / 255.0F / static_cast<float>(nu * nv) * m.alpha);
+    }
+}
+
 void Screen::draw(const std::vector<Mark>& marks, int width, int height) {
   if (width != width_ || height != height_) {
     width_ = width, height_ = height;
@@ -224,6 +251,7 @@ void Screen::draw(const std::vector<Mark>& marks, int width, int height) {
   for (const Mark& m : marks) {
     if (m.kind == Mark::Kind::Box) box(m, s);
     else if (m.kind == Mark::Kind::Line) line(m, s);
+    else if (m.kind == Mark::Kind::Picture) picture(m, s);
     else words(m, s);
   }
 }

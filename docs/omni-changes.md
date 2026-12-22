@@ -86,7 +86,8 @@ that only touch the PS2 side are offered back upstream.
 | 73 | The Xbox build starts again: since #70 `audsrv_init` opened the sound device on a second thread, and the console stayed on a black screen; Xbox opens it directly as before. `tools/xbox/setup.sh` builds nxdk's `vp20compiler`, without which a fresh Xbox build stopped at configure. Docs: the code Classic and Modern share and how to check it ([classic-modern-shared-code.md](classic-modern-shared-code.md)). 2.24.1 | Xbox target, docs (no engine change) |
 | 74 | The name Omni Engine: the renamed repository in the README, guides, installers and the update check | Editor, docs (no engine change) |
 | 75 | Plugins for PC games: `vendor/tyra/pc/plugins` loads folders with a `plugin.json` and a Lua script (`TYRA_PC_PLUGINS`, on by default, does nothing without a `plugins` folder); four ready-made ones in `examples/plugin-lab`; one hook at the end of a picture, `Pc::overlay()`. 2.25.0 | PC target (no PS2 or Xbox change) |
-| 76 | Skin overlays when memory is nearly full: smaller grime and damage arrays, a wash on the VU1 skin step, and the baked stream trims instead of clearing itself (grime and injuries 39 to 17 ms, wash 72 to 22 ms in the shower test) | PS2 speed-up (engine machine code changes in the baked stream) |
+| 77 | Plugins of PC games bring their own `.glb` models (bones and moving parts, on the CPU), pictures and WAV sounds and music (`model.cpp`, `Props` in `game_link.cpp`); `Pc::overlay().scene` draws them between the game's 3D and its 2D in both PC renderers; a fifth ready-made plugin, Treasures. 2.26.0 | PC target (no PS2 or Xbox change) |
+| 78 | Skin overlays when memory is nearly full: smaller grime and damage arrays, a wash on the VU1 skin step, and the baked stream trims instead of clearing itself (grime and injuries 39 to 17 ms, wash 72 to 22 ms in the shower test) | PS2 speed-up (engine machine code changes in the baked stream) |
 
 ## Platform rule
 

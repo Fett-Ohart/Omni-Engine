@@ -7,7 +7,7 @@ in, turn it on, start the game.
 
 ![A talk with Mara at her stall: her words in a box, two answers to pick from, and the camera beside the player's shoulder](img/plugins-for-games.png)
 
-Four come ready made in [examples/plugin-lab](../examples/plugin-lab), a small
+Five come ready made in [examples/plugin-lab](../examples/plugin-lab), a small
 village square where you can try them:
 
 | Plugin | What it does | You write |
@@ -15,10 +15,15 @@ village square where you can try them:
 | [Conversations](../examples/plugin-lab/plugins/conversations/README.md) | People talk, you answer, and they remember | one text file for each person |
 | [Cameras](../examples/plugin-lab/plugins/cameras/README.md) | Shots that take over when their moment comes, and a photo mode | one text file with the shots |
 | [Minds](../examples/plugin-lab/plugins/minds/README.md) | Characters that patrol, notice, chase, flee and chat | a few lines for each character |
+| [Treasures](../examples/plugin-lab/plugins/treasures/README.md) | Coins to pick up and chests to open, with their own models, picture and sounds | a line for each |
 | [Command window](../examples/plugin-lab/plugins/command_window/README.md) | Type commands while you play: move things, change values | nothing |
 
 To use one in your own game, copy its folder into your project's `plugins`
 folder and put your own things' names in its text file.
+
+Plugins are for extras. What most games need, such as cutscenes, characters
+that find their way, menus and saves, is in the engine itself and works without
+any.
 
 **Plugins work on PC only.** On PS2 and Xbox a game has no plugins; use
 [script extensions](script-extensions.md) for additions that must work there.
@@ -34,12 +39,14 @@ my-game/
       plugin.json      its name and settings
       main.lua         its script
       talks/mara.txt   whatever else it reads (.txt, .json, .lua)
+    treasures/
+      chest.glb        and its own models, pictures and sounds
 ```
 
 The game looks for a folder called `plugins` where it runs, then one folder
 up. `TYRA_PC_PLUGINS=<folder>` names another one. When you give your game to
 people, put `plugins` next to the game's other folders, and add the notices for
-Lua and the Lexend font from
+Lua, cgltf and the Lexend font from
 [THIRD-PARTY-LICENSES.md](../THIRD-PARTY-LICENSES.md).
 
 Turn them on and change their settings in the editor's
@@ -136,6 +143,50 @@ Things go by the names they have in the editor. `game.things()` lists them,
 | `t:mood("smile", seconds)` | calm, smile, angry, surprised or sad, for characters with a face |
 | `t:talk(seconds)` | the mouth moves |
 
+## Its own models, pictures and sounds
+
+They lie in the plugin's folder and are read when they are first asked for.
+
+![A chest that a plugin brought, opened: its coins inside, more in a row behind it, and the plugin's own picture in the corner](img/plugins-treasures.png)
+
+```lua
+game.on("start", function()
+  local lamp = game.add("lamp.glb", "lamp", 2, game.ground(2, 5), 5)
+  lamp:usable(true)
+end)
+
+game.on("used", function(e)
+  if e.thing == "my_plugin:lamp" then game.sound("click.wav") end
+end)
+```
+
+| Call | What it does |
+|---|---|
+| `game.add(file, name, x, y, z)` | puts a `.glb` model into the scene and gives the thing. The same name again replaces it |
+| `t:size(n)` | 1 is as it was made |
+| `t:usable(yes)` | the player can use it: `used` comes with its name |
+| `t:clips()` | the names of its movements, for `t:animate`. `t:animate("")` puts it back as it was made |
+| `t:remove()` | takes it away |
+| `game.picture(file, x, y, w, h, look)` | a `.png` or `.jpg` on the screen, in `draw`. `color` tints it |
+| `game.picture_size(file)` | how wide and high it is |
+| `game.sound("ding.wav", volume)` | a name that ends in `.wav` is a file of the plugin |
+| `game.music("song.wav")` | the same, over and over until `game.music()` |
+
+Such a thing is called `<plugin>:<name>`, so two plugins can both have a lamp.
+In its own plugin the short name does too. Everything a thing can do works for
+it, for all plugins: `game.thing`, `where`, `move_to`, `animate`, `game.ray`,
+a talk in Conversations. Things last as long as the scene and the plugin, so add
+them in `start`.
+
+- **Models** are `.glb` files with everything inside, up to a million
+  triangles: colors, one picture for each material, bones and moving parts.
+  Compressed ones (Draco, meshopt) and shape keys are not read. The game's light
+  and lamps fall on them, and they get a soft round shadow.
+- **The player walks through them.** They stop `game.ray`, not feet.
+- `t:mood` and `t:talk` only work for the game's own characters.
+- **Sounds** are plain WAV files, 16 or 8 bit. Music goes up to 48000 Hz.
+- No file may be larger than 64 MB.
+
 ## The player and the camera
 
 | Call | What it does |
@@ -199,8 +250,7 @@ align = "middle", width = 400, round = 8 }`.
 
 ## What a plugin can't do
 
-- **Bring its own models, pictures or sounds.** Not yet: it uses what the game
-  has.
+- **Put up walls.** What it adds doesn't stop the player.
 - **Reach outside the game.** A script has no files but its own, no network and
   no other programs. One that runs too long or takes more than 32 MB is
   stopped. That guards against mistakes. It has not been tested against someone
@@ -217,14 +267,16 @@ For people who change the engine. The code is in `vendor/tyra/pc/plugins`:
 | `plugins.hpp/.cpp` | finds, starts, stops and tells plugins; knows nothing of the engine |
 | `script.hpp/.cpp` | one plugin's Lua and the `game` calls |
 | `screen.hpp/.cpp` | boxes, lines and text, drawn into small pictures only when they change |
+| `model.hpp/.cpp` | reads a plugin's `.glb`, pictures and WAV files, moves the models and packs the sounds the way the engine wants them |
 | `world.hpp` | everything a plugin can reach, as one interface |
 | `game_link.cpp` | that interface for an Omni game: a [global script](script-cookbook.md) compiled into the PC game |
 | `names.cmake` | turns the project's `names.gen.hpp` into names a script can look up |
-| `tests/plugins_test.cpp` | the whole of it against a made-up world, with the four plugins above |
+| `tests/plugins_test.cpp` | the whole of it against a made-up world, with the five plugins above |
 
 `plugin.json` and `plugins.json` are read by `src/gameplugins.cpp`, the same
 file the editor's Plugins tab uses. The engine itself has one hook,
-`Platform::Pc::overlay()` in `pc_internal.hpp`, called at the end of a picture.
+`Platform::Pc::overlay()` in `pc_internal.hpp`: `scene` is called once the game
+has drawn its 3D and before its 2D, `draw` at the end of a picture.
 Nothing of this is compiled for PS2 or Xbox. Lua comes from `setup.sh` /
 `setup.ps1` (`vendor/lua`); without it the game is built without plugins.
 

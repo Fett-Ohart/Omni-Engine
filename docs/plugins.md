@@ -52,7 +52,7 @@ is on and how it is set:
 ```
 
 PC games read both files when they start. New plugins are off until you turn
-them on. Four ready-made plugins, and how to write your own, are in
+them on. Five ready-made plugins, and how to write your own, are in
 [Plugins for your game](plugins-for-games.md). If `plugins.json` has a mistake in it, the editor
 leaves it alone and says so. A game that is running may write the same file,
 so close it before changing plugins here.

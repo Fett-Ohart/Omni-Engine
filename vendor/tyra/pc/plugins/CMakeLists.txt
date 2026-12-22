@@ -45,8 +45,16 @@ foreach(_f plain:Lexend-Regular bold:Lexend-SemiBold)
 endforeach()
 file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/plugin_fonts.h CONTENT "${_fonts}")
 
+# cgltf's names are C names, which a namespace doesn't keep apart from those of
+# a game that has its own: this copy's are C++.
+set(_gltf ${_root}/vendor/cgltf/cgltf.h)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_gltf})
+file(READ ${_gltf} _text)
+string(REPLACE "extern \"C\"" "extern \"C++\"" _text "${_text}")
+file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/omni_cgltf.h CONTENT "${_text}")
+
 # What the editor's Plugins tab reads and writes, read and written by the same code.
-add_library(omni_plugins STATIC plugins.cpp script.cpp screen.cpp ${_root}/src/gameplugins.cpp ${_root}/src/json.cpp)
+add_library(omni_plugins STATIC plugins.cpp script.cpp screen.cpp model.cpp ${_root}/src/gameplugins.cpp ${_root}/src/json.cpp)
 target_include_directories(omni_plugins PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${_root}/src
   PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${_root}/vendor/stb)
 target_link_libraries(omni_plugins PRIVATE omni_lua)

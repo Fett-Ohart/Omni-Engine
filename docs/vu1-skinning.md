@@ -112,19 +112,19 @@ With overlays, in the shower test room (PCSX2, same 52-bone hero):
 **When memory is nearly full.** The baked stream leaves 4.5 MB of the heap
 free. A character with overlays in a busy room can reach that line, and the
 stream used to answer by clearing itself, refill to the line and clear again,
-for ever. Since 2.25.1 it frees only what is missing
+for ever. Since 2.26.1 it frees only what is missing
 (`StaPipBakedStreams::trimForHeadroom`, longest unused first), starts at a
 line below the one its own allocations keep, and the overlays hold less
 themselves. The same shower test with a 10,500-triangle hero, 1.5 MB fuller:
 
-| Phase | 2.23.0 | 2.25.1 |
+| Phase | 2.23.0 | 2.26.1 |
 |---|---|---|
 | No overlays | 14.1 ms | 14.5 ms |
 | Grime and damage | 38.5 ms | 16.5 ms |
 | Wash | 71.7 ms | 21.7 ms |
 | Blood | 58.1 ms | 18.9 ms |
 
-(The 2.25.1 run also had the grime off the head, where it did not belong; with
+(The 2.26.1 run also had the grime off the head, where it did not belong; with
 it still there the four phases measured 14.2, 15.7, 28.1 and 17.7 ms.)
 
 ## Limits and follow-ups

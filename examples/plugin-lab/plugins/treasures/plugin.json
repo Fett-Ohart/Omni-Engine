@@ -1,0 +1,12 @@
+{
+  "api": 1,
+  "name": "Treasures",
+  "version": "1.0",
+  "about": "Coins to pick up and chests to open. Brings its own models, picture and sounds.",
+  "author": "Omni",
+  "settings": {
+    "value": { "is": "coins", "what": "The game's saved value that coins go into" },
+    "keep": { "is": true, "what": "Bring that value back when the game starts again; off for a game that saves it itself" },
+    "count": { "is": true, "what": "Show how many there are when some are found" }
+  }
+}
