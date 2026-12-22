@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "modern_common.glsl"
+#include "modern_sea.glsl"
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUV;
@@ -17,6 +18,7 @@ layout(location = 0) out vec3 vWorld;
 layout(location = 1) out vec3 vNormal;
 layout(location = 2) out vec2 vUV;
 layout(location = 3) out vec4 vColor;
+layout(location = 4) out vec2 vRest;  // how high up the body, however it stands; how thin it is there
 // One of the six sides of a lamp's box (src/pc_modern_lamp_shade.hpp).
 vec4 lampSide(int which, vec3 w) {
   vec3 d = w - all.lamp[which / 6].at.xyz;
@@ -58,10 +60,15 @@ void main() {
     // Hard wind holds it over to one side.
     w.xz += amount * 2.0 * s.wind.xy * max(length(s.wind.xy) - 1.0, 0.0);
   }
+  if (p.material == 3 && seaHere() && seaOut(w.xz) > 0.0) {
+    float deep = seaDeep(w.xz);
+    w.y += seaHigh(w.xz, deep, seaSteep(w.xz, deep), distance(w.xz, s.eye.xz), 1.0).x;
+  }
   vNormal = vec3(dot(iRow0.xyz, n), dot(iRow1.xyz, n), dot(iRow2.xyz, n));
   if (far) vNormal = turned;
   vWorld = w;
   vUV = aUV;
+  vRest = vec2(aPos.y, p.skin >= 0 ? 1.0 - aColor.a : 0.0);
   vColor = vec4(aColor.rgb * iTint.rgb, iTint.a);  // a: see modern_fade.glsl
   gl_Position = p.cascade >= 3 ? lampSide(p.cascade - 3, w) : (p.cascade >= 0 ? s.shadow[p.cascade] : s.viewProj) * vec4(w, 1.0);
 }

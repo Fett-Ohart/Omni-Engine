@@ -119,7 +119,7 @@ void main() {
     float most = max(c.r, max(c.g, c.b));
     c += comes * (c / (most + 0.05)) * 1.6 * smoothstep(1.1, 0.25, most);
   }
-  vec2 corner = textureLod(uCorner, uv, 0.0).rg;
+  vec4 corner = textureLod(uCorner, uv, 0.0);
   // Shade in corners is blue, like the sky that still reaches them.
   c *= mix(vec3(1.0), mix(vec3(0.26, 0.31, 0.44), vec3(1.0), corner.r), p.how.x * (1.0 - 0.5 * min(p.how.z, 1.0)));
   if (p.how.z > 0.0 && seen.a > 0.5 && soft < 1.0) {
@@ -145,6 +145,8 @@ void main() {
   }
   c = mix(c, glow / 16.0, 0.10);
   c += p.sun.rgb * corner.g * p.how.y;
+  // What the air caught: modern_corner.frag.
+  c += p.sun.rgb * corner.b * corner.b * 16.0 + vec3(1.0, 0.60, 0.26) * corner.a * corner.a * 4.0;
   if (p.lens.z > 0.0) c += flare(vUV);
   c *= 0.92 * f.how.x;
   c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);

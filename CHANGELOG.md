@@ -11,6 +11,7 @@ under it as that release's notes, and the release's own page carries the date.
 ## 2.30.0
 
 - **Pictures on the screen.** A Modern game can lay a picture over its 3D, soft or with every dot a sharp square: maps, portraits, or a small old-console game inside the game.
+- **The sea.** A Modern game can have a sea with rolling waves that break on the beach, higher when the game says so, and whatever floats or swims can ride them.
 - **Water that moves.** Stones, fish, rain and swimmers make rings and wakes on the water of a Modern game, and gusts run over it in patches.
 - **Towns without a green tint.** A game can say how much of the land's green, straw or white the light from below carries, so stone streets keep their own colours.
 - **The world costs less again.** Patterns on land and walls are looked up instead of worked out, and what faces away from the sun no longer asks for its shadow; nothing looks different.
@@ -18,6 +19,8 @@ under it as that release's notes, and the release's own page carries the date.
 - **Real glass.** Windows, bottles and lamps in a Modern game can be seen through and catch the sky, the sun and lamplight. Stains and lace may have soft edges.
 - **Doorways to another place.** In a Modern game a doorway can show a place far away, and one can walk right into it.
 - **Ready-packed pictures.** A Modern game can hand over pictures as the blocks a `.dds` file holds (BC1, BC3, BC7), with their smaller sizes: a quarter of the graphics memory or less, and nothing to work out while loading.
+- **Streets full of lamps cost less.** Where many lamps hang together, each spot now asks only the few that really reach it.
+- **Nothing is coloured twice.** A Modern game can have the card find out first what is in front (`Scene::depthFirst`), so what stands behind is never coloured. The picture stays exactly the same.
 - Everything here is for Modern games on PC. PS2, Xbox and Classic projects are
   built as before.
 

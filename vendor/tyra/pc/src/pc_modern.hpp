@@ -21,7 +21,8 @@ struct Vertex {
   float pos[3];
   float normal[3];
   float uv[2];
-  uint8_t color[4];   // multiplies the texture, display (sRGB) values
+  uint8_t color[4];   // multiplies the texture, display (sRGB) values; the 4th, on
+                      // somebody with a skin: 255 = solid, 0 = thin, light shines through (ears)
   uint8_t joints[4];
   uint8_t weights[4];  // sum 255
 };
@@ -105,6 +106,9 @@ struct Draw {
   int surface = -1;    // from makeSurface; replaces `texture`
   Material material = Material::Plain;
   int skin = -1;  // from addSkin, this frame
+  /** Somebody with a skin: mud from the feet up (1 = as high as one metre of
+   * the standing body), and how wet the fur or cloth is, 0..1 each. */
+  float mud = 0.0F, wet = 0.0F;
   bool shadow = true;
   float wind = 0.0F;
   // Simpler stand-ins from these distances on (metres, 0 = none), and the
@@ -195,6 +199,7 @@ struct Scene {
   float ink = 0.0F;      // thin drawn outlines, 0..1; not on grass and leaves
   float corners = 1.0F;  // soft shade where things meet, 0..1
   float rays = 1.0F;     // sunlight streaming past trees and roofs, 0..1
+  float beams = 1.0F;    // sun and lamps lighting up the mist, with shadows in it
   float fade = 0.22F;   // the part of a distance spent changing; 0 = at once
   bool hide = true;     // leave out what is behind the shapes given to hide()
   /** The time of year, each 0..1 and all 0 by default: fresh green and more
@@ -248,6 +253,18 @@ struct Scene {
     bool falls = true;
   };
   std::vector<Stir> stirs;
+  /** Open sea at the height of `water`, from a line on to the horizon: its waves
+   * rise and fall, turn to the shore where it gets shallow, break there and run
+   * up the beach. It goes by the ground picture (setGround), so the land may dip
+   * under it as it likes. Lay no water of your own beyond the line, and let the
+   * line lie on land, or where a river flows in; there the sea starts calm.
+   * seaHeight() says how high it stands anywhere. */
+  struct Sea {
+    float high = 0.0F;       // of the largest waves, metres: 0 = no sea, 0.4 = a calm day, 2 = a storm
+    float x = 0, z = 0;      // a spot on the line
+    float out[2] = {0, 1};   // straight out to sea from there, x and z, 1 long
+    float run[2] = {0, 0};   // which way the waves run far out; both 0 = to the shore
+  } sea;
 };
 /** Colours for Scene::grade. Apply one after another with then(). */
 struct Mood {
@@ -282,6 +299,11 @@ struct Stats {
   int mirrors = 0;      // pictures drawn for mirrors and water
   float hideMs = 0.0F;  // the processor's time for finding that out
 };
+
+/** Metres the sea stands over or under Scene::water at this spot and at the
+ * scene's time, for whatever floats or swims. `deep` = how deep the still water
+ * is there, `steep` = metres it gets deeper in one metre. Needs `sea`, `water` and `time` of the scene, nothing else. */
+float seaHeight(const Scene& scene, float x, float z, float deep, float steep = 0);
 
 /** Meshes go to the graphics card with the next picture, without a pause, so
  * they may be made and freed while playing. */

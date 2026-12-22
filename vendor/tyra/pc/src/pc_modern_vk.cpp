@@ -191,7 +191,7 @@ struct SceneBlock {
       player[4], world[4], cloud[4], disc[4], lampAt[4],
       dark[16][4], darkHow[16], darkMore[4], cel[4], season[4],
       roof[8][4], roofMore[8][4], clip[4], mirrorSize[3][4], mirrorMore[4],
-      moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4];
+      moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4];
 };
 struct Push {
   int skin, cascade, material;
@@ -267,7 +267,7 @@ constexpr uint32_t kLampShadeAt = 12;  // where shaders find the shadows of lamp
 VkImageView shadowLayer[kCascades];
 Img bounced;  // light from lit things nearby, at a quarter of the size
 VkDescriptorSetLayout finishLayout;
-VkPipelineLayout wayLayout;
+VkPipelineLayout wayLayout, airLayout;
 // What the last passes want to know, and the smallest copy of the last picture,
 // from which the processor sees how bright it was.
 struct FinishBlock {
@@ -1166,6 +1166,9 @@ void prepare() {
   const VkPushConstantRange moves{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Went)};
   pl.setLayoutCount = 1, pl.pSetLayouts = &sceneLayout, pl.pPushConstantRanges = &moves;
   check(vkCreatePipelineLayout(device(), &pl, nullptr, &wayLayout), "layout");
+  const VkDescriptorSetLayout airSets[2] = {texLayout, sceneLayout};
+  pl.setLayoutCount = 2, pl.pSetLayouts = airSets, pl.pPushConstantRanges = &small32;
+  check(vkCreatePipelineLayout(device(), &pl, nullptr, &airLayout), "layout");
   layout = wayLayout;
   Recipe went{shader(modern_ways_vert), shader(modern_ways_frag), true, false};
   went.ways = true;
@@ -1175,8 +1178,10 @@ void prepare() {
                  Recipe::FrameTarget});
   pToneSmall = build({fullV, toneF, false, false, false, VK_CULL_MODE_NONE,
                       Recipe::PictureTarget});
+  layout = airLayout;
   pCorner = build({fullV, shader(modern_corner_frag), false, false, false,
                    VK_CULL_MODE_NONE, Recipe::PictureTarget});
+  layout = toneLayout;
   pBounce = build({fullV, shader(modern_bounce_frag), false, false, false,
                    VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
   pSoften = build({fullV, shader(modern_soften_frag), false, false, false,
@@ -1430,6 +1435,7 @@ bool behind(const HidePicture& h, const Instance& at, const Mesh& m, float wind)
 }  // namespace Modern
 }  // namespace Platform
 }  // namespace Tyra
+#include "pc_modern_sea.hpp"
 #include "pc_modern_mirror.hpp"
 namespace Tyra {
 namespace Platform {
@@ -1637,9 +1643,11 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
         eye.set ? eye.set : sceneSet[slot], (d.material == Material::Land || d.material == Material::Terrain) && d.surface < 0 && d.texture < 0 ? landPaint
                         : d.surface >= 0 ? paints[d.surface].set
                                        : texs[d.texture < 0 ? whiteTex : d.texture].paint};
+    // For whoever has a skin, moss has no meaning: below 0 it is mud (hundredths) and wetness.
+    const float worn = d.skin >= 0 && (d.mud > 0.005F || d.wet > 0.005F) ? -(std::floor(std::clamp(d.mud, 0.0F, 1.0F) * 100) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F) : 0;
     const Push p{d.skin, cascade, static_cast<int>(d.material), d.wind,
                  {look.roughness, look.metal, look.sheen, look.through},
-                 {look.bumps, look.brush, look.moss, look.glowing},
+                 {look.bumps, look.brush, worn < 0 ? worn : look.moss, look.glowing},
                  {look.tint[0], look.tint[1], look.tint[2], look.normal >= 0 ? 1.0F : 0.0F}};
     const bool twice = first && d.material != Material::Clear;
     const int color = d.surface >= 0 ? paints[d.surface].s.color : d.texture;
@@ -2338,6 +2346,7 @@ float eyes(const Scene& sc, int slot) {
 
 void render(const Scene& sc) {
   prepare();
+  addSea(sc);
   static int early = 0;
   if (early < 4) Tyra::Platform::Pc::doing(early == 0 ? "sending the world to the card" : "drawing the first pictures"), early++;
   if (!sceneSetsReady) setGround(1, 1.0F, {0, 0, 0, 0});
@@ -2514,6 +2523,10 @@ void render(const Scene& sc) {
   }
   if (sc.wind[0] == 0 && sc.wind[1] == 0) set4(b.wind, 0.87F, 0.49F, 6.6F * sc.time, 3.6F * sc.time);
   else set4(b.wind, sc.wind[0], sc.wind[1], sc.blown[0], sc.blown[1]);
+  set4(b.sea, sc.sea.x, sc.sea.z, sc.sea.out[0], sc.sea.out[1]);
+  float runs[2];
+  seaWays(sc.sea, runs);
+  set4(b.seaMore, std::max(sc.sea.high, 0.0F), runs[0], runs[1], 0);
   // Every lamp near enough to matter, once the light goes or where it never
   // came, and for each square of the world the ones that reach it.
   static LampMap lamps;
@@ -2928,10 +2941,11 @@ void render(const Scene& sc) {
     }
     sunU = u, sunV = v;
     sunThere = at[3] > 0.05F && isDay && std::max({-u, u - 1, -v, v - 1}) < 0 ? 1 - std::min(sc.clouds, 1.0F) : 0.0F;
-    const float lens[8] = {tanY * aspect, tanY, nearAt, rays, u, v, rays, 0};
+    const float lens[8] = {tanY * aspect, tanY, nearAt, rays, u, v, rays, std::clamp(sc.beams, 0.0F, 4.0F)};
     const int halfW = std::max(width / 2, 1), halfH = std::max(height / 2, 1);
     const int partW = std::clamp(drawW / 2, 1, halfW), partH = std::clamp(drawH / 2, 1, halfH);
     extra = lens;
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, airLayout, 1, 1, &sceneSet[slot], 0, nullptr);
     into(corner, partW, partH, pCorner, depthSet, sizes);
     extra = nullptr;
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 1, 2, others, 0, nullptr);

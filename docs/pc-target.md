@@ -180,12 +180,24 @@ validation layers.
   for 32 thousand triangles and ten thousand things; `Stats::hidden` and
   `Stats::hideMs` tell. Without a hider nothing changes. Test:
   `tools/verify-hide-picture.cpp`.
+- **What is in front, first.** With `Scene::depthFirst` the things in view are
+  drawn into the depth before anything is coloured, so a dot is coloured once
+  and not once for everything behind it: 1 = things without holes, which need
+  no picture for it, 2 = leaves, cut-out pictures and things fading in or out
+  too (`modern_first.frag`, which must leave out the same dots as
+  `modern_mesh.frag`). Whether a picture has holes is looked up when it is made
+  (`src/pc_modern_holes.hpp`; test: `tools/verify-holes.cpp`). The picture is
+  the same to the dot. It costs each triangle in view a second time: worth it
+  where much stands behind much or many lamps shine. Off by default. In the
+  detailed street of 3 million triangles in view a dot was coloured 3.4 times
+  without it; drawn in software, the evening took half the time with it.
 - **Day and night.** `Scene::hour` places the sun or moon and colours sky,
   light, fog and water. `Scene::lamps` shine at night
   and in the dark, each in its own colour (`Scene::lampColors`), as many as
   there are within 250 m: the world is cut into 8 m squares and a dot asks only
   for the lamps that reach its square (`src/pc_modern_lamps.hpp`; test:
-  `tools/verify-lamp-map.cpp`). What costs is how many overlap in one spot.
+  `tools/verify-lamp-map.cpp`). A square with more than six is cut again into
+  blocks of 2 m. What costs is how many overlap in one spot.
   `Scene::lampShadows` (0..8, 0 by default) lets the few that matter most in
   the picture throw shadows, each into six small pictures of 512 dots a side
   (48 MB on the card once any are asked for). A side is drawn anew only when
@@ -300,6 +312,17 @@ validation layers.
   goes soft, and what is sharp keeps a clean edge. `Scene::flare` lets the sun
   play in the lens while nothing stands before it. All three are off by default
   and then cost nothing.
+- **The sea.** `Scene::sea` turns the water beyond a line on the map (a point
+  and the way out) into a sea: rolling waves that come in sets, stand up in the
+  shallows, break and leave a lace of foam, over sand that stays wet as far as
+  they reach. `high` is how high they are in metres (0 = no sea), `run` the way
+  they roll. The engine makes the mesh itself, finer near the eye, and leaves
+  it out where nobody can see it; the game only stops its own water at the
+  line. `M::seaHeight()` answers how high the water stands at a spot this
+  moment, so that swimmers, boats and barrels ride the waves one sees: it has
+  the same sums as `shaders/modern_sea.glsl`, so change both. Far waves are
+  part of the shading only, and the sea reflects in the picture `Scene::water`
+  already pays for.
 - **Moving water.** Name what touches the water in `Scene::stirs` (where, how
   wide, how hard): what `falls` in makes ring after ring, what pushes with every
   picture gets a wake. A square of 36 metres round the player really moves
