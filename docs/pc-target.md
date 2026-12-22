@@ -181,6 +181,11 @@ validation layers.
   for the lamps that reach its square (`src/pc_modern_lamps.hpp`; test:
   `tools/verify-lamp-map.cpp`). What costs is how many overlap in one spot.
   Lamps cast no shadows.
+- **Pictures while playing.** `makeTexture` no longer waits for the card: the
+  picture travels with the next `render()`. `setTexture` puts another one in
+  its place (a small one first, the sharp one when somebody comes near), and
+  `freeTexture` / `freeSurface` let go of what is far behind. Pictures share
+  big blocks of memory, since cards allow only some thousand separate ones.
 - **Nights.** `Scene::starlight` fills the sky with stars and lifts the dark
   until one can walk without a torch. `Scene::moons` takes up to two, each with
   its own size, colour, phase and time of rising; the first throws the shadows,

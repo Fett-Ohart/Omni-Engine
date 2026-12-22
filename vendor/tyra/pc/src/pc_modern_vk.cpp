@@ -166,6 +166,7 @@ using Balls = std::vector<Ball>;
 struct Tex {
   Img img;
   VkDescriptorSet paint = VK_NULL_HANDLE;  // drawn with nothing but itself
+  Span where;  // in picBlocks: a card allows only some thousand pieces of memory
 };
 // The instances each view can see are picked again every frame and packed into
 // one buffer per frame slot.
@@ -201,6 +202,8 @@ std::vector<int> freeBodies;
 std::vector<Mesh> stands;  // for each draw of this picture, its mesh in its pose
 std::vector<Tex> texs;
 std::vector<Paint> paints;
+std::vector<int> freeTexs, freePaints;
+std::vector<VkDescriptorSet> freeSets;  // of paintLayout, for the next paintSet()
 int blackTex = -1;
 // Copies of a mesh, and a ball round all of them, so a wood behind you costs
 // one question and not one a tree.
@@ -372,6 +375,28 @@ std::vector<GroundCopy> groundCopies;
 std::vector<std::pair<uint64_t, Span>> leaving;
 VkDeviceSize onTheWay = 0;
 
+// Pictures live in shared blocks as well, and travel the same way.
+constexpr VkDeviceSize kPicStep = 64u << 10, kPicBlock = 64u << 20;
+struct PicBlock {
+  VkDeviceMemory memory = VK_NULL_HANDLE;
+  uint32_t type = 0;
+  std::map<VkDeviceSize, VkDeviceSize> room;
+};
+struct PicCopy {
+  VkBuffer from;
+  VkDeviceSize at;
+  VkImage to;
+  int w, h, mips;
+};
+struct Going {  // let go of, but a picture on its way may still show it
+  uint64_t until;
+  Tex tex;
+  VkDescriptorSet set = VK_NULL_HANDLE;
+};
+std::vector<PicBlock> picBlocks;
+std::vector<PicCopy> picCopies;
+std::vector<Going> going;
+
 Span takeSpan(VkDeviceSize size) {
   size = (std::max<VkDeviceSize>(size, 4) + 63) / 64 * 64;
   for (size_t b = 0; b < blocks.size(); b++)
@@ -402,8 +427,7 @@ Span takeSpan(VkDeviceSize size) {
   return takeSpan(size);
 }
 
-void giveBack(const Span& s) {
-  auto& room = blocks[static_cast<size_t>(s.block)].room;
+void giveBack(std::map<VkDeviceSize, VkDeviceSize>& room, const Span& s) {
   auto it = room.emplace(s.at, s.size).first;
   if (const auto next = std::next(it); next != room.end() && it->first + it->second == next->first)
     it->second += next->second, room.erase(next);
@@ -411,6 +435,8 @@ void giveBack(const Span& s) {
     if (const auto before = std::prev(it); before->first + before->second == it->first)
       before->second += it->second, room.erase(it);
 }
+
+void giveBack(const Span& s) { giveBack(blocks[static_cast<size_t>(s.block)].room, s); }
 
 void leave(const Span& s) {
   if (s.block >= 0) leaving.push_back({pictureNo + kFrameSlots, s});
@@ -436,7 +462,19 @@ std::pair<VkBuffer, VkDeviceSize> onWay(const void* data, VkDeviceSize size) {
   return {w->buf.buffer, at};
 }
 
+void blitMips(VkCommandBuffer cmd, VkImage image, int w, int h, int mips);
+
 void sendAll(VkCommandBuffer cmd) {
+  for (const PicCopy& p : picCopies) {
+    barrier(cmd, p.to, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkBufferImageCopy c{};
+    c.bufferOffset = p.at;
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    c.imageExtent = {static_cast<uint32_t>(p.w), static_cast<uint32_t>(p.h), 1};
+    vkCmdCopyBufferToImage(cmd, p.from, p.to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+    blitMips(cmd, p.to, p.w, p.h, p.mips);
+  }
+  picCopies.clear();
   if (!groundCopies.empty()) {
     barrier(cmd, groundImg.image, VK_IMAGE_ASPECT_COLOR_BIT,
             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -463,11 +501,13 @@ void sendAll(VkCommandBuffer cmd) {
 
 // While a world is being loaded nobody is looking yet: send it in parts, so
 // the waiting room stays small.
-void sendIfMuch() {
-  if (onTheWay < (48u << 20)) return;
+void sendNow() {
   runNow([](VkCommandBuffer cmd) { sendAll(cmd); });
   for (Waiting& w : waiting)
     if (w.until == pictureNo) w.used = 0;
+}
+void sendIfMuch() {
+  if (onTheWay >= (48u << 20)) sendNow();
 }
 
 void nextPicture() {
@@ -489,6 +529,51 @@ void nextPicture() {
     giveBack(l.second);
     return true;
   });
+  std::erase_if(going, [](Going& g) {
+    if (g.until >= pictureNo) return false;
+    if (g.set) freeSets.push_back(g.set);
+    if (g.tex.paint) freeSets.push_back(g.tex.paint);
+    if (g.tex.img.view) vkDestroyImageView(device(), g.tex.img.view, nullptr);
+    if (g.tex.img.image) vkDestroyImage(device(), g.tex.img.image, nullptr);
+    if (g.tex.where.block >= 0) {
+      PicBlock& b = picBlocks[static_cast<size_t>(g.tex.where.block)];
+      giveBack(b.room, g.tex.where);
+      if (b.room.size() == 1 && b.room.begin()->second >= kPicBlock) {  // empty: the memory goes back
+        vkFreeMemory(device(), b.memory, nullptr);
+        b = PicBlock{};
+      }
+    }
+    return true;
+  });
+}
+
+// Room for a picture that needs this much.
+Span picSpan(const VkMemoryRequirements& req) {
+  const uint32_t type = memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  const VkDeviceSize step = std::max(kPicStep, req.alignment), size = (req.size + step - 1) / step * step;
+  for (size_t b = 0; b < picBlocks.size(); b++) {
+    if (!picBlocks[b].memory || picBlocks[b].type != type) continue;
+    auto& room = picBlocks[b].room;
+    for (auto it = room.begin(); it != room.end(); ++it) {
+      const VkDeviceSize from = it->first, at = (from + step - 1) / step * step, end = from + it->second;
+      if (at + size > end) continue;
+      room.erase(it);
+      if (at > from) room[from] = at - from;
+      if (at + size < end) room[at + size] = end - at - size;
+      return {static_cast<int>(b), at, size};
+    }
+  }
+  PicBlock n;
+  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  ai.allocationSize = std::max(kPicBlock, size);
+  ai.memoryTypeIndex = n.type = type;
+  check(vkAllocateMemory(device(), &ai, nullptr, &n.memory), "picture memory");
+  if (ai.allocationSize > size) n.room[size] = ai.allocationSize - size;
+  size_t b = 0;
+  while (b < picBlocks.size() && picBlocks[b].memory) b++;
+  if (b == picBlocks.size()) picBlocks.push_back({});
+  picBlocks[b] = std::move(n);
+  return {static_cast<int>(b), 0, size};
 }
 
 Span toCard(const void* data, VkDeviceSize size) {
@@ -1568,7 +1653,9 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   return m;
 }
 VkDescriptorSet paintSet(const Surface& p) {
-  const VkDescriptorSet set = newSet(paintLayout);
+  VkDescriptorSet set = VK_NULL_HANDLE;
+  if (freeSets.empty()) set = newSet(paintLayout);
+  else set = freeSets.back(), freeSets.pop_back();
   const int pictures[4] = {p.color < 0 ? whiteTex : p.color, p.normal < 0 ? whiteTex : p.normal,
                            p.rough < 0 ? whiteTex : p.rough, p.glow < 0 ? whiteTex : p.glow};
   for (uint32_t k = 0; k < 4; k++)
@@ -1621,26 +1708,96 @@ void setMesh(int mesh, const std::vector<Vertex>& v,
   meshes[mesh] = upload(v, i);
 }
 
-int makeTexture(int w, int h, const unsigned char* rgba) {
-  prepare();
+namespace {
+Tex onItsWay(int w, int h, const unsigned char* rgba) {
   int mips = 1;
   while ((std::max(w, h) >> mips) > 0) mips++;
   Tex t;
-  t.img = uploadImage(w, h, mips, VK_FORMAT_R8G8B8A8_UNORM, rgba,
-                      static_cast<VkDeviceSize>(w) * h * 4);
-  texs.push_back(t);
-  const int id = static_cast<int>(texs.size()) - 1;
+  VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  ii.imageType = VK_IMAGE_TYPE_2D;
+  ii.format = VK_FORMAT_R8G8B8A8_UNORM;
+  ii.extent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
+  ii.mipLevels = static_cast<uint32_t>(mips);
+  ii.arrayLayers = 1;
+  ii.samples = VK_SAMPLE_COUNT_1_BIT;
+  ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+  check(vkCreateImage(device(), &ii, nullptr, &t.img.image), "image");
+  VkMemoryRequirements req;
+  vkGetImageMemoryRequirements(device(), t.img.image, &req);
+  t.where = picSpan(req);
+  vkBindImageMemory(device(), t.img.image, picBlocks[static_cast<size_t>(t.where.block)].memory, t.where.at);
+  VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+  vi.image = t.img.image;
+  vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+  vi.format = ii.format;
+  vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, ii.mipLevels, 0, 1};
+  check(vkCreateImageView(device(), &vi, nullptr, &t.img.view), "image view");
+  const auto [from, at] = onWay(rgba, static_cast<VkDeviceSize>(w) * static_cast<VkDeviceSize>(h) * 4);
+  picCopies.push_back({from, at, t.img.image, w, h, mips});
+  return t;
+}
+}  // namespace
+
+int makeTexture(int w, int h, const unsigned char* rgba) {
+  prepare();
+  const Tex t = onItsWay(w, h, rgba);
+  int id = static_cast<int>(texs.size());
+  if (freeTexs.empty()) texs.push_back(t);
+  else id = freeTexs.back(), freeTexs.pop_back(), texs[static_cast<size_t>(id)] = t;
   if (whiteTex < 0) whiteTex = id;
   Surface own;
   own.color = id;
-  texs[id].paint = paintSet(own);
+  texs[static_cast<size_t>(id)].paint = paintSet(own);
+  // Until render() has run once, pictures may be needed without it.
+  if (!pictureNo) sendNow();
+  else sendIfMuch();
   return id;
+}
+
+void setTexture(int texture, int w, int h, const unsigned char* rgba) {
+  Tex& was = texs[static_cast<size_t>(texture)];
+  std::erase_if(picCopies, [&](const PicCopy& p) { return p.to == was.img.image; });
+  going.push_back({pictureNo + kFrameSlots, was});
+  was = onItsWay(w, h, rgba);
+  Surface own;
+  own.color = texture;
+  was.paint = paintSet(own);
+  for (Paint& p : paints) {
+    if (!p.set || (p.s.color != texture && p.s.normal != texture && p.s.rough != texture && p.s.glow != texture)) continue;
+    going.push_back({pictureNo + kFrameSlots, {}, p.set});
+    p.set = paintSet(p.s);
+  }
+  if (!pictureNo) sendNow();
+  else sendIfMuch();
+}
+
+void freeTexture(int texture) {
+  if (texture < 0 || texture == whiteTex || texture == blackTex) return;
+  Tex& t = texs[static_cast<size_t>(texture)];
+  if (!t.img.image) return;
+  std::erase_if(picCopies, [&](const PicCopy& p) { return p.to == t.img.image; });
+  going.push_back({pictureNo + kFrameSlots, t});
+  t = Tex{};
+  freeTexs.push_back(texture);
 }
 
 int makeSurface(const Surface& s) {
   prepare();
+  if (!freePaints.empty()) {
+    const int id = freePaints.back();
+    freePaints.pop_back();
+    paints[static_cast<size_t>(id)] = {s, paintSet(s)};
+    return id;
+  }
   paints.push_back({s, paintSet(s)});
   return static_cast<int>(paints.size()) - 1;
+}
+
+void freeSurface(int surface) {
+  if (surface < 0 || !paints[static_cast<size_t>(surface)].set) return;
+  going.push_back({pictureNo + kFrameSlots, {}, paints[static_cast<size_t>(surface)].set});
+  paints[static_cast<size_t>(surface)] = {};
+  freePaints.push_back(surface);
 }
 
 namespace {
@@ -2310,7 +2467,7 @@ void render(const Scene& sc) {
     vkCmdPushConstants(cmd, toneLayout, stages, 0, 16, map);
     for (const ScreenBatch& b : screenBatches) {
       const int tex = b.page < 0 ? whiteTex : fontPages[static_cast<size_t>(b.page)].texture;
-      const auto [set, fresh] = screenSets.try_emplace(tex);
+      const auto [set, fresh] = screenSets.try_emplace(tex);  // font pages: never let go of
       if (fresh) {
         set->second = newSet(texLayout);
         bindImage(set->second, 0, toneSampler, texs[static_cast<size_t>(tex)].img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
