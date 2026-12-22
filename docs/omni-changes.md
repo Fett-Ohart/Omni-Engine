@@ -97,6 +97,7 @@ that only touch the PS2 side are offered back upstream.
 | 88 | The front page: newer pictures of the detailed street, with see-through glass | Docs (no engine change) |
 | 90 | The PS3 target, an experiment: `vendor/tyra/ps3` (PSL1GHT), `tools/ps3`, *Build > Build for PS3* and `--build-ps3`; loaders turn numbers round on a big-endian console and bare register addresses go through `TYRA_HW_REGISTER` (both nothing elsewhere). Cars draw their wheels again: since #83 a wheel model that kept only its strip was skipped | PS3 target; fix in generated code for every platform (PS2 engine code the same but for line numbers in asserts) |
 | 91 | The front page: the street by evening again, with lamps that throw shadows | Docs (no engine change) |
+| 93 | The front page: a walk down the street by evening, and its measured speed | Docs (no engine change) |
 | 92 | Split screen on PC (OpenGL and Vulkan), Xbox and PS3: `RendererCoreSplitView` calls the platform's new `Pc::splitView`; both halves were drawn over each other. 2.29.1 | PC, Xbox and PS3 targets (PS2 machine code the same) |
 
 ## Platform rule
