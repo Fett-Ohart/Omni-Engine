@@ -264,7 +264,7 @@ constexpr uint32_t kLampShadeAt = 12;  // where shaders find the shadows of lamp
 VkImageView shadowLayer[kCascades];
 Img bounced;  // light from lit things nearby, at a quarter of the size
 VkDescriptorSetLayout finishLayout;
-VkPipelineLayout wayLayout;
+VkPipelineLayout wayLayout, airLayout;
 // What the last passes want to know, and the smallest copy of the last picture,
 // from which the processor sees how bright it was.
 struct FinishBlock {
@@ -1156,6 +1156,9 @@ void prepare() {
   const VkPushConstantRange moves{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Went)};
   pl.setLayoutCount = 1, pl.pSetLayouts = &sceneLayout, pl.pPushConstantRanges = &moves;
   check(vkCreatePipelineLayout(device(), &pl, nullptr, &wayLayout), "layout");
+  const VkDescriptorSetLayout airSets[2] = {texLayout, sceneLayout};
+  pl.setLayoutCount = 2, pl.pSetLayouts = airSets, pl.pPushConstantRanges = &small32;
+  check(vkCreatePipelineLayout(device(), &pl, nullptr, &airLayout), "layout");
   layout = wayLayout;
   Recipe went{shader(modern_ways_vert), shader(modern_ways_frag), true, false};
   went.ways = true;
@@ -1165,8 +1168,10 @@ void prepare() {
                  Recipe::FrameTarget});
   pToneSmall = build({fullV, toneF, false, false, false, VK_CULL_MODE_NONE,
                       Recipe::PictureTarget});
+  layout = airLayout;
   pCorner = build({fullV, shader(modern_corner_frag), false, false, false,
                    VK_CULL_MODE_NONE, Recipe::PictureTarget});
+  layout = toneLayout;
   pBounce = build({fullV, shader(modern_bounce_frag), false, false, false,
                    VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
   pSoften = build({fullV, shader(modern_soften_frag), false, false, false,
@@ -2850,10 +2855,11 @@ void render(const Scene& sc) {
     }
     sunU = u, sunV = v;
     sunThere = at[3] > 0.05F && isDay && std::max({-u, u - 1, -v, v - 1}) < 0 ? 1 - std::min(sc.clouds, 1.0F) : 0.0F;
-    const float lens[8] = {tanY * aspect, tanY, nearAt, rays, u, v, rays, 0};
+    const float lens[8] = {tanY * aspect, tanY, nearAt, rays, u, v, rays, std::clamp(sc.beams, 0.0F, 4.0F)};
     const int halfW = std::max(width / 2, 1), halfH = std::max(height / 2, 1);
     const int partW = std::clamp(drawW / 2, 1, halfW), partH = std::clamp(drawH / 2, 1, halfH);
     extra = lens;
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, airLayout, 1, 1, &sceneSet[slot], 0, nullptr);
     into(corner, partW, partH, pCorner, depthSet, sizes);
     extra = nullptr;
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 1, 2, others, 0, nullptr);

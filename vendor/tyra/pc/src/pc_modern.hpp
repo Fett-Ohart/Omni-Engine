@@ -194,6 +194,7 @@ struct Scene {
   float ink = 0.0F;      // thin drawn outlines, 0..1; not on grass and leaves
   float corners = 1.0F;  // soft shade where things meet, 0..1
   float rays = 1.0F;     // sunlight streaming past trees and roofs, 0..1
+  float beams = 1.0F;    // sun and lamps lighting up the mist, with shadows in it
   float fade = 0.22F;   // the part of a distance spent changing; 0 = at once
   bool hide = true;     // leave out what is behind the shapes given to hide()
   /** The time of year, each 0..1 and all 0 by default: fresh green and more

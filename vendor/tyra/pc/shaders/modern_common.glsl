@@ -1,5 +1,8 @@
 #include "modern_style.glsl"
-layout(set = 0, binding = 0, std140) uniform SceneBlock {
+#ifndef SCENE_SET
+#define SCENE_SET 0
+#endif
+layout(set = SCENE_SET, binding = 0, std140) uniform SceneBlock {
   mat4 viewProj;
   mat4 invViewProj;
   mat4 shadow[3];
@@ -41,25 +44,25 @@ layout(constant_id = 0) const bool kMirrored = false;
 // Which material a pipeline is for (pc_modern.hpp), or -1 for any: one made for
 // its own leaves out what the others need, and that is most of the shader.
 layout(constant_id = 1) const int kMaterial = -1;
-layout(set = 0, binding = 1) uniform sampler2DArrayShadow uShadow;
-layout(set = 0, binding = 2) uniform sampler2D uGround;
-layout(set = 0, binding = 3, std430) readonly buffer Skins { mat4 joint[]; } skins;
+layout(set = SCENE_SET, binding = 1) uniform sampler2DArrayShadow uShadow;
+layout(set = SCENE_SET, binding = 2) uniform sampler2D uGround;
+layout(set = SCENE_SET, binding = 3, std430) readonly buffer Skins { mat4 joint[]; } skins;
 // Every lamp: xyz and reach in metres, then its colour. The map says which of
 // them reach a square of the world: src/pc_modern_lamps.hpp.
 struct Lamp { vec4 at, color; };
-layout(set = 0, binding = 4, std430) readonly buffer Lamps { Lamp lamp[]; } all;
-layout(set = 0, binding = 5, std430) readonly buffer LampMap { uint of[]; } lampMap;
-layout(set = 0, binding = 6, std430) readonly buffer Ripples { vec4 at; float high[]; } ripples;
-layout(set = 0, binding = 7) uniform sampler2D uMirror0;
-layout(set = 0, binding = 8) uniform sampler2D uMirror1;
-layout(set = 0, binding = 9) uniform sampler2D uMirror2;
+layout(set = SCENE_SET, binding = 4, std430) readonly buffer Lamps { Lamp lamp[]; } all;
+layout(set = SCENE_SET, binding = 5, std430) readonly buffer LampMap { uint of[]; } lampMap;
+layout(set = SCENE_SET, binding = 6, std430) readonly buffer Ripples { vec4 at; float high[]; } ripples;
+layout(set = SCENE_SET, binding = 7) uniform sampler2D uMirror0;
+layout(set = SCENE_SET, binding = 8) uniform sampler2D uMirror1;
+layout(set = SCENE_SET, binding = 9) uniform sampler2D uMirror2;
 // hash() of 256 x 256 whole places, repeating: noise() reads the four round a
 // spot at once, for a tenth of the work of making them up.
-layout(set = 0, binding = 10) uniform sampler2D uHash;
+layout(set = SCENE_SET, binding = 10) uniform sampler2D uHash;
 // fbm() made up beforehand, 64 cells a side, repeating (makePatches()).
-layout(set = 0, binding = 11) uniform sampler2D uPatches;
+layout(set = SCENE_SET, binding = 11) uniform sampler2D uPatches;
 // The shadows of the lamps that matter most, six sides each.
-layout(set = 0, binding = 12) uniform sampler2DArrayShadow uLampShade;
+layout(set = SCENE_SET, binding = 12) uniform sampler2DArrayShadow uLampShade;
 const float kLampNear = 0.08, kLampEdge = 1.03;  // src/pc_modern_lamp_shade.hpp
 #ifndef OWN_PUSH
 layout(push_constant) uniform P {
