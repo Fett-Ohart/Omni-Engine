@@ -8,6 +8,11 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.24.1
+
+- **Xbox games start again.** Since 2.23.0 an Xbox build stayed on a black screen when its sound started. PS2 and PC builds are not affected. Build the game again to get the fix.
+- A fresh Xbox setup (`tools/xbox/setup.sh`) now builds the shader compiler it needs. Before, the first Xbox build stopped with an error.
+
 ## 2.24.0
 
 - **The editor has its own look, and its name is Omni.** It opens in *Rune Paw*, deep teal with purple highlights, in a new easy to read font. *Storybook* (cream paper with leaf green) and *Ember* are new too, and the earlier themes are still there under *View > Theme*. If you never picked a theme, you move to Rune Paw once.

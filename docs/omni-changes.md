@@ -83,6 +83,7 @@ that only touch the PS2 side are offered back upstream.
 | 70 | Classic or Modern, an engine choice per project (Classic for every existing one): the Vulkan 1.3 backend and the modern draw path of the PC target (`TYRA_PC_VULKAN`, off by default), the modern look in the editor's viewport, the editor's own name and icon, and a fix for the PC build freezing when sound starts. 2.23.0 | PC target, editor (no engine change) |
 | 71 | Release workflow: a push no longer builds for macOS (the variable `MACOS_BUILDS` or a run by hand does), so GitHub's Mac shortage stops sending "run failed" e-mails. Modern path: no outline on what is seen through water, `keepEscape()` | CI, PC target (no engine change) |
 | 72 | The editor's own look: visible name Omni, the Rune Paw (default), Storybook and Ember themes, Lexend as the interface font, the opening at start, centred workspace tabs, a Plugins tab, and updates, release notes and issue links pointing at this repository; a README that starts with Omni | Editor, docs (no engine change) |
+| 73 | The Xbox build starts again: since #70 `audsrv_init` opened the sound device on a second thread, and the console stayed on a black screen; Xbox opens it directly as before. `tools/xbox/setup.sh` builds nxdk's `vp20compiler`, without which a fresh Xbox build stopped at configure. Docs: the code Classic and Modern share and how to check it ([classic-modern-shared-code.md](classic-modern-shared-code.md)). 2.24.1 | Xbox target, docs (no engine change) |
 
 ## Platform rule
 

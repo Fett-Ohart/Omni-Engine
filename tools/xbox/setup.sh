@@ -73,6 +73,9 @@ for s in hello++ sdl; do
   echo "[xbox] building nxdk libraries ($s sample)..."
   make -C "$NXDK_DIR/samples/$s" -j"$(nproc)" CFLAGS=-O2 CXXFLAGS=-O2 >/dev/null
 done
+# The engine's NV2A vertex programs need nxdk's assembler, which neither sample
+# uses, so the two builds above do not make it.
+make -C "$NXDK_DIR/tools/vp20compiler" >/dev/null
 
 cat <<MSG
 [xbox] ready: $ROOT

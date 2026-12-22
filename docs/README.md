@@ -281,6 +281,9 @@ a Mac) finds any command, object or window by name.
 - [Classic or Modern, and the modern look](modern-view.md) — the engine choice
   of a project, and the viewport drawn by the Vulkan PC build: shadows, grass,
   water, and a character to walk about with.
+- [What Classic and Modern share](classic-modern-shared-code.md) — the code both
+  engines depend on, what a change there can break, and the check that keeps
+  Classic games the same.
 - [The painterly look: the rules](pc-style.md) — what makes everything in the
   modern look belong together, and where its numbers live.
 - [The PC target (prototype)](pc-target.md) — the same engine built for
