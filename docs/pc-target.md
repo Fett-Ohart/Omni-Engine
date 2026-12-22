@@ -152,7 +152,8 @@ validation layers.
 - **Your own game on this path** can live in another folder or repository:
   `-DTYRA_PC_APP=<folder>` reads that folder's `CMakeLists.txt`, which links
   `tyra_pc` and includes `vendor/tyra/pc/src/pc_modern.hpp`. Wander is the
-  example to copy.
+  example to copy. Escape ends the program unless the game calls
+  `Tyra::Platform::Pc::keepEscape()` and reads the key itself.
 
 - **When something goes wrong.** The log names each step of the start with its
   time. No picture for `TYRA_PC_PATIENCE` seconds (60; 0 = wait for ever) ends

@@ -622,8 +622,8 @@ VkPipeline build(const Recipe& r) {
   ba.blendEnable = r.blend;
   ba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
   ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-  ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-  ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+  // In the scene, alpha says what gets an outline: nothing seen through water.
+  ba.srcAlphaBlendFactor = ba.dstAlphaBlendFactor = r.into == Recipe::SceneTarget ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE;
   VkPipelineColorBlendStateCreateInfo cb{
       VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
   cb.attachmentCount = r.into == Recipe::ShadowTarget ? 0 : 1;

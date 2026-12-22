@@ -16,7 +16,8 @@
 #            binary links against the glibc it was built on and runs on anything
 #            newer, never older, so that one line is the compatibility floor of
 #            every Linux package we ship.
-#   build-macos  macOS, twice (Apple silicon, Intel): the same stamp, then
+#   build-macos  (only when asked for, see the job) macOS, twice (Apple
+#            silicon, Intel): the same stamp, then
 #            installer/build-macos.sh - TyraX.app signed with the Developer ID
 #            certificate and notarized, in a drag-to-Applications .dmg. Only a
 #            signed AND notarized image is uploaded: without the secrets the
@@ -336,6 +337,14 @@ jobs:
 
   build-macos:
     needs: version
+    # ONLY WHEN SOMEONE WANTS IT: the repository variable MACOS_BUILDS is "true",
+    # or the run was started by hand (Actions > release > Run workflow). This
+    # repository has no Apple signing secrets, so no push has ever shipped a
+    # .dmg, while GitHub's Apple-silicon shortage made almost every push end in
+    # a "run failed" e-mail - continue-on-error below did not prevent it, since
+    # a job no runner ever took ends as cancelled, not failed. A skipped job
+    # does not hold up `release`.
+    if: ${{ vars.MACOS_BUILDS == 'true' || github.event_name == 'workflow_dispatch' }}
     strategy:
       fail-fast: false
       matrix:

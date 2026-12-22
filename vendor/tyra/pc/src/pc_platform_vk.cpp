@@ -88,6 +88,7 @@ constexpr int kFrames = 2;  // frames the CPU may be ahead of the GPU
 constexpr VkFormat kColorFormat = VK_FORMAT_R8G8B8A8_UNORM;
 
 GLFWwindow* gWindow = nullptr;
+bool escapeKept = false;  // the game reads Escape itself
 VkInstance instance = VK_NULL_HANDLE;
 VkSurfaceKHR surface = VK_NULL_HANDLE;
 VkPhysicalDevice gpu = VK_NULL_HANDLE;
@@ -1175,6 +1176,7 @@ void submitFrame() {
 }  // namespace
 
 GLFWwindow* window() { return gWindow; }
+void keepEscape() { escapeKept = true; }
 
 void hiddenSize(int w, int h) { hiddenW = w, hiddenH = h; }
 
@@ -1339,7 +1341,7 @@ void endFrame(RendererCore*) {
   glfwPollEvents();
   // Esc quits: a full-screen PC window has no close button.
   if (glfwWindowShouldClose(gWindow) ||
-      glfwGetKey(gWindow, GLFW_KEY_ESCAPE) == GLFW_PRESS)
+      (!escapeKept && glfwGetKey(gWindow, GLFW_KEY_ESCAPE) == GLFW_PRESS))
     quit();
   // 60 Hz like an NTSC PS2; a game's own timing assumes this rate.
   nextFrame += std::chrono::microseconds(16667);

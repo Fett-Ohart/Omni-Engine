@@ -289,8 +289,13 @@ These are the causes seen so far (December 2026), each with its fix:
   experience longer queue times"*. GitHub had no Apple-silicon machine free.
   Nothing in the code is wrong, and the release still ships, because `release`
   does not wait for macOS to succeed.
-  - The macOS jobs carry `continue-on-error: true` (PR 69), so this no longer
-    turns the run red.
+  - `continue-on-error: true` (PR 69) did **not** keep the run green: 2.22.0 and
+    2.23.0 still ended red, because a job that no machine ever took counts as
+    cancelled, not as failed.
+  - Since PR 71 a push no longer builds for macOS at all. Nothing is lost: with
+    no Apple signing secrets here, no release ever carried a `.dmg`. To build
+    it, start the workflow by hand (*Actions > release > Run workflow*), or set
+    the repository variable `MACOS_BUILDS` to `true` once the secrets exist.
   - To get that build anyway, re-run the failed jobs once (`gh run rerun
     <run-id> --failed`, or *Re-run failed jobs* on the run page). Don't keep
     re-running: if the pool is still short, the next push builds it.
@@ -358,8 +363,9 @@ have Apple notarize it**, which takes five repository secrets
 | `APPLE_API_KEY_ID` | that key's ID |
 | `APPLE_API_ISSUER` | the Issuer ID shown above the keys |
 
-Without them the job still builds an ad-hoc image (so the path stays tested)
-and the release carries no `.dmg`. The certificate goes into a throwaway
+The jobs run on a push only when the repository *variable* `MACOS_BUILDS` is
+`true`, or when the workflow is started by hand. Without the secrets they build
+an ad-hoc image (so the path stays tested) and the release carries no `.dmg`. The certificate goes into a throwaway
 keychain that the job deletes at the end.
 
 Notarizing is two calls to Apple: `notarytool submit --wait` (the verdict),
