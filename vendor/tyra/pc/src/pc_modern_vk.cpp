@@ -199,7 +199,8 @@ struct SceneBlock {
       player[4], world[4], cloud[4], disc[4], lampAt[4],
       dark[16][4], darkHow[16], darkMore[4], cel[4], season[4],
       roof[8][4], roofMore[8][4], clip[4], mirrorSize[3][4], mirrorMore[4],
-      moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4], around[4], paint[4], waterAt[4];
+      moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4], around[4], paint[4], waterAt[4],
+      hulls[4], hull[32][4];  // eight to a boat: M::Hull
 };
 struct Push {
   int skin, cascade, material;
@@ -2780,6 +2781,21 @@ void render(const Scene& sc) {
   }
   const auto placeOf = [](size_t k) { return mirrorViews[k].side >= 0 ? static_cast<size_t>(kMirrorPictures) : k; };
   set4(b.waterAt, -1e9F, -1e9F, -1e9F, -1e9F);
+  {
+    std::vector<std::pair<float, const Hull*>> near;
+    for (const Hull& h : sc.hulls) near.push_back({std::hypot(h.at.rows[3] - eye.x, h.at.rows[7] - eye.y, h.at.rows[11] - eye.z), &h});
+    std::sort(near.begin(), near.end());
+    const size_t many = std::min<size_t>(near.size(), 4);
+    set4(b.hulls, static_cast<float>(many), 0, 0, 0);
+    for (size_t k = 0; k < many; k++) {
+      const Hull& h = *near[k].second;
+      float(*to)[4] = b.hull + k * 8;
+      const float* r = h.at.rows;
+      for (int a = 0; a < 3; a++) set4(to[a], r[a], r[4 + a], r[8 + a], -(r[a] * r[3] + r[4 + a] * r[7] + r[8 + a] * r[11]));  // the way back: turned, not stretched
+      set4(to[3], h.stern, h.bow, *std::max_element(h.wide, h.wide + 8), 7 / std::max(h.bow - h.stern, 0.01F));
+      std::copy(h.wide, h.wide + 8, to[4]), std::copy(h.rim, h.rim + 8, to[6]);
+    }
+  }
   set4(b.mirrorMore, -1, std::clamp(sc.waves, 0.0F, 3.0F), static_cast<float>(mirrorMips - 1), std::clamp(std::hypot(sc.wind[0], sc.wind[1]) * 1.4F - 0.14F, 0.0F, 1.0F));
   for (size_t k = 0; k < mirrorViews.size(); k++) {
     SceneBlock m = b;

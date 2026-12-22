@@ -171,8 +171,10 @@ vec4 flatThing(vec2 q, float opacity, int look, float seed, vec3 view) {
 
 // Colour times how much it covers, and how much it covers.
 vec4 haze(vec2 q, float opacity, float which, bool shining, vec3 view) {
-  float r = length(q), a = 0.0, light = 1.0, seed = fract(which) * 40.0;
-  int look = int(which);
+  float r = length(q), a = 0.0, light = 1.0, seed;
+  // Between a triangle's corners a whole number may come out a hair too small.
+  int look = int(which + 0.004);
+  seed = max(which - float(look), 0.0) * 40.0;
   if (look > 4) return flatThing(q, opacity, look, seed, view);
   if (look == 0) {  // a drop: darker at the rim, so it shows in front of white too
     a = (1.0 - smoothstep(0.75, 1.0, r)) * mix(0.95, 0.6, r);
@@ -237,6 +239,29 @@ vec4 stream(vec3 n, vec3 view) {
   float thick = clamp(mix(0.40 + depth * 0.7, 0.50, wild) + foam * 0.55, 0.0, 0.97) * frays * vColor.a;
   return vec4(air(c, vWorld) * thick, thick);
 }
+// Whether one looks at a spot of the water through the opening of a boat.
+bool inHull(vec3 w) {
+  for (int k = 0; k < int(s.hulls.x) * 8; k += 8) {
+    vec4 at = vec4(w, 1.0), size = s.hull[k + 3];
+    vec3 to = vec3(dot(s.hull[k], at), dot(s.hull[k + 1], at), dot(s.hull[k + 2], at));
+    // Nothing but water within the hull can be seen that way: the rest is behind its planks.
+    if (abs(to.x) > size.z || to.z < size.x || to.z > size.y) continue;
+    at.xyz = s.eye.xyz;
+    vec3 from = vec3(dot(s.hull[k], at), dot(s.hull[k + 1], at), dot(s.hull[k + 2], at));
+    vec3 on = to;
+    float wide = 0.0, part = 0.0;
+    for (int i = 0; i < 4; i++) {  // where the look crosses the rim, which rises towards the ends
+      float z = clamp((on.z - size.x) * size.w, 0.0, 6.999);
+      int a = int(z), b = a + 1;
+      float high = mix(s.hull[k + 6 + (a >> 2)][a & 3], s.hull[k + 6 + (b >> 2)][b & 3], fract(z));
+      wide = mix(s.hull[k + 4 + (a >> 2)][a & 3], s.hull[k + 4 + (b >> 2)][b & 3], fract(z));
+      part = (high - to.y) / max(from.y - to.y, 0.001);
+      on = mix(to, from, clamp(part, 0.0, 1.0));
+    }
+    if (part <= 1.0 && abs(on.x) < wide && on.z > size.x && on.z < size.y) return true;
+  }
+  return false;
+}
 void main() {
   if (kMirrored && dot(s.clip, vec4(vWorld, 1.0)) < 0.0) discard;
   // Trees sway in the wind, so their trunks count as plants.
@@ -254,6 +279,7 @@ void main() {
     return;
   }
   if (MATERIAL == 3) {  // water
+    if (inHull(vWorld)) discard;
     if (vColor.g > 0.5) {  // something dark just under the surface, soft towards its rim
       float deep = 0.62 * smoothstep(0.0, 0.8, vColor.b);
       outColor = vec4(air(vec3(0.004, 0.030, 0.045), vWorld) * deep, deep);

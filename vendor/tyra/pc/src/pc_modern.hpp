@@ -32,6 +32,16 @@ struct Instance {
   float tint[4];
 };
 
+/** The rim of a boat, for Scene::hulls: water seen through the opening isn't
+ * drawn, so it may float as deep as a real one. `at` is the boat's own place,
+ * of size 1, its bow along +z. Eight ribs at even steps from `stern` to `bow`
+ * (z, metres) say how far the rim is from the middle and how high it is. */
+struct Hull {
+  Instance at;
+  float stern = -2, bow = 2;
+  float wide[8] = {}, rim[8] = {};
+};
+
 enum class Material : int {
   Plain,
   Terrain,  // land that reads path and rock from the ground picture
@@ -194,6 +204,8 @@ struct Scene {
    * where lamps shine by day too. x, y, z, reach, how dark 0..1; the nearest 16
    * within 150 m count. Empty costs nothing. */
   std::vector<float> dark;
+  /** Boats the water stays out of, up to 4: the nearest count. */
+  std::vector<Hull> hulls;
   /** Size the 3D is drawn at, as a part of the window: 0 = automatic, holding
    * the frame rate (Sharp Enough, below). Under 1 it is scaled up with FSR 1;
    * the 2D over it always stays sharp. */

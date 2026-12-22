@@ -400,6 +400,10 @@ validation layers.
   the same sums as `shaders/modern_sea.glsl`, so change both. Far waves are
   part of the shading only, and the sea reflects in the picture `Scene::water`
   already pays for.
+- **Boats.** `Scene::hulls` names the boats of a picture, up to four: where each
+  is, and its rim at eight ribs from stern to bow. Water seen through that
+  opening isn't drawn, so nothing has to float higher than it should. Only what
+  is seen: how the boat rides the waves is up to the game.
 - **Moving water.** Name what touches the water in `Scene::stirs` (where, how
   wide, how hard): what `falls` in makes ring after ring, what pushes with every
   picture gets a wake. A square of 36 metres round the player really moves
