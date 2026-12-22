@@ -286,7 +286,7 @@ VkImageView mirrorTop[kMirrorPictures];
 int mirrorW = 0, mirrorH = 0, mirrorMips = 1, mirrorPics = 0;
 Buf mirrorBuf[kFrameSlots][kMirrorPictures];
 VkDescriptorSet mirrorSet[kFrameSlots][kMirrorPictures];
-constexpr int kMaterials = static_cast<int>(Material::Mirror) + 1;
+constexpr int kMaterials = static_cast<int>(Material::Clear) + 1;
 VkPipeline pMesh[kMaterials], pMeshSeen[kMaterials];  // one for each material
 VkPipeline pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
 VkPipeline pDoor;  // a doorway in the scene
@@ -1049,7 +1049,7 @@ void prepare() {
   pDoor = build(door);
   const auto seen = [](Recipe r) { return r.mirrored = true, build(r); };
   for (int i = 0; i < kMaterials; i++) {
-    const bool clear = i == static_cast<int>(Material::Water) || i == static_cast<int>(Material::Haze);
+    const bool clear = i == static_cast<int>(Material::Water) || i == static_cast<int>(Material::Haze) || i == static_cast<int>(Material::Clear);
     Recipe r{meshV, meshF, true, !clear, clear};
     r.material = i;
     pMesh[i] = build(r), pMeshSeen[i] = seen(r);
@@ -1375,10 +1375,25 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     const bool land = d.material == Material::Land || d.material == Material::Terrain;
     order.push_back({cascade >= 0 || water ? 0 : land ? 1e9F : d.skin >= 0 ? 0 : std::sqrt(dot(to, to)) - std::max(g.radius, 0.0F), n});
   }
+  // What is seen through, the furthest first, before smoke and sparks.
+  if (water) {
+    const auto rank = [](const auto& a) {
+      const Material m = draws[a.second].material;
+      return m == Material::Haze ? 1e9F : m == Material::Clear ? 1e8F - a.first : -1.0F;
+    };
+    for (auto& a : order)
+      if (draws[a.second].material == Material::Clear) {
+        const Group& g = groups[draws[a.second].instances];
+        const V3 to = sub(g.centre, eye.at);
+        a.first = std::sqrt(dot(to, to));
+      }
+    if (std::any_of(order.begin(), order.end(), [](const auto& a) { return draws[a.second].material == Material::Clear; }))
+      std::stable_sort(order.begin(), order.end(), [&](const auto& a, const auto& c) { return rank(a) < rank(c); });
+  }
   if (cascade < 0 && !water && eye.cull) std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& c) { return a.first < c.first; });
   for (const auto& [away, n] : order) {
     const Draw& d = draws[n];
-    const bool isWater = d.material == Material::Water || d.material == Material::Haze;
+    const bool isWater = d.material == Material::Water || d.material == Material::Haze || d.material == Material::Clear;
     if (cascade >= 0 ? (!d.shadow || isWater) : isWater != water || d.material == Material::Mirror) continue;
     if (!eye.water && d.material == Material::Water) continue;
     const Mesh& whole = stands[n];
@@ -1484,6 +1499,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       const Mesh& m = meshes[level ? d.lod[level - 1].mesh : d.mesh];
       const size_t first = streamUsed;
       if (cascade < 0 && kept[level].size() > 1) std::sort(kept[level].begin(), kept[level].end(), [](const Kept& a, const Kept& c) { return a.far < c.far; });
+      if (d.material == Material::Clear) std::reverse(kept[level].begin(), kept[level].end());
       for (const Kept& k : kept[level]) {
         out[streamUsed] = *k.at;
         out[streamUsed++].tint[3] = k.shown;

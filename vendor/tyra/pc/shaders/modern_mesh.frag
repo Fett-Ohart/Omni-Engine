@@ -279,7 +279,7 @@ void main() {
     outColor = vec4(air(albedo * mix(5.5, 3.2, s.world.z), vWorld), 1.0);
     return;
   } else {
-    if (base.a < 0.4) discard;
+    if (base.a < (MATERIAL == 8 ? 0.004 : 0.4)) discard;
     vec3 orm = texture(uRough, vUV).rgb;
     m = Stuff(clamp(orm.g * p.look.x, 0.05, 1.0), orm.b * p.look.y, p.look.z, p.look.w);
     albedo *= mix(0.55, 1.0, orm.r);
@@ -339,6 +339,21 @@ void main() {
     vec3 f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0);
     vec3 under = m.metal < 1.0 ? air(shade(albedo, n, vWorld, shadow, Stuff(1.0, 0.0, m.sheen, 0.0)), vWorld) * (1.0 - m.metal) : vec3(0.0);
     outColor = vec4(mix(under, seen, f), 0.0);
+    return;
+  }
+  if (MATERIAL == 8) {
+    // How much of it hides what is behind; the shine lies on top of that.
+    float there = base.a * (1.0 - p.look.w), clean = step(0.001, p.look.w);
+    vec3 r = reflect(-view, n);
+    float dark = darkness(vWorld), f = clean * (0.06 + 0.94 * pow(1.0 - abs(dot(n, view)), 5.0)) * (1.0 - m.rough);
+    vec3 seen = mix(mix(kNightGround, kDayGround, s.world.z) * 1.2, sky(vec3(r.x, abs(r.y), r.z)), smoothstep(-0.05, 0.12, r.y)) * mix(1.0, 0.03, dark);
+    // Clouds drift by in it.
+    if (r.y > 0.02 && f > 0.0) seen *= 0.80 + 0.45 * fbm(r.xz / (r.y + 0.25) * 1.6 + s.eye.w * 0.01) * s.world.z;
+    // Two panes never hang quite straight: the sun flashes wide and soft.
+    float flash = pow(max(dot(r, s.sunDir.xyz), 0.0), mix(900.0, 40.0, m.rough)) * mix(9.0, 0.6, m.rough) * shadow * clean;
+    vec3 c = air(shade(albedo, n, vWorld, shadow, Stuff(1.0, 0.0, 0.0, 0.0)) + glow, vWorld) * there * (1.0 - f);
+    c += seen * f + clean * (s.sunColor.rgb * flash + lamps(r, vWorld, dark) * 0.12 * (1.0 - m.rough));
+    outColor = vec4(c, 1.0 - (1.0 - there) * (1.0 - f));
     return;
   }
   // Alpha: may be given an outline (modern_tone.frag).

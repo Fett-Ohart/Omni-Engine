@@ -40,6 +40,7 @@ constexpr Kind kKinds[] = {
     {"eye",       0.12F, 0.00F, 0.00F, 0.00F, 0.3F, 0.0F, 0.0F},
     {"gem",       0.08F, 0.00F, 0.00F, 0.70F, 0.5F, 0.0F, 0.0F},
     {"glazed",    0.25F, 0.00F, 0.00F, 0.00F, 0.6F, 0.2F, 0.0F},  // pottery, tiles
+    {"glass",     0.05F, 0.00F, 0.00F, 0.92F, 0.5F, 0.0F, 0.0F},  // with Material::Clear
     {"food",      0.60F, 0.00F, 0.05F, 0.20F, 0.8F, 0.2F, 0.0F},
     {"wet",       0.20F, 0.00F, 0.00F, 0.10F, 1.0F, 0.0F, 0.0F},
 };
