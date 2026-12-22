@@ -179,20 +179,20 @@ add_custom_command(
             ${CMAKE_SOURCE_DIR}/cmake/embed_binary.cmake
     COMMENT "Embedding resources/moon-lroc-color-1k.jpg")
 
-# --- Embedded interface fonts (resources/fonts, Geist - SIL OFL 1.1) ---
-# The editor's own typeface (docs/editor-theme.md, "The interface font"): Geist
-# for the interface, Geist SemiBold for headings, Geist Mono for numbers and
+# --- Embedded interface fonts (resources/fonts, Lexend and Geist Mono - SIL OFL 1.1) ---
+# The editor's own typeface (docs/editor-theme.md, "The interface font"): Lexend
+# for the interface, Lexend SemiBold for headings, Geist Mono for numbers and
 # logs. Baked in like the icon, so every platform draws the same letters
 # whatever the machine has installed; the system font chains stay as the
-# fallback for glyphs Geist does not have.
+# fallback for glyphs they do not have.
 #
 # Geist Mono SemiBold is the GAME's default font (menubake::resolveFontPath):
 # a "Default" font with no file used to be the OS's own (Consolas Bold, Arial
 # Bold, DejaVu Sans Bold), so the same project baked a different atlas on
 # every platform.
 set(UI_FONT_GENS)
-foreach(pair "Geist-Regular.ttf|kGeistRegular|geist_regular"
-             "Geist-SemiBold.ttf|kGeistSemiBold|geist_semibold"
+foreach(pair "Lexend-Regular.ttf|kLexendRegular|lexend_regular"
+             "Lexend-SemiBold.ttf|kLexendSemiBold|lexend_semibold"
              "GeistMono-Regular.ttf|kGeistMonoRegular|geist_mono_regular"
              "GeistMono-SemiBold.ttf|kGeistMonoSemiBold|geist_mono_semibold")
     string(REPLACE "|" ";" parts "${pair}")
@@ -211,6 +211,28 @@ foreach(pair "Geist-Regular.ttf|kGeistRegular|geist_regular"
                 ${CMAKE_SOURCE_DIR}/cmake/embed_binary.cmake
         COMMENT "Embedding resources/fonts/${font_file}")
     list(APPEND UI_FONT_GENS ${font_gen})
+endforeach()
+
+# --- The editor's opening (src/intro.cpp): the studio's lettering and the sound ---
+foreach(pair "source/fonts/EagleLake-Regular.ttf|uifonts|kEagleLake|eagle_lake"
+             "omni-opening.wav|openingsound|kWav|opening_sound")
+    string(REPLACE "|" ";" parts "${pair}")
+    list(GET parts 0 opening_file)
+    list(GET parts 1 opening_ns)
+    list(GET parts 2 opening_symbol)
+    list(GET parts 3 opening_stem)
+    set(opening_gen ${CMAKE_BINARY_DIR}/generated/${opening_stem}_gen.hpp)
+    add_custom_command(
+        OUTPUT ${opening_gen}
+        COMMAND ${CMAKE_COMMAND}
+                -DSRC_FILE=${CMAKE_SOURCE_DIR}/resources/boot-logo/${opening_file}
+                -DOUT_FILE=${opening_gen}
+                -DNAMESPACE=${opening_ns} -DSYMBOL=${opening_symbol}
+                -P ${CMAKE_SOURCE_DIR}/cmake/embed_binary.cmake
+        DEPENDS ${CMAKE_SOURCE_DIR}/resources/boot-logo/${opening_file}
+                ${CMAKE_SOURCE_DIR}/cmake/embed_binary.cmake
+        COMMENT "Embedding resources/boot-logo/${opening_file}")
+    list(APPEND UI_FONT_GENS ${opening_gen})
 endforeach()
 
 # Own target for the generators. If the headers were listed straight in
@@ -380,6 +402,7 @@ add_executable(tyrax-editor
     src/pngquant.cpp
     src/flipbook.cpp
     src/boot_logo.cpp
+    src/intro.cpp
     src/prefab.cpp
     src/primmesh.cpp
     src/physhull.cpp
@@ -401,6 +424,8 @@ add_executable(tyrax-editor
     src/scrollsim.cpp
     src/scriptprops.cpp
     src/extension.cpp
+    src/gameplugins.cpp
+    src/plugins_ui.cpp
     src/shadowbake.cpp
     src/skytex.cpp
     src/screenfx.cpp

@@ -54,6 +54,18 @@ tyrax-editor --make-flipbook rp512/rp_000.png ../studio-example/runepaw-games.tf
 SND_T=5.1 OMNI_T=4.1 python3 make_takes.py takes
 ```
 
-`engine_logo_concepts.py` reads the editor's Geist fonts from `resources/fonts/`.
+`engine_logo_concepts.py` reads the Geist fonts from `resources/fonts/`.
 The credit line is drawn at 24 px so it stays readable at the PS2's 512-pixel
 width.
+
+## The editor's opening
+
+`omni-opening.wav` is the sound of the opening the *editor* plays when it starts
+([docs/editor-theme.md](../../docs/editor-theme.md#the-opening)); no game uses
+it. The picture is drawn live by `src/intro.cpp`, and the times in
+`source/make_opening.py` match the ones at the top of that file.
+
+```sh
+cd resources/boot-logo/source   # needs numpy, scipy, soundfile
+python3 make_opening.py ../omni-opening.wav
+```

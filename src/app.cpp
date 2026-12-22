@@ -1,6 +1,8 @@
+#include "theme.hpp"
 #include "app.hpp"
 #include "menu_actions.hpp"
 #include "app_internal.hpp"
+#include "intro.hpp"
 #include "roadbridge.hpp"  // a bridge's heights follow its points
 #include "roadgen.hpp"
 #include "roadstream.hpp"  // the road stream radius's suggestion
@@ -70,8 +72,8 @@
 
 #include "icon_gen.hpp"  // kIconPng (built from resources/icon.png)
 #include "geist_mono_regular_gen.hpp"  // uifonts:: - resources/fonts (Geist, SIL OFL 1.1)
-#include "geist_regular_gen.hpp"
-#include "geist_semibold_gen.hpp"
+#include "lexend_regular_gen.hpp"
+#include "lexend_semibold_gen.hpp"
 
 #include "gigpu.hpp"
 #include "platform.hpp"
@@ -282,6 +284,9 @@ struct EditorConfig {
     gamepad::Prefs gamepad;
     // Debugger > Screen > Live: the "each picture costs..." note was dismissed.
     bool liveNoteHidden = false;
+    // The opening animation at startup and its sound (intro.hpp).
+    bool opening = true;
+    bool openingSound = true;
 };
 
 // How many entries the recent-projects list keeps. Ten fills the welcome
@@ -308,6 +313,7 @@ static EditorConfig loadEditorConfig() {
         return true;
     };
     std::string v;
+    bool sawOpening = false;  // a file from before the opening existed has no such key
     auto toF = [](const std::string& s, float d) { try { return std::stof(s); } catch (...) { return d; } };
     auto toI = [](const std::string& s, int d) { try { return std::stoi(s); } catch (...) { return d; } };
     auto clampScheme = [](int i) { return (i < 0 || i > 3) ? NavScheme::Default : (NavScheme)i; };
@@ -361,6 +367,11 @@ static EditorConfig loadEditorConfig() {
         else if (match("safeAspect", v)) cfg.safeAspect = toI(v, 0);
         else if (match("safeOpacity", v)) cfg.safeOpacity = toF(v, 0.55f);
         else if (match("theme", v)) cfg.theme = v;
+        else if (match("opening", v)) {
+            cfg.opening = v != "0";
+            sawOpening = true;
+        }
+        else if (match("openingSound", v)) cfg.openingSound = v != "0";
         else if (match("viewportPs2", v)) cfg.viewportPs2 = toI(v, 0) != 0;
         else if (match("viewportPs2Shade", v))
             cfg.viewportPs2Shade = toI(v, 0) != 0;
@@ -414,6 +425,9 @@ static EditorConfig loadEditorConfig() {
                 cfg.recentProjects.push_back(v);
         }
     }
+    // The theme used to be written whether or not anyone chose it, so the old
+    // default in an old file means "never picked": it moves to today's default.
+    if (!sawOpening && cfg.theme == "faceButtons") cfg.theme.clear();
     if (cfg.phoneCamPort < 1024 || cfg.phoneCamPort > 65535)
         cfg.phoneCamPort = (int)phonecam::kDefaultPort;
     if (cfg.ai.backend.empty()) cfg.ai.backend = "claude";
@@ -474,6 +488,8 @@ static void saveEditorConfig(const EditorConfig& cfg) {
       << "safeAspect=" << cfg.safeAspect << "\n"
       << "safeOpacity=" << cfg.safeOpacity << "\n"
       << "theme=" << cfg.theme << "\n"
+      << "opening=" << (cfg.opening ? 1 : 0) << "\n"
+      << "openingSound=" << (cfg.openingSound ? 1 : 0) << "\n"
       << "viewportPs2=" << (cfg.viewportPs2 ? 1 : 0) << "\n"
       << "viewportPs2Shade=" << (cfg.viewportPs2Shade ? 1 : 0) << "\n"
       << "viewportGsColor=" << cfg.viewportGsColor << "\n"
@@ -644,7 +660,7 @@ int App::run(const std::string& initialProjectDir) {
     // the installed .desktop files, and it looks exactly once, at map time.
     // No-op on Windows (the icon is a resource inside the .exe).
     platform::installDesktopEntry(
-        kAppId, "TyraX Omni", "Edit PS2 scenes and flow graphs, then build and run the game",
+        kAppId, "Omni", "Make 3D games for PC, PlayStation 2 and the original Xbox",
         appicon::kIconPng, appicon::kIconPngSize);
 
     if (!glfwInit()) return 1;
@@ -669,7 +685,7 @@ int App::run(const std::string& initialProjectDir) {
     // the editor version from the start: updateWindowTitle() short-circuits
     // while nothing it watches has changed, so the welcome screen would
     // otherwise keep a bare "TyraX" until the first project is opened.
-    const std::string initialTitle = std::string("TyraX Omni ") + version::kEditorVersion;
+    const std::string initialTitle = std::string("Omni ") + version::kEditorVersion;
     window_ = glfwCreateWindow(1600, 900, initialTitle.c_str(), nullptr, nullptr);
     if (window_) platform::setDialogOwner(window_);
     if (!window_) {
@@ -729,6 +745,8 @@ int App::run(const std::string& initialProjectDir) {
     {
         const EditorConfig cfg = loadEditorConfig();
         theme_ = theme::fromKey(cfg.theme);
+        opening_ = cfg.opening;
+        openingSound_ = cfg.openingSound;
         uiScaleUser_ = cfg.uiScale;
         nav_ = cfg.nav;
         globalEmulatorPath_ = cfg.emulatorPath;
@@ -858,6 +876,13 @@ int App::run(const std::string& initialProjectDir) {
         std::fflush(stdout);
     }
 
+    // The opening (intro.hpp). Never during a UI script. TYRAX_INTRO_FRAMES=<dir>
+    // writes it out as numbered pictures, 30 a second, and closes the editor.
+    const char* introFrames = getenv("TYRAX_INTRO_FRAMES");
+    int introFrameNo = 0;
+    if (introFrames && *introFrames) intro::start(false);
+    else if (opening_ && !uiScriptActive_) intro::start(openingSound_);
+
     while (true) {
         glfwPollEvents();
 
@@ -903,7 +928,13 @@ int App::run(const std::string& initialProjectDir) {
         ImGui::NewFrame();
         mvp::newFrame();
 
-        drawUI();
+        // Under the opening the start page is drawn as usual (so it is ready
+        // when the opening fades), but a project waits: reading one stops the
+        // window, and the animation with it.
+        intro::takeInput();
+        const bool introOverProject = intro::active() && projectLoading_;
+        if (!introOverProject) drawUI();
+        intro::draw(introFrames && *introFrames ? 1.0f / 30.0f : io.DeltaTime, ui::boldFont(), !introOverProject);
 
         // No autosave: layout/docking changes fold into the .tyra only when
         // the user saves the project (Save / Ctrl+S). io.WantSaveIniSettings
@@ -930,6 +961,12 @@ int App::run(const std::string& initialProjectDir) {
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 
+        if (introFrames && *introFrames) {
+            if (!intro::active()) break;
+            char name[32];
+            std::snprintf(name, sizeof(name), "/%04d.png", introFrameNo++);
+            captureFrameTo(introFrames + std::string(name), w, h);
+        }
         captureFrameIfRequested(w, h);
         if (!uiShotPath_.empty()) {  // a script's shot step, after its frame drew
             captureFrameTo(uiShotPath_, w, h);
@@ -1065,9 +1102,10 @@ void App::drawUI() {
     ImGuiID dockspace = ImGui::DockSpaceOverViewport(
         0, ImGui::GetMainViewport(),
         ImGuiDockNodeFlags_NoWindowMenuButton |
-            (hasProject_ ? 0 : ImGuiDockNodeFlags_KeepAliveOnly));
+            (hasProject_ && !pluginsOpen_ ? 0 : ImGuiDockNodeFlags_KeepAliveOnly));
     theme::popDockspaceColors();
     if (!hasProject_) drawWelcomeScreen();
+    else if (pluginsOpen_) drawPluginsPage();
 
     // Terrain-layer edits (material/tint/Size/add/remove) rebuild the layer
     // passes once per frame, before the viewport renders below. Brush strokes
@@ -1247,6 +1285,7 @@ void App::drawUI() {
     // its window has been submitted this frame (docked as a background tab by
     // the recipe, or loaded from the saved ini).
     if (!pendingFocusWindow_.empty() && !layoutLoadPending_ && !recipeRebuildPending_) {
+        pluginsOpen_ = false;  // it covers the panel that was asked for
         ImGui::SetWindowFocus(pendingFocusWindow_.c_str());
         pendingFocusWindow_.clear();
     }
@@ -1408,7 +1447,7 @@ void App::saveGlobalConfig() {
                       nativeTitleBar_, ambienceDetailed_, droneDetailed_,
                       globalFreeDvdBootDir_,
                       std::move(recent), multiViewports_, viewportTexFilter_,
-                      padCtl_, dbgLiveNoteHidden_});
+                      padCtl_, dbgLiveNoteHidden_, opening_, openingSound_});
 }
 
 void App::setUiScale(float userScale) {
@@ -1430,7 +1469,7 @@ void App::loadUiFont() {
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
 
     // The editor's own typeface, embedded (resources/fonts, SIL OFL 1.1):
-    // Geist, Geist SemiBold for headings, Geist Mono for numbers and logs. The
+    // Lexend, Lexend SemiBold for headings, Geist Mono for numbers and logs. The
     // same letters on every platform, whatever the machine has installed.
     // The atlas only borrows the bytes (they live in the executable).
     auto embedded = [&](const unsigned char* data, std::size_t size) {
@@ -1440,7 +1479,7 @@ void App::loadUiFont() {
                                            kUiFontSize, &cfg);
     };
     // Each embedded face gets a system face MERGED behind it: ImGui looks a
-    // glyph up in the merged sources in order, so anything Geist does not draw
+    // glyph up in the merged sources in order, so anything they do not draw
     // (the macOS Command sign, arrows, CJK in a project name...) still comes
     // out in a face that has it, instead of a missing-glyph box.
     auto fallback = [&](const std::string& path, int faceNo) {
@@ -1464,12 +1503,12 @@ void App::loadUiFont() {
         if (!sysMono.empty()) break;
     }
 
-    if (embedded(uifonts::kGeistRegular, uifonts::kGeistRegularSize)) {
+    if (embedded(uifonts::kLexendRegular, uifonts::kLexendRegularSize)) {
         fallback(sysRegular, 0);
         uiFontSize_ = kUiFontSize;
-        uiFontLabel_ = "Geist";
+        uiFontLabel_ = "Lexend";
     }
-    if (ImFont* bold = embedded(uifonts::kGeistSemiBold, uifonts::kGeistSemiBoldSize)) {
+    if (ImFont* bold = embedded(uifonts::kLexendSemiBold, uifonts::kLexendSemiBoldSize)) {
         fallback(sysBold.empty() ? sysRegular : sysBold, sysBold.empty() ? 0 : sysBoldFace);
         ui::setBoldFont(bold);
     }
@@ -1478,6 +1517,7 @@ void App::loadUiFont() {
         ui::setMonoFont(mono);
         monoFontLabel_ = "Geist Mono";
     }
+    intro::loadFont(atlas);
     if (uiFontSize_ > 0.0f) return;
     // The embedded face failed to load (it should not): the built-in font
     // stays, and uiFontSize_ 0 leaves FontSizeBase alone so ImGui keeps that
@@ -2302,13 +2342,14 @@ void App::drawMainMenus() {
     // whether there is a newer one, are questions somebody has on the
     // welcome screen too (docs/updates.md).
     if (menuact::BeginMenu("Help")) {
-        menuact::MenuItem(("TyraX Omni " + std::string(version::kEditorVersion)).c_str(),
+        menuact::MenuItem(("Omni " + std::string(version::kEditorVersion)).c_str(),
                         nullptr, false, false);
         // Trademark notice: the editor names the console it builds for and
         // draws its pad's buttons where they ARE buttons (Remote Pad, input
         // prompts) - say whose marks those are.
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + scaled(300.0f));
-        ImGui::TextDisabled("%s", "\"PlayStation\" and the PlayStation button symbols are trademarks of Sony Interactive Entertainment. TyraX Omni is an independent project, not affiliated with or endorsed by Sony.");
+        ImGui::TextDisabled("%s", "\"PlayStation\" and the PlayStation button symbols are trademarks of Sony Interactive Entertainment. Omni is an independent project, not affiliated with or endorsed by Sony.");
+        ImGui::TextDisabled("%s", "Omni is a Rune Paw Games engine, based on TyraX by doctorspider42 and Tyra by h4570 (Apache 2.0).");
         ImGui::PopTextWrapPos();
         ImGui::Separator();
         const bool updateBusy = updateChecking_ || updateDownloading_;
@@ -3069,14 +3110,14 @@ void App::drawWelcomeScreen() {
     beginPanel("##welcome_start", ImVec2(leftW, bodyH));
     {
         ImGui::PushFont(ui::boldFont(), fs * 1.85f);
-        ImGui::TextUnformatted("Make a PS2 game");
+        ImGui::TextUnformatted("Make a game");
         ImGui::PopFont();
         ImGui::Dummy(ImVec2(0, scaled(2)));
         ImGui::PushStyleColor(ImGuiCol_Text, sem.textDim);
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextUnformatted(
-            "Scenes, logic and HUD in one editor. Every project builds a real ELF that runs in "
-            "PCSX2 or on a console.");
+            "Scenes, logic and HUD in one editor. One project, for PC, PlayStation 2 and the "
+            "original Xbox.");
         ImGui::PopTextWrapPos();
         ImGui::PopStyleColor();
         ImGui::Dummy(ImVec2(0, scaled(10)));
@@ -3145,7 +3186,7 @@ void App::drawWelcomeScreen() {
             const float t = theme::hoverAnim(ImGui::GetItemID(), hov, 12.0f);
             const ImVec2 q(p.x + w, p.y + rowH);
             if (t > 0.0f)
-                dl->AddRectFilled(p, q, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.045f * t)), scaled(9));
+                dl->AddRectFilled(p, q, ImGui::GetColorU32(theme::wash(0.045f * t)), scaled(9));
             const ImU32 tileCol = initialColour(r.name);
             ImVec4 tc = ImGui::ColorConvertU32ToFloat4(tileCol);
             const ImVec2 t0(p.x + scaled(10), p.y + (rowH - tileS) * 0.5f);
@@ -3406,16 +3447,16 @@ void App::drawWelcomeScreen() {
         int verKind = 4;
         const bool newer = update::isNewer(updateRelease_);
         if (updateChecking_)
-            std::snprintf(ver, sizeof(ver), "TyraX Omni %s - checking for updates", version::kEditorVersion);
+            std::snprintf(ver, sizeof(ver), "Omni %s - checking for updates", version::kEditorVersion);
         else if (newer) {
-            std::snprintf(ver, sizeof(ver), "TyraX Omni %s - %s available", version::kEditorVersion,
+            std::snprintf(ver, sizeof(ver), "Omni %s - %s available", version::kEditorVersion,
                           updateRelease_.version.c_str());
             verKind = 1;
         } else if (!updateRelease_.version.empty() && updateError_.empty()) {
-            std::snprintf(ver, sizeof(ver), "TyraX Omni %s - up to date", version::kEditorVersion);
+            std::snprintf(ver, sizeof(ver), "Omni %s - up to date", version::kEditorVersion);
             verKind = 0;
         } else
-            std::snprintf(ver, sizeof(ver), "TyraX Omni %s", version::kEditorVersion);
+            std::snprintf(ver, sizeof(ver), "Omni %s", version::kEditorVersion);
         if (ui::StatusChip("Version##welcome_chip", ver, verKind)) {
             if (newer) openUpdatePopup_ = true;
             else startUpdateCheck(true);
@@ -3478,7 +3519,7 @@ void App::drawWelcomeScreen() {
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextUnformatted(
         "\"PlayStation\" and the PlayStation button symbols are trademarks of Sony Interactive "
-        "Entertainment. TyraX Omni is an independent project, not affiliated with or endorsed by Sony.");
+        "Entertainment. Omni is an independent project, not affiliated with or endorsed by Sony.");
     ImGui::PopTextWrapPos();
     ImGui::PopFont();
     ImGui::PopStyleColor();
@@ -5277,7 +5318,7 @@ void App::drawViewportWindow() {
         // While a paste is in flight, say so where the eye already is.
         if (pastePending_) {
             ImGui::SetCursorScreenPos(ImVec2(topRowX, topRowY));
-            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f),
+            ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.8f, 0.3f, 1.0f)),
                                "Placing paste - click to drop, Ctrl+V to drop, "
                                "Esc to cancel");
         }
@@ -5373,7 +5414,7 @@ void App::drawViewportWindow() {
                     const float midY = cardY + cardH * 0.5f;
                     const float ty = midY - fs * 0.5f;
                     float x = c0.x + ovPad + scaled(6.0f);
-                    ImVec4 dc(o.color[0], o.color[1], o.color[2], 1.0f);
+                    ImVec4 dc = theme::legible(ImVec4(o.color[0], o.color[1], o.color[2], 1.0f));
                     if (nSel > 1) dc = sem.accent;
                     odl->AddCircleFilled(ImVec2(x + dotR, midY), dotR, ImGui::GetColorU32(dc));
                     x += dotR * 2.0f + gap;
@@ -5406,7 +5447,7 @@ void App::drawViewportWindow() {
                     // The key hint as a small keycap after the word.
                     const ImVec2 kp(fx + ui::OverlayTextWidth("Frame"), cardY + ovPad + rowH * 0.18f);
                     const ImVec2 kq(kp.x + keyW, cardY + ovPad + rowH * 0.82f);
-                    odl->AddRect(kp, kq, ImGui::GetColorU32(ImVec4(1, 1, 1, 0.18f)), scaled(3.0f));
+                    odl->AddRect(kp, kq, ImGui::GetColorU32(theme::wash(0.18f)), scaled(3.0f));
                     const ImVec2 ks = ImGui::CalcTextSize("F");
                     odl->AddText(ImVec2((kp.x + kq.x - ks.x) * 0.5f, (kp.y + kq.y - ks.y) * 0.5f),
                                  ImGui::GetColorU32(sem.textDim), "F");
@@ -5949,7 +5990,7 @@ void App::drawMeasureOverlay(ImVec2 imgPos, ImVec2 avail) {
 
     if (measurePoints_ == 0) {
         ImGui::SetCursorScreenPos(ImVec2(imgPos.x + 8, imgPos.y + 32));
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1.0f),
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.8f, 0.35f, 1.0f)),
                            "Measure: click the first point");
         return;
     }
@@ -5989,7 +6030,7 @@ void App::drawMeasureOverlay(ImVec2 imgPos, ImVec2 avail) {
     // Same numbers in the corner: the label above can end up off-screen when
     // one end of the tape is behind the camera.
     ImGui::SetCursorScreenPos(ImVec2(imgPos.x + 8, imgPos.y + 32));
-    ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1.0f), "Measure: %s   (%s)%s",
+    ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.8f, 0.35f, 1.0f)), "Measure: %s   (%s)%s",
                        line1, line2,
                        measurePoints_ == 1 ? "  - click the second point" : "");
 }
@@ -6620,6 +6661,7 @@ void App::dockToolWindows(unsigned int dockspace) {
         was = *t.open;
         if (!justOpened) continue;
         toolFocusPending_.insert(t.name);
+        pluginsOpen_ = false;
         // Docked somewhere already (or alive this session): leave it. A FLOATING
         // saved position is not treated as a choice - every one of these
         // windows used to open floating, so that is what old layouts hold -
@@ -6921,6 +6963,7 @@ void App::captureActiveLayout() {
 void App::switchLayout(int index) {
     if (!hasProject_ || index < 0 || index >= (int)project_.windowLayouts.size())
         return;
+    pluginsOpen_ = false;  // the page covers every layout
     if (index == project_.activeLayout) return;
     captureActiveLayout();  // don't lose manual edits to the layout we're leaving
     project_.activeLayout = index;
@@ -7029,7 +7072,7 @@ void App::drawLayoutModals() {
         ImGui::TextDisabled("Saves the current window arrangement as a new layout.");
         ImGui::InputText("Name", layoutNameBuf_, sizeof(layoutNameBuf_));
         if (!layoutNameError_.empty())
-            ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", layoutNameError_.c_str());
+            ImGui::TextColored(theme::legible(ImVec4(1, 0.4f, 0.4f, 1)), "%s", layoutNameError_.c_str());
         ImGui::Separator();
         if (ImGui::Button("Create", ImVec2(scaled(120), 0))) {
             std::string name = layoutNameBuf_;
@@ -7064,7 +7107,7 @@ void App::drawLayoutModals() {
     if (ImGui::BeginPopupModal("Rename Layout", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::InputText("Name", layoutNameBuf_, sizeof(layoutNameBuf_));
         if (!layoutNameError_.empty())
-            ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", layoutNameError_.c_str());
+            ImGui::TextColored(theme::legible(ImVec4(1, 0.4f, 0.4f, 1)), "%s", layoutNameError_.c_str());
         ImGui::Separator();
         if (ImGui::Button("Rename", ImVec2(scaled(120), 0))) {
             std::string name = layoutNameBuf_;
@@ -7152,7 +7195,7 @@ void App::updateWindowTitle() {
     titleShowsDirty_ = dirty_;
     titleShowsJoined_ = joined;
     titleName_ = project_.name;
-    std::string title = std::string("TyraX Omni ") + version::kEditorVersion;
+    std::string title = std::string("Omni ") + version::kEditorVersion;
     if (hasProject_)
         title += " - " + project_.name + (joined ? " [joined]" : "") +
                  (dirty_ ? " *" : "");
@@ -7782,6 +7825,7 @@ void App::closeProject() {
     }
     project_ = Project();  // one empty scene - objects() stays safe to call
     hasProject_ = false;
+    pluginsOpen_ = false;
     dirty_ = false;
     markEditsSaved();
     history_.reset({project_.scenes});
@@ -9914,7 +9958,7 @@ void App::drawModelSizeModal() {
     ImGui::Separator();
 
     if (!modelSizeMeasured_) {
-        ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f),
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.6f, 0.3f, 1.0f)),
                            "The model could not be measured - it will be\n"
                            "inserted at scale 1 like before.");
     } else {
@@ -10971,7 +11015,7 @@ void App::drawSceneSection() {
                     case PrimitiveType::Model: g = ui::Glyph::Box; gc = sem.textDim; break;
                     default:
                         g = ui::Glyph::Box;
-                        gc = ImVec4(o.color[0], o.color[1], o.color[2], 1.0f);
+                        gc = theme::legible(ImVec4(o.color[0], o.color[1], o.color[2], 1.0f));
                         break;
                 }
                 if (hidden) gc.w *= 0.45f;
@@ -16767,7 +16811,7 @@ void App::drawDeleteSceneModal() {
                         "but not its heightmap.",
                         (int)sc.objects.size());
     if (deleteScenePending_ == project_.startScene)
-        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.75f, 0.3f, 1.0f)),
                            "This is the start scene - the first one takes its place.");
 
     ImGui::Separator();
@@ -17071,7 +17115,7 @@ void App::drawNewSceneModal() {
     ImGui::DragInt(newSceneTerrain_ ? "Terrain depth" : "World depth",
                    &newSceneDepth_, 1.0f, 8, 4096, "%d units");
     if (!newSceneError_.empty())
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", newSceneError_.c_str());
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.4f, 1.0f)), "%s", newSceneError_.c_str());
 
     ImGui::Separator();
     if (ImGui::Button("Create", ImVec2(scaled(120), 0))) {
@@ -17990,7 +18034,7 @@ void App::drawDiscLayoutWindow() {
                             project::saveGameDirName(project_).c_str());
         if (project_.settings.titleId.empty()) {
             ImGui::SameLine();
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "- no Title ID");
+            ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.75f, 0.35f, 1.0f)), "- no Title ID");
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(
                     "Without one the boot file keeps the ELF's own name, which no\n"
@@ -18668,7 +18712,7 @@ void App::drawNewProjectModal() {
     ImGui::Dummy(ImVec2(0, scaled(4)));
     if (ui::Section("AI coding assistants", ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::PushStyleColor(ImGuiCol_Text, sem.textDim);
-        ImGui::TextUnformatted("Adds guidance files so an assistant opened in the project knows how a TyraX Omni "
+        ImGui::TextUnformatted("Adds guidance files so an assistant opened in the project knows how an Omni "
                                "game is built.");
         ImGui::PopStyleColor();
         // Chips keep the old checkbox labels (the --ui-script names).
@@ -20969,7 +21013,7 @@ void App::drawPreferencesWindow() {
         }
         const double mb = cells * 6.0 * bytesPerVert / (1024.0 * 1024.0);
         if (mb > 8.0)
-            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f),
+            ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.6f, 0.2f, 1.0f)),
                                "Resident terrain mesh: ~%.1f MB of the PS2's 32 MB - set"
                                " a view distance or lower the detail.",
                                mb);
@@ -21237,7 +21281,7 @@ void App::drawPreferencesWindow() {
             project::textureHeapEstimate(project_, prefSettings_);
         if (heap.freeKb < 512)
             ImGui::TextColored(
-                ImVec4(0.95f, 0.7f, 0.3f, 1),
+                theme::legible(ImVec4(0.95f, 0.7f, 0.3f, 1)),
                 "Takes %d KB of texture memory - little left here",
                 heap.countBandKb);
     }
@@ -22103,7 +22147,7 @@ void App::drawEditorPreferencesModal() {
         // applying it to a scratch style, then the current theme re-applied.
         if (!prefSwatchesReady_) {
             prefSwatchesReady_ = true;
-            for (int i = 0; i < (int)theme::Id::Count && i < 4; ++i) {
+            for (int i = 0; i < IM_ARRAYSIZE(prefSwatches_); ++i) {
                 ImGuiStyle tmp;
                 theme::apply((theme::Id)i, tmp);
                 const theme::Semantics& s = theme::semantics();
@@ -22289,7 +22333,7 @@ void App::drawEditorPreferencesModal() {
             ImDrawList* dl = ImGui::GetWindowDrawList();
             const float pad = scaled(10);
             // Swatches: background, panel, accent, ok, special.
-            if (i < 4)
+            if (i < IM_ARRAYSIZE(prefSwatches_))
                 for (int k = 0; k < 5; ++k) {
                     const ImVec2 a(p.x + pad + k * (fs * 1.1f), p.y + pad);
                     dl->AddRectFilled(a, ImVec2(a.x + fs * 0.95f, a.y + fs * 0.95f),
@@ -22308,6 +22352,17 @@ void App::drawEditorPreferencesModal() {
         }
         ImGui::Dummy(ImVec2(0, scaled(8)));
     }
+    if (show(0, "Opening animation", "intro startup boot logo Rune Paw sound skip")) {
+        rowStart("Opening");
+        if (ui::Switch("Play the opening animation", &opening_)) saveGlobalConfig();
+        ImGui::SetCursorPosX(colX);
+        ImGui::BeginDisabled(!opening_);
+        if (ui::Switch("With sound##opening", &openingSound_)) saveGlobalConfig();
+        ImGui::EndDisabled();
+        ImGui::SetCursorPosX(colX);
+        if (ImGui::Button("Play it now##opening")) intro::start(openingSound_);
+        rowDesc("Seven seconds when the editor starts. Any key or click skips it.");
+    }
     if (show(0, "Native title bar", "merged title bar restart system")) {
         rowStart("Title bar");
         ImGui::BeginDisabled(!platform::titleBarMergeSupported());
@@ -22315,7 +22370,7 @@ void App::drawEditorPreferencesModal() {
         ImGui::EndDisabled();
         if (needsRestart) {
             ImGui::SameLine();
-            ui::Badge("Restart TyraX Omni to apply", 1);
+            ui::Badge("Restart Omni to apply", 1);
         }
         rowDesc(platform::titleBarMergeSupported()
                     ? "Off: the system title bar is part of the editor's top bar. On: the OS draws its own."
@@ -22335,7 +22390,7 @@ void App::drawEditorPreferencesModal() {
                       "(another monitor, say). Layout > Bring all windows back."
                     : "Not available here: Wayland gives an app no say over where its windows go.");
     }
-    if (show(0, "Interface font", "font Geist scale zoom")) {
+    if (show(0, "Interface font", "font Lexend scale zoom")) {
         rowStart("Interface");
         char line[200];
         snprintf(line, sizeof(line), "%s, numbers in %s - %d%%%s", uiFontLabel_.empty() ? "built-in font" : uiFontLabel_.c_str(),
@@ -22839,7 +22894,7 @@ void App::drawEditorPreferencesModal() {
     if (show(6, "Check for updates at startup", "update version release github skip")) {
         rowStart("At startup");
         if (ui::Switch("Check for updates at startup", &globalUpdateCheck_)) saveGlobalConfig();
-        rowDesc("Asks GitHub once, at startup, and says something only when there is a newer TyraX Omni. Off: "
+        rowDesc("Asks GitHub once, at startup, and says something only when there is a newer Omni. Off: "
                 "nothing leaves this machine on its own.");
         rowStart("Now");
         ImGui::BeginDisabled(updateChecking_ || updateDownloading_);
@@ -22974,7 +23029,7 @@ void App::drawAiGenerateModal() {
 
     if (!aiGenError_.empty() && !busy) {
         ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + scaled(590));
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s",
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.4f, 1.0f)), "%s",
                            aiGenError_.c_str());
         ImGui::PopTextWrapPos();
     }
@@ -23415,7 +23470,7 @@ void App::drawScenePreferencesModal() {
         // Same sentence as drawBlssClashWarning's, one scene narrower.
         if (s.blssEnabled && project_.settings.frameExtrapolation)
             ImGui::TextColored(
-                ImVec4(1.0f, 0.6f, 0.2f, 1.0f),
+                theme::legible(ImVec4(1.0f, 0.6f, 0.2f, 1.0f)),
                 "The BUILD WILL REFUSE this scene: Project > Preferences >\n"
                 "Frame delivery has frame extrapolation on, and the two cannot\n"
                 "be combined. Both rebuild a frame by reprojecting the previous\n"
@@ -24501,7 +24556,7 @@ void App::drawCharacterGeneratorWindow() {
 
     ImGui::Separator();
     if (!charBuildError_.empty()) {
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "%s", charBuildError_.c_str());
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)), "%s", charBuildError_.c_str());
     } else if (!charSkel_.parts.empty()) {
         ImGui::Text("%d triangles, %d bones, %d texture%s, %d clips",
                     charSkel_.totalVertexCount() / 3, (int)charSkel_.palette.size(),
@@ -24512,7 +24567,7 @@ void App::drawCharacterGeneratorWindow() {
             ImGui::SetTooltip("Model data plus one instance's skinned output buffers.");
     }
     for (const std::string& w : charWarnings_)
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1.0f), "%s", w.c_str());
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.8f, 0.35f, 1.0f)), "%s", w.c_str());
     ImGui::EndChild();
 
     // ---- right: live preview ------------------------------------------------
@@ -26019,14 +26074,14 @@ void App::drawPhoneLinkWindow() {
 
     // --- state line ---------------------------------------------------------
     if (phoneCam_.state() == phonecam::Link::State::Error) {
-        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "Error");
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.45f, 0.45f, 1.0f)), "Error");
         ImGui::TextWrapped("%s", phoneCam_.errorText().c_str());
     } else if (live) {
-        ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "Connected");
+        ImGui::TextColored(theme::legible(ImVec4(0.4f, 0.9f, 0.5f, 1.0f)), "Connected");
         ImGui::SameLine();
         ImGui::Text("- %s", dev.name.c_str());
     } else if (up) {
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.3f, 1.0f), "Waiting for a phone");
+        ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.75f, 0.3f, 1.0f)), "Waiting for a phone");
     } else {
         ImGui::TextDisabled("Not hosting");
     }
@@ -26120,10 +26175,10 @@ void App::drawPhoneLinkSummary() {
     const bool live = phoneCam_.connected();
     if (live) {
         const phonecam::DeviceInfo dev = phoneCam_.device();
-        ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "%s",
+        ImGui::TextColored(theme::legible(ImVec4(0.4f, 0.9f, 0.5f, 1.0f)), "%s",
                            dev.name.empty() ? "phone connected" : dev.name.c_str());
     } else if (phoneCam_.listening()) {
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.3f, 1.0f), "waiting for a phone");
+        ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.75f, 0.3f, 1.0f)), "waiting for a phone");
     } else {
         ImGui::TextDisabled("link not started");
     }

@@ -1,12 +1,26 @@
 # Changelog
 
-What changed in each TyraX release, newest first. Every release is also on
-[GitHub Releases](https://github.com/doctorspider42/tyraX/releases) with its
+What changed in each Omni release, newest first. Every release is also on
+[GitHub Releases](https://github.com/Fett-Ohart/TyraX-Omni/releases) with its
 installers; releases before 1.170.0 are described only there and in the git
 history.
 
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
+
+## 2.24.1
+
+- **Xbox games start again.** Since 2.23.0 an Xbox build stayed on a black screen when its sound started. PS2 and PC builds are not affected. Build the game again to get the fix.
+- A fresh Xbox setup (`tools/xbox/setup.sh`) now builds the shader compiler it needs. Before, the first Xbox build stopped with an error.
+
+## 2.24.0
+
+- **The editor has its own look, and its name is Omni.** It opens in *Rune Paw*, deep teal with purple highlights, in a new easy to read font. *Storybook* (cream paper with leaf green) and *Ember* are new too, and the earlier themes are still there under *View > Theme*. If you never picked a theme, you move to Rune Paw once.
+- **An opening when the editor starts**: the Rune Paw is stamped and its ring becomes the O of OMNI. Any key skips it; *Edit > Preferences > Appearance* turns it or its sound off.
+- **Simpler top bar.** The Scene, Logic, Cinema and UI & HUD tabs sit in the middle, search is one magnifier, and the buttons down the left side have names.
+- **A Plugins tab** in the top bar lists the project's script extensions and a finished PC game's plugins, with a switch for each ([guide](https://github.com/Fett-Ohart/TyraX-Omni/blob/main/docs/plugins.md)).
+- Updates, release notes and *Report an issue* now go to Omni's own GitHub page. Before, the update check looked at the original TyraX.
+- Choices in a narrow panel no longer write over each other.
 
 ## 2.23.0
 

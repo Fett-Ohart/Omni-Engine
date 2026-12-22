@@ -1370,7 +1370,7 @@ void App::drawDroneDetailed(bool& dirty, bool& openNewAsk) {
         ImGui::EndChild();
         if (ui::GhostButton("Open file...", -1.0f)) {
             const std::string path = platform::pickFile(
-                "Open drone patch", {{"TyraX drone patch (*.drone)", {"*.drone"}}});
+                "Open drone patch", {{"Drone patch (*.drone)", {"*.drone"}}});
             if (!path.empty()) droneLoadPatch(path);
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))

@@ -1237,16 +1237,16 @@ void App::drawReplayPanel() {
             const float projHz =
                 project_.settings.videoSystem == "ntsc" ? 60.0f : 50.0f;
             if ((float)rec.header.frameRate != projHz)
-                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.45f, 0.35f, 1.0f)),
                                    "This project runs at %.0f Hz - the game "
                                    "will refuse this recording.",
                                    projHz);
             else if (rec.header.layout != project::inputLayoutHash(project_))
-                ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.75f, 0.3f, 1.0f)),
                                    "The project changed since this was "
                                    "recorded - expect divergences.");
         } else if (!replayFile_.empty()) {
-            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), "%s",
+            ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.45f, 0.35f, 1.0f)), "%s",
                                err.c_str());
         }
     }
@@ -1268,12 +1268,12 @@ void App::drawReplayPanel() {
             ImGui::Text("Replay: %u / %u", replayStatus_.frame,
                         replayStatus_.total);
         if (replayStatus_.divergences)
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
+            ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.75f, 0.3f, 1.0f)),
                                "Diverged at frame %u (%u frame(s) differ)",
                                replayStatus_.firstDivergent,
                                replayStatus_.divergences);
         else if (replayStatus_.done)
-            ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.5f, 1.0f),
+            ImGui::TextColored(theme::legible(ImVec4(0.45f, 0.85f, 0.5f, 1.0f)),
                                "Reproduced exactly.");
     } else {
         ImGui::TextDisabled("The game is not recording or replaying.");
@@ -4130,7 +4130,7 @@ const bool live = dbgState_ == DbgState::Running || dbgState_ == DbgState::Halte
                 ImGui::TableSetColumnIndex(1);
                 // The fattest draws are the ones worth looking at first.
                 if (biggest > 0 && f.verts >= biggest / 2)
-                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "%d",
+                    ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.85f, 0.35f, 1.0f)), "%d",
                                        f.verts);
                 else
                     ImGui::Text("%d", f.verts);
@@ -4336,7 +4336,7 @@ ImGui::BeginChild("##dbgcrash", ImVec2(0, 0),
 ImGui::PopStyleVar();
 ImGui::PopStyleColor(2);
 if (dbgCrash_.present) {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::legible(ImVec4(1.0f, 0.45f, 0.4f, 1.0f)));
     ImGui::TextWrapped("CRASH: %s", dbgCrash_.cause.empty()
                                         ? "EE exception"
                                         : dbgCrash_.cause.c_str());
@@ -4433,7 +4433,7 @@ if (dbgCrash_.present) {
                               s.frame);
         }
 } else if (dbgLostGame_) {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.7f, 0.35f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::legible(ImVec4(0.95f, 0.7f, 0.35f, 1.0f)));
     char lost[96];
     std::snprintf(lost, sizeof(lost),
                   "The game stopped reporting at frame %u - it hung.",
@@ -4881,13 +4881,13 @@ void App::drawErrorModal() {
     // header; everything else is a fatal assertion that stopped the game.
     const bool fatal = errorModalText_.find("Non-fatal") == std::string::npos;
     if (fatal) {
-        ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f),
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.45f, 0.4f, 1.0f)),
                            "The game hit an assertion and stopped.");
         ImGui::TextDisabled(
             "The same dump is in the Debug window (Game log). Fix the cause and\n"
             "run again - a common one is a missing or non-power-of-two texture.");
     } else {
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1.0f),
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.8f, 0.35f, 1.0f)),
                            "The game reported an error but kept running.");
         ImGui::TextDisabled(
             "A missing asset was skipped - a placeholder (magenta checkerboard)\n"

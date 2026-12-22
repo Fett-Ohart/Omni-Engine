@@ -308,9 +308,9 @@ static bool drawShadowChoice(Project& project, SceneObject& o, std::string& stat
         // the panel and the bake cannot disagree about which objects qualify.
         const std::string why = shadowbake::quickRefusal(o);
         if (!why.empty())
-            ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f), "No baked shadow: %s", why.c_str());
+            ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.75f, 0.30f, 1.0f)), "No baked shadow: %s", why.c_str());
         else if (!project.settings.bakedShadows)
-            ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f),
+            ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.75f, 0.30f, 1.0f)),
                                "Baked shadows are off for this project");
         else
             ImGui::TextDisabled("Bake it in Ambience Editor > Baked lighting");
@@ -327,7 +327,7 @@ bool App::areaCombo(const char* label, std::string& ref) {
     const bool dangling =
         !ref.empty() && !project::findArea(project_.objects(), ref);
     const std::string current = ref.empty() ? "<none>" : ref;
-    if (dangling) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.4f, 0.3f, 1.0f));
+    if (dangling) ImGui::PushStyleColor(ImGuiCol_Text, theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)));
     if (ui::BeginCombo(label, dangling ? (current + " (missing)").c_str()
                                           : current.c_str())) {
         if (ImGui::Selectable("<none>", ref.empty()) && !ref.empty()) {
@@ -864,7 +864,7 @@ void App::drawPropertiesWindow() {
                                     info.vertexCount, info.frameCount,
                                     (int)info.clips.size());
                 for (const std::string& w : info.warnings)
-                    ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), "%s",
+                    ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.7f, 0.3f, 1.0f)), "%s",
                                        w.c_str());
                 committed |= drawModelFacing(o);
                 // (The model's built-in materials aren't listed here: they're
@@ -946,7 +946,7 @@ void App::drawPropertiesWindow() {
                     "Scripts/flow graph: the Animation node (play/stop),\n"
                     "On Animation Finished.");
             } else if (!o.modelPath.empty()) {
-                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)),
                                    "Unusable model: %s", info.error.c_str());
             }
         } else {
@@ -982,7 +982,7 @@ void App::drawPropertiesWindow() {
                         ++missing;
                         which += m.text + "\n";
                     }
-                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)),
                                    "%d texture(s) missing", missing);
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%sThey render as plain colour. Put the files next to\n"
@@ -1115,12 +1115,12 @@ void App::drawPropertiesWindow() {
             if (mat.ok && !mat.materials.empty()) {
                 const ModelInfo::MaterialLine& line = mat.materials.front();
                 if (line.missing)
-                    ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f),
+                    ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)),
                                        "%s - texture MISSING", line.text.c_str());
                 else
                     ImGui::TextDisabled("%s", line.text.c_str());
             } else {
-                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)),
                                    "Material file missing/empty - plain color.");
             }
         }
@@ -1255,7 +1255,7 @@ void App::drawPropertiesWindow() {
                 if (project_.findWeapon(o.weapons[i]))
                     ImGui::TextUnformatted(o.weapons[i].c_str());
                 else
-                    ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f),
+                    ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.5f, 0.4f, 1.0f)),
                                        "%s (missing)", o.weapons[i].c_str());
                 ImGui::PopID();
             }
@@ -1712,11 +1712,11 @@ void App::drawPropertiesWindow() {
                 if (o.prelit) {
                     const PrelitStatus* st = prelitStatusFor(myIndex);
                     if (st && st->fresh)
-                        ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1.0f),
+                        ImGui::TextColored(theme::legible(ImVec4(0.45f, 0.85f, 0.45f, 1.0f)),
                                            "Pre-lit: its texture carries its light");
                     else
                         ImGui::TextColored(
-                            ImVec4(0.95f, 0.75f, 0.30f, 1.0f),
+                            theme::legible(ImVec4(0.95f, 0.75f, 0.30f, 1.0f)),
                             "Pre-lit, but STALE: the scene or this object has "
                             "moved since the bake");
                     if (ImGui::Button("Revert to source material"))
@@ -1731,7 +1731,7 @@ void App::drawPropertiesWindow() {
                 ImGui::TextDisabled(
                     "Every pre-lit object in this scene: Tools > Baked Lighting");
                 if (!litBaker_.error().empty() && mine)
-                    ImGui::TextColored(ImVec4(0.95f, 0.5f, 0.4f, 1.0f), "%s",
+                    ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.5f, 0.4f, 1.0f)), "%s",
                                        litBaker_.error().c_str());
                 // The result is applied by App::litBakerPoll, not here: a bake
                 // that finishes has to land whether or not this object is still
@@ -1763,7 +1763,7 @@ void App::drawPropertiesWindow() {
                 if (n.type == "InArea" && n.str == o.name)
                     users.push_back(t.name + " (In Area)");
         if (users.empty()) {
-            ImGui::TextColored(ImVec4(0.9f, 0.75f, 0.3f, 1.0f),
+            ImGui::TextColored(theme::legible(ImVec4(0.9f, 0.75f, 0.3f, 1.0f)),
                                "Nothing references this area yet.");
         } else {
             std::string list;
@@ -1923,7 +1923,7 @@ void App::drawPropertiesWindow() {
             if (exists)
                 ImGui::TextUnformatted(o.mirrorObjects[i].c_str());
             else
-                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)),
                                    "%s (missing)", o.mirrorObjects[i].c_str());
             ImGui::PopID();
         }
@@ -2027,7 +2027,7 @@ void App::drawPropertiesWindow() {
             ImGui::Text("Belt: %d clone objects (%d copies/segment, period %.1f)",
                         clones, cells, pat);
             if (scrollsim::hasVariation(o))
-                ImGui::TextColored(ImVec4(0.5f, 0.85f, 0.55f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(0.5f, 0.85f, 0.55f, 1.0f)),
                                    "Per-cell variation on - the belt does not repeat.");
             else
                 ImGui::TextDisabled(
@@ -2035,7 +2035,7 @@ void App::drawPropertiesWindow() {
                     "open to vary it.",
                     cells * pat);
             if (scrollsim::cloneCapped(scene.objects, o))
-                ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.2f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.7f, 0.2f, 1.0f)),
                                    "Clone cap hit - raise Max clones or shorten the "
                                    "window to close the gap.");
         }
@@ -2103,7 +2103,7 @@ void App::drawPropertiesWindow() {
                 }
                 if (m.yawVary != 0.0f || m.offsetVary != 0.0f || m.scaleVary != 0.0f)
                     summary += "  [jitter]";
-                if (!exists) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.4f, 0.3f, 1));
+                if (!exists) ImGui::PushStyleColor(ImGuiCol_Text, theme::legible(ImVec4(1, 0.4f, 0.3f, 1)));
                 const bool open = ImGui::TreeNodeEx(
                     "##member", ImGuiTreeNodeFlags_SpanAvailWidth, "%s%s%s",
                     m.name.c_str(), exists ? "" : " (missing)", summary.c_str());
@@ -2229,7 +2229,7 @@ void App::drawPropertiesWindow() {
             ImGui::TextDisabled(
                 "No target - the surface just shows the tint color.");
         else if (!targetExists)
-            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f),
+            ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)),
                                "Target portal missing - surface inactive.");
         else {
             // convenience: make the pair two-way with one click
@@ -2273,7 +2273,7 @@ void App::drawPropertiesWindow() {
             if (exists)
                 ImGui::TextUnformatted(o.portalObjects[i].c_str());
             else
-                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)),
                                    "%s (missing)", o.portalObjects[i].c_str());
             ImGui::PopID();
         }
@@ -2720,7 +2720,7 @@ void App::drawPropertiesWindow() {
                 if (exists)
                     ImGui::TextUnformatted(o.camFeedObjects[i].c_str());
                 else
-                    ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f),
+                    ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)),
                                        "%s (missing)", o.camFeedObjects[i].c_str());
                 ImGui::PopID();
             }
@@ -2869,16 +2869,16 @@ void App::drawPropertiesWindow() {
                 ImGui::TreePop();
             }
             if (o.modelPath.empty()) {
-                ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.7f, 0.3f, 1.0f)),
                                    "Pick an animated .glb/.fbx - the avatar is invisible\n"
                                    "without one (only the camera moves).");
             } else if (!isAnimatedModelPath(o.modelPath)) {
-                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)),
                                    "Third-person bodies must be an animated model (.glb/.fbx).");
             } else {
                 const GlbInfo& info = glbInfo(o.modelPath);
                 if (!info.ok) {
-                    ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f),
+                    ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)),
                                        "Unusable model: %s", info.error.c_str());
                 } else {
                     ImGui::TextDisabled("%d verts, %d clip(s)", info.vertexCount,
@@ -3677,10 +3677,10 @@ bool App::drawFootIk(SceneObject& o) {
     const bool chains = complete && descendant(lk, lh) && descendant(la, lk) &&
                         descendant(rk, rh) && descendant(ra, rk);
     if (!complete)
-        ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f),
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.7f, 0.3f, 1.0f)),
                            "Map six uniquely named bones; incomplete or ambiguous rigs stay unchanged.");
     else if (!chains)
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f),
+        ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.4f, 0.3f, 1.0f)),
                            "Each chain must be hip > knee > ankle in the hierarchy.");
 
     if (ImGui::TreeNode("Foot IK tuning")) {
@@ -3849,11 +3849,11 @@ bool App::drawDistantVersion(SceneObject& o) {
                                 "with equal X and Z scale.");
     ImGui::SameLine();
     if (!supported)
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f), "not for this transform");
+        ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.75f, 0.30f, 1.0f)), "not for this transform");
     else if (baked == 0 || baked != modelDistantKind_)
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f), "not baked yet");
+        ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.75f, 0.30f, 1.0f)), "not baked yet");
     else if (!upToDate)
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f), "baked with %d views",
+        ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.75f, 0.30f, 1.0f)), "baked with %d views",
                            o.impostorViews);
     else
         ImGui::TextDisabled("baked");

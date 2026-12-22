@@ -2613,9 +2613,9 @@ void App::drawShadowBakeSection() {
             if (asked == 0)
                 ImGui::TextDisabled("no casters");
             else if (fresh)
-                ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1.0f), "baked");
+                ImGui::TextColored(theme::legible(ImVec4(0.45f, 0.85f, 0.45f, 1.0f)), "baked");
             else if (present)
-                ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f), "stale");
+                ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.75f, 0.30f, 1.0f)), "stale");
             else
                 ImGui::TextDisabled("not baked");
             ImGui::TableNextColumn();
@@ -2632,7 +2632,7 @@ void App::drawShadowBakeSection() {
                 for (const shadowbake::Group& g : b.groups) made += g.casters;
                 if (made < asked)
                     ImGui::TextColored(
-                        ImVec4(0.95f, 0.75f, 0.30f, 1.0f),
+                        theme::legible(ImVec4(0.95f, 0.75f, 0.30f, 1.0f)),
                         "%d of %d caster(s), %d draw(s), %d KB VRAM, %d KB ELF",
                         made, asked, (int)b.groups.size(),
                         b.vramWords() * 4 / 1024, b.elfBytes() / 1024);
@@ -2660,7 +2660,7 @@ void App::drawShadowBakeSection() {
     // lands on a lot of geometry.
     if (!refusals.empty()) {
         ImGui::Spacing();
-        ImGui::TextColored(ImVec4(0.95f, 0.55f, 0.35f, 1.0f),
+        ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.55f, 0.35f, 1.0f)),
                            "%d caster(s) cast nothing:", (int)refusals.size());
         for (const std::string& r : refusals)
             ImGui::TextWrapped("  %s", r.c_str());
@@ -2685,7 +2685,7 @@ void App::drawShadowBakeSection() {
         ImGui::EndDisabled();
         if (st.bakedShadows && staleCount > 0) {
             ImGui::SameLine();
-            ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f),
+            ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.75f, 0.30f, 1.0f)),
                                "%d scene(s) need a bake", staleCount);
         }
     }
@@ -2709,7 +2709,7 @@ void App::drawShadowBakeSection() {
     if (st.bakedShadows && totalCasters > 0) {
         const int ai = project::ambienceIndexFor(project_, project_.active());
         if (ai >= 0 && project_.ambiencePresets[ai].cycle.enabled)
-            ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f),
+            ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.75f, 0.30f, 1.0f)),
                                "The day/night cycle moves the sun; these "
                                "shadows stay at the baked hour.");
     }
@@ -2845,9 +2845,9 @@ void App::drawModelAoSection() {
             ImGui::TextUnformatted(r.modelRel.c_str());
             ImGui::TableNextColumn();
             if (r.baked)
-                ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1.0f), "baked");
+                ImGui::TextColored(theme::legible(ImVec4(0.45f, 0.85f, 0.45f, 1.0f)), "baked");
             else if (r.eligible)
-                ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f), "%s",
+                ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.75f, 0.30f, 1.0f)), "%s",
                                    r.status.c_str());
             else
                 ImGui::TextDisabled("%s", r.status.c_str());
@@ -3095,14 +3095,14 @@ void App::drawPrelitSection() {
 
             ImGui::TableNextColumn();
             if (r.prelit && r.fresh)
-                ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1.0f), "pre-lit");
+                ImGui::TextColored(theme::legible(ImVec4(0.45f, 0.85f, 0.45f, 1.0f)), "pre-lit");
             else if (r.prelit)
-                ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f), "stale");
+                ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.75f, 0.30f, 1.0f)), "stale");
             else
                 ImGui::TextDisabled("not baked");
             if (r.movable) {
                 ImGui::SameLine();
-                ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.30f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.75f, 0.30f, 1.0f)),
                                    "moves at runtime");
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip(
@@ -3146,11 +3146,11 @@ void App::drawPrelitSection() {
             ImGui::TextDisabled("tick an object above first");
         } else if (pending == 0) {
             ImGui::SameLine();
-            ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1.0f),
+            ImGui::TextColored(theme::legible(ImVec4(0.45f, 0.85f, 0.45f, 1.0f)),
                                "everything is fresh");
         }
         if (!litBaker_.error().empty())
-            ImGui::TextColored(ImVec4(0.95f, 0.5f, 0.4f, 1.0f), "%s",
+            ImGui::TextColored(theme::legible(ImVec4(0.95f, 0.5f, 0.4f, 1.0f)), "%s",
                                litBaker_.error().c_str());
     }
 

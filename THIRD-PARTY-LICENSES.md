@@ -23,7 +23,9 @@ as the engine — is in [`LICENSE`](LICENSE), with the summary notice in
 | Component | Version pinned | License | Redistributed in this repo? |
 | --- | --- | --- | --- |
 | [Tyra engine](https://github.com/h4570/tyra) | fork of `9273416` | Apache-2.0 | **Yes** — `vendor/tyra/engine`, sources tracked |
-| [Geist](https://github.com/vercel/geist-font) | `v1.7.2` (Geist, Geist SemiBold, Geist Mono, Geist Mono SemiBold) | SIL OFL 1.1 | **Yes** — `resources/fonts`, unmodified, embedded in the editor; Geist Mono SemiBold is also the games' default font, shipped as baked glyph images; Geist and Geist SemiBold are also embedded in the modern PC build for its on-screen text |
+| [Lexend](https://github.com/googlefonts/lexend) | static 400 and 600 from google/fonts | SIL OFL 1.1 | **Yes** — `resources/fonts`, embedded in the editor |
+| [Eagle Lake](https://fonts.google.com/specimen/Eagle+Lake) | Regular | SIL OFL 1.1 | **Yes** — `resources/boot-logo/source/fonts`, unmodified, embedded in the editor for its opening |
+| [Geist](https://github.com/vercel/geist-font) | `v1.7.2` (Geist, Geist SemiBold, Geist Mono, Geist Mono SemiBold) | SIL OFL 1.1 | **Yes** — `resources/fonts`, unmodified; the Geist Mono faces are embedded in the editor; Geist Mono SemiBold is also the games' default font, shipped as baked glyph images; Geist and Geist SemiBold are also embedded in the modern PC build for its on-screen text |
 | [Dear ImGui](https://github.com/ocornut/imgui) | `b334d19b` (docking), patched | MIT | **Yes** — `vendor/imgui-tyrax`, the compiled subset, modified (see its `TYRAX-PATCHES.md`) |
 | [GLFW](https://www.glfw.org/) | `7b6aead9` (3.4) | zlib/libpng | No — fetched |
 | [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) | `dc25afb9` | MIT | No — fetched |
@@ -96,14 +98,28 @@ Since Apache-2.0 §4(a) requires giving recipients a copy of the license, and
 this repo *does* redistribute the engine sources, shipping that recovered text
 is the compliant thing to do regardless of upstream's current state.
 
+## Lexend — SIL Open Font License 1.1
+
+`resources/fonts/Lexend-Regular.ttf` and `Lexend-SemiBold.ttf` are static
+weights (400 and 600) cut with fontTools from the variable font in
+[google/fonts](https://github.com/google/fonts/tree/main/ofl/lexend). They are
+embedded in the editor executable to draw its interface. The license travels
+with them as `resources/fonts/OFL-Lexend.txt`.
+
+## Eagle Lake — SIL Open Font License 1.1
+
+`resources/boot-logo/source/fonts/EagleLake-Regular.ttf`, by Brian J.
+Bonislawsky (Astigmatic), unmodified, is embedded in the editor executable for
+the lettering of its opening. The license is beside it as `OFL-EagleLake.txt`.
+
 ## Geist — SIL Open Font License 1.1
 
 `resources/fonts/Geist-Regular.ttf`, `Geist-SemiBold.ttf`,
 `GeistMono-Regular.ttf` and `GeistMono-SemiBold.ttf` are the static fonts of the Geist v1.7.2 release
 (github.com/vercel/geist-font, `geist-font-v1.7.2.zip`, sha256
 `7fc800d2ac6b92844895196e5041aca55d814c15db70c44f79b3b83ab82b04e2`), unmodified.
-They are embedded in the editor executable (cmake/embed_binary.cmake) to draw
-its interface, and Geist Mono SemiBold is rasterized into the glyph atlas and
+The two Geist Mono faces are embedded in the editor executable
+(cmake/embed_binary.cmake) for numbers and logs, and Geist Mono SemiBold is rasterized into the glyph atlas and
 text images of a game whose font is left on *Default*; they are not sold on their own and are not renamed. The license
 travels with them as `resources/fonts/OFL.txt`:
 

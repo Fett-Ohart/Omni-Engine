@@ -5618,8 +5618,16 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 23
-#define TYRAX_VERSION_PATCH 0
+#define TYRAX_VERSION_MINOR 24
+#define TYRAX_VERSION_PATCH 1
+// 2.24.1 (Omni): XBOX STARTS AGAIN. pc_audio's audsrv_init opens the device on
+// the calling thread under TYRA_XBOX; startSound's second thread (2.23.0) is PC
+// only. tools/xbox/setup.sh builds vp20compiler. No project-format change.
+// 2.24.0 (Omni): THE EDITOR'S OWN LOOK (docs/editor-theme.md). Visible name
+// "Omni"; themes storybook (default, light), runePaw, ember; Lexend as the
+// interface font; the opening (src/intro.cpp); the Plugins tab
+// (docs/plugins.md); update::kRepo points at Fett-Ohart/TyraX-Omni. Editor
+// only: no project-format change and no change to generated games.
 // 2.23.0 (TyraX Omni): CLASSIC OR MODERN, PER PROJECT (docs/modern-view.md).
 // ModernView::Look::modern, kept in the project's modern-look.txt and not in
 // the .tyra (no format change; no file = Classic). Modern offers the viewport
