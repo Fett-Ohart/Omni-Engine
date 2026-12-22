@@ -5618,8 +5618,11 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 24
-#define TYRAX_VERSION_PATCH 2
+#define TYRAX_VERSION_MINOR 25
+#define TYRAX_VERSION_PATCH 0
+// 2.25.0 (Omni): PC games load plugins (docs/plugins-for-games.md): Lua in
+// vendor/tyra/pc/plugins, four ready-made ones in examples/plugin-lab. No
+// format change; nothing generated changes; PS2 and Xbox build as before.
 // 2.24.2 (Omni): the repository is Fett-Ohart/Omni-Engine now; update::kRepo
 // and every link follow. GitHub forwards the old name.
 // 2.24.1 (Omni): XBOX STARTS AGAIN. pc_audio's audsrv_init opens the device on

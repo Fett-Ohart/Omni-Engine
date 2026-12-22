@@ -1,0 +1,10 @@
+{
+  "api": 1,
+  "name": "Minds",
+  "version": "1.0",
+  "about": "Characters that patrol, notice, chase, flee and chat. A few lines of text for each.",
+  "author": "Omni",
+  "settings": {
+    "thoughts": { "is": false, "what": "Show above everyone's head what they are doing" }
+  }
+}

@@ -85,6 +85,7 @@ that only touch the PS2 side are offered back upstream.
 | 72 | The editor's own look: visible name Omni, the Rune Paw (default), Storybook and Ember themes, Lexend as the interface font, the opening at start, centred workspace tabs, a Plugins tab, and updates, release notes and issue links pointing at this repository; a README that starts with Omni | Editor, docs (no engine change) |
 | 73 | The Xbox build starts again: since #70 `audsrv_init` opened the sound device on a second thread, and the console stayed on a black screen; Xbox opens it directly as before. `tools/xbox/setup.sh` builds nxdk's `vp20compiler`, without which a fresh Xbox build stopped at configure. Docs: the code Classic and Modern share and how to check it ([classic-modern-shared-code.md](classic-modern-shared-code.md)). 2.24.1 | Xbox target, docs (no engine change) |
 | 74 | The name Omni Engine: the renamed repository in the README, guides, installers and the update check | Editor, docs (no engine change) |
+| 75 | Plugins for PC games: `vendor/tyra/pc/plugins` loads folders with a `plugin.json` and a Lua script (`TYRA_PC_PLUGINS`, on by default, does nothing without a `plugins` folder); four ready-made ones in `examples/plugin-lab`; one hook at the end of a picture, `Pc::overlay()`. 2.25.0 | PC target (no PS2 or Xbox change) |
 
 ## Platform rule
 

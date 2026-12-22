@@ -1,0 +1,10 @@
+{
+  "api": 1,
+  "name": "Command window",
+  "version": "1.0",
+  "about": "Press ` while playing to type commands: move things, change values, see what is going on.",
+  "author": "Omni",
+  "settings": {
+    "key": { "is": "`", "what": "The key that opens it" }
+  }
+}

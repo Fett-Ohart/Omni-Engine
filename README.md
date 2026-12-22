@@ -812,6 +812,7 @@ wait for their polish pass.
 | [deep-forest](examples/deep-forest) | A 2048×2048 daylight map with 7,000 instanced broadleaf trees and Blender rocks, cheap far models and a reproducible physical-PS2 density/LOD sweep |
 | [night-walk](examples/night-walk) | A dark backlot and a torch that projects, lands on real walls, and carves shadows — every flashlight feature in one yard |
 | [cutscene-demo](examples/cutscene-demo) | 14 seconds of dolly, hard cut, shake, FOV ramp and cinema bars. Skippable, of course |
+| [plugin-lab](examples/plugin-lab) | A village square brought to life by four [plugins](docs/plugins-for-games.md) on PC: conversations, cameras, characters with minds, and a command window. Change a line while it runs |
 | [nav-ai](examples/nav-ai) | A guard that patrols, spots you, and chases you around the wall instead of into it. The rabbit just runs |
 | [particle-lab](examples/particle-lab) | A campfire, its smoke, a chimney reusing the same smoke, torch sparks and magic motes - all from the particle library with generated textures |
 | [physics-playground](examples/physics-playground) | 28 hyperactive bodies and imported furniture (stools, barriers, chairs, a table) rain onto a terraced slope. Doubles as the physics benchmark |
@@ -1056,6 +1057,7 @@ This project stands on the shoulders of the PS2 homebrew community:
   [stb](https://github.com/nothings/stb),
   [ufbx](https://github.com/ufbx/ufbx),
   [miniaudio](https://github.com/mackron/miniaudio).
+- [Lua](https://www.lua.org/) — runs the plugins of PC games
   and contributors — Apache License 2.0. `vendor/tyra/engine` is an in-tree
   fork; every departure from upstream is marked `Modified by TyraX` in
   the sources. The `h4570/tyra` Docker image provides the PS2 toolchain.
@@ -1091,6 +1093,8 @@ This project stands on the shoulders of the PS2 homebrew community:
   [stb](https://github.com/nothings/stb) (public domain / MIT),
   [ufbx](https://github.com/ufbx/ufbx) (public domain / MIT),
   [miniaudio](https://github.com/mackron/miniaudio) (public domain / MIT-0).
+  [Lua](https://www.lua.org/) (MIT) is fetched the same way, for the plugins
+  of PC games.
   Full license texts for all of them — required when a **binary** editor is
   distributed, since there is no `vendor/` to look in then — are in
   [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).

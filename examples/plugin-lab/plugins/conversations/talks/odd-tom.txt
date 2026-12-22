@@ -1,0 +1,15 @@
+: start
+Odd Tom: Hm? Oh. I was listening to the bell.
+? [not rang] What bell? -> bell
+? [rang] So was I. -> both
+? Goodbye. -> end
+
+: bell
+Odd Tom: The brass one, by the stall. Ring it, and the guard comes running.
+* set rang yes
+* shot bell 3
+* wait 2.5
+Odd Tom (smile): Every single time.
+
+: both
+Odd Tom (smile): Then we've had a lovely day, you and I.
