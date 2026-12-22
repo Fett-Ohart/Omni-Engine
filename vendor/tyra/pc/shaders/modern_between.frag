@@ -22,10 +22,14 @@ vec3 carried(mat4 m, vec2 uv, float depth) {
   if (at.w <= 0.0) return vec3(uv, depth);
   return vec3(at.x / at.w * 0.5 + 0.5, 0.5 - at.y / at.w * 0.5, at.z / at.w);
 }
+// How wide a drawn outline is (modern_tone.frag), as a part of the picture's
+// height: one dot of the 3D, or more than that where there are many.
+float inked() { return max(1.0 / 720.0, 1.0 / p.used.y); }
 // Which way the spot at uv of this picture lies on the last one. An outline is
 // drawn just beside what it belongs to, so the nearest thing round it says.
 vec3 way(vec2 uv, out float depth) {
   vec2 at = uv, one = 1.0 / vec2(textureSize(uNow, 0));
+  one *= inked() / one.y + 0.25;
   depth = deep(uv);
   for (int k = 0; k < 4; k++) {
     vec2 q = uv + one * (k < 2 ? vec2(k * 2 - 1, 0) : vec2(0, k * 2 - 5));
@@ -53,6 +57,7 @@ void main() {
   // thing whose way really leads through here is what one sees.
   const vec2 ring[9] = vec2[](vec2(0), vec2(1, 0), vec2(-1, 0), vec2(0, 1), vec2(0, -1), vec2(0.7, 0.7), vec2(-0.7, 0.7), vec2(0.7, -0.7), vec2(-0.7, -0.7));
   float best = -1.0, far = 2.0, was = 0.0, d, reach = 0.0;
+  float near = max(full.y / 1080.0, 1.0);  // so many dots off is still right
   vec2 at = uv, went = vec2(0.0), farWay = vec2(0.0), first = way(uv, d).xy;
   for (int k = 0; k < 9; k++) {
     vec3 w = k == 0 ? vec3(first, 0.0) : way(uv + ring[k] * reach * dot1, d);
@@ -62,9 +67,9 @@ void main() {
     w = way(x, d), x = uv - w.xy * 0.5;
     w = way(x, d);
     vec2 off = (x + w.xy * 0.5 - uv) * full;
-    if (dot(off, off) < 1.0 && d > best) best = d, at = x, went = w.xy, was = w.z;
+    if (dot(off, off) < near * near && d > best) best = d, at = x, went = w.xy, was = w.z;
     // Round about, by as much as things move here.
-    if (k == 0) reach = clamp(length(first) * full.x * 0.6, 3.0, 32.0);
+    if (k == 0) reach = clamp(length(first) * full.x * 0.6, 3.0, 32.0 * max(full.y / 720.0, 1.0));
   }
   if (best < 0.0) {
     // Hidden behind something by now: only the last picture still saw it.
@@ -79,8 +84,9 @@ void main() {
   // The last picture doesn't count where something else stood before it, nor
   // right beside that, where its outline was.
   float hid = 1.0, front = 0.0;
+  float beside = inked() * full.y + 0.7;
   for (int k = 0; k < 9; k++) {
-    float z = deepThen(then_ + ring[k] * 1.7 * dot1);
+    float z = deepThen(then_ + ring[k] * beside * dot1);
     hid = min(hid, abs(z - was)), front = max(front, z);
   }
   float same = inside(then_) && front < was * 1.25 + 1e-5 ? 1.0 - smoothstep(0.08, 0.20, hid / max(was, 1e-4)) : 0.0;

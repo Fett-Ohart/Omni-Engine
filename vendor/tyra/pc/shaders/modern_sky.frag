@@ -4,6 +4,11 @@
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 
+// 0 = all of the sky; on large pictures the slow part, what drifts, has one of
+// its own, smaller: 1 = draws that, 2 = takes it from there.
+layout(set = 1, binding = 0) uniform sampler2D uDrift;
+const int kAll = 0, kDrift = 1, kFrom = 2;
+
 // A painted sky (Scene::heaps and the rest).
 //
 // Heaps are drawn on the wall that stands round the horizon: across = the way
@@ -94,11 +99,47 @@ vec3 aurora(vec3 d) {
   }
   return c * 0.62 * side;
 }
+vec4 over(vec4 c, vec3 with_, float a) { return vec4(mix(c.rgb, with_, a), c.w * (1.0 - a)); }
+// Clouds and northern lights: what they add, and how much of the sky behind
+// them is left (w).
+vec4 drift(vec3 d) {
+  vec4 c = vec4(0.0, 0.0, 0.0, 1.0);
+  // Low light colours the clouds on its side of the sky.
+  float warm = pow(max(dot(normalize(vec3(d.x, 0.0, d.z) + 1e-5), normalize(vec3(s.discDir.x, 0.0, s.discDir.z) + 1e-5)) * 0.5 + 0.5, 0.0), 3.0) * smoothstep(0.42, 0.06, s.discDir.y) * (1.0 - s.discDir.w) * (1.0 - 0.8 * s.sunColor.w);
+  if (s.paint.w > 0.0) c.rgb += aurora(d) * s.paint.w * (1.0 - s.sunColor.w);
+  if (s.paint.y > 0.0 && d.y > 0.03) {
+    vec4 high = streaks(d, warm);
+    c = over(c, high.rgb, high.a * (1.0 - s.sunColor.w));
+  }
+  if (s.paint.x > 0.0 && d.y > 0.0 && d.y < 0.42) {
+    vec4 tall = heaps(d, warm);
+    c = over(c, tall.rgb, tall.a);
+  }
+  if (d.y > 0.01) {
+    vec2 u = d.xz / (d.y + 0.12) * 1.5 + s.eye.w * vec2(0.006, 0.003);
+    float bent = 0.35 * fbm(u * 2.0);
+    float a = fbm(u + bent), b = fbm(u + s.sunDir.xz * 0.16 + bent);
+    float cover = smoothstep(mix(0.51, 0.05, s.sunColor.w), mix(0.70, 0.40, s.sunColor.w), a) * smoothstep(0.01, 0.16, d.y);
+    cover *= 1.0 - s.paint.x * smoothstep(0.42, 0.12, d.y) * (1.0 - s.sunColor.w);  // room for the heaps
+    vec3 cloud = mix(s.cloudColor.rgb * vec3(0.53, 0.61, 0.79), s.cloudColor.rgb,
+                     clamp(0.55 + (a - b) * 5.0, 0.0, 1.0));
+    // Drawn clouds: an edge, one light tone and one for the shaded side.
+    float k = drawn();
+    cover = mix(cover, smoothstep(0.30, 0.36, cover) * (0.72 + 0.28 * smoothstep(0.62, 0.68, cover)), k);
+    cloud = mix(cloud, mix(s.cloudColor.rgb * vec3(0.70, 0.78, 0.93), s.cloudColor.rgb, smoothstep(-0.012, -0.004, a - b)), k);
+    c = over(c, cloud, cover * 0.9);
+  }
+  return c;
+}
 void main() {
   celNow = s.cel.w;
   vec2 ndc = vec2(vUV.x * 2.0 - 1.0, 1.0 - vUV.y * 2.0);
   vec4 q = s.invViewProj * vec4(ndc, 0.5, 1.0);
   vec3 d = normalize(q.xyz / q.w - s.eye.xyz);
+  if (MATERIAL == kDrift) {
+    outColor = d.y > -0.02 ? drift(d) : vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
   vec3 c = sky(d);
   float disc = dot(d, s.discDir.xyz);
   if (s.world.w > 0.0 && d.y > 0.0) {  // stars, thinner near the horizon
@@ -142,31 +183,8 @@ void main() {
   } else {
     c += vec3(2.25, 1.75, 1.25) * smoothstep(0.99955, 0.9998, disc) * 14.0 * (1.0 - s.sunColor.w) * step(0.0, s.around.w);  // the shine on things is the sun's already
   }
-  // Low light colours the clouds on its side of the sky.
-  float warm = pow(max(dot(normalize(vec3(d.x, 0.0, d.z) + 1e-5), normalize(vec3(s.discDir.x, 0.0, s.discDir.z) + 1e-5)) * 0.5 + 0.5, 0.0), 3.0) * smoothstep(0.42, 0.06, s.discDir.y) * (1.0 - s.discDir.w) * (1.0 - 0.8 * s.sunColor.w);
-  if (s.paint.w > 0.0) c += aurora(d) * s.paint.w * (1.0 - s.sunColor.w);
-  if (s.paint.y > 0.0 && d.y > 0.03) {
-    vec4 high = streaks(d, warm);
-    c = mix(c, high.rgb, high.a * (1.0 - s.sunColor.w));
-  }
-  if (s.paint.x > 0.0 && d.y > 0.0 && d.y < 0.42) {
-    vec4 tall = heaps(d, warm);
-    c = mix(c, tall.rgb, tall.a);
-  }
-  if (d.y > 0.01) {
-    vec2 u = d.xz / (d.y + 0.12) * 1.5 + s.eye.w * vec2(0.006, 0.003);
-    float bent = 0.35 * fbm(u * 2.0);
-    float a = fbm(u + bent), b = fbm(u + s.sunDir.xz * 0.16 + bent);
-    float cover = smoothstep(mix(0.51, 0.05, s.sunColor.w), mix(0.70, 0.40, s.sunColor.w), a) * smoothstep(0.01, 0.16, d.y);
-    cover *= 1.0 - s.paint.x * smoothstep(0.42, 0.12, d.y) * (1.0 - s.sunColor.w);  // room for the heaps
-    vec3 cloud = mix(s.cloudColor.rgb * vec3(0.53, 0.61, 0.79), s.cloudColor.rgb,
-                     clamp(0.55 + (a - b) * 5.0, 0.0, 1.0));
-    // Drawn clouds: an edge, one light tone and one for the shaded side.
-    float k = drawn();
-    cover = mix(cover, smoothstep(0.30, 0.36, cover) * (0.72 + 0.28 * smoothstep(0.62, 0.68, cover)), k);
-    cloud = mix(cloud, mix(s.cloudColor.rgb * vec3(0.70, 0.78, 0.93), s.cloudColor.rgb, smoothstep(-0.012, -0.004, a - b)), k);
-    c = mix(c, cloud, cover * 0.9);
-  }
+  vec4 slow = MATERIAL == kFrom ? textureLod(uDrift, min(vUV * p.look.xy, p.look.zw), 0.0) : drift(d);
+  c = c * slow.w + slow.rgb;
   if (s.paint.z > 0.0 && d.y > 0.0) c += rainbow(d) * s.paint.z * smoothstep(0.0, 0.06, d.y);
   // Up through the fog; the ground's own is in air().
   if (s.skyHorizon.w > 0.0) c = mix(c, fogColour(d), fog(4000.0, d.y * 4000.0));
