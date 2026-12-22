@@ -64,3 +64,6 @@ Re-draws the last finished frame under a newer camera as a textured grid (world 
 
 ## Live texture reload
 `Texture::sourcePath` = full load path set by `TextureRepository::add` (`name` keeps only the basename). Generated `live_tex.gen.cpp` matches repainted files against it and re-uploads via `RendererCoreTexture::updateTextureInfo` to the SAME VRAM address (docs/live-link.md). The engine always constructs the clut `TextureData`; non-paletted textures have `clut->data == nullptr` — test data presence, not the pointer.
+
+## Post effects off the PS2 (`vendor/tyra/pc/src/pc_postfx.hpp`)
+`RendererCore::applyPostFx` hands them to `Platform::Pc::postFx`. PC (OpenGL) and PS3 draw `RendererCorePostFx::apply`'s passes as one shared list of blended rectangles through a `Device` each; the Xbox has its own bloom, grading and haze; the Vulkan PC none. Change a pass in `apply()` and change the list too. `isEnabled` skips `hasRealFrame()` under `TYRA_PC`, because nothing flips there; the Device's `hasPrevious()` answers instead. A PC or PS3 picture that is darker, plainer or hazier than PCSX2's: on PC they are off unless the project's `modern-look.txt` says `pceffects 1`; `TYRA_PC_POSTFX=1`/`0` overrides that for one run.

@@ -119,6 +119,18 @@ endif()
 
 add_library(tyra_pc STATIC ${ENGINE_SOURCES} ${PC_SOURCES} ${VK_SHADER_HEADERS})
 target_compile_definitions(tyra_pc PUBLIC TYRA_PC=1)
+# The project's choice "Screen effects on PC" (Preferences > Picture), a line in
+# its modern-look.txt; without it the game looks as it did before 2.30.1.
+set(_pc_effects 0)
+if(TYRA_PC_GAME AND EXISTS ${TYRA_PC_GAME}/modern-look.txt)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${TYRA_PC_GAME}/modern-look.txt)
+  file(STRINGS ${TYRA_PC_GAME}/modern-look.txt _line REGEX "^pceffects 1")
+  if(_line)
+    set(_pc_effects 1)
+  endif()
+endif()
+set_source_files_properties(src/pc_platform.cpp PROPERTIES
+  COMPILE_DEFINITIONS TYRA_PC_EFFECTS=${_pc_effects})
 target_include_directories(tyra_pc PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/shim
   ${TYRA_DIR}/audsrv/ee/include

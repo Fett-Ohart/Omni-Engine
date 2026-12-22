@@ -23,14 +23,18 @@ PS3 yet**.
 | Skeletal animation | yes | on the main processor, like the PC |
 | Mirrors | yes | render targets; the raytraced mirror is traced on the CPU, as on PC and Xbox (raytraced-mirror and texture-feeds run) |
 | Worlds made while the game runs (blocks-terrain), a city with streamed roads (big-city), a forest (deep-forest) | yes | |
-| 20 more examples, among them portals, night-walk, day-night, physics-playground, character-generator | a short run each | no crashes; portals, night-walk, big-city, blocks-terrain, texture-feeds and world-facts compared with the PC, the others only looked at |
+| All the other examples but two, about 75 seconds each | yes | no crashes; portals, night-walk, big-city, blocks-terrain, texture-feeds and world-facts compared with the PC, the others only looked at |
 | Sound effects and music | yes | looping engine sounds too, from builds made with *Build for PS3* |
 | Conversations | yes | |
 | Controller: sticks, buttons | yes | rumble and real button pressure are written, not tried |
 | Saves | saved, restarted, loaded | files beside the game, not `dev_hdd0/savedata`; the messages still say memory card (PS2) |
+| Full-screen effects: bloom, colour grading, film grain, motion blur, depth of field, god rays, heat haze | yes | the PC's list (`pc_postfx.hpp`, [pc-target.md](pc-target.md) "Post effects"); the same picture as on PC |
+| Smoother edges: 2x multisampling | yes | below; its cost on a real console is not measured |
 | Split screen | yes | the picture matches the PC target's; played with one controller |
 | Hardware shadow, two controllers | not tried | |
-| Anti-aliasing, the SPUs, a `.pkg` to install | not written | |
+| A `.pkg` to install | installed and run in RPCS3, never on a real console | made by PSL1GHT's own tools |
+| iop-compute and vu-lab | do not build | they are about the PS2's own extra processors |
+| The SPUs | not written | |
 
 ## Building
 
@@ -54,6 +58,14 @@ the game's files without compiling anything for the PS2
 and its files. The engine is compiled the first time and kept for every game,
 in the kit's `build/` folder. A game's saves in that folder survive the next
 build.
+
+Beside it is `<project>/ps3/<name>.pkg`, the same game as a package that
+installs: in RPCS3 with *File > Install Packages*, and meant for a console that
+is set up for homebrew, where the game then has its own place in the menu. Its
+title is the project's name, its picture `vendor/tyra/ps3/package/ICON0.PNG`,
+and its title id is made from the name, so a new build replaces the old one. An
+installed game keeps its saves in its own folder; removing the game removes
+them.
 
 **The samples, or by hand:** `setup.sh` prints the lines to build with. Without `TYRA_PS2SDK_SRC`, `TYRA_PS3_PNG`
 and `TYRA_PS3_ZLIB` only the two samples that do not use the engine are built.
@@ -103,7 +115,7 @@ stand-in that touches no window, graphics card or thread library is reused.
 | `vendor/tyra/ps3/shaders/` | Cg programs, compiled at build time by PSL1GHT's own `rsx-cgc` (NVIDIA's discontinued compiler is not needed) and linked in. |
 | `vendor/tyra/ps3/shim/` | What the kit's libraries lack: `std::mutex`, `std::condition_variable`, `nanosleep`, `aligned_alloc`, `getcwd`, a few header names. |
 | `vendor/tyra/ps3/cmake/ps2_registers.cmake` | Copies ps2sdk's register headers with each hardware address turned into a place in an ordinary array. |
-| Shared with PC | `pc_audio.cpp` (the mixer; the sound port is ours), `pc_memcard.cpp`, `ps2sdk_stubs.cpp`, `disc_map_pc.cpp`, `vu0_raytracer_pc.cpp`, `pc/shim/`. |
+| Shared with PC | `pc_audio.cpp` (the mixer; the sound port is ours), `pc_memcard.cpp`, `ps2sdk_stubs.cpp`, `disc_map_pc.cpp`, `vu0_raytracer_pc.cpp`, `pc_postfx.hpp` (what the screen effects draw), `pc/shim/`. |
 
 ## What is different on this console
 
@@ -138,6 +150,25 @@ stand-in that touches no window, graphics card or thread library is reused.
   the main thread's stack is 1 MB at most.
 - **The six small processors (SPUs) are not used.** Skinning and sound mixing
   would be the first things to move there.
+
+### Smoother edges and leaves
+
+The screen is drawn into a picture with two samples a pixel
+(`TyraPs3::smoothEdges()`, the RSX's `DIAGONAL_CENTERED_2`), and `showSmooth()`
+averages each pair into the one the TV shows. `backBuffer()` is the doubled
+picture, `nextShown()` the TV's; a texture made from the doubled one is twice as
+wide, and a linear filter read at a pixel's middle gives the average, which is
+how the screen effects read it too. Render targets (mirrors, camera screens) keep
+one sample. It costs 14.7 MB of graphics memory at 720p. RPCS3 without a graphics
+card runs three to seven times slower with it, which says nothing about a
+console: that is still to be measured. `-DTYRA_PS3_SMOOTH_EDGES=OFF` in
+`tools/ps3/build.sh`'s cmake line leaves it out.
+
+A cutout texture (`isCutout`: nearly every pixel clear or solid) is drawn twice:
+the solid part first, keeping its depth, then the soft edge without depth where
+nothing solid is in front. In one go the edge mixes with the sky and hides the
+tree drawn there later, which leaves a line of sky round every leaf; the PS2, PC
+and Xbox do that.
 
 ## Rules for the repository
 

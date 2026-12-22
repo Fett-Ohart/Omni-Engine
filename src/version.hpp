@@ -5621,7 +5621,15 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 30
-#define TYRAX_VERSION_PATCH 0
+#define TYRAX_VERSION_PATCH 2
+// 2.30.2 (Omni): PS3 only: games are drawn with two samples a pixel
+// (TYRA_PS3_SMOOTH_EDGES), and leaves have no line of sky around them.
+// 2.30.1 (Omni): the full-screen effects (bloom, colour grading, film grain,
+// motion blur, depth of field, god rays, heat haze) are drawn on PC with OpenGL
+// and on PS3: one list of blended rectangles, vendor/tyra/pc/src/pc_postfx.hpp,
+// and a small Device in each target. On PC only for a project that chooses it
+// (Preferences > Picture, `pceffects 1` in modern-look.txt). Build for PS3 also makes a .pkg
+// (tools/ps3/build.sh). PS2 machine code is the same. No format change.
 // 2.30.0 (Omni): the Modern path on PC grows - a sea, moving water, doorways,
 // real glass, lamps that throw shadows, pictures on the screen - and costs
 // less (Scene::depthFirst, lamps by blocks, reflections only where they show).

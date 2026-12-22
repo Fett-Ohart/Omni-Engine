@@ -146,7 +146,7 @@ class RendererCorePostFx {
    * Drawn on Xbox (a wobbling copy of each source's screen box, under the
    * HUD: the PassHeatHaze pass) and on PS2 (the box copied tile by tile into
    * a work buffer and drawn back in thin sideways-wobbling strips, clipped
-   * to the source's circle); not yet on PC (the values are kept).
+   * to the source's circle), and on PC and PS3 in strips as on the PS2.
    */
   static constexpr int maxHeatHazeSources = 8;
   struct HeatHazeSource {
@@ -236,8 +236,11 @@ class RendererCorePostFx {
             ((passes & PassGrain) && grain != 0) ||
             ((passes & PassDof) && dof != 0 && dofFocus > 0.0F) ||
             ((passes & PassGodRays) && rays != 0 && raysVis > 0.0F) ||
-            ((passes & PassMotionBlur) && motionBlur != 0 && gs != nullptr &&
-             gs->hasRealFrame())
+            ((passes & PassMotionBlur) && motionBlur != 0
+#if !defined(TYRA_PC)  // the PC-seam targets keep their own last frame
+             && gs != nullptr && gs->hasRealFrame()
+#endif
+             )
             || ((passes & PassHeatHaze) && heatHazeOn()));
   }
 
@@ -258,6 +261,11 @@ class RendererCorePostFx {
   const s16* gradingLift() const { return gLift; }
   const u8* gradingMixColor() const { return gMix; }
   u8 gradingMixAmount() const { return gMixAmt; }
+  float getFocusDistance() const { return dofFocus; }
+  float getFocusRange() const { return dofRange; }
+  float getSunX() const { return raysSunX; }
+  float getSunY() const { return raysSunY; }
+  float getSunVisibility() const { return raysVis; }
 #endif
   // --- Custom full-screen passes (TyraX fork) ------------------------
   // User-authored screen effects (TyraX "custom screen effects") are

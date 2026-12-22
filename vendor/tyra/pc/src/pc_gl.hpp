@@ -35,8 +35,11 @@ enum : GLenum {
   GL_ALWAYS = 0x0207,
   GL_ONE = 1,
   GL_CONSTANT_ALPHA = 0x8003,
+  GL_ONE_MINUS_CONSTANT_ALPHA = 0x8004,
   GL_FUNC_ADD = 0x8006,
   GL_FUNC_REVERSE_SUBTRACT = 0x800B,
+  GL_SRC_COLOR = 0x0300,
+  GL_DST_COLOR = 0x0306,
   GL_SRC_ALPHA = 0x0302,
   GL_ONE_MINUS_SRC_ALPHA = 0x0303,
   GL_FLOAT = 0x1406,
@@ -124,6 +127,7 @@ enum : GLenum {
   X(void, UniformMatrix4fv, (GLint, GLsizei, GLboolean, const GLfloat*))     \
   X(void, Uniform4fv, (GLint, GLsizei, const GLfloat*))                      \
   X(void, Uniform1i, (GLint, GLint))                                         \
+  X(void, Uniform1f, (GLint, GLfloat))                                       \
   X(void, Uniform2fv, (GLint, GLsizei, const GLfloat*))                      \
   X(void, Uniform3fv, (GLint, GLsizei, const GLfloat*))                      \
   X(void, DrawArrays, (GLenum, GLint, GLsizei))                              \

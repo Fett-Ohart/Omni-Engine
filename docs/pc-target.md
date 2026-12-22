@@ -526,7 +526,8 @@ where PCSX2 shows stone, and is on the list.
 | Runtime procedural volumes ([procedural-runtime.md](procedural-runtime.md)) | Works (tested: blocks-terrain). Their chunks keep plain float arrays: `StaPipCore::canPackGeometry` answers no here, because only the PS2's VU1 decodes packed slices |
 | Mirrors (re-drawn geometry) and camera feeds / hand mirrors (render to texture: `beginTarget`/`endTarget` on an FBO with depth + stencil) | Works (texture-feeds and mirror-room examples match PCSX2's pictures); the raytraced mirror is traced on the CPU by the VU0 kernel's rules (`vu0_raytracer_pc.cpp`, 2.29.4) |
 | Split screen ([multiplayer.md](multiplayer.md)), OpenGL and Vulkan | Works (tested: the two-players example); scenes of the Modern path are not split |
-| Post effects, BLSS, particles | Not yet (`Platform::Pc::postFx` is the hook: a no-op on PC; the Xbox target draws bloom and grading there) |
+| Full-screen effects: bloom, colour grading, film grain, motion blur, depth of field, god rays, heat haze (OpenGL) | Works for a project that turns them on, see "Post effects" below; a no-op in the Vulkan build |
+| BLSS (the upscaler) and custom screen effects written as GS blits | Not drawn: the picture is already full size, and a GS packet means nothing here |
 | Soak runs (`TYRAX_SOAK`, `soak.log`, crash and hang reports) | Works on Linux ([soak-runs.md](soak-runs.md)); the Windows half is written but not built |
 | Windows | Builds from Linux with MinGW-w64 (Vulkan) and runs under Wine; not tried on a real Windows PC. What the consoles' code takes for granted is in `shim/pc_windows.h` |
 | macOS | Written for, never tried |
@@ -592,6 +593,31 @@ than 48, with the HUD left out. The check has already paid for itself:
 Run on the other examples: `mirror-room` matches (0.36% of pixels).
 `texture-feeds` matched except the screens that show the VU0 raytraced
 mirror, a sky-only stand-in then; since 2.29.4 it is traced here too.
+
+### Post effects
+
+`src/pc_postfx.hpp` is `RendererCorePostFx::apply` as a list of blended
+rectangles, in the PS2's order: heat haze, depth of field, god rays, motion
+blur, bloom, grading, grain. It draws through a `Device` (`draw(Quad)`,
+`hasPrevious()`), so a target brings only that; the OpenGL PC and the PS3 do.
+The blur buffers have the PS2's size (an eighth of the engine's framebuffer
+each way), which keeps a halo as wide as it is there. What differs on purpose:
+
+- the frame shrinks in two steps that read every pixel, where the PS2 reads
+  2 x 2 of every 8 x 8: a sharper screen would otherwise flicker;
+- god rays fade when the sun leaves the picture at the top or the left. The GS
+  cannot read at negative coordinates, so the PS2 shows next to nothing there,
+  and drawn in full a lamp comes out as loose copies of itself.
+
+They are a choice per project, **off** until someone makes it: *Project >
+Preferences > Picture > Screen effects on PC*, kept as `pceffects 1` in the
+project's `modern-look.txt`, which `CMakeLists.txt` reads. A project without the
+line gets the picture it had before 2.30.1, dot by dot. The PS3 always draws
+them. `TYRA_PC_POSTFX=1` or `0` in the environment overrides the choice for one
+run, to compare. Checked: bloom beside
+PCSX2's picture of `glow` and `lighting`; all seven by eye in a test that turns
+them on one by one, the same on PC and in RPCS3. The rays themselves were not
+compared with a PS2's picture. Not checked: speed on a real graphics card.
 
 ### What the PC cannot stand in for
 

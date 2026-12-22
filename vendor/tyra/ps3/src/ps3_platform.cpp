@@ -22,6 +22,7 @@
 
 #include <sys/systime.h>
 
+#include "pc_postfx.hpp"
 #include "ps3_gpu.hpp"
 
 #include "renderer/core/renderer_core.hpp"
@@ -189,6 +190,19 @@ void toRgba(const Texture* tex, std::vector<u8>& out) {
   }
 }
 
+/** Leaves, grass, a fence: nearly every pixel is there or is not. */
+bool isCutout(const std::vector<u8>& rgba) {
+  size_t clear = 0, solid = 0;
+  const size_t count = rgba.size() / 4;
+  for (size_t i = 0; i < count; i++) {
+    const u8 a = rgba[i * 4 + 3];
+    if (a <= 8) clear++;
+    if (a >= 247) solid++;
+  }
+  return clear * 20 > count && solid * 20 > count &&
+         (clear + solid) * 20 > count * 17;
+}
+
 const TyraPs3::TextureImage& textureFor(Texture* tex, bool mipmaps) {
   auto shown = shownTargets.find(tex);
   if (shown != shownTargets.end()) {
@@ -203,18 +217,23 @@ const TyraPs3::TextureImage& textureFor(Texture* tex, bool mipmaps) {
     toRgba(tex, rgba);
     TyraPs3::makeTexture(image, rgba.data(), tex->core->width,
                          tex->core->height, mipmaps);
+    image.cutout = isCutout(rgba);
   }
   const auto& kept = textures[tex] = image;
   return kept.memory ? kept : white;
 }
 
-void bind(Texture* tex, bool mipmaps) {
+/** Returns whether the picture is a cutout. `whole`: shown once at most, so it
+ * stops at its edge: with two samples a pixel the outermost ones ask for a
+ * little more than the picture and would get its other side. */
+bool bind(Texture* tex, bool mipmaps, bool whole = false) {
   const auto& image = textureFor(tex, mipmaps);
   const texwrap_t* w = tex->getWrapSettings();
   auto clamp = [](unsigned char m) { return m == Clamp || m == RegionClamp; };
   // The RSX repeats only swizzled (power of two) images.
-  TyraPs3::bindTexture(0, image, image.linear || clamp(w->horizontal),
-                       image.linear || clamp(w->vertical));
+  TyraPs3::bindTexture(0, image, whole || image.linear || clamp(w->horizontal),
+                       whole || image.linear || clamp(w->vertical));
+  return image.cutout;
 }
 
 // Vertices for the RSX; false when the frame's vertex memory is used up.
@@ -232,6 +251,45 @@ void restore() {
   stencil(false);
 }
 
+/** What was drawn into a surface, as a texture. One with two samples a pixel
+ * reads as a picture twice as wide; the middle of a pixel lies between its
+ * two, so the linear filter averages them. */
+TyraPs3::TextureImage seen(const TyraPs3::Surface& s) {
+  TyraPs3::TextureImage t;
+  t.offset = s.colorOffset;
+  t.width = s.width * s.samples;
+  t.height = s.height;
+  t.pitch = s.colorPitch;
+  t.linear = true;
+  return t;
+}
+
+/** The picture with two samples a pixel into the one the TV shows. */
+void showSmooth() {
+  if (TyraPs3::backBuffer().samples == 1) return;
+  gcmContextData* g = gpu();
+  TyraPs3::setSurface(TyraPs3::nextShown());
+  rsxInvalidateTextureCache(g, GCM_INVALIDATE_TEXTURE);
+  stencil(false);
+  rsxSetColorMask(g, kAllColour);
+  rsxSetDepthTestEnable(g, GCM_FALSE);
+  rsxSetDepthWriteEnable(g, GCM_FALSE);
+  rsxSetAlphaTestEnable(g, GCM_FALSE);
+  rsxSetBlendEnable(g, GCM_FALSE);
+  TyraPs3::unbind(GCM_VERTEX_ATTRIB_COLOR0);
+  TyraPs3::unbind(GCM_VERTEX_ATTRIB_NORMAL);
+  TyraPs3::unbind(GCM_VERTEX_ATTRIB_TEX0);
+  spriteProgram.use();
+  const float color[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+  spriteProgram.set(spriteColor, color);
+  TyraPs3::bindTexture(0, seen(TyraPs3::backBuffer()), true, true);
+  const float quad[6][4] = {{-1, 1, 0, 0}, {1, 1, 1, 0}, {-1, -1, 0, 1},
+                            {1, 1, 1, 0},  {1, -1, 1, 1}, {-1, -1, 0, 1}};
+  if (!upload(GCM_VERTEX_ATTRIB_POS, quad, 6)) return;
+  rsxInvalidateVertexCache(g);
+  rsxDrawVertexArray(g, GCM_TYPE_TRIANGLES, 0, 6);
+}
+
 }  // namespace
 
 float initWindow(RendererCore*) {
@@ -241,6 +299,10 @@ float initWindow(RendererCore*) {
     open = true;
     TyraPs3::openScreen();
     loadPrograms();
+#if TYRA_PS3_SMOOTH_EDGES
+    if (!TyraPs3::smoothEdges())
+      std::printf("TyraX PS3: no graphics memory for smoother edges\n");
+#endif
     TyraPs3::beginScreen(0, 0, 0);
   }
   return TyraPs3::screenAspect();
@@ -271,6 +333,7 @@ void countFrame() {
 
 void endFrame(RendererCore*) {
   Vif1Queue::beforeForeignWork();
+  showSmooth();
   TyraPs3::present();
   countFrame();
   if (!TyraPs3::running()) std::exit(0);
@@ -472,10 +535,11 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   }
   for (unsigned int i = 0; n && i < 15; i++) b.p.set(b.spot[i], spot[i]);
 
+  bool cutout = false;
   if (textured) {
     if (!upload(GCM_VERTEX_ATTRIB_TEX0, bag->texture->coordinates, bag->count))
       return;
-    bind(bag->texture->texture, true);
+    cutout = bind(bag->texture->texture, true);
     if (env) {
       b.p.set(b.envRight, bag->texture->envRight.xyzw);
       b.p.set(b.envUp, bag->texture->envUp.xyzw);
@@ -521,14 +585,184 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   } else {
     rsxSetBlendEnable(g, GCM_FALSE);
   }
+  const u32 shape =
+      bag->stripped ? GCM_TYPE_TRIANGLE_STRIP : GCM_TYPE_TRIANGLES;
   rsxInvalidateVertexCache(g);
-  rsxDrawVertexArray(g, bag->stripped ? GCM_TYPE_TRIANGLE_STRIP
-                                      : GCM_TYPE_TRIANGLES,
-                     0, bag->count);
+  // A leaf's soft edge mixes with what is behind it now, and with its depth
+  // kept, what is drawn there later stays hidden: a line of sky around every
+  // leaf. So the solid part goes first and alone keeps its depth; the edge
+  // follows where nothing solid is in front. The PS2 has the line too.
+  if (cutout && zType == PipelineZTest_Standard && !addFix && !subFix &&
+      (!bag->info || bag->info->blendingEnabled)) {
+    const Color* tint = lit || !bag->color      ? nullptr
+                        : bag->color->many      ? bag->color->many
+                                                : bag->color->single;
+    if (!tint || tint->a >= 127.0F) rsxSetBlendEnable(g, GCM_FALSE);
+    rsxSetAlphaFunc(g, GCM_GEQUAL, 128);
+    rsxDrawVertexArray(g, shape, 0, bag->count);
+    rsxSetBlendEnable(g, GCM_TRUE);
+    rsxSetAlphaFunc(g, GCM_GEQUAL, 2);
+    rsxSetDepthWriteEnable(g, GCM_FALSE);
+    rsxSetDepthFunc(g, GCM_LESS);
+  }
+  rsxDrawVertexArray(g, shape, 0, bag->count);
 }
 
-// Not drawn on the PS3 yet (docs/ps3-target.md, "Status").
-void postFx(RendererCore*, const RendererCorePostFx&, int) {}
+// --- the full-screen effects (pc_postfx.hpp has the list of rectangles) ---
+namespace {
+
+class PostDevice {
+ public:
+  bool hasPrevious() const { return TyraPs3::frontBuffer() != nullptr; }
+
+  /** Before the first rectangle of a pass. False without the memory. */
+  bool begin(const RendererSettings& settings) {
+    const int w = static_cast<int>(settings.getWidth());
+    const int h = static_cast<int>(settings.getHeight());
+    const TyraPs3::Surface& frame = TyraPs3::backBuffer();
+    if (failed || !size(PostFx::Image::Half, w / 2, h / 2) ||
+        !size(PostFx::Image::Low0, w / 8, h / 8) ||
+        !size(PostFx::Image::Low1, w / 8, h / 8) ||
+        !size(PostFx::Image::Copy, frame.width, frame.height)) {
+      if (!failed) std::printf("TyraX PS3: no memory for the screen effects\n");
+      failed = true;
+      return false;
+    }
+    if (!noise.memory) {
+      static u8 pixels[64 * 64 * 4];
+      PostFx::noise(pixels);
+      TyraPs3::makeTexture(noise, pixels, 64, 64, false);
+    }
+    gcmContextData* g = gpu();
+    stencil(false);
+    rsxSetColorMask(g, GCM_COLOR_MASK_R | GCM_COLOR_MASK_G | GCM_COLOR_MASK_B);
+    rsxSetDepthWriteEnable(g, GCM_FALSE);
+    rsxSetDepthFunc(g, GCM_LEQUAL);
+    rsxSetAlphaTestEnable(g, GCM_FALSE);
+    TyraPs3::unbind(GCM_VERTEX_ATTRIB_COLOR0);
+    TyraPs3::unbind(GCM_VERTEX_ATTRIB_NORMAL);
+    TyraPs3::unbind(GCM_VERTEX_ATTRIB_TEX0);
+    into = PostFx::Image::Frame;
+    TyraPs3::setSurface(frame);
+    return true;
+  }
+
+  void end() {
+    if (into != PostFx::Image::Frame)
+      TyraPs3::setSurface(TyraPs3::backBuffer());
+    if (splitHalf >= 0) TyraPs3::setWindow(TyraPs3::backBuffer(), splitHalf);
+    restore();
+  }
+
+  void draw(const PostFx::Quad& q) {
+    using PostFx::Image;
+    using PostFx::Mix;
+    gcmContextData* g = gpu();
+    if (q.to != into) {
+      into = q.to;
+      TyraPs3::setSurface(into == Image::Frame ? TyraPs3::backBuffer()
+                                               : of(into).surface);
+      // What was drawn until now is read next.
+      rsxInvalidateTextureCache(g, GCM_INVALIDATE_TEXTURE);
+    }
+    spriteProgram.use();
+    const float color[4] = {q.color[0], q.color[1], q.color[2], 1.0F};
+    spriteProgram.set(spriteColor, color);
+    TyraPs3::TextureImage image;
+    if (q.from == Image::Frame) image = seen(TyraPs3::backBuffer());
+    else if (q.from == Image::Previous) image = seen(*TyraPs3::frontBuffer());
+    else if (q.from == Image::Noise) image = noise;
+    else if (q.from == Image::White) image = white;
+    else image = seen(of(q.from).surface);
+    const bool clamp = q.from != Image::Noise;
+    const bool pairs = q.from == Image::Frame && TyraPs3::backBuffer().samples == 2;
+    TyraPs3::bindTexture(0, image, clamp, clamp, !q.linear && !pairs);
+
+    if (q.mix == Mix::Put) {
+      rsxSetBlendEnable(g, GCM_FALSE);
+    } else {
+      rsxSetBlendEnable(g, GCM_TRUE);
+      const u16 how = q.mix == Mix::Sub ? GCM_FUNC_REVERSE_SUBTRACT
+                                        : GCM_FUNC_ADD;
+      rsxSetBlendEquation(g, how, how);
+      u16 mine = GCM_ONE, theirs = GCM_ONE;
+      if (q.mix == Mix::Lerp) {
+        rsxSetBlendColor(g, static_cast<u32>(q.amount * 255.0F + 0.5F) << 24, 0);
+        mine = GCM_CONSTANT_ALPHA;
+        theirs = GCM_ONE_MINUS_CONSTANT_ALPHA;
+      } else if (q.mix == Mix::Gain) {
+        mine = GCM_DST_COLOR;
+        theirs = GCM_SRC_COLOR;
+      }
+      rsxSetBlendFunc(g, mine, theirs, GCM_ONE, GCM_ZERO);
+    }
+    rsxSetDepthTestEnable(g, q.depth >= 0.0F ? GCM_TRUE : GCM_FALSE);
+
+    const float x0 = q.x0 * 2.0F - 1.0F, x1 = q.x1 * 2.0F - 1.0F;
+    const float y0 = 1.0F - q.y0 * 2.0F, y1 = 1.0F - q.y1 * 2.0F;
+    const float corners[6][4] = {{x0, y0, q.u0, q.v0}, {x1, y0, q.u1, q.v0},
+                                 {x0, y1, q.u0, q.v1}, {x1, y0, q.u1, q.v0},
+                                 {x1, y1, q.u1, q.v1}, {x0, y1, q.u0, q.v1}};
+    if (!upload(GCM_VERTEX_ATTRIB_POS, corners, 6)) return;
+    if (q.depth >= 0.0F) atDepth(q.depth);
+    rsxInvalidateVertexCache(g);
+    rsxDrawVertexArray(g, GCM_TYPE_TRIANGLES, 0, 6);
+    if (q.depth >= 0.0F) TyraPs3::setWindow(TyraPs3::backBuffer(), -1);
+  }
+
+ private:
+  struct Picture {
+    TyraPs3::Surface surface;
+    void* memory = nullptr;
+  };
+  Picture pictures[8];
+  TyraPs3::TextureImage noise;
+  PostFx::Image into = PostFx::Image::Frame;
+  bool failed = false;
+
+  Picture& of(PostFx::Image i) { return pictures[static_cast<int>(i)]; }
+
+  /** The sprite program draws at depth 0; the window puts that where the
+   * rectangle belongs. */
+  static void atDepth(float depth) {
+    const TyraPs3::Surface& s = TyraPs3::backBuffer();
+    const float scale[4] = {s.width * 0.5F, s.height * -0.5F, 0.0F, 0.0F};
+    const float offset[4] = {s.width * 0.5F, s.height * 0.5F, depth, 0.0F};
+    rsxSetViewport(gpu(), 0, 0, s.width, s.height, 0.0F, 1.0F, scale, offset);
+  }
+
+  bool size(PostFx::Image image, int w, int h) {
+    Picture& p = of(image);
+    if (p.memory && p.surface.width == w && p.surface.height == h) return true;
+    if (p.memory) {
+      TyraPs3::finish();
+      rsxFree(p.memory);
+    }
+    const u32 pitch = (static_cast<u32>(w) * 4 + 63) & ~63U;
+    p.memory = rsxMemalign(128, pitch * h);
+    if (!p.memory) return false;
+    u32 offset = 0;
+    rsxAddressToOffset(p.memory, &offset);
+    // No depth test and no depth writes here: the screen's depth will do.
+    p.surface = {offset, TyraPs3::nextShown().depthOffset, pitch,
+                 TyraPs3::nextShown().depthPitch, w, h};
+    return true;
+  }
+};
+
+PostDevice postDevice;
+
+}  // namespace
+
+void postFx(RendererCore* core, const RendererCorePostFx& fx, int passes) {
+  if (targetSize > 0) return;
+  Vif1Queue::beforeForeignWork();  // the 3D recorded before it goes first
+  const auto& settings = core->getSettings();
+  if (!postDevice.begin(settings)) return;
+  PostFx::run(postDevice, core, fx, passes,
+              settings.getWindowAspect() / TyraPs3::screenAspect());
+  postDevice.end();
+}
 
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
   Vif1Queue::beforeForeignWork();
@@ -563,7 +797,8 @@ void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
                            sprite.color.b * 2.0F / 255.0F,
                            sprite.color.a * 2.0F / 255.0F};
   spriteProgram.set(spriteColor, colour);
-  bind(texture, false);
+  auto within = [](float v) { return v >= 0.0F && v <= 1.0F; };
+  bind(texture, false, within(s0) && within(s1) && within(t0) && within(t1));
   TyraPs3::unbind(GCM_VERTEX_ATTRIB_COLOR0);
   TyraPs3::unbind(GCM_VERTEX_ATTRIB_NORMAL);
   TyraPs3::unbind(GCM_VERTEX_ATTRIB_TEX0);

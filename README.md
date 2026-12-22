@@ -70,18 +70,21 @@ things in it, wire up what happens in a visual graph, and press one key to play.
   </tr>
 </table>
 
-**A street in the Modern look**, by evening and by morning, not retouched. Drawn by a test build of the
-next Omni version, which adds see-through glass and lamps that throw shadows.
+**A street in the Modern look**, by evening and by morning, drawn by Omni and not
+retouched. See-through glass and lamps that throw shadows are new in 2.30.0.
 
 The same walk, measured live at 4K on a Radeon RX 6800:
 
 | The street | Frames per second, on average | In the slowest 1% |
 |---|---|---|
-| Morning | 111 | 99 |
-| Morning, with [Sharp Enough](#sharp-enough-built-in) | 120 (the test's limit) | no late frame in 3,481 |
-| Evening, 96 lamps | 75 | 53 |
+| Morning | 117 | 106 |
+| Evening, 96 lamps | 94 | 70 |
+| Evening, with [Sharp Enough](#sharp-enough-built-in) | 120 (the test's limit) | no late frame in 3,480 |
 
-<sub>Measured 2026-12-22 with a Ryzen 7 5800X3D. With Sharp Enough the 3D was drawn at about 80% size; the other two are full 4K. In the evening, 8 of the lamps throw shadows. The clip was saved picture by picture, so it shows the look, not the speed.</sub>
+In our first test the evening ran at 75. Since then, the card first finds out what is in
+front, and each spot asks only the lamps near it. The picture stays the same.
+
+<sub>Measured 2026-12-22 with a Ryzen 7 5800X3D and a test build of 2.30.0. With Sharp Enough the 3D was drawn at 68% size on average; the other two are full 4K. In the evening, 8 of the lamps throw shadows. The clip was saved picture by picture, so it shows the look, not the speed.</sub>
 
 <sub>Scene: [Amazon Lumberyard Bistro](https://developer.nvidia.com/orca/amazon-lumberyard-bistro), Open Research Content Archive (ORCA), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: our own light and camera. The street was made by others and isn't part of a Rune Paw game. What is ours is the engine that draws it.</sub>
 
@@ -145,19 +148,19 @@ shows how much Sharp Enough helps in each one, not which engine is faster.
 ## One project, three systems
 
 <p align="center">
-  <img src="docs/img/omni-three-systems.png" alt="Omni on three systems: the showcase example in PCSX2 (PlayStation 2), the same showcase project running natively on Linux (PC), and the Motor District roads example with its cars and traffic driving in xemu (original Xbox)." width="100%">
+  <img src="docs/img/omni-systems.jpg" alt="Omni on three systems. PlayStation: the showcase example in the PCSX2 emulator (PlayStation 2) and the Motor District driving example in the RPCS3 emulator (PlayStation 3, an experiment). PC: the showcase example running natively on Linux. Original Xbox: Motor District in the xemu emulator." width="100%">
 </p>
 
-One editor, one project file, three builds:
+One editor and one project file:
 
 | System | State | Guide |
 |---|---|---|
-| **PlayStation 2** (blue) | Everything TyraX does. PC and Xbox work is checked so it never changes the PS2 build's machine code. | [native toolchain](docs/native-toolchain.md) |
+| **PlayStation** (blue) | **PlayStation 2:** everything TyraX does. Work for the other systems is checked so it never changes the PS2 build's machine code.<br><br>**PlayStation 3, an experiment:** built with the open-source PSL1GHT kit only (*Build > Build for PS3*, on Linux). The showcase and other editor-made examples run in the RPCS3 emulator with animation, sound and the controller, and can be made into a package that installs. Not tried on a real console yet. | **PS2:** [native toolchain](docs/native-toolchain.md), [real PS2](docs/ps2link-setup.md)<br><br>**PS3:** [ps3-target](docs/ps3-target.md) |
 | **PC** (orange) | Native Linux first, plus Windows and macOS, on OpenGL 3.3, or Vulkan 1.3 if you build it so. Each project is *Classic* (the same picture on all three systems, the default) or *Modern* (adds sun shadows, grass, water and light per pixel for PC games). Editor projects build and run, with lights, fog, shadows, camera feeds, mirrors, rain and ground cover. A parity check compares PC frames against PCSX2, so the PC can stand in for quick tests, and soak runs leave it playing for hours. | [pc-target](docs/pc-target.md), [Classic or Modern](docs/modern-view.md), [soak-runs](docs/soak-runs.md) |
 | **Original Xbox** (green) | Early but real. Built with the open-source nxdk only. Editor-made examples boot in xemu, up to the Motor District roads example with traffic. Lighting and skinning run on the Xbox GPU, with compressed textures (plus optional sharper Xbox-only ones), 720p/480p/widescreen and 4x anti-aliasing. Xbox controllers (pressure buttons, rumble) and an optional install to the hard drive work. | [xbox-target](docs/xbox-target.md), [hdd-install](docs/hdd-install.md) |
-| **PlayStation 3** (experiment) | Built with the open-source PSL1GHT kit only (*Build > Build for PS3*, on Linux). The showcase and other editor-made examples run in the RPCS3 emulator with animation, sound and the controller; not tried on a real console yet. | [ps3-target](docs/ps3-target.md) |
 
-What is still missing on PC and Xbox is tracked in [docs/backlog.md](docs/backlog.md).
+What is still missing on PC and Xbox is tracked in [docs/backlog.md](docs/backlog.md),
+and on PS3 in its [status table](docs/ps3-target.md#status).
 
 ### What Omni adds
 
