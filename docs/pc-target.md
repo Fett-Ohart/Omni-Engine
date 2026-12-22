@@ -142,6 +142,12 @@ validation layers.
   `TYRA_PC_PACE="raiseAt=0.9 window=8"` or `M::tunePace`. Tests: `cmake --build
   <folder> --target tyra-pc-test-pace`, then run it. Tuned on numbers from a
   Radeon RX 6800 at 4K and 120 Hz.
+- **A pipeline for each material.** `kMaterial` in `modern_common.glsl` leaves out
+  of the big mesh shader what a material doesn't need; use `MATERIAL` there, not
+  `p.material`. `noise()` reads its random numbers from a small picture
+  (`makeHashes()`), four at once. Counted by Mesa's compiler for a Radeon RX 6800
+  (`RADV_FORCE_FAMILY=navi21`, no such card needed), a dot of land costs 39% less
+  than with each material picked out alone, houses and things 34%, water 49%.
 - **Far shadows by turns.** Of the sun's three shadow maps the nearest is drawn
   with every picture, the two far ones by turns, with the matrix they were drawn
   with. Everything is drawn at once when the view has moved on too far, the sun

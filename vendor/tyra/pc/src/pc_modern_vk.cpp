@@ -58,7 +58,7 @@ constexpr uint32_t kShadowSize = 2048;
 constexpr int kCascades = 3;
 constexpr int kBloomMips = 6;
 constexpr int kMirrorPictures = 3;  // as in modern_common.glsl, like the binding of the first
-constexpr uint32_t kFirstMirror = 6;
+constexpr uint32_t kFirstMirror = 6;  // in the scene's set
 
 void check(VkResult r, const char* what) {
   if (r == VK_SUCCESS) return;
@@ -232,6 +232,7 @@ uint64_t pictureNo = 0;
 bool ready = false;
 bool sceneSetsReady = false;
 VkDescriptorPool pool;
+Img hashes;  // see makeHashes()
 VkDescriptorSetLayout sceneLayout, texLayout, paintLayout;
 VkPipelineLayout layout, toneLayout;
 VkSampler texSampler, shadowSampler, groundSampler, rollSampler, toneSampler, pointSampler;
@@ -268,9 +269,11 @@ VkImageView mirrorTop[kMirrorPictures];
 int mirrorW = 0, mirrorH = 0, mirrorMips = 1, mirrorPics = 0;
 Buf mirrorBuf[kFrameSlots][kMirrorPictures];
 VkDescriptorSet mirrorSet[kFrameSlots][kMirrorPictures];
-VkPipeline pMeshSeen, pWaterSeen, pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
+constexpr int kMaterials = static_cast<int>(Material::Mirror) + 1;
+VkPipeline pMesh[kMaterials], pMeshSeen[kMaterials];  // one for each material
+VkPipeline pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
 int width = 0, height = 0, hdrMips = 1;
-VkPipeline pMesh, pWater, pShadow, pGrass, pSky, pTone, pToneSmall, pUpscale,
+VkPipeline pShadow, pGrass, pSky, pTone, pToneSmall, pUpscale,
     pSharpen, pScreen;
 int whiteTex = -1;
 VkDescriptorSet landPaint;
@@ -542,6 +545,21 @@ Img uploadImage(int w, int h, int mips, VkFormat format, const void* data,
   return im;
 }
 
+// hash() in modern_common.glsl for whole places from -128 to 127, repeating.
+Img makeHashes() {
+  constexpr int kSide = 256;
+  std::vector<float> at(kSide * kSide);
+  const auto part = [](float v) { return v - std::floor(v); };
+  for (int k = 0; k < kSide * kSide; k++) {
+    const auto place = [](int i) { return static_cast<float>(i < kSide / 2 ? i : i - kSide); };
+    float x = part(place(k % kSide) * 0.1031F), y = part(place(k / kSide) * 0.1031F), z = x;
+    const float more = x * (y + 33.33F) + y * (z + 33.33F) + z * (x + 33.33F);
+    x += more, y += more, z += more;
+    at[static_cast<size_t>(k)] = part((x + y) * z);
+  }
+  return uploadImage(kSide, kSide, 1, VK_FORMAT_R32_SFLOAT, at.data(), at.size() * sizeof(float));
+}
+
 VkDescriptorPool makePool() {
   const VkDescriptorPoolSize sizes[3] = {
       {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16384},
@@ -624,6 +642,7 @@ struct Recipe {
   enum { SceneTarget, ShadowTarget, FrameTarget, PictureTarget } into = SceneTarget;
   bool screenInput = false;
   bool mirrored = false;  // sides swapped, no anti-aliasing
+  int material = -1;      // the one it is for
 };
 
 VkPipeline build(const Recipe& r) {
@@ -635,10 +654,11 @@ VkPipeline build(const Recipe& r) {
   st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
   st[1].module = r.frag;
   st[0].pName = st[1].pName = "main";
-  const VkBool32 yes = VK_TRUE;
-  const VkSpecializationMapEntry first{0, 0, sizeof(yes)};
-  const VkSpecializationInfo special{1, &first, sizeof(yes), &yes};
-  if (r.mirrored) st[0].pSpecializationInfo = st[1].pSpecializationInfo = &special;
+  // kMirrored and kMaterial in modern_common.glsl.
+  const int32_t values[2] = {r.mirrored, r.material};
+  const VkSpecializationMapEntry entries[2] = {{0, 0, sizeof(int32_t)}, {1, sizeof(int32_t), sizeof(int32_t)}};
+  const VkSpecializationInfo special{2, entries, sizeof(values), values};
+  st[0].pSpecializationInfo = st[1].pSpecializationInfo = &special;
   const VkVertexInputBindingDescription vb[2] = {
       {0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX},
       {1, sizeof(Instance), VK_VERTEX_INPUT_RATE_INSTANCE}};
@@ -783,7 +803,7 @@ void prepare() {
   if ((msaa != 2 && msaa != 4 && msaa != 8) || !(can & msaa)) msaa = 1;
 
   pool = makePool();
-  constexpr uint32_t kSceneBindings = kFirstMirror + kMirrorPictures;
+  constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kSceneBindings = kHashAt + 1;
   VkDescriptorSetLayoutBinding b[kSceneBindings]{};
   for (uint32_t i = 0; i < kSceneBindings; i++) {
     b[i].binding = i;
@@ -852,12 +872,15 @@ void prepare() {
     vi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, i, 1};
     check(vkCreateImageView(device(), &vi, nullptr, &shadowLayer[i]), "view");
   }
+  hashes = makeHashes();
+  const VkSampler nearest = makeSampler(VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT, 1, false, false);
   for (int i = 0; i < kFrameSlots; i++) {
     sceneBuf[i] = hostBuf(sizeof(SceneBlock), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     sceneSet[i] = newSet(sceneLayout);
     bindBuffer(sceneSet[i], 0, sceneBuf[i].buffer, sizeof(SceneBlock));
     bindImage(sceneSet[i], 1, shadowSampler, shadowMap.view,
               VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+    bindImage(sceneSet[i], kHashAt, nearest, hashes.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     give(jointBuf[i], sceneSet[i], 3, nullptr, 0), give(lampBuf[i], sceneSet[i], 4, nullptr, 0), give(lampMap[i], sceneSet[i], 5, nullptr, 0);
   }
   toneSet = newSet(texLayout);
@@ -887,11 +910,13 @@ void prepare() {
                        skyF = shader(modern_sky_frag),
                        toneF = shader(modern_tone_frag);
   Tyra::Platform::Pc::doing("building the shaders: ground, houses, people");
-  pMesh = build({meshV, meshF, true});
-  pWater = build({meshV, meshF, true, false, true});
   const auto seen = [](Recipe r) { return r.mirrored = true, build(r); };
-  pMeshSeen = seen({meshV, meshF, true});
-  pWaterSeen = seen({meshV, meshF, true, false, true});
+  for (int i = 0; i < kMaterials; i++) {
+    const bool clear = i == static_cast<int>(Material::Water) || i == static_cast<int>(Material::Haze);
+    Recipe r{meshV, meshF, true, !clear, clear};
+    r.material = i;
+    pMesh[i] = build(r), pMeshSeen[i] = seen(r);
+  }
   Tyra::Platform::Pc::doing("building the shaders: shadows, grass, sky");
   pShadow = build({meshV, shadowF, true, true, false, VK_CULL_MODE_NONE,
                    Recipe::ShadowTarget});
@@ -934,6 +959,7 @@ void prepare() {
       mirrorBuf[i][k] = hostBuf(sizeof(SceneBlock), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
       mirrorSet[i][k] = newSet(sceneLayout);
       bindBuffer(mirrorSet[i][k], 0, mirrorBuf[i][k].buffer, sizeof(SceneBlock));
+      bindImage(mirrorSet[i][k], kHashAt, nearest, hashes.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
       for (uint32_t q = 0; q < kMirrorPictures; q++) {  // no mirrors in mirrors
         const auto set = k == 0 ? sceneSet[i] : VK_NULL_HANDLE;
         for (VkDescriptorSet s : {mirrorSet[i][k], set})
@@ -1291,7 +1317,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       counted.skipped += static_cast<int>(all.size() - total);
     }
     if (!total) continue;
-    const VkPipeline want = cascade >= 0 ? pShadow : eye.set ? (water ? pWaterSeen : pMeshSeen) : water ? pWater : pMesh;
+    const VkPipeline want = cascade >= 0 ? pShadow : (eye.set ? pMeshSeen : pMesh)[static_cast<int>(d.material)];
     if (want != bound) {
       vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, want);
       bound = want;
@@ -1345,7 +1371,7 @@ void drawMirrors(VkCommandBuffer cmd, int slot, const Eye& eye, bool pictures) {
       int own = 0;
       for (size_t v = 0; pictures && v < mirrorViews.size(); v++)
         if (!mirrorViews[v].water && mirrorViews[v].draw == k && mirrorViews[v].instance == i) own = static_cast<int>(v) + 1;
-      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, eye.set ? pMeshSeen : pMesh);
+      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, (eye.set ? pMeshSeen : pMesh)[static_cast<int>(d.material)]);
       const VkDescriptorSet sets[2] = {eye.set ? eye.set : sceneSet[slot],
                                        d.surface >= 0 ? paints[static_cast<size_t>(d.surface)].set : texs[static_cast<size_t>(d.texture < 0 ? whiteTex : d.texture)].paint};
       vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 0, nullptr);

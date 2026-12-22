@@ -53,8 +53,8 @@ void main() {
   }
   if (d.y > 0.01) {
     vec2 u = d.xz / (d.y + 0.12) * 1.5 + s.eye.w * vec2(0.006, 0.003);
-    float a = fbm(u + 0.35 * fbm(u * 2.0));
-    float b = fbm(u + s.sunDir.xz * 0.16 + 0.35 * fbm(u * 2.0));
+    float bent = 0.35 * fbm(u * 2.0);
+    float a = fbm(u + bent), b = fbm(u + s.sunDir.xz * 0.16 + bent);
     float cover = smoothstep(mix(0.51, 0.05, s.sunColor.w), mix(0.70, 0.40, s.sunColor.w), a) * smoothstep(0.01, 0.16, d.y);
     vec3 cloud = mix(s.cloudColor.rgb * vec3(0.53, 0.61, 0.79), s.cloudColor.rgb,
                      clamp(0.55 + (a - b) * 5.0, 0.0, 1.0));
