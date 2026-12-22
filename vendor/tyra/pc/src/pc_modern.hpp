@@ -237,6 +237,11 @@ struct Scene {
   float rays = 1.0F;     // sunlight streaming past trees and roofs, 0..1
   float beams = 1.0F;    // sun and lamps lighting up the mist, with shadows in it
   float fade = 0.22F;   // the part of a distance spent changing; 0 = at once
+  /** Leaves between the eye and the player thin out, this many metres round the
+   * player's middle (a metre above Scene::player), and so do those right before
+   * the eye. 0 = they hide whoever stands behind them. Shadows and mirrors keep
+   * all leaves. */
+  float clearView = 0.0F;
   bool hide = true;     // leave out what is behind the shapes given to hide()
   /** The time of year, each 0..1 and all 0 by default: fresh green and more
    * flowers, turning leaves and straw, leaves fallen from the trees, and snow

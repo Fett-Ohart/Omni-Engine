@@ -39,7 +39,8 @@ layout(set = SCENE_SET, binding = 0, std140) uniform SceneBlock {
                      // z = how much the land gives back its own colour
   vec4 wind;       // which way and how hard it blows, and how far it has blown
   vec4 sea;        // modern_sea.glsl: a spot on the line where it begins, and the way out from there
-  vec4 seaMore;    // x = how high its waves stand, metres; yz = which way they run
+  vec4 seaMore;    // x = how high its waves stand, metres; yz = which way they run,
+                   // w = Scene::clearView
   vec4 around;     // where the picture of all that lies round was taken; w = how much it counts,
                    // 0..1, or -1 while drawing that picture
   vec4 paint;      // of the sky: clouds in heaps, in streaks, a rainbow, northern lights

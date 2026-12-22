@@ -2740,7 +2740,7 @@ void render(const Scene& sc) {
   set4(b.sea, sc.sea.x, sc.sea.z, sc.sea.out[0], sc.sea.out[1]);
   float runs[2];
   seaWays(sc.sea, runs);
-  set4(b.seaMore, std::max(sc.sea.high, 0.0F), runs[0], runs[1], 0);
+  set4(b.seaMore, std::max(sc.sea.high, 0.0F), runs[0], runs[1], std::max(sc.clearView, 0.0F));
   // Every lamp near enough to matter, once the light goes or where it never
   // came, and for each square of the world the ones that reach it.
   static LampMap lamps;

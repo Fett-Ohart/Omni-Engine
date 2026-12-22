@@ -269,6 +269,7 @@ void main() {
   if (p.skin >= 0) celNow = s.cel.y;
   else if ((MATERIAL == 0 && p.wind == 0.0) || MATERIAL == 4 || MATERIAL == 7) celNow = s.cel.x;
   fade(vColor.a);
+  if (MATERIAL == 2) clearView(vWorld);
   vec3 view = normalize(s.eye.xyz - vWorld);
   if (MATERIAL == 6) {  // one particle, see Card in pc_modern.hpp
     outColor = haze(vUV * 2.0 - 1.0, vNormal.x, vNormal.y, vNormal.z > 0.5, view);
