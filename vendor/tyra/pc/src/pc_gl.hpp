@@ -62,6 +62,7 @@ enum : GLenum {
   GL_PACK_ALIGNMENT = 0x0D05,
   GL_UNPACK_ALIGNMENT = 0x0CF5,
   GL_STENCIL_BUFFER_BIT = 0x0400,
+  GL_SCISSOR_TEST = 0x0C11,
   GL_STENCIL_TEST = 0x0B90,
   GL_EQUAL = 0x0202,
   GL_NOTEQUAL = 0x0205,
@@ -80,6 +81,7 @@ enum : GLenum {
 #define TYRA_PC_GL_FUNCS(X)                                                  \
   X(void, ClearColor, (GLfloat, GLfloat, GLfloat, GLfloat))                  \
   X(void, Clear, (GLbitfield))                                               \
+  X(void, Scissor, (GLint, GLint, GLsizei, GLsizei))                         \
   X(void, Viewport, (GLint, GLint, GLsizei, GLsizei))                        \
   X(void, Enable, (GLenum))                                                  \
   X(void, Disable, (GLenum))                                                 \

@@ -5621,7 +5621,11 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 29
-#define TYRAX_VERSION_PATCH 0
+#define TYRAX_VERSION_PATCH 1
+// 2.29.1 (Omni): split screen on PC, Xbox and PS3 (docs/multiplayer.md): the
+// engine's RendererCoreSplitView asks the platform, Platform::Pc::splitView,
+// where it drew both halves over each other. Nothing generated changes; PS2
+// machine code is the same. No format change.
 // 2.29.0 (Omni): the PS3 target, an experiment (docs/ps3-target.md): the layer in
 // vendor/tyra/ps3 and its kit, tools/ps3/setup.sh. Generated code asks
 // Info::getTotalRAM() for the HUD's MEM total (32 everywhere but the PS3) and

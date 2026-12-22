@@ -100,6 +100,7 @@ struct RenderTarget {
 std::unordered_map<unsigned int, RenderTarget> renderTargets;
 std::unordered_map<const Texture*, unsigned int> shownTargets;
 int targetSize = 0;
+int splitHalf = -1;  // splitView: 0 top, 1 bottom, -1 the whole frame
 int shownTexW = 0, shownTexH = 0;
 GLint uModel = -1, uViewProj = -1, uScale = -1, uLit = -1, uTextured = -1,
       uLightDirs = -1, uLightCols = -1, uSingleColor = -1, uUseSingle = -1,
@@ -373,10 +374,31 @@ float initWindow(RendererCore* core) {
   return windowAspect();
 }
 
-void beginFrame(RendererCore*, const Color& clear) {
+/** The frame's raster window: all of it, or splitView's half. OpenGL counts
+ * rows from the bottom. */
+static void frameWindow() {
   int w = 0, h = 0;
   glfwGetFramebufferSize(gWindow, &w, &h);
-  glViewport(0, 0, w, h);
+  if (splitHalf < 0) {
+    glDisable(GL_SCISSOR_TEST);
+    glViewport(0, 0, w, h);
+    return;
+  }
+  const int half = h / 2;
+  glViewport(0, splitHalf == 0 ? h / 4 : -(h / 4), w, h);
+  glScissor(0, splitHalf == 0 ? h - half : 0, w, splitHalf == 0 ? half : h - half);
+  glEnable(GL_SCISSOR_TEST);
+}
+
+void splitView(int half) {
+  Vif1Queue::beforeForeignWork();  // recorded draws belong to the last half
+  splitHalf = half;
+  if (targetSize == 0) frameWindow();
+}
+
+void beginFrame(RendererCore*, const Color& clear) {
+  splitHalf = -1;
+  frameWindow();
   glClearColor(clear.r / 255.0F, clear.g / 255.0F, clear.b / 255.0F, 1.0F);
   glDepthMask(1);
   glStencilMask(0xFF);
@@ -414,6 +436,7 @@ void beginTarget(Texture* target, unsigned int address,
   }
   if (target) shownTargets[target] = shownAddress;
   glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+  glDisable(GL_SCISSOR_TEST);  // splitView's
   glViewport(0, 0, size, size);
   targetSize = size;
   if (doClear) {
@@ -431,9 +454,7 @@ void beginTarget(Texture* target, unsigned int address,
 void endTarget() {
   Vif1Queue::beforeForeignWork();  // the target's draws land in the target
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  int w = 0, h = 0;
-  glfwGetFramebufferSize(gWindow, &w, &h);
-  glViewport(0, 0, w, h);
+  frameWindow();
   targetSize = 0;
 }
 

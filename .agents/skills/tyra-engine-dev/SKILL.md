@@ -483,7 +483,8 @@ between halves with `renderer3D.update(cam2)` (the pipelines read
 view/frustum lazily per mesh) and must run animation advance/skinning only
 in the FIRST half (see the generated game's `splitSecondPass`). Mind the
 interplay: any bracket that restores a full-screen raster (env map!) must
-not run inside a split half. And a **quiet-halt
+not run inside a split half. Off the PS2 the platform does it
+(`Platform::Pc::splitView`, references/renderer-features.md). And a **quiet-halt
 assert** (`debug/debug.hpp` `TyraDebug::trap`): a failed `TYRA_ASSERT` /
 `TYRA_TRAP` no longer runs upstream's `init_scr()` + infinite `scr_printf` loop
 that seized the whole screen; it still prints the dump to the console / host

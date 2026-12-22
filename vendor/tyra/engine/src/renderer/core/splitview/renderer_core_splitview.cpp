@@ -10,6 +10,7 @@
 # queued by the static pipeline is finished before this code takes the channel
 # (renderer/core/paths/path1/vif1_queue.hpp).
 # Modified by TyraX: GIF-channel sends pass path3Fence() first.
+# Modified by Omni: off the PS2 the platform moves its own raster window.
 */
 
 #include "renderer/core/paths/path1/frame_submission.hpp"
@@ -22,6 +23,9 @@
 #include <gs_psm.h>
 #include "renderer/core/splitview/renderer_core_splitview.hpp"
 #include "debug/debug.hpp"
+#if defined(TYRA_PC)
+#include "platform/pc.hpp"
+#endif
 
 namespace Tyra {
 
@@ -97,6 +101,9 @@ void RendererCoreSplitView::prepareBeginPackets() {
 }
 
 void RendererCoreSplitView::begin(const int& half) {
+#if defined(TYRA_PC)
+  Platform::Pc::splitView(half);
+#else
   if (beginPackets[0] == nullptr) prepareBeginPackets();
 
   // Queued on VIF1 behind everything already submitted (the previous half's
@@ -105,9 +112,13 @@ void RendererCoreSplitView::begin(const int& half) {
   // the next half's first mesh is packaged, it has drained.
   frameWaitVif();
   frameSendPacket(beginPackets[half], DMA_CHANNEL_VIF1, true);
+#endif
 }
 
 void RendererCoreSplitView::end() {
+#if defined(TYRA_PC)
+  Platform::Pc::splitView(-1);
+#else
   // Drain the last half's PATH1 stream before widening the raster back out -
   // late triangles would otherwise escape their half. This one stays a CPU
   // handshake: the HUD/menus/post-fx that follow arrive over PATH3, which a
@@ -133,6 +144,7 @@ void RendererCoreSplitView::end() {
   path3Fence();  // Modified by TyraX: path3_fence.hpp
   frameSendPacket(endPacket, DMA_CHANNEL_GIF, true);
   frameWaitFinish();
+#endif
 }
 
 }  // namespace Tyra

@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.29.1
+
+- **Split screen works on PC, Xbox and PS3.** A two-player game drew both players' views on top of each other there; each now has its own half, as on the PS2. Seen on PC and in the PS3 emulator; built for Xbox but not tried on one. Scenes in the Modern look are not split yet. Build the game again to get it.
+
 ## 2.29.0
 
 - **An experiment: games made in Omni can be built for the PlayStation 3**, with the open-source PSL1GHT kit: *Build > Build for PS3*, or `--build-ps3`, on Linux ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/ps3-target.md)). The showcase and other examples run in the RPCS3 emulator with animation, sound and the controller. It has not been tried on a real console yet. PS2, Xbox and PC games are not affected.

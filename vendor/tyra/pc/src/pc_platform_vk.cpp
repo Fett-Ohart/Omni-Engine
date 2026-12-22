@@ -158,6 +158,7 @@ Frame frames[kFrames];
 int frameIndex = 0;
 bool recording = false;
 bool rendering = false;
+int splitHalf = -1;  // splitView: 0 top, 1 bottom, -1 the whole frame
 
 VkSwapchainKHR swapchain = VK_NULL_HANDLE;
 std::vector<VkImage> swapImages;
@@ -859,6 +860,31 @@ void stopRendering() {
   rendering = false;
 }
 
+// The raster window of the current target: all of it, or splitView's half of
+// the frame.
+void setWindow(VkCommandBuffer cmd) {
+  const Target& t = *target;
+  // The shaders make OpenGL's y-up picture. The frame is flipped by a
+  // viewport of negative height; a render target is not, because OpenGL
+  // keeps its row 0 at y = -1 too and it is sampled that way.
+  const float w = static_cast<float>(t.w), h = static_cast<float>(t.h);
+  VkViewport vp{0, 0, w, h, 0.0F, 1.0F};
+  VkRect2D clip{{0, 0},
+                {static_cast<uint32_t>(t.w), static_cast<uint32_t>(t.h)}};
+  if (&t == &mainTarget) {
+    vp = {0, h, w, -h, 0.0F, 1.0F};
+    if (splitHalf >= 0) {
+      const int half = t.h / 2;
+      vp.y += static_cast<float>(splitHalf == 0 ? -(t.h / 4) : t.h / 4);
+      clip.offset.y = splitHalf == 0 ? 0 : half;
+      clip.extent.height =
+          static_cast<uint32_t>(splitHalf == 0 ? half : t.h - half);
+    }
+  }
+  vkCmdSetViewport(cmd, 0, 1, &vp);
+  vkCmdSetScissor(cmd, 0, 1, &clip);
+}
+
 // Opens the current target for drawing, clearing it if that is due.
 VkCommandBuffer startRendering() {
   VkCommandBuffer cmd = commands();
@@ -893,15 +919,7 @@ VkCommandBuffer startRendering() {
   ri.pStencilAttachment = &d;
   vkCmdBeginRendering(cmd, &ri);
   rendering = true;
-  // The shaders make OpenGL's y-up picture. The frame is flipped by a
-  // viewport of negative height; a render target is not, because OpenGL
-  // keeps its row 0 at y = -1 too and it is sampled that way.
-  const float w = static_cast<float>(t.w), h = static_cast<float>(t.h);
-  const VkViewport vp = &t == &mainTarget
-                            ? VkViewport{0, h, w, -h, 0.0F, 1.0F}
-                            : VkViewport{0, 0, w, h, 0.0F, 1.0F};
-  vkCmdSetViewport(cmd, 0, 1, &vp);
-  vkCmdSetScissor(cmd, 0, 1, &ri.renderArea);
+  setWindow(cmd);
   return cmd;
 }
 
@@ -1339,7 +1357,14 @@ float initWindow(RendererCore* core) {
   return windowAspect();
 }
 
+void splitView(int half) {
+  Vif1Queue::beforeForeignWork();  // recorded draws belong to the last half
+  splitHalf = half;
+  if (rendering) setWindow(frames[frameIndex].cmd);
+}
+
 void beginFrame(RendererCore*, const Color& clear) {
+  splitHalf = -1;
   stopRendering();
   if (!recording) resizeIfNeeded();
   target = &mainTarget;
