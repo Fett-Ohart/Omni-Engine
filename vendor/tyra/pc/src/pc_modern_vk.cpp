@@ -349,6 +349,7 @@ int whiteTex = -1;
 VkDescriptorSet landPaint;
 VkDescriptorSet paintSet(const Surface& p);
 int msaa = 4;
+bool standardCorners = false;  // the samples of a dot lie where Vulkan says they usually do
 
 Img makeImg(uint32_t w, uint32_t h, uint32_t mips, uint32_t layers,
             VkSampleCountFlagBits samples, VkFormat format,
@@ -1032,6 +1033,7 @@ void prepare() {
   const VkSampleCountFlags can = props.limits.framebufferColorSampleCounts &
                                  props.limits.framebufferDepthSampleCounts;
   if ((msaa != 2 && msaa != 4 && msaa != 8) || !(can & msaa)) msaa = 1;
+  standardCorners = props.limits.standardSampleLocations;
 
   pool = makePool();
   constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kPatchesAt = kHashAt + 1, kSceneBindings = kAroundAt + 1;
@@ -3059,6 +3061,14 @@ void render(const Scene& sc) {
     ri.pColorAttachments = &to, ri.pDepthAttachment = &deep;
     vkCmdBeginRendering(cmd, &ri);
     view(cmd, drawW, drawH, true);
+    if (standardCorners && msaa > 1) {
+      // The depth is that of each dot's first sample. Drawn so that this one
+      // lies in the middle of the dot, every dot with a body's depth gets its
+      // way, also on the rim.
+      const float x = msaa == 2 ? 0.75F : msaa == 4 ? 0.375F : 0.5625F, y = msaa == 2 ? 0.75F : msaa == 4 ? 0.125F : 0.3125F;
+      const VkViewport v{0.5F - x, static_cast<float>(drawH) + 0.5F - y, static_cast<float>(drawW), -static_cast<float>(drawH), 0, 1};
+      vkCmdSetViewport(cmd, 0, 1, &v);
+    }
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pWays);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, wayLayout, 0, 1, &sceneSet[slot], 0, nullptr);
     std::map<std::pair<int, int>, Stood> now_;
