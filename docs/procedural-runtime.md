@@ -383,7 +383,9 @@ A shared VU1 decoder expands the streams and jumps to the stock cull or
 clip entry inside the same kick. If that decoder does not fit in micro memory or the
 draw cannot use it, the EE expands one slice into the existing qbuffer pool.
 The 32-bit layout always uses that EE route. The runtime releases the
-expanded geometry after packing. Set `CFLAGS += -DTYRAX_PACKED_PROCEDURAL=0`
+expanded geometry after packing. Only the PS2 packs: on PC, Xbox and PS3
+`canPackGeometry` answers no and the arrays stay.
+Set `CFLAGS += -DTYRAX_PACKED_PROCEDURAL=0`
 to compare with ordinary storage. In a test build,
 `Tyra::StaPipPackedMesh::setVuDecodeEnabled(false)` selects EE decoding of
 the same quantized mesh at runtime.

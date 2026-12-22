@@ -5,6 +5,8 @@
 # Licensed under Apache License 2.0
 */
 
+#include <cstring>
+
 #include "renderer/rt/vu0_raytracer.hpp"
 
 namespace Tyra {
@@ -38,12 +40,14 @@ void Vu0Raytracer::trace(const Vec4&, const Vec4&, const Vec4&, u32* out,
                          int size) {
   for (int y = 0; y < size; y++) {
     const float t = size > 1 ? (float)y / (float)(size - 1) : 0.0F;
-    u32 c = 0x80000000u;
+    // Bytes in the texture's order (R, G, B, A), whichever end the console
+    // keeps first in a number.
+    u8 c[4] = {0, 0, 0, 0x80};
     for (int k = 0; k < 3; k++) {
       const u32 v = (u32)(skyTop[k] + (skyBot[k] - skyTop[k]) * t);
-      c |= (v > 255 ? 255 : v) << (8 * k);
+      c[k] = (u8)(v > 255 ? 255 : v);
     }
-    for (int x = 0; x < size; x++) out[y * size + x] = c;
+    for (int x = 0; x < size; x++) std::memcpy(&out[y * size + x], c, 4);
   }
 }
 void Vu0Raytracer::kickRowAndWait() {}

@@ -1044,7 +1044,9 @@ bool TerrainGame::roadStreamOpenFile() {
   sema.wait_threads = 0;
   rsIoSema_ = CreateSema(&sema);
   void* gp = nullptr;
+#if !defined(TYRA_PC)  // only the PS2's threads carry a global pointer
   asm volatile("move %0, $gp" : "=r"(gp));
+#endif
   ee_thread_t th;
   memset(&th, 0, sizeof(th));
   th.func = reinterpret_cast<void*>(&TerrainGame::roadStreamIoMain);
@@ -1081,6 +1083,7 @@ void TerrainGame::roadStreamIoMain(void* self) {
     const u32 t0 = profTicks();
     const bool read = rsReadRange(g->rsFd_, s->at, s->bytes, s->buf);
     const bool good = read && RsFile::sum(s->buf, s->bytes, RsFile::kSeed) == s->sum;
+    if (good) TYRA_FROM_FILE4(s->buf, s->bytes / 4);  // rows are 4-byte numbers
     s->ticks = profTicks() - t0;
     s->state = !read ? 4 : (good ? 3 : 5);
   }
@@ -1103,6 +1106,7 @@ unsigned char* TerrainGame::roadStreamReadNow(int fi) {
   for (int attempt = 0; attempt < 3 && !good; ++attempt) {
     read = rsReadRange(rsFd_, d.at, d.bytes, buf);
     good = read && RsFile::sum(buf, d.bytes, RsFile::kSeed) == d.sum;
+    if (good) TYRA_FROM_FILE4(buf, d.bytes / 4);  // rows are 4-byte numbers
   }
   rsNowTicks_ += profTicks() - t0;
   ++rsNowReads_;
