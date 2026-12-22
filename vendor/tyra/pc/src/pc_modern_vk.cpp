@@ -333,7 +333,7 @@ VkDescriptorSet mirrorSet[kFrameSlots][kMirrorPictures + 1];
 Img aroundPic, aroundDepth, aroundCube, noCube;  // one side while it is drawn, and all six
 VkImageView aroundTop;
 int aroundSide = 0, aroundMips = 1;
-constexpr int kMaterials = static_cast<int>(Material::Clear) + 1;
+constexpr int kMaterials = static_cast<int>(Material::Stream) + 1;
 VkPipeline pMesh[kMaterials], pMeshSeen[kMaterials];  // one for each material
 VkPipeline pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
 VkPipeline pFirst, pFirstHoled, pFirstSeen;  // the depth alone, see Scene::depthFirst
@@ -1162,7 +1162,7 @@ void prepare() {
   make(pDoor, door);
   const auto seen = [](Recipe r) { return r.mirrored = true, r; };
   for (int i = 0; i < kMaterials; i++) {
-    const bool clear = i == static_cast<int>(Material::Water) || i == static_cast<int>(Material::Haze) || i == static_cast<int>(Material::Clear);
+    const bool clear = i == static_cast<int>(Material::Water) || i == static_cast<int>(Material::Haze) || sheer(static_cast<Material>(i));
     Recipe r{meshV, meshF, true, !clear, clear};
     r.material = i;
     make(pMesh[i], r), make(pMeshSeen[i], seen(r));
@@ -1546,7 +1546,7 @@ void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, Choic
   to_.total = 0, to_.hidden = 0;
   const Group& group = groups[d.instances];
   const auto& all = group.list;
-  const bool seeThrough = d.material == Material::Water || d.material == Material::Haze || d.material == Material::Clear;
+  const bool seeThrough = d.material == Material::Water || d.material == Material::Haze || sheer(d.material);
   if (all.empty() || (eye.round && !d.around) || d.material == Material::Mirror || (cascade >= 0 && (!d.shadow || seeThrough)) || (!eye.water && d.material == Material::Water)) return;
   // Small things stop being drawn past a range: the one asked for, or else
   // where they are smaller than a dot of the picture. Nor does what is smaller
@@ -1710,21 +1710,21 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       }
     }
     const bool land = d.material == Material::Land || d.material == Material::Terrain;
-    order.push_back({cascade >= 0 || (water && d.material != Material::Clear) ? 0 : land ? 1e9F : d.skin >= 0 ? 0 : near, n});
+    order.push_back({cascade >= 0 || (water && !sheer(d.material)) ? 0 : land ? 1e9F : d.skin >= 0 ? 0 : near, n});
   }
   // What is seen through, the furthest first, before smoke and sparks.
   if (water) {
     const auto rank = [](const auto& a) {
       const Material m = draws[a.second].material;
-      return m == Material::Haze ? 1e9F : m == Material::Clear ? 1e8F - a.first : -1.0F;
+      return m == Material::Haze ? 1e9F : sheer(m) ? 1e8F - a.first : -1.0F;
     };
-    if (std::any_of(order.begin(), order.end(), [](const auto& a) { return draws[a.second].material == Material::Clear; }))
+    if (std::any_of(order.begin(), order.end(), [](const auto& a) { return sheer(draws[a.second].material); }))
       std::stable_sort(order.begin(), order.end(), [&](const auto& a, const auto& c) { return rank(a) < rank(c); });
   }
   if (cascade < 0 && !water && eye.cull) std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& c) { return a.first < c.first; });
   for (const auto& [away, n] : order) {
     const Draw& d = draws[n];
-    const bool isWater = d.material == Material::Water || d.material == Material::Haze || d.material == Material::Clear;
+    const bool isWater = d.material == Material::Water || d.material == Material::Haze || sheer(d.material);
     if (cascade >= 0 ? (!d.shadow || isWater) : isWater != water || d.material == Material::Mirror) continue;
     if (!eye.water && d.material == Material::Water) continue;
     const auto& all = groups[d.instances].list;
@@ -1750,7 +1750,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
                  {look.roughness, look.metal, look.sheen, look.through},
                  {look.bumps, look.brush, worn < 0 ? worn : look.moss, look.glowing},
                  {look.tint[0], look.tint[1], look.tint[2], look.normal >= 0 ? 1.0F : 0.0F}};
-    const bool twice = first && d.material != Material::Clear;
+    const bool twice = first && !sheer(d.material);
     const int color = d.surface >= 0 ? paints[d.surface].s.color : d.texture;
     const bool holed = d.material == Material::Leaves || (d.material == Material::Plain && color >= 0 && texs[static_cast<size_t>(color)].holes);
     if (!twice) ready(want, sets, p);
@@ -1759,7 +1759,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       if (kept[level].empty()) continue;
       const Mesh& m = meshes[level ? d.lod[level - 1].mesh : d.mesh];
       const size_t begin = streamUsed;
-      if (d.material == Material::Clear) std::reverse(kept[level].begin(), kept[level].end());
+      if (sheer(d.material)) std::reverse(kept[level].begin(), kept[level].end());
       for (const Kept& k : kept[level]) {
         out[streamUsed] = *k.at;
         out[streamUsed++].tint[3] = k.shown;

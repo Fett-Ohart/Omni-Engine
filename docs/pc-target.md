@@ -191,6 +191,14 @@ validation layers.
   deeper blue sky, stronger sun and darker shade; clouds take it back, nights
   stay the same. `Scene::paleNight` lightens the shade of a night, for a fight
   under storm clouds where one has to see what is coming.
+- **Running water.** `Material::Stream` is a sheet of water that goes somewhere:
+  a brook, rapids, a waterfall. The game makes the mesh; u = metres across, v =
+  seconds since the water set out, so where it runs faster its pattern is drawn
+  out by itself. Vertex colours say the rest: red 0 in the middle to 1 at the
+  rim, where it frays; green how wild, 0 a calm brook to 1 white water; blue
+  how deep, metres / 2. Seen from both sides, sorted
+  with glass, no shadow, never solid. Two sheets one before the other make a
+  fall one can look into; spray is `makeCard()` puffs.
 - **Painted skies.** Four dials of `Scene`, 0 to 1 and off by default: `heaps`
   = tall clouds standing over the horizon, lit from the sun's side and coloured
   by a low sun; `streaks` = thin ones high up, along `Scene::wind`; `rainbow` =

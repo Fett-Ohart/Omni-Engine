@@ -201,6 +201,42 @@ vec4 haze(vec2 q, float opacity, float which, bool shining, vec3 view) {
   return vec4(air(c, vWorld) * a, a);
 }
 
+// Water that runs, see Material::Stream.
+vec4 stream(vec3 n, vec3 view) {
+  float rim = vColor.r, wild = vColor.g, depth = vColor.b * 2.0;
+  // Everything on it goes with it: `q.y` stays the same for one drop of it.
+  vec2 q = vec2(vUV.x, vUV.y - s.eye.w);
+  float wide = fbm(vec2(q.x * 1.3 + 7.0, q.y * 1.1)), thin = fbm(vec2(q.x * mix(3.0, 5.5, wild), q.y * 2.3 + wide)), hair = noise(vec2(q.x * 17.0, q.y * 5.0));
+  float strands = wide * 0.45 + thin * 0.60 + (hair - 0.5) * 0.16 * wild;
+  // It comes down in bunches, not as one curtain.
+  float bunch = noise(vec2(q.x * 1.9 + 3.0, q.y * 2.6)) - 0.5;
+  strands = mix(strands, 0.5 + (strands - 0.5) * 1.9 + bunch * 0.42, wild);
+  float e = 0.06, bx = fbm(vec2((q.x + e) * mix(3.0, 5.5, wild), q.y * 2.3 + wide)) - thin, bz = fbm(vec2(q.x * mix(3.0, 5.5, wild), (q.y + e) * 2.3 + wide)) - thin;
+  vec3 across = normalize(cross(vec3(0.0, 1.0, 0.001), abs(n.y) > 0.99 ? vec3(1, 0, 0) : n)), down = cross(n, across);
+  n = normalize(n - (across * bx + down * bz) * mix(1.6, 3.2, wild));
+  float shadow = sunlight(vWorld, vNormal), dark = darkness(vWorld);
+  float day = (mix(0.05, 0.45, s.world.z) + 0.75 * shadow * min(s.sunColor.g * 0.5, 1.0)) * mix(1.0, 0.15, dark);
+  vec3 body = mix(vec3(0.22, 0.52, 0.50), vec3(0.05, 0.24, 0.29), smoothstep(0.1, 1.2, depth)) * mix(1.0, 0.62, wild) * day;
+  vec3 r = reflect(-view, n);
+  r.y = abs(r.y);
+  float f = (0.04 + 0.96 * pow(1.0 - abs(dot(n, view)), 5.0)) * (1.0 - 0.75 * wild);
+  vec3 c = mix(body, sky(r) * mix(1.0, 0.1, dark), f);
+  c += s.sunColor.rgb * pow(max(dot(r, s.sunDir.xyz), 0.0), 180.0) * 1.6 * shadow * (1.0 - 0.7 * wild);
+  // White where it is stirred up: a few threads on a brook, nearly all of a fall.
+  float from = mix(0.74, 0.24, wild), soft = mix(0.05, 0.42, wild);
+  float foam = smoothstep(from, from + soft, strands + 0.10 * rim);
+  float drawnFoam = 0.45 * smoothstep(from + 0.02, from + 0.035, strands) + 0.55 * smoothstep(from + soft * 0.75, from + soft * 0.75 + 0.02, strands);
+  foam = mix(foam, drawnFoam, drawn() * 0.7);
+  // The white is not flat: its strands stand out, and light comes through it.
+  float relief = clamp(0.72 + (strands - 0.45) * 0.9 + dot(n, s.sunDir.xyz) * 0.22 * shadow, 0.45, 1.12);
+  vec3 onto, back;
+  lamps(n, r, vWorld, dark, onto, back);
+  vec3 white = mix(vec3(0.66, 0.82, 0.88), vec3(0.95, 0.99, 1.0), smoothstep(0.55, 1.0, relief)) * relief * day * 1.08;
+  c = mix(c, white, foam * 0.94) + (onto * 0.5 + back * 0.1) * mix(0.1, 0.8, foam);
+  float frays = smoothstep(1.0, mix(0.86, 0.50, wild), rim + (strands - 0.5) * mix(0.2, 1.1, wild));
+  float thick = clamp(mix(0.40 + depth * 0.7, 0.50, wild) + foam * 0.55, 0.0, 0.97) * frays * vColor.a;
+  return vec4(air(c, vWorld) * thick, thick);
+}
 void main() {
   if (kMirrored && dot(s.clip, vec4(vWorld, 1.0)) < 0.0) discard;
   // Trees sway in the wind, so their trunks count as plants.
@@ -213,6 +249,10 @@ void main() {
     return;
   }
   vec3 n = normalize(vNormal);
+  if (MATERIAL == 9) {
+    outColor = stream(gl_FrontFacing ? n : -n, view);
+    return;
+  }
   if (MATERIAL == 3) {  // water
     if (vColor.g > 0.5) {  // something dark just under the surface, soft towards its rim
       float deep = 0.62 * smoothstep(0.0, 0.8, vColor.b);

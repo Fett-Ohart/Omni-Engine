@@ -50,7 +50,15 @@ enum class Material : int {
    * With `through` 0 the picture's alpha says what is there: stains on a wall,
    * lace, a torn poster. Never solid, no shadow. */
   Clear,
+  /** Water that runs: brooks, rapids, waterfalls. The picture's place says how
+   * it goes: u = metres across, v = seconds since it set out, so where it is
+   * faster it is drawn out by itself. Vertex red = 0 in the middle to 1 at the
+   * rim, where it frays; green = how wild, 0 a calm brook to 1 white water;
+   * blue = how deep, metres / 2. Never solid, no shadow, seen from both sides. */
+  Stream,
 };
+/** Seen through, and drawn from the furthest to the nearest. */
+constexpr bool sheer(Material m) { return m == Material::Clear || m == Material::Stream; }
 
 /** What something is made of. Start from surfaceType() ("wood", "iron",
  * "fur"...), so everything called wood looks like the same wood, then set the
