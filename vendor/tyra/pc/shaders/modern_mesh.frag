@@ -13,6 +13,14 @@ layout(location = 2) in vec2 vUV;
 layout(location = 3) in vec4 vColor;
 layout(location = 0) out vec4 outColor;
 
+// The world as a mirror or the water shows it, `shift` screens beside the spot
+// being drawn. lod: how blurred.
+vec3 mirrored(int which, vec2 shift, float lod) {
+  vec4 size = s.mirrorSize[which];
+  vec2 uv = clamp(gl_FragCoord.xy * size.xy + shift * size.zw, vec2(0.002), size.zw);
+  lod = min(lod, s.mirrorMore.z);
+  return which == 0 ? textureLod(uMirror0, uv, lod).rgb : which == 1 ? textureLod(uMirror1, uv, lod).rgb : textureLod(uMirror2, uv, lod).rgb;
+}
 // A repeating picture at two sizes, so that the eye finds no pattern.
 vec3 paint(sampler2D from, vec2 at, float mixed) {
   vec3 a = texture(from, at).rgb, b = texture(from, mat2(0.80, 0.60, -0.60, 0.80) * at * 0.37 + 0.31).rgb;
@@ -121,9 +129,10 @@ vec4 haze(vec2 q, float opacity, float which, bool shining, vec3 view) {
 }
 
 void main() {
+  if (kMirrored && dot(s.clip, vec4(vWorld, 1.0)) < 0.0) discard;
   // Trees sway in the wind, so their trunks count as plants.
   if (p.skin >= 0) celNow = s.cel.y;
-  else if ((p.material == 0 && p.wind == 0.0) || p.material == 4) celNow = s.cel.x;
+  else if ((p.material == 0 && p.wind == 0.0) || p.material == 4 || p.material == 7) celNow = s.cel.x;
   fade(vColor.a);
   vec3 view = normalize(s.eye.xyz - vWorld);
   if (p.material == 6) {  // one particle, see Card in pc_modern.hpp
@@ -145,7 +154,8 @@ void main() {
     float hx = fbm((q + vec2(e, 0)) * 0.55 + flow) + 0.5 * fbm((q + vec2(e, 0)) * 1.7 - flow * 0.8);
     float hz = fbm((q + vec2(0, e)) * 0.55 + flow) + 0.5 * fbm((q + vec2(0, e)) * 1.7 - flow * 0.8);
     float fade = 1.0 / (1.0 + distance(vWorld, s.eye.xyz) * 0.02);
-    n = normalize(vec3((h0 - hx) / e * 0.16 * fade, 1.0, (h0 - hz) / e * 0.16 * fade));
+    fade *= 0.16 * s.mirrorMore.y;
+    n = normalize(vec3((h0 - hx) / e * fade, 1.0, (h0 - hz) / e * fade));
     float depth = max(vWorld.y - ground(vWorld.xz).x, 0.0);
     // Past the ground picture the mesh says how deep it is.
     vec2 off = abs(vWorld.xz - s.player.xz);
@@ -156,7 +166,20 @@ void main() {
     vec3 r = reflect(-view, n);
     r.y = abs(r.y);
     float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0);
-    vec3 c = mix(body, sky(r), f);
+    vec3 seen = sky(r);
+    if (s.mirrorMore.x >= 0.0) {
+      // What stands over the water, broken up by the waves: they stretch it
+      // towards the eye, and the higher they are the less of it is left.
+      int which = int(s.mirrorMore.x);
+      float rough = s.mirrorMore.y;
+      vec2 at = mirrorShift(n, vec3(0, 1, 0)) * 0.35;
+      seen = vec3(0.0);
+      for (int k = -2; k <= 2; k++) seen += mirrored(which, at + vec2(0.0, float(k) * 0.006 * rough), rough * 1.4) * (3.0 - abs(float(k)));
+      seen /= 9.0;
+      // Clearer than real water, which shows little from above.
+      f = 0.06 + 0.94 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 3.2);
+    }
+    vec3 c = mix(body, seen, f);
     c += s.sunColor.rgb * pow(max(dot(r, s.sunDir.xyz), 0.0), 350.0) * 3.0 * shadow;
     float foam = smoothstep(0.42, 0.05, depth + (fbm(q * 2.2 + flow) - 0.5) * 0.45);
     c = mix(c, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), foam * 0.75);
@@ -197,7 +220,7 @@ void main() {
     albedo *= mix(0.55, 1.0, orm.r);
     if (p.tint.w > 0.5) n = normalize(mix(bumped(n, vWorld, vUV), n, flat_ * 0.6));
     if (!gl_FrontFacing) n = -n;
-    if (p.more.w > 0.0) glow = linear(texture(uGlow, vUV).rgb * p.tint.rgb) * p.more.w * mix(1.8, 1.0, s.world.z);
+    if (p.more.w > 0.0 && p.material != 7) glow = linear(texture(uGlow, vUV).rgb * p.tint.rgb) * p.more.w * mix(1.8, 1.0, s.world.z);
     vec3 a = abs(n);
     vec2 q = a.y > 0.6 ? vWorld.xz : a.x > a.z ? vWorld.zy : vWorld.xy;
     // Brush-like unevenness on plain-coloured things, so they aren't flat.
@@ -238,6 +261,16 @@ void main() {
     if (p.material != 1 && p.material != 5) m.rough = mix(m.rough, min(m.rough, 0.38), open);
   }
   float shadow = sunlight(vWorld, n);
+  if (p.material == 7 && p.more.w > 0.0) {  // a mirror with a picture of its own
+    vec3 even = normalize(vNormal);
+    vec2 at = mirrorShift(n, gl_FrontFacing ? even : -even) * 0.5;
+    vec3 seen = mirrored(int(p.more.w) - 1, at, m.rough * 5.0 - 0.25);
+    vec3 f0 = mix(vec3(0.05), albedo, m.metal);
+    vec3 f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0);
+    vec3 under = m.metal < 1.0 ? air(shade(albedo, n, vWorld, shadow, Stuff(1.0, 0.0, m.sheen, 0.0)), vWorld) * (1.0 - m.metal) : vec3(0.0);
+    outColor = vec4(mix(under, seen, f), 0.0);
+    return;
+  }
   // Alpha: may be given an outline (modern_tone.frag).
   outColor = vec4(air(shade(albedo, n, vWorld, shadow, m) + glow, vWorld), p.material == 0 && celNow > 0.6 ? 1.0 : 0.0);
   if (s.skyHorizon.w > 0.0) outColor.a *= 1.0 - 0.5 * fog(distance(vWorld, s.eye.xyz), vWorld.y - s.eye.y);

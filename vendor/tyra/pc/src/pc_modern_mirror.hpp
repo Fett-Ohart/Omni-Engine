@@ -1,0 +1,131 @@
+/*
+ * What a flat mirror or still water shows: the same world, seen by an eye that
+ * stands as far behind the surface as the real one stands in front of it. This
+ * part works out which surfaces get a picture of their own and what each sees;
+ * pc_modern_vk.cpp includes it, after its maths and its culling, and draws
+ * them before the scene.
+ */
+#pragma once
+
+namespace Tyra {
+namespace Platform {
+namespace Modern {
+namespace {
+
+
+
+struct MirrorView {
+  M4 viewProj;
+  V3 eye{};
+  float plane[4] = {};  // what lies behind it isn't drawn
+  float rect[4] = {1, 1, -1, -1};  // the part of the screen it covers, -1..1
+  bool water = false;
+  int w = 1, h = 1;  // dots its picture is drawn with
+  size_t draw = 0, instance = 0;  // which mirror, unless it is the water
+  float worth = 0;
+};
+std::vector<MirrorView> mirrorViews;
+
+V3 placed(const float* r, V3 q) {
+  return {r[0] * q.x + r[1] * q.y + r[2] * q.z + r[3], r[4] * q.x + r[5] * q.y + r[6] * q.z + r[7],
+          r[8] * q.x + r[9] * q.y + r[10] * q.z + r[11]};
+}
+float over(const float* plane, V3 q) { return plane[0] * q.x + plane[1] * q.y + plane[2] * q.z + plane[3]; }
+
+// Swaps the two sides of a plane.
+M4 reflection(const float* p) {
+  M4 r;
+  for (int c = 0; c < 4; c++)
+    for (int k = 0; k < 3; k++) r.m[c * 4 + k] -= 2 * p[k] * p[c];
+  return r;
+}
+
+// Grows the rectangle by where a box lands on the screen.
+void cover(float* rect, const M4& vp, const Mesh& m, const Instance& at) {
+  for (int k = 0; k < 8; k++) {
+    const V3 q = placed(at.rows, {m.centre.x + (k & 1 ? m.half.x : -m.half.x), m.centre.y + (k & 2 ? m.half.y : -m.half.y),
+                                  m.centre.z + (k & 4 ? m.half.z : -m.half.z)});
+    float s[4];
+    for (int c = 0; c < 4; c++) s[c] = vp.m[c] * q.x + vp.m[c + 4] * q.y + vp.m[c + 8] * q.z + vp.m[c + 12];
+    if (s[3] < 0.1F) {  // reaches past the eye: it may be anywhere
+      rect[0] = rect[1] = -1, rect[2] = rect[3] = 1;
+      return;
+    }
+    for (int c = 0; c < 2; c++) {
+      const float v = std::clamp(s[c] / s[3], -1.0F, 1.0F);
+      rect[c] = std::min(rect[c], v), rect[c + 2] = std::max(rect[c + 2], v);
+    }
+  }
+}
+
+// What a view may leave out: whatever is not seen through its own part of the
+// screen, and whatever is behind the surface.
+Sides sidesOf(const MirrorView& v) {
+  M4 part = v.viewProj;
+  for (int axis = 0; axis < 2; axis++) {
+    const float mid = (v.rect[axis] + v.rect[axis + 2]) / 2, half = std::max((v.rect[axis + 2] - v.rect[axis]) / 2, 1e-3F);
+    for (int c = 0; c < 4; c++) part.m[c * 4 + axis] = (part.m[c * 4 + axis] - mid * part.m[c * 4 + 3]) / half;
+  }
+  Sides s = sidesOf(part);
+  std::copy(v.plane, v.plane + 4, s.p[4]);
+  return s;
+}
+
+/** Picks the surfaces that get a picture: the water, and the mirrors that
+ * fill most of the screen. */
+void chooseMirrors(const Scene& sc, const M4& viewProj, const Eye& seen) {
+  mirrorViews.clear();
+  const int room = std::clamp(sc.mirrors, 0, kMirrorPictures);
+  if (sc.reflections <= 0 || !room) return;
+  MirrorView sea;
+  sea.water = true;
+  for (size_t d = 0; d < draws.size(); d++) {
+    const Draw& q = draws[d];
+    if (q.material != Material::Mirror && q.material != Material::Water) continue;
+    const Mesh& m = meshes[static_cast<size_t>(q.mesh)];
+    const auto& list = groups[static_cast<size_t>(q.instances)].list;
+    for (size_t i = 0; i < list.size(); i++) {
+      const Instance& at = list[i];
+      if (!inside(seen.sides, m, at) || (seen.hidden && behind(*seen.hidden, at, m, 0))) continue;
+      const V3 centre = placed(at.rows, m.centre);
+      if (q.material == Material::Water) {
+        if (std::fabs(centre.y - sc.water) < 0.01F && m.half.y < 0.01F) cover(sea.rect, viewProj, m, at);
+        continue;
+      }
+      if (!m.flat) continue;
+      const float* r = at.rows;
+      const V3 n = unit({r[0] * m.facing.x + r[1] * m.facing.y + r[2] * m.facing.z, r[4] * m.facing.x + r[5] * m.facing.y + r[6] * m.facing.z,
+                         r[8] * m.facing.x + r[9] * m.facing.y + r[10] * m.facing.z});
+      MirrorView v;
+      v.plane[0] = n.x, v.plane[1] = n.y, v.plane[2] = n.z, v.plane[3] = -dot(n, centre);
+      if (over(v.plane, seen.at) < 0.02F) continue;  // seen from behind
+      cover(v.rect, viewProj, m, at);
+      v.draw = d, v.instance = i;
+      // Without its picture a mirror looks broken, water only plain.
+      v.worth = 3 * (v.rect[2] - v.rect[0]) * (v.rect[3] - v.rect[1]);
+      if (v.worth > 0.002F) mirrorViews.push_back(v);
+    }
+  }
+  if (sea.rect[2] > sea.rect[0] && seen.at.y > sc.water + 0.02F) {
+    sea.plane[1] = 1, sea.plane[3] = -sc.water;
+    sea.worth = (sea.rect[2] - sea.rect[0]) * (sea.rect[3] - sea.rect[1]);
+    mirrorViews.push_back(sea);
+  }
+  std::stable_sort(mirrorViews.begin(), mirrorViews.end(), [](const auto& a, const auto& b) { return a.worth > b.worth; });
+  if (mirrorViews.size() > static_cast<size_t>(room)) mirrorViews.resize(static_cast<size_t>(room));
+  for (MirrorView& v : mirrorViews) {
+    v.viewProj = mul(viewProj, reflection(v.plane));
+    const float far = 2 * over(v.plane, seen.at);
+    v.eye = {seen.at.x - far * v.plane[0], seen.at.y - far * v.plane[1], seen.at.z - far * v.plane[2]};
+    // Waves and bumps look a little past the edge.
+    const float more = v.water ? 0.16F : 0.05F;
+    for (int k = 0; k < 2; k++) v.rect[k] = std::max(v.rect[k] - more, -1.0F), v.rect[k + 2] = std::min(v.rect[k + 2] + more, 1.0F);
+    // What stands in the water goes on a little below its surface.
+    v.plane[3] += v.water ? 0.04F : -0.004F;
+  }
+}
+
+}  // namespace
+}  // namespace Modern
+}  // namespace Platform
+}  // namespace Tyra

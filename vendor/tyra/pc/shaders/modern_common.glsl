@@ -24,12 +24,18 @@ layout(set = 0, binding = 0, std140) uniform SceneBlock {
   vec4 season;       // spring, autumn, leaves fallen, snow lying
   vec4 roof[8];      // x, z, half width, half depth
   vec4 roofMore[8];  // cosine and sine of its turn, height, 1 = in use
+  // What mirrors and water show (pc_modern_mirror.hpp).
+  vec4 clip;        // in a mirror's picture: the plane it stops at
+  vec4 mirrorSize[3];  // each picture: from gl_FragCoord to a place in it, and the last one used
+  vec4 mirrorMore;  // x = the water's picture or -1, y = waves, z = its smallest mip
   vec4 moon[2];      // where in the sky, how wide in radians (half)
   vec4 moonColor[2]; // w: 0 = new .. 1 = full
   vec4 moonLight;    // of the second one: it throws no shadows; w = moons in the sky
   vec4 night;        // x = how full of stars, 0..1; y = how much brighter the shade is
   vec4 wind;       // which way and how hard it blows, and how far it has blown
 } s;
+// Drawing what a mirror shows, not what the eye sees.
+layout(constant_id = 0) const bool kMirrored = false;
 layout(set = 0, binding = 1) uniform sampler2DArrayShadow uShadow;
 layout(set = 0, binding = 2) uniform sampler2D uGround;
 layout(set = 0, binding = 3, std430) readonly buffer Skins { mat4 joint[]; } skins;
@@ -38,6 +44,9 @@ layout(set = 0, binding = 3, std430) readonly buffer Skins { mat4 joint[]; } ski
 struct Lamp { vec4 at, color; };
 layout(set = 0, binding = 4, std430) readonly buffer Lamps { Lamp lamp[]; } all;
 layout(set = 0, binding = 5, std430) readonly buffer LampMap { uint of[]; } lampMap;
+layout(set = 0, binding = 6) uniform sampler2D uMirror0;
+layout(set = 0, binding = 7) uniform sampler2D uMirror1;
+layout(set = 0, binding = 8) uniform sampler2D uMirror2;
 layout(push_constant) uniform P {
   int skin;      // first joint, or -1
   int cascade;   // shadow map being drawn, or -1
@@ -129,7 +138,14 @@ float snowOn(vec3 w, vec3 n) {
 float sunlight(vec3 w, vec3 n) {
   float dist = distance(w, s.eye.xyz);
   int c = dist < s.cascade.x ? 0 : dist < s.cascade.y ? 1 : 2;
-  if (dist > s.cascade.z) return clouded(w);
+  // The shadow maps lie round the real eye; from a mirror's, take the closest
+  // that holds the spot.
+  if (kMirrored)
+    for (c = 0; c < 3; c++) {
+      vec2 at = abs((s.shadow[c] * vec4(w, 1.0)).xy);
+      if (max(at.x, at.y) < 0.97) break;
+    }
+  if (dist > s.cascade.z || c > 2) return clouded(w);
   vec4 q = s.shadow[c] * vec4(w + n * (0.04 + 0.12 * float(c)), 1.0);
   vec2 uv = q.xy * 0.5 + 0.5;
   float sum = 0.0;
@@ -228,6 +244,11 @@ vec3 shade(vec3 albedo, vec3 n, vec3 w, float shadow, Stuff m) {
 }
 vec3 shade(vec3 albedo, vec3 n, vec3 w, float shadow, float through) {
   return shade(albedo, n, w, shadow, Stuff(1.0, 0.0, 0.0, through));
+}
+// How far a surface turned a little from `flat_` moves what is seen in it.
+vec2 mirrorShift(vec3 n, vec3 flat_) {
+  vec4 q = s.viewProj * vec4(n - flat_, 0.0);
+  return vec2(q.x, -q.y);
 }
 // Fog is thickest at the water and half gone 25 metres up. `rise` = how much
 // higher the far end is. Returns how much of it is in the way, 0..1.

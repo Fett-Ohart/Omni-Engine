@@ -6,6 +6,7 @@ layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec4 vColor;
 layout(location = 0) out vec4 outColor;
 void main() {
+  if (kMirrored && dot(s.clip, vec4(vWorld, 1.0)) < 0.0) discard;
   vec3 n = normalize(vNormal);
   float shadow = sunlight(vWorld, n);
   vec3 c = shade(linear(vColor.rgb), n, vWorld, shadow, 0.3);
