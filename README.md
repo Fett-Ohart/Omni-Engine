@@ -70,7 +70,8 @@ things in it, wire up what happens in a visual graph, and press one key to play.
   </tr>
 </table>
 
-**A street in the Modern look**, by morning and by evening, drawn by Omni and not retouched.
+**A street in the Modern look**, by morning and by evening, not retouched. Drawn by a test build of the
+next Omni version, which adds the see-through glass in the lamps and windows.
 
 <sub>Scene: [Amazon Lumberyard Bistro](https://developer.nvidia.com/orca/amazon-lumberyard-bistro), Open Research Content Archive (ORCA), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: our own light and camera. The street was made by others and isn't part of a Rune Paw game. What is ours is the engine that draws it.</sub>
 
