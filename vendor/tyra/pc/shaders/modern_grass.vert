@@ -3,9 +3,9 @@
 #include "modern_common.glsl"
 // Grass with no vertex data: blade gl_InstanceIndex stands in a square patch
 // that follows the player, on a grid fixed to the world so nothing slides.
-layout(location = 0) out vec3 vWorld;
-layout(location = 1) out vec3 vNormal;
-layout(location = 2) out vec4 vColor;
+layout(location = 0) centroid out vec3 vWorld;
+layout(location = 1) centroid out vec3 vNormal;
+layout(location = 2) centroid out vec4 vColor;
 void main() {
   // The ring: how far it reaches, blades a side, and where it begins.
   float radius = p.look.x, inner = p.look.z;

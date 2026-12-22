@@ -917,7 +917,7 @@ void prepare() {
   pl.setLayoutCount = 2;
   pl.pSetLayouts = toneSets;
   const VkPushConstantRange small32{
-      VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 64};
+      VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 112};
   pl.pPushConstantRanges = &small32;
   check(vkCreatePipelineLayout(device(), &pl, nullptr, &toneLayout), "layout");
   layout = toneLayout;
@@ -2211,13 +2211,14 @@ void render(const Scene& sc) {
   blitMips(cmd, hdr.image, drawW, drawH, hdrMips);
   const auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
   const float* extra = nullptr;
+  uint32_t extraSize = 32;
   auto fullScreen = [&](VkPipeline p, VkDescriptorSet from, const float* four) {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 0,
                             1, &from, 0, nullptr);
     // Four numbers: the sizes. The first passes take more: `extra`.
     vkCmdPushConstants(cmd, toneLayout, stages, 0, 16, four);
-    if (extra) vkCmdPushConstants(cmd, toneLayout, stages, 16, 32, extra);
+    if (extra) vkCmdPushConstants(cmd, toneLayout, stages, 16, extraSize, extra);
     vkCmdDraw(cmd, 3, 1, 0, 0);
   };
   auto into = [&](Img& im, int w, int h, VkPipeline p, VkDescriptorSet from,
@@ -2243,6 +2244,7 @@ void render(const Scene& sc) {
   const float sizes[4] = {static_cast<float>(drawW), static_cast<float>(drawH),
                           static_cast<float>(width), static_cast<float>(height)};
   // Shade in corners and rays of sunlight, at half the size.
+  float sunU = 0.5F, sunV = 0.5F, sunThere = 0;
   {
     // Where the sun stands on the picture, and how much of it to show there.
     const float to[3] = {disc.x, disc.y, disc.z};
@@ -2255,6 +2257,8 @@ void render(const Scene& sc) {
       const float off = std::max({-u, u - 1, -v, v - 1, 0.0F});
       rays = sc.rays * (1 - sc.clouds) * std::clamp(1 - off / 0.45F, 0.0F, 1.0F);
     }
+    sunU = u, sunV = v;
+    sunThere = at[3] > 0.05F && isDay && std::max({-u, u - 1, -v, v - 1}) < 0 ? 1 - std::min(sc.clouds, 1.0F) : 0.0F;
     const float lens[8] = {tanY * aspect, tanY, nearAt, rays, u, v, rays, 0};
     const int halfW = std::max(width / 2, 1), halfH = std::max(height / 2, 1);
     const int partW = std::clamp(drawW / 2, 1, halfW), partH = std::clamp(drawH / 2, 1, halfH);
@@ -2266,9 +2270,12 @@ void render(const Scene& sc) {
   }
   // Low sun colours the rays most.
   const float strong = 0.16F + 0.30F * std::clamp(1 - disc.y * 1.6F, 0.0F, 1.0F);
-  const float finish[8] = {std::clamp(sc.corners, 0.0F, 1.0F), 1, std::clamp(sc.ink, 0.0F, 1.0F), 0,
-                           now.light[0] * strong, now.light[1] * strong, now.light[2] * strong, 0};
-  extra = finish;
+  float finish[24] = {std::clamp(sc.corners, 0.0F, 1.0F), 1, std::clamp(sc.ink, 0.0F, 1.0F), sunU,
+                      now.light[0] * strong, now.light[1] * strong, now.light[2] * strong, sunV};
+  std::memcpy(finish + 8, sc.grade, sizeof sc.grade);
+  finish[20] = nearAt / std::max(sc.focus, 0.1F), finish[21] = std::clamp(sc.blur, 0.0F, 1.0F);
+  finish[22] = std::clamp(sc.flare, 0.0F, 1.0F) * sunThere, finish[23] = 1 / aspect;
+  extra = finish, extraSize = sizeof finish;
   if (scale < 1.0F) {
     into(small, drawW, drawH, pToneSmall, toneSet, sizes);
     extra = nullptr;

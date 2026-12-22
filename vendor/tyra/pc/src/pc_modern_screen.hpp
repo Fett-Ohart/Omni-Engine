@@ -36,6 +36,7 @@ struct ScreenBatch {
 };
 std::vector<ScreenVertex> screenList;
 std::vector<ScreenBatch> screenBatches;
+Mood screenColours;
 
 // The letters of one font at one size, drawn at just that size to be sharp.
 struct FontPage {
@@ -91,7 +92,9 @@ int nextLetter(const std::string& s, size_t& k) {
 
 ScreenVertex inked(float x, float y, float u, float v, const float c[4], float part = 1) {
   ScreenVertex o{x, y, u, v, {}};
-  for (int k = 0; k < 4; k++) o.color[k] = static_cast<uint8_t>(std::clamp(c[k] * (k == 3 ? part : 1), 0.0F, 1.0F) * 255 + 0.5F);
+  const float* m = screenColours.m;
+  for (int k = 0; k < 3; k++, m += 4) o.color[k] = static_cast<uint8_t>(std::clamp(m[0] * c[0] + m[1] * c[1] + m[2] * c[2] + m[3], 0.0F, 1.0F) * 255 + 0.5F);
+  o.color[3] = static_cast<uint8_t>(std::clamp(c[3] * part, 0.0F, 1.0F) * 255 + 0.5F);
   return o;
 }
 void screenPut(int page, const ScreenVertex* v, uint32_t n) {
@@ -103,6 +106,47 @@ void screenPut(int page, const ScreenVertex* v, uint32_t n) {
 }
 
 }  // namespace
+
+void screenMood(const Mood& m) { screenColours = m; }
+
+Mood Mood::then(const Mood& n) const {
+  Mood r;
+  for (int y = 0; y < 3; y++)
+    for (int x = 0; x < 4; x++) {
+      r.m[y * 4 + x] = x == 3 ? n.m[y * 4 + 3] : 0;
+      for (int k = 0; k < 3; k++) r.m[y * 4 + x] += n.m[y * 4 + k] * m[k * 4 + x];
+    }
+  return r;
+}
+Mood Mood::part(float how) const {
+  Mood r;
+  for (int k = 0; k < 12; k++) r.m[k] += (m[k] - r.m[k]) * how;
+  return r;
+}
+Mood mood(float red, float green, float blue, float saturation, float contrast) {
+  const float tint[3] = {red, green, blue}, gray[3] = {0.299F, 0.587F, 0.114F};
+  Mood r;
+  for (int y = 0; y < 3; y++) {
+    for (int x = 0; x < 3; x++) r.m[y * 4 + x] = (gray[x] * (1 - saturation) + (x == y ? saturation : 0)) * tint[y] * contrast;
+    r.m[y * 4 + 3] = 0.5F * (1 - contrast);
+  }
+  return r;
+}
+// What somebody with that sight sees (Machado, Oliveira and Fernandes, 2009);
+// the difference they miss is put where they can see it.
+Mood tellApart(int kind, float strong) {
+  static const float seen[3][9] = {{0.152286F, 1.052583F, -0.204868F, 0.114503F, 0.786281F, 0.099216F, -0.003882F, -0.048116F, 1.051998F},
+                                   {0.367322F, 0.860646F, -0.227968F, 0.280085F, 0.672501F, 0.047413F, -0.011820F, 0.042940F, 0.968881F},
+                                   {1.255528F, -0.076749F, -0.178779F, -0.078411F, 0.930809F, 0.147602F, 0.004733F, 0.691367F, 0.303900F}};
+  static const float moved[2][9] = {{0, 0, 0, 0.7F, 1, 0, 0.7F, 0, 1}, {1, 0, 0.7F, 0, 1, 0.7F, 0, 0, 0}};
+  Mood r;
+  if (kind < 1 || kind > 3) return r;
+  const float *s = seen[kind - 1], *to = moved[kind == 3];
+  for (int y = 0; y < 3; y++)
+    for (int x = 0; x < 3; x++)
+      for (int k = 0; k < 3; k++) r.m[y * 4 + x] += to[y * 3 + k] * ((k == x ? 1.0F : 0.0F) - s[k * 3 + x]);
+  return r.part(strong);
+}
 
 float textWidth(const std::string& text, float px, bool bold) {
   const FontPage& p = fontPages[static_cast<size_t>(fontPage(static_cast<int>(std::lround(px)), bold))];
