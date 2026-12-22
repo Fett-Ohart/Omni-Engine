@@ -5620,8 +5620,13 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 27
+#define TYRAX_VERSION_MINOR 28
 #define TYRAX_VERSION_PATCH 0
+// 2.28.0 (Omni): the PS3 target, an experiment (docs/ps3-target.md): the layer in
+// vendor/tyra/ps3 and its kit, tools/ps3/setup.sh. Generated code asks
+// Info::getTotalRAM() for the HUD's MEM total (32 everywhere but the PS3) and
+// passes the reflection panorama's numbers through Platform::fromFile (a no-op).
+// No format change; the editor has no button for it yet.
 // 2.27.0 (Omni): conversations (docs/conversations.md, format 150): Tools >
 // Conversations, an object's Conversation, three flow nodes, --talk, the
 // conversations example. Generated code of projects without one is unchanged.

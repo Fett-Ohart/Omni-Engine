@@ -12,7 +12,21 @@ build produces.
 
 ## Status
 
-STATUS_TABLE
+Checked on 2026-12-22. "Emulator" means RPCS3; **nothing has run on a real
+PS3 yet**.
+
+| What | Emulator | Notes |
+|---|---|---|
+| Cube, party, hello | yes, also on a real graphics card (Radeon RX 6800) | cube and party hold 60 frames a second there |
+| Editor-made games: showcase, two-players, mirror-room, cube | yes | the picture matches the PC target's |
+| Textures, fog, vertex lights, baked light, additive glow, text, menus, water | yes | |
+| Skeletal animation | yes | on the main processor, like the PC |
+| Mirrors | yes | render targets |
+| Sound effects and music | yes | read back from the emulator's own output, not yet judged by ear |
+| Controller: sticks, buttons | yes | rumble and real button pressure are written, not tried |
+| Saves | writes a file beside the game | not `dev_hdd0/savedata`; loading not tried |
+| Hardware shadow, two controllers, split screen | not tried | |
+| Anti-aliasing, the SPUs, a `.pkg` to install | not written | |
 
 ## Building
 
@@ -30,6 +44,25 @@ Every program ends up in a folder of its own, `<build>/<program>-ps3/`: the
 | `omni-ps3-cube` | A lit, textured cube drawn with the RSX layer alone. When it runs and a game does not, the fault is above that layer. |
 | `omni-ps3-party` | The cube bursts into confetti under fireworks, with sound: thousands of moving pieces, additive drawing, the sound port. Cross bursts it, Circle sends up a rocket, the left stick turns the view, Start ends it. |
 | `omni-ps3-hello` | The PC target's `hello` sample, unchanged: the engine's static pipeline, models, a PNG texture, lighting. |
+| `omni-ps3-game` | A game made in the editor, with `-DTYRA_PS3_GAME=<project>`. Build it in the editor (or with `--build`) first: that writes its generated code and bakes `bin/`, which is copied whole. |
+
+While a program runs it prints its speed every five seconds
+(`TyraX PS3: 60.0 frames a second, slowest 17.1 ms`): `TTY.log` in RPCS3's
+folder.
+
+### RPCS3 without the console's firmware
+
+Homebrew needs none of Sony's modules, only the calls RPCS3 answers itself, so
+a test machine can do without the firmware file:
+
+- `Core: Libraries Control`: every library of `g_prx_list` in RPCS3's
+  `Emu/Cell/lv2/sys_prx.cpp` as `<name>.sprx:hle`.
+- `Video: Shader Mode: Legacy Recompiler (single-threaded)` - the default one
+  prepares thousands of shaders at the first start.
+- On a machine without a graphics card, Mesa's `lavapipe` draws; the static
+  PPU interpreter starts at once where the LLVM recompiler takes minutes.
+- `cellAudioInit` fails there until RPCS3 is patched to use its own
+  `sys_mmapper_get_shared_memory_area`; with the firmware sound just works.
 
 ## How it fits
 
@@ -60,7 +93,15 @@ stand-in that touches no window, graphics card or thread library is reused.
   need nothing.
 - **The PS2's register addresses are the game's own memory here.** PC and Xbox
   map plain memory at `0x10000000`; a PS3 program's data is loaded there. Use
-  ps2sdk's names (`GS_REG_CSR`), never a bare address.
+  ps2sdk's names (`GS_REG_CSR`), or `TYRA_HW_REGISTER(0x10003C00)`
+  (`platform/hw_register.hpp`), never a bare address: writing to one is a crash.
+- **Hand the commands over before asking for a flip.** `gcmSetFlip` moves the
+  graphics chip's stop mark on by the size of its own command, from wherever
+  it was. With unsent commands before it, the chip runs past the end into old
+  ones: `rsxFlushBuffer` first (`TyraPs3::present`).
+- **The kit's own start-up order matters.** libstdc++ opens `std::cout` before
+  the kit has filled newlib's table of system calls, and the program stops
+  before `main`. `src/ps3_early.c` fills it first.
 - **The compiler thinks there is one thread.** GCC's homebrew build has no
   `std::thread`, and `shared_ptr` counts without atomics: do not share one
   between threads.

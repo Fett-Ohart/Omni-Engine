@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.28.0
+
+- **An experiment: games made in Omni can be built for the PlayStation 3**, with the open-source PSL1GHT kit and from the command line ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/ps3-target.md)). The showcase and other examples run in the RPCS3 emulator with animation, sound and the controller. It has not been tried on a real console yet. PS2, Xbox and PC games are not affected.
+
 ## 2.27.0
 
 - **Conversations are built in, for PS2, Xbox and PC.** *Tools > Conversations* writes what a character says and what the player can answer, with **Try it** beside it. Pick one for an object in *Properties > Gameplay*, walk up and press USE. No script and no plugin is needed ([guide](https://github.com/Fett-Ohart/Omni-Engine/blob/main/docs/conversations.md)).
