@@ -123,7 +123,10 @@ struct Scene {
    * wind * 7 * seconds to it with every picture. Both 0 = the wind of old. */
   float wind[2] = {0, 0}, blown[2] = {0, 0};
   float water = 0.35F;  // height of the water: the ground turns to sand there
-  std::vector<float> lamps;  // x, y, z, reach: lit at night, nearest 8 used
+  /** x, y, z, reach: lit at night. As many as you like; those within 250 m
+   * shine, and what costs is how many overlap in one spot. */
+  std::vector<float> lamps;
+  std::vector<float> lampColors;  // red, green, blue a lamp; those without: candlelight, 2.6 1.45 0.6
   /** Caves and rooms: balls daylight doesn't get into, softly at the edge, and
    * where lamps shine by day too. x, y, z, reach, how dark 0..1; the nearest 16
    * within 150 m count. Empty costs nothing. */
@@ -168,6 +171,7 @@ struct Stats {
   int width = 0, height = 0;    // size the 3D was drawn at
   size_t triangles = 0, blades = 0;  // sent to the card, shadows included
   int drawn = 0, skipped = 0;   // things in the main view
+  int lamps = 0;        // shining in this picture
   int hidden = 0;       // of the skipped, those behind a hill or a wall
   float hideMs = 0.0F;  // the processor's time for finding that out
 };
@@ -176,6 +180,12 @@ struct Stats {
  * they may be made and freed while playing. */
 int makeMesh(const std::vector<Vertex>& v, const std::vector<uint32_t>& i);
 void freeMesh(int mesh);
+/** The same shape with about `part` of its triangles, for Draw::lod: seams of
+ * the pictures, plain colours and joints stay right. It stops early where the
+ * surface would move by more than `most` of the mesh's size. A second of work
+ * for a million triangles: do it while loading. -1 when little would be saved,
+ * or in a build without vendor/meshoptimizer. */
+int makeSimpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most = 0.05F);
 int makeTexture(int w, int h, const unsigned char* rgba);
 /** The house materials by name; an unknown name gives plain paint. */
 Surface surfaceType(const std::string& name);

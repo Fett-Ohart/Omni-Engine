@@ -156,8 +156,18 @@ validation layers.
   `Stats::hideMs` tell. Without a hider nothing changes. Test:
   `tools/verify-hide-picture.cpp`.
 - **Day and night.** `Scene::hour` places the sun or moon and colours sky,
-  light, fog and water. `Scene::lamps` lights the nearest eight at night;
-  lamps cast no shadows.
+  light, fog and water. `Scene::lamps` shine at night
+  and in the dark, each in its own colour (`Scene::lampColors`), as many as
+  there are within 250 m: the world is cut into 8 m squares and a dot asks only
+  for the lamps that reach its square (`src/pc_modern_lamps.hpp`; test:
+  `tools/verify-lamp-map.cpp`). What costs is how many overlap in one spot.
+  Lamps cast no shadows.
+- **Crowds.** Any number of bodies with joints. Each is left out when it is out
+  of view, with the balls round what hangs on its joints as its outline, so no
+  raised arm is cut off. `makeSimpler` makes the simpler meshes for `Draw::lod`
+  by itself (meshoptimizer, optional: without `vendor/meshoptimizer` it makes
+  none). A game of 60 foxes of 45 thousand triangles went from 12.6 to 5.0
+  million triangles a picture, 2.7 of them the village.
 - **Fog, rain and wind.** `Scene::mist` lays fog on the land, thick at the
   water and thin above, so a mountain stands out of it. `Scene::wet` darkens
   and polishes what faces up and leaves puddles on paths; under `Scene::roofs`

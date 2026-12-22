@@ -38,6 +38,8 @@
 #include "modern_upscale_frag.h"
 #include "pc_vk_internal.hpp"
 #include "pc_modern_hide.hpp"
+#include "pc_modern_lamps.hpp"
+#include "pc_modern_simpler.hpp"
 #include "pc_paint.hpp"
 #include "pc_modern_screen.hpp"
 #include "pc_style.hpp"
@@ -54,7 +56,6 @@ constexpr VkFormat kDepth = VK_FORMAT_D32_SFLOAT;
 constexpr VkFormat kPicture = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr uint32_t kShadowSize = 2048;
 constexpr int kCascades = 3;
-constexpr int kMaxJoints = 1000;
 constexpr int kBloomMips = 6;
 
 void check(VkResult r, const char* what) {
@@ -149,7 +150,15 @@ struct Mesh {
   V3 centre{0, 0, 0};  // a ball round the mesh, for leaving out what is unseen
   float radius = 0;
   V3 half{0, 0, 0};    // and a box, which fits closer
+  int balls = -1;      // for a body with joints: see Balls
 };
+// What hangs on each joint, as balls: where they are in a pose, the body is.
+struct Ball {
+  int joint;
+  V3 centre;
+  float radius;
+};
+using Balls = std::vector<Ball>;
 struct Tex {
   Img img;
   VkDescriptorSet paint = VK_NULL_HANDLE;  // drawn with nothing but itself
@@ -164,7 +173,7 @@ struct Stream {
 struct SceneBlock {
   M4 viewProj, invViewProj, shadow[3];
   float eye[4], sunDir[4], sunColor[4], skyTop[4], skyHorizon[4], cascade[4],
-      player[4], world[4], cloud[4], disc[4], lamp[8][4],
+      player[4], world[4], cloud[4], disc[4], lampAt[4],
       dark[16][4], darkHow[16], darkMore[4], cel[4], season[4],
       roof[8][4], roofMore[8][4], wind[4];
 };
@@ -182,6 +191,9 @@ struct Paint {
 
 std::vector<Mesh> meshes;
 std::vector<int> freeMeshes, freeGroups;
+std::vector<Balls> bodies;
+std::vector<int> freeBodies;
+std::vector<Mesh> stands;  // for each draw of this picture, its mesh in its pose
 std::vector<Tex> texs;
 std::vector<Paint> paints;
 int blackTex = -1;
@@ -219,7 +231,13 @@ VkDescriptorSetLayout sceneLayout, texLayout, paintLayout;
 VkPipelineLayout layout, toneLayout;
 VkSampler texSampler, shadowSampler, groundSampler, rollSampler, toneSampler, pointSampler;
 VkDescriptorSet sceneSet[kFrameSlots], toneSet;
-Buf sceneBuf[kFrameSlots], jointBuf[kFrameSlots];
+Buf sceneBuf[kFrameSlots];
+// As long as this picture needs: joints, lamps, and which lamp reaches where.
+struct Growing {
+  Buf buf;
+  VkDeviceSize room = 0;
+};
+Growing jointBuf[kFrameSlots], lampBuf[kFrameSlots], lampMap[kFrameSlots];
 Img shadowMap;
 VkImageView shadowLayer[kCascades];
 Img msColor, msDepth, flatDepth, corner, soft, hdr;  // hdr: the resolved picture, with mips for glow
@@ -512,12 +530,29 @@ Img uploadImage(int w, int h, int mips, VkFormat format, const void* data,
   return im;
 }
 
+VkDescriptorPool makePool() {
+  const VkDescriptorPoolSize sizes[3] = {
+      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16384},
+      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16},
+      {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16}};
+  VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+  pi.maxSets = 4096;
+  pi.poolSizeCount = 3;
+  pi.pPoolSizes = sizes;
+  VkDescriptorPool p;
+  check(vkCreateDescriptorPool(device(), &pi, nullptr, &p), "pool");
+  return p;
+}
 VkDescriptorSet newSet(VkDescriptorSetLayout l) {
   VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
   ai.descriptorPool = pool;
   ai.descriptorSetCount = 1;
   ai.pSetLayouts = &l;
   VkDescriptorSet s;
+  if (vkAllocateDescriptorSets(device(), &ai, &s) == VK_SUCCESS) return s;
+  // Full: go on in a new one. The old one lives as long as its sets do.
+  pool = makePool();
+  ai.descriptorPool = pool;
   check(vkAllocateDescriptorSets(device(), &ai, &s), "descriptor set");
   return s;
 }
@@ -533,15 +568,29 @@ void bindImage(VkDescriptorSet set, uint32_t binding, VkSampler sampler,
   vkUpdateDescriptorSets(device(), 1, &w, 0, nullptr);
 }
 void bindBuffer(VkDescriptorSet set, uint32_t binding, VkBuffer b,
-                VkDeviceSize size) {
+                VkDeviceSize size, VkDescriptorType type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
   const VkDescriptorBufferInfo bi{b, 0, size};
   VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
   w.dstSet = set;
   w.dstBinding = binding;
   w.descriptorCount = 1;
-  w.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  w.descriptorType = type;
   w.pBufferInfo = &bi;
   vkUpdateDescriptorSets(device(), 1, &w, 0, nullptr);
+}
+// Puts `size` bytes where binding `at` of this slot's scene reads them. Only
+// between pictures: the card is done with the slot's last one.
+void give(Growing& g, VkDescriptorSet set, uint32_t at, const void* data, VkDeviceSize size) {
+  if (size > g.room || !g.buf.buffer) {
+    if (g.buf.buffer) {
+      vkDestroyBuffer(device(), g.buf.buffer, nullptr);
+      vkFreeMemory(device(), g.buf.memory, nullptr);
+    }
+    g.room = std::max<VkDeviceSize>(size * 3 / 2, 16384);
+    g.buf = hostBuf(g.room, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    bindBuffer(set, at, g.buf.buffer, g.room, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+  }
+  if (size) std::memcpy(g.buf.map, data, size);
 }
 
 template <size_t N>
@@ -716,26 +765,19 @@ void prepare() {
                                  props.limits.framebufferDepthSampleCounts;
   if ((msaa != 2 && msaa != 4 && msaa != 8) || !(can & msaa)) msaa = 1;
 
-  const VkDescriptorPoolSize sizes[2] = {
-      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16384},
-      {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 16}};
-  VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-  pi.maxSets = 4096;
-  pi.poolSizeCount = 2;
-  pi.pPoolSizes = sizes;
-  check(vkCreateDescriptorPool(device(), &pi, nullptr, &pool), "pool");
-  VkDescriptorSetLayoutBinding b[4]{};
-  for (uint32_t i = 0; i < 4; i++) {
+  pool = makePool();
+  VkDescriptorSetLayoutBinding b[6]{};
+  for (uint32_t i = 0; i < 6; i++) {
     b[i].binding = i;
     b[i].descriptorCount = 1;
-    b[i].descriptorType = i == 0 || i == 3
-                              ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
-                              : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    b[i].descriptorType = i == 0  ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                          : i >= 3 ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+                                   : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     b[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
   }
   VkDescriptorSetLayoutCreateInfo li{
       VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  li.bindingCount = 4;
+  li.bindingCount = 6;
   li.pBindings = b;
   check(vkCreateDescriptorSetLayout(device(), &li, nullptr, &sceneLayout), "layout");
   b[1].binding = 0;
@@ -794,12 +836,11 @@ void prepare() {
   }
   for (int i = 0; i < kFrameSlots; i++) {
     sceneBuf[i] = hostBuf(sizeof(SceneBlock), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
-    jointBuf[i] = hostBuf(kMaxJoints * 64, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     sceneSet[i] = newSet(sceneLayout);
     bindBuffer(sceneSet[i], 0, sceneBuf[i].buffer, sizeof(SceneBlock));
     bindImage(sceneSet[i], 1, shadowSampler, shadowMap.view,
               VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
-    bindBuffer(sceneSet[i], 3, jointBuf[i].buffer, kMaxJoints * 64);
+    give(jointBuf[i], sceneSet[i], 3, nullptr, 0), give(lampBuf[i], sceneSet[i], 4, nullptr, 0), give(lampMap[i], sceneSet[i], 5, nullptr, 0);
   }
   toneSet = newSet(texLayout);
   smallSet = newSet(texLayout);
@@ -1107,16 +1148,17 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     float shown;  // 1 = all of it; for the shaders, see modern_fade.glsl
   };
   static std::vector<Kept> kept[4];
-  for (const Draw& d : draws) {
+  for (size_t n = 0; n < draws.size(); n++) {
+    const Draw& d = draws[n];
     const bool isWater = d.material == Material::Water || d.material == Material::Haze;
     if (cascade >= 0 ? (!d.shadow || isWater) : isWater != water) continue;
-    const Mesh& whole = meshes[d.mesh];
+    const Mesh& whole = stands[n];
     const Group& group = groups[d.instances];
     const auto& all = group.list;
     if (all.empty()) continue;
     // A box round all its levels: far trees have fewer, bigger leaves.
     Mesh box = whole;
-    if (eye.hidden) {
+    if (eye.hidden && whole.balls < 0) {
       V3 lo = sub(whole.centre, whole.half), hi{whole.centre.x + whole.half.x, whole.centre.y + whole.half.y, whole.centre.z + whole.half.z};
       for (const auto& l : d.lod)
         if (l.mesh >= 0 && meshes[l.mesh].count) {
@@ -1127,7 +1169,8 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       box.centre = {(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2}, box.half = sub(hi, box.centre);
       box.radius = std::sqrt(dot(box.half, box.half));
     }
-    if (eye.cull && d.skin < 0 && group.radius >= 0) {
+    const bool cull = eye.cull && (d.skin < 0 || whole.balls >= 0);
+    if (cull && group.radius >= 0) {
       const float r = group.radius + (std::sqrt(dot(whole.centre, whole.centre)) + whole.radius) * group.biggest;
       const V3 to = sub(group.centre, eye.at);
       bool seen = d.gone <= 0 || (std::sqrt(dot(to, to)) - r) / eye.detail < d.gone * group.biggest;
@@ -1143,7 +1186,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     for (auto& k : kept) k.clear();
     size_t total = 0;
     for (const Instance& at : all) {
-      if (d.skin >= 0 || !eye.cull) {
+      if (!cull) {
         kept[0].push_back({&at, 1.0F}), total++;
         continue;
       }
@@ -1171,8 +1214,9 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       if (d.gone > 0) shown = std::min(1.0F, (1 - far / (d.gone * size)) / eye.fade);
       if (shown >= 1 && level < 3 && d.lod[level].mesh >= 0)
         next = std::clamp(1 - (1 - far / (d.lod[level].from * size)) / eye.fade, 0.0F, 1.0F);
-      // Nobody sees a shadow's fine detail beyond the first few metres.
-      const auto drawn = [&](int k) { return cascade > 0 && k < 3 && d.lod[k].mesh >= 0 ? k + 1 : k; };
+      // Nobody sees a shadow's fine detail beyond the first few metres, nor
+      // that of a body's.
+      const auto drawn = [&](int k) { return (cascade > 0 || (cascade == 0 && whole.balls >= 0)) && k < 3 && d.lod[k].mesh >= 0 ? k + 1 : k; };
       const int one = drawn(level), two = drawn(level + 1);
       if (next > 0 && one != two) {
         kept[one].push_back({&at, 1 - next});
@@ -1289,6 +1333,61 @@ void view(VkCommandBuffer cmd, int w, int h, bool flip) {
 }  // namespace
 
 namespace {
+// -1 for a mesh without joints.
+int ballsOf(const std::vector<Vertex>& v) {
+  struct Box {
+    V3 lo{1e30F, 1e30F, 1e30F}, hi{-1e30F, -1e30F, -1e30F};
+    float far = 0;
+  };
+  std::map<int, Box> of;
+  const auto each = [&](const auto& f) {
+    for (const Vertex& q : v)
+      for (int e = 0; e < 4; e++)
+        if (q.weights[e]) f(of[q.joints[e]], q.pos);
+  };
+  each([](Box& b, const float* p) {
+    b.lo = {std::min(b.lo.x, p[0]), std::min(b.lo.y, p[1]), std::min(b.lo.z, p[2])};
+    b.hi = {std::max(b.hi.x, p[0]), std::max(b.hi.y, p[1]), std::max(b.hi.z, p[2])};
+  });
+  if (of.empty()) return -1;
+  const auto middle = [](const Box& b) { return V3{(b.lo.x + b.hi.x) / 2, (b.lo.y + b.hi.y) / 2, (b.lo.z + b.hi.z) / 2}; };
+  each([&](Box& b, const float* p) {
+    const V3 off = sub({p[0], p[1], p[2]}, middle(b));
+    b.far = std::max(b.far, dot(off, off));
+  });
+  Balls made;
+  for (const auto& [joint, b] : of) made.push_back({joint, middle(b), std::sqrt(b.far)});
+  if (freeBodies.empty()) {
+    bodies.push_back(std::move(made));
+    return static_cast<int>(bodies.size()) - 1;
+  }
+  const int k = freeBodies.back();
+  freeBodies.pop_back();
+  bodies[static_cast<size_t>(k)] = std::move(made);
+  return k;
+}
+// The mesh as it stands in this pose: every joint takes its ball along, and
+// skin between joints stays between their balls.
+Mesh posed(const Mesh& m, int skin) {
+  Mesh out = m;
+  V3 lo{1e30F, 1e30F, 1e30F}, hi{-1e30F, -1e30F, -1e30F};
+  for (const Ball& b : bodies[static_cast<size_t>(m.balls)]) {
+    const size_t at = static_cast<size_t>(skin + b.joint) * 16;
+    if (at + 16 > joints.size()) continue;
+    const float* j = &joints[at];
+    float grow = 0;
+    for (int c = 0; c < 3; c++) grow = std::max(grow, j[c * 4] * j[c * 4] + j[c * 4 + 1] * j[c * 4 + 1] + j[c * 4 + 2] * j[c * 4 + 2]);
+    const float r = b.radius * std::sqrt(grow);
+    const V3 c = b.centre;
+    const V3 p{j[0] * c.x + j[4] * c.y + j[8] * c.z + j[12], j[1] * c.x + j[5] * c.y + j[9] * c.z + j[13], j[2] * c.x + j[6] * c.y + j[10] * c.z + j[14]};
+    lo = {std::min(lo.x, p.x - r), std::min(lo.y, p.y - r), std::min(lo.z, p.z - r)};
+    hi = {std::max(hi.x, p.x + r), std::max(hi.y, p.y + r), std::max(hi.z, p.z + r)};
+  }
+  if (lo.x > hi.x) return out;
+  out.centre = {(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2}, out.half = sub(hi, out.centre);
+  out.radius = std::sqrt(dot(out.half, out.half));
+  return out;
+}
 Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   Mesh m;
   m.v = toCard(v.data(), v.size() * sizeof(Vertex));
@@ -1305,6 +1404,7 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
     m.radius = std::sqrt(half.x * half.x + half.y * half.y + half.z * half.z);
     m.half = half;
   }
+  m.balls = ballsOf(v);
   return m;
 }
 VkDescriptorSet paintSet(const Surface& p) {
@@ -1340,9 +1440,16 @@ int makeMesh(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   return static_cast<int>(meshes.size()) - 1;
 }
 
+int makeSimpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most) {
+  std::vector<Vertex> few;
+  std::vector<uint32_t> ix;
+  return simpler(v, i, part, most, few, ix) ? makeMesh(few, ix) : -1;
+}
+
 void freeMesh(int mesh) {
   if (mesh < 0) return;
   leave(meshes[mesh].v), leave(meshes[mesh].i);
+  if (meshes[mesh].balls >= 0) freeBodies.push_back(meshes[mesh].balls);
   meshes[mesh] = Mesh{};
   freeMeshes.push_back(mesh);
 }
@@ -1350,6 +1457,7 @@ void freeMesh(int mesh) {
 void setMesh(int mesh, const std::vector<Vertex>& v,
              const std::vector<uint32_t>& i) {
   leave(meshes[mesh].v), leave(meshes[mesh].i);
+  if (meshes[mesh].balls >= 0) freeBodies.push_back(meshes[mesh].balls);
   meshes[mesh] = upload(v, i);
 }
 
@@ -1481,7 +1589,6 @@ void updateGround(int x, int z, int w, int h, const std::vector<float>& rgba) {
 
 int addSkin(const float* matrices, int count) {
   const int first = static_cast<int>(joints.size() / 16);
-  if (first + count > kMaxJoints) return -1;
   joints.insert(joints.end(), matrices, matrices + count * 16);
   return first;
 }
@@ -1667,29 +1774,27 @@ void render(const Scene& sc) {
   }
   if (sc.wind[0] == 0 && sc.wind[1] == 0) set4(b.wind, 0.87F, 0.49F, 6.6F * sc.time, 3.6F * sc.time);
   else set4(b.wind, sc.wind[0], sc.wind[1], sc.blown[0], sc.blown[1]);
-  // The nearest lamps, once the light goes, or where it never came.
-  int lit = 0;
-  if (dusk > 0 || shut > 0) {
-    std::vector<std::pair<float, size_t>> near;
-    for (size_t k = 0; k + 3 < sc.lamps.size(); k += 4) {
-      const float dx = sc.lamps[k] - sc.player[0], dz = sc.lamps[k + 2] - sc.player[2];
-      near.push_back({dx * dx + dz * dz, k});
-    }
-    std::sort(near.begin(), near.end());
-    for (; lit < 8 && lit < static_cast<int>(near.size()); lit++) {
-      const float* l = &sc.lamps[near[lit].second];
-      set4(b.lamp[lit], l[0], l[1], l[2], l[3]);
-    }
-  }
-  set4(b.cloud, now.cloud[0], now.cloud[1], now.cloud[2], static_cast<float>(lit));
+  // Every lamp near enough to matter, once the light goes or where it never
+  // came, and for each square of the world the ones that reach it.
+  static LampMap lamps;
+  lamps.make(sc.lamps, sc.lampColors, sc.eye, dusk > 0 || shut > 0);
+  counted.lamps = static_cast<int>(lamps.all.size() / 8);
+  give(lampBuf[slot], sceneSet[slot], 4, lamps.all.data(), lamps.all.size() * 4);
+  give(lampMap[slot], sceneSet[slot], 5, lamps.map.data(), lamps.map.size() * 4);
+  set4(b.lampAt, lamps.x, lamps.z, 0, 0);
+  set4(b.cloud, now.cloud[0], now.cloud[1], now.cloud[2], static_cast<float>(counted.lamps));
   set4(b.player, sc.player[0], sc.player[1], sc.player[2], sc.grassRadius);
   const int side = static_cast<int>(std::sqrt(static_cast<float>(sc.grassBlades))) /
                    kPatches * kPatches;
   set4(b.world, groundSize, static_cast<float>(std::max(side, 1)), now.day,
        now.stars);
   std::memcpy(sceneBuf[slot].map, &b, sizeof(b));
-  if (!joints.empty())
-    std::memcpy(jointBuf[slot].map, joints.data(), joints.size() * 4);
+  give(jointBuf[slot], sceneSet[slot], 3, joints.data(), joints.size() * 4);
+  stands.clear();
+  for (const Draw& q : draws) {
+    const Mesh& m = meshes[q.mesh];
+    stands.push_back(q.skin >= 0 && m.balls >= 0 ? posed(m, q.skin) : m);
+  }
   // Room for every instance in every view, twice for those between two levels.
   size_t most = 0;
   for (const Draw& q : draws) most += groups[q.instances].list.size() * (kCascades + 1) * 2;

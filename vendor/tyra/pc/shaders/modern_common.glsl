@@ -13,7 +13,7 @@ layout(set = 0, binding = 0, std140) uniform SceneBlock {
   vec4 world;      // ground size in metres, blades a side, daylight 0..1, stars 0..1
   vec4 cloudColor; // lit side; w = lamps in use
   vec4 discDir;    // the sun or moon seen in the sky; w = 1 for the moon
-  vec4 lamp[8];    // xyz, reach in metres
+  vec4 lampAt;     // xy: corner of the lamp map's first square
   // Where daylight doesn't come: caves, rooms. Balls, and how dark each is.
   vec4 dark[16];   // xyz, reach in metres
   vec4 darkHow[4]; // 0..1, four to a vector
@@ -28,7 +28,12 @@ layout(set = 0, binding = 0, std140) uniform SceneBlock {
 } s;
 layout(set = 0, binding = 1) uniform sampler2DArrayShadow uShadow;
 layout(set = 0, binding = 2) uniform sampler2D uGround;
-layout(set = 0, binding = 3, std140) uniform Skins { mat4 joint[1000]; } skins;
+layout(set = 0, binding = 3, std430) readonly buffer Skins { mat4 joint[]; } skins;
+// Every lamp: xyz and reach in metres, then its colour. The map says which of
+// them reach a square of the world: src/pc_modern_lamps.hpp.
+struct Lamp { vec4 at, color; };
+layout(set = 0, binding = 4, std430) readonly buffer Lamps { Lamp lamp[]; } all;
+layout(set = 0, binding = 5, std430) readonly buffer LampMap { uint of[]; } lampMap;
 layout(push_constant) uniform P {
   int skin;      // first joint, or -1
   int cascade;   // shadow map being drawn, or -1
@@ -146,18 +151,23 @@ float darkness(vec3 w) {
   }
   return 1.0 - open;
 }
-// Warm light from the nearest windows and lanterns, at night and in the dark.
+// Light from windows and lanterns, at night and in the dark.
 vec3 lamps(vec3 n, vec3 w, float dark) {
   vec3 sum = vec3(0.0);
-  for (int i = 0; i < int(s.cloudColor.w); i++) {
-    vec3 to = s.lamp[i].xyz - w;
-    float d2 = dot(to, to), reach = s.lamp[i].w * mix(s.darkMore.y, 1.0, dark);
+  if (s.cloudColor.w < 0.5) return sum;
+  ivec2 square = ivec2(floor((w.xz - s.lampAt.xy) / 8.0));
+  if (any(lessThan(square, ivec2(0))) || any(greaterThanEqual(square, ivec2(64)))) return sum;
+  uint here = uint(square.y * 64 + square.x) * 2u, first = lampMap.of[here], last = first + lampMap.of[here + 1u];
+  for (uint i = first; i < last; i++) {
+    Lamp l = all.lamp[lampMap.of[i]];
+    vec3 to = l.at.xyz - w;
+    float d2 = dot(to, to), reach = l.at.w * mix(s.darkMore.y, 1.0, dark);
     float fade = clamp(1.0 - d2 / max(reach * reach, 0.0001), 0.0, 1.0);
     if (fade <= 0.0) continue;
     float face = dot(n, to) * inversesqrt(d2 + 0.0001) * 0.7 + 0.3;
-    sum += fade * fade / (0.6 + d2 * 0.35) * max(face, 0.0);
+    sum += l.color.rgb * (fade * fade / (0.6 + d2 * 0.35) * max(face, 0.0));
   }
-  return sum * vec3(2.6, 1.45, 0.60);
+  return sum;
 }
 // What the surface is made of, for shade().
 struct Stuff {
