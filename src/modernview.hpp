@@ -67,6 +67,10 @@ public:
         float hour = 15.0f;
         float water = -0.5f;  // height of the water, in world units
         float grass = 1.0f;   // 0..1
+        // Classic: the PC game draws the scenes' bloom, grading and so on, as
+        // the PS2 does. Off = as every PC game looked before 2.30.1.
+        // vendor/tyra/pc/CMakeLists.txt reads the same line ("pceffects 1").
+        bool pcEffects = false;
     };
     Look look;
     void loadLook(const std::string& projectDir);

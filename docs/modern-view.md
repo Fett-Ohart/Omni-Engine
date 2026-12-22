@@ -14,6 +14,11 @@ Engine*, at any time. The choice is one line in `modern-look.txt` in the project
 folder (`engine 1`); no such file means Classic, so an older editor still opens
 the project.
 
+*Screen effects on PC*, the row under it, is for Classic projects: whether the PC
+game draws the scenes' bloom, grading and other full-screen effects
+([pc-target.md](pc-target.md#post-effects)). Off unless chosen; the same file
+keeps it (`pceffects 1`).
+
 The code both of them depend on, and how to check a change to it:
 [What Classic and Modern share](classic-modern-shared-code.md).
 

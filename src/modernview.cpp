@@ -223,6 +223,7 @@ void ModernView::loadLook(const std::string& projectDir) {
         if (name == "on") look.on = v != 0.0f;
         if (name == "hour") look.hour = std::clamp(v, 0.0f, 24.0f);
         if (name == "water") look.water = std::clamp(v, -1000.0f, 1000.0f);
+        if (name == "pceffects") look.pcEffects = v != 0.0f;
         if (name == "grass") look.grass = std::clamp(v, 0.0f, 1.0f);
     }
     // A file from before there was a choice: showing it was the choice.
@@ -232,9 +233,10 @@ void ModernView::loadLook(const std::string& projectDir) {
 void ModernView::saveLook(const std::string& projectDir) const {
     const fs::path file = fs::path(projectDir) / "modern-look.txt";
     std::error_code ec;
-    if (!look.modern && !fs::exists(file, ec)) return;
+    if (!look.modern && !look.pcEffects && !fs::exists(file, ec)) return;
     std::ofstream f(file);
     f << "engine " << (look.modern ? 1 : 0) << "\non " << (look.on ? 1 : 0) << "\nhour " << look.hour << "\nwater " << look.water << "\ngrass " << look.grass << "\n";
+    if (look.pcEffects) f << "pceffects 1\n";
 }
 
 // ---- the scene, on its way out

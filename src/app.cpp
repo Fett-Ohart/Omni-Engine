@@ -19777,6 +19777,7 @@ static const PrefIndexEntry kPrefIndex[] = {
      "input exponent exponential s-curve"},
 
     {"Engine", "Picture", "Picture", "", false, "classic modern look vulkan pc"},
+    {"Screen effects on PC", "Picture", "Picture", "", false, "bloom grading grain motion blur depth of field god rays haze"},
     {"TV region", "Picture", "Picture", "videoSystem", false, "target system NTSC PAL video signal"},
     {"Picture mode", "Picture", "Picture", "displayMode", false,
      "display mode interlaced progressive 480p 1080i field rendering 576i"},
@@ -20622,6 +20623,22 @@ void App::drawPreferencesWindow() {
             "are the same either way.");
         prefHint(engineHint(engine == 1));
         prefRow("Engine");
+    }
+    if (hasProject_) {
+        static const char* const kOffOn[] = {"Off", "On"};
+        int fx = modern_.look.pcEffects ? 1 : 0;
+        if (segRow("Screen effects on PC", kOffOn, 2, &fx) &&
+            modern_.look.pcEffects != (fx == 1)) {
+            modern_.look.pcEffects = fx == 1;
+            modern_.saveLook(project_.dir);
+        }
+        prefHelp(
+            "Bloom, colour grading, film grain, motion blur, depth of field, god\n"
+            "rays and heat haze in the PC game (OpenGL), as the PS2 draws them.\n"
+            "Off keeps the plainer picture PC games had before 2.30.1. It counts\n"
+            "from the next PC build; PS2, Xbox and PS3 are not touched by it.");
+        prefHint("Off until you choose it, so a finished PC game keeps its look.");
+        prefRow("Screen effects on PC");
     }
     int videoSys = prefSettings_.videoSystem == "pal"    ? 2
                    : prefSettings_.videoSystem == "ntsc" ? 1

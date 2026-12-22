@@ -31,7 +31,7 @@ PS3 yet**.
 | Full-screen effects: bloom, colour grading, film grain, motion blur, depth of field, god rays, heat haze | yes | the PC's list (`pc_postfx.hpp`, [pc-target.md](pc-target.md) "Post effects"); the same picture as on PC |
 | Split screen | yes | the picture matches the PC target's; played with one controller |
 | Hardware shadow, two controllers | not tried | |
-| A `.pkg` to install | installed and run | made by PSL1GHT's own tools |
+| A `.pkg` to install | installed and run in RPCS3, never on a real console | made by PSL1GHT's own tools |
 | iop-compute and vu-lab | do not build | they are about the PS2's own extra processors |
 | Anti-aliasing, the SPUs | not written | |
 

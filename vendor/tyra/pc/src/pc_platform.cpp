@@ -1141,9 +1141,13 @@ PostDevice postDevice;
 
 }  // namespace
 
-// TYRA_PC_NO_POSTFX=1 leaves them out, to compare.
+// Only for a project that chose them (TYRA_PC_EFFECTS, from CMakeLists.txt);
+// TYRA_PC_POSTFX=1 or 0 in the environment says otherwise, to compare.
 void postFx(RendererCore* core, const RendererCorePostFx& fx, int passes) {
-  static const bool off = std::getenv("TYRA_PC_NO_POSTFX") != nullptr;
+  static const bool off = [] {
+    const char* said = std::getenv("TYRA_PC_POSTFX");
+    return said ? said[0] == '0' : TYRA_PC_EFFECTS == 0;
+  }();
   if (off || targetSize > 0) return;
   Vif1Queue::beforeForeignWork();  // the 3D recorded before it goes first
   overlay().drawScene(core);
