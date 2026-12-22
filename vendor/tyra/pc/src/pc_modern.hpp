@@ -119,6 +119,14 @@ struct Scene {
   /** Hour of the day, 0..24: places the sun or moon and colours the light. */
   float hour = 15.0F;
   float clouds = 0.0F;  // 0 = fair weather, 1 = a low grey sky and no sun
+  /** Fog lying on the land: 0 = none, 1 = one sees some 25 metres. It thins out
+   * going up, so from a mountain one looks over it. */
+  float mist = 0.0F;
+  float wet = 0.0F;     // 1 = rained on: darker, shining, puddles on level ground
+  /** Which way the wind blows, x and z, 1 long for a fresh breeze and up to 2
+   * for a storm. `blown` = metres it has gone since the start, x and z: add
+   * wind * 7 * seconds to it with every picture. Both 0 = the wind of old. */
+  float wind[2] = {0, 0}, blown[2] = {0, 0};
   float water = 0.35F;  // height of the water: the ground turns to sand there
   /** x, y, z, reach: lit at night. As many as you like; those within 250 m
    * shine, and what costs is how many overlap in one spot. */
@@ -151,7 +159,7 @@ struct Scene {
    * flowers, turning leaves and straw, leaves fallen from the trees, and snow
    * lying on whatever faces up (nobody with a skeleton is snowed in). */
   float spring = 0.0F, autumn = 0.0F, bare = 0.0F, snow = 0.0F;
-  /** Under a roof no snow lies. Boxes: x, z, half width, half depth, turn, and
+  /** Under a roof no snow lies and nothing gets wet. Boxes: x, z, half width, half depth, turn, and
    * the height of the roof's underside; the nearest 8 are used. */
   std::vector<float> roofs;
   /** What mirrors and water show. Each one is the world drawn once more, so

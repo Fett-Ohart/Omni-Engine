@@ -179,7 +179,8 @@ struct SceneBlock {
   float eye[4], sunDir[4], sunColor[4], skyTop[4], skyHorizon[4], cascade[4],
       player[4], world[4], cloud[4], disc[4], lampAt[4],
       dark[16][4], darkHow[16], darkMore[4], cel[4], season[4],
-      roof[8][4], roofMore[8][4], clip[4], mirrorSize[3][4], mirrorMore[4];
+      roof[8][4], roofMore[8][4], clip[4], mirrorSize[3][4], mirrorMore[4],
+      wind[4];
 };
 struct Push {
   int skin, cascade, material;
@@ -1857,7 +1858,7 @@ void render(const Scene& sc) {
   set4(b.sunDir, sun.x, sun.y, sun.z, sc.water);
   set4(b.sunColor, now.light[0], now.light[1], now.light[2], std::clamp(sc.clouds, 0.0F, 1.0F));
   set4(b.skyTop, now.top[0], now.top[1], now.top[2], groundShift);
-  set4(b.skyHorizon, now.horizon[0], now.horizon[1], now.horizon[2], 0);
+  set4(b.skyHorizon, now.horizon[0], now.horizon[1], now.horizon[2], std::clamp(sc.mist, 0.0F, 1.0F));
   set4(b.disc, disc.x, disc.y, disc.z, isDay ? 0.0F : 1.0F);
   // Where daylight doesn't come, nearest first.
   int shut = 0;
@@ -1876,12 +1877,12 @@ void render(const Scene& sc) {
     }
   }
   const float dusk = std::max(0.0F, 1.0F - now.day / 0.7F);
-  set4(b.darkMore, static_cast<float>(shut), dusk, 0, 0);
+  set4(b.darkMore, static_cast<float>(shut), dusk, std::clamp(sc.wet, 0.0F, 1.0F), 0);
   const auto cel = [&](float own) { return std::clamp(own < 0 ? sc.cel : own, 0.0F, 1.0F); };
   set4(b.cel, cel(sc.cel), cel(sc.celPeople), cel(sc.celLand), cel(sc.celSky));
   const auto part01 = [](float v) { return std::clamp(v, 0.0F, 1.0F); };
   set4(b.season, part01(sc.spring), part01(sc.autumn), part01(sc.bare), part01(sc.snow));
-  if (sc.snow > 0) {
+  if (sc.snow > 0 || sc.wet > 0) {
     std::vector<std::pair<float, size_t>> near;
     for (size_t k = 0; k + 5 < sc.roofs.size(); k += 6)
       near.push_back({std::hypot(sc.roofs[k] - sc.player[0], sc.roofs[k + 1] - sc.player[2]), k});
@@ -1892,6 +1893,8 @@ void render(const Scene& sc) {
       set4(b.roofMore[k], std::cos(r[4]), std::sin(r[4]), r[5], 1);
     }
   }
+  if (sc.wind[0] == 0 && sc.wind[1] == 0) set4(b.wind, 0.87F, 0.49F, 6.6F * sc.time, 3.6F * sc.time);
+  else set4(b.wind, sc.wind[0], sc.wind[1], sc.blown[0], sc.blown[1]);
   // Every lamp near enough to matter, once the light goes or where it never
   // came, and for each square of the world the ones that reach it.
   static LampMap lamps;

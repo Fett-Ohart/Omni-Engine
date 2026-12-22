@@ -7,7 +7,7 @@ layout(set = 0, binding = 0, std140) uniform SceneBlock {
   vec4 sunDir;     // xyz towards the sun, height of the water
   vec4 sunColor;   // w: how clouded the sky is, 0..1
   vec4 skyTop;     // w: shift of the ground picture, metres
-  vec4 skyHorizon;
+  vec4 skyHorizon; // w: how thick the fog is, 0..1
   vec4 cascade;    // far edge of each shadow map, in metres from the eye
   vec4 player;     // xyz, grass radius
   vec4 world;      // ground size in metres, blades a side, daylight 0..1, stars 0..1
@@ -17,7 +17,8 @@ layout(set = 0, binding = 0, std140) uniform SceneBlock {
   // Where daylight doesn't come: caves, rooms. Balls, and how dark each is.
   vec4 dark[16];   // xyz, reach in metres
   vec4 darkHow[4]; // 0..1, four to a vector
-  vec4 darkMore;   // x = balls in use, y = how far lamps shine outside them, 0..1
+  vec4 darkMore;   // x = balls in use, y = how far lamps shine outside them, 0..1,
+                   // z = how wet everything is, 0..1
   // How cel shaded each kind is: built things, people, land and plants, sky.
   vec4 cel;
   vec4 season;       // spring, autumn, leaves fallen, snow lying
@@ -27,6 +28,7 @@ layout(set = 0, binding = 0, std140) uniform SceneBlock {
   vec4 clip;        // in a mirror's picture: the plane it stops at
   vec4 mirrorSize[3];  // each picture: from gl_FragCoord to a place in it, and the last one used
   vec4 mirrorMore;  // x = the water's picture or -1, y = waves, z = its smallest mip
+  vec4 wind;       // which way and how hard it blows, and how far it has blown
 } s;
 // Drawing what a mirror shows, not what the eye sees.
 layout(constant_id = 0) const bool kMirrored = false;
@@ -91,8 +93,8 @@ float clouded(vec3 w) {
 }
 // Bands of wind running over the grass: 0 still, 1 a gust.
 float gust(vec2 xz) {
-  float t = s.eye.w;
-  float wide = noise(xz * 0.045 - vec2(0.9, 0.5) * t * 0.33), fine = noise(xz * vec2(0.16, 0.13) - vec2(0.9, 0.5) * t * 1.1);
+  vec2 at = xz - s.wind.zw;
+  float wide = noise(at * 0.045), fine = noise(at * vec2(0.16, 0.13));
   return smoothstep(0.35, 0.85, wide * 0.65 + fine * 0.35);
 }
 // How far the cel shading is past soft: flat colour, tones with an edge.
@@ -242,6 +244,20 @@ vec2 mirrorShift(vec3 n, vec3 flat_) {
   vec4 q = s.viewProj * vec4(n - flat_, 0.0);
   return vec2(q.x, -q.y);
 }
+// Fog is thickest at the water and half gone 25 metres up. `rise` = how much
+// higher the far end is. Returns how much of it is in the way, 0..1.
+float fog(float dist, float rise) {
+  const float kHigh = 36.0;
+  float most = s.skyHorizon.w * s.skyHorizon.w * 0.12, here = exp(-max(s.eye.y - s.sunDir.w, 0.0) / kHigh);
+  float up = clamp(rise / kHigh, -max(s.eye.y - s.sunDir.w, 0.0) / kHigh, 60.0);
+  float along = abs(up) < 0.001 ? 1.0 : (1.0 - exp(-up)) / up;
+  return 1.0 - exp(-most * here * along * dist);
+}
+vec3 fogColour(vec3 dir) {
+  vec3 c = mix(s.skyHorizon.rgb, s.skyTop.rgb, 0.15);
+  c = mix(c, vec3(dot(c, vec3(0.30, 0.59, 0.11))) * vec3(1.03, 1.0, 0.98), 0.55);
+  return c + s.sunColor.rgb * 0.10 * pow(max(dot(dir, s.sunDir.xyz), 0.0), 6.0);
+}
 // Air between the eye and a thing: it takes the red out first, so far hills
 // turn blue, and glows towards the sun. A thin mist lies in the low places.
 vec3 air(vec3 c, vec3 w) {
@@ -254,5 +270,6 @@ vec3 air(vec3 c, vec3 w) {
   c = c * left + blue * (1.0 - left);
   float thick = 0.0011 * exp(-max(min(w.y, s.eye.y) - s.sunDir.w, 0.0) / 14.0);
   float mist = 1.0 - exp(-max(dist - 25.0, 0.0) * thick);
-  return mix(c, low, mist * 0.6);
+  c = mix(c, low, mist * 0.6);
+  return s.skyHorizon.w > 0.0 ? mix(c, fogColour(dir), fog(dist, d.y)) : c;
 }

@@ -39,5 +39,7 @@ void main() {
     cloud = mix(cloud, mix(s.cloudColor.rgb * vec3(0.70, 0.78, 0.93), s.cloudColor.rgb, smoothstep(-0.012, -0.004, a - b)), k);
     c = mix(c, cloud, cover * 0.9);
   }
+  // Up through the fog; the ground's own is in air().
+  if (s.skyHorizon.w > 0.0) c = mix(c, fogColour(d), fog(4000.0, d.y * 4000.0));
   outColor = vec4(c, 0.0);
 }
