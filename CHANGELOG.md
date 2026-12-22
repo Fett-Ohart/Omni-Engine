@@ -26,6 +26,14 @@ under it as that release's notes, and the release's own page carries the date.
 - Everything here is for Modern games on PC. PS2, Xbox and Classic projects are
   built as before.
 
+## 2.29.4
+
+- **The raytraced mirror reflects on PC, Xbox and PS3.** It showed only the sky there; now it shows the same balls, boxes, textured models and player as on the PS2, and so do screens fed from it. Seen on PC and in the PS3 emulator; built for Xbox but not tried on one, where a large reflection may cost frame rate. Build the game again to get it.
+
+## 2.29.3
+
+- **A city with streamed roads no longer crashes while driving.** When a piece of road behind the car was put away, it stayed on the list of things to draw. Found with the big-city example in the PS3 emulator and seen on PC as well; the same code runs on PS2 and Xbox. Build the game again to get the fix.
+
 ## 2.29.2
 
 - **Worlds a game makes while it runs can be seen on PC, Xbox and PS3.** The ground, blocks and props of a *Runtime* procedural volume were there to stand on but never drawn. Seen on PC and in the PS3 emulator; built for Xbox but not tried on one. Build the game again to get it.

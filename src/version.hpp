@@ -5620,8 +5620,20 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 29
-#define TYRAX_VERSION_PATCH 2
+#define TYRAX_VERSION_MINOR 30
+#define TYRAX_VERSION_PATCH 0
+// 2.30.0 (Omni): the Modern path on PC grows - a sea, moving water, doorways,
+// real glass, lamps that throw shadows, pictures on the screen - and costs
+// less (Scene::depthFirst, lamps by blocks, reflections only where they show).
+// Nothing outside vendor/tyra/pc's Vulkan path changes.
+// 2.29.4 (Omni): the raytraced mirror traces its reflection on PC, Xbox and PS3
+// too: vendor/tyra/pc/src/vu0_raytracer_pc.cpp follows the VU0 kernel's rules in
+// plain C++ instead of painting the sky. Nothing generated changes; the PS2
+// build does not compile that file. No format change.
+// 2.29.3 (Omni): a streamed road chunk built or dropped bumps the road revision
+// class (src/roadstream.cpp). Without it the retained draw records kept the
+// bag of a freed chunk and drew it: big-city crashed while driving. Generated
+// road-streaming code changes on every platform. No format change.
 // 2.29.2 (Omni): runtime procedural volumes are drawn on PC, Xbox and PS3:
 // StaPipCore::canPackGeometry says no there, because only VU1 decodes packed
 // slices. The road streamer (src/roadstream.cpp) compiles off the PS2 and

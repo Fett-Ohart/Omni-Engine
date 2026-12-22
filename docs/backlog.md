@@ -59,8 +59,8 @@ diff:
 - Listen to the SDL2 audio path (written, not yet heard).
 - Check the XID pad mapping, pressure and rumble with a real controller
   (written 2026-12-21; xemu ignored synthetic key presses).
-- The raytraced mirror (VU0) is a sky-only stand-in on PC and Xbox; camera
-  feeds and re-drawn mirrors work on both (2026-12-21).
+- Measure the raytraced mirror on an Xbox: since 2.29.4 it is traced on the CPU
+  there (`vu0_raytracer_pc.cpp`), seen only on PC and in RPCS3.
 - Fog and dynamic lights (spot, point) work on Xbox (2026-12-21). The
   lighting example's old gaps are closed: the repeated floor highlights
   were light pools drawn without the per-pixel S/T/Q divide (projective

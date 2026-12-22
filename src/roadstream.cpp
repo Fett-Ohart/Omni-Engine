@@ -469,6 +469,8 @@ void TerrainGame::roadStreamFinish(ProcChunk& c) {
 
 void TerrainGame::roadStreamBuild(int item) {
   if (item < 0 || item >= (int)rsItems_.size() || rsOn_[(size_t)item]) return;
+  // The retained draw records (syncProcRecords) hold the chunks' bags.
+  DrawEpochs::ClassWriter epochWriter(DrawEpochs::kMaskRoadChunk);
   RsItem& it = rsItems_[(size_t)item];
   const short tag = (short)(-2 - item);
 {{PROLOGUE}}  (void)any;
@@ -535,6 +537,9 @@ void TerrainGame::roadStreamBuild(int item) {
 // Frees one item's geometry (or its collision box). The caller takes it off
 // rsResident_.
 void TerrainGame::roadStreamDrop(int item) {
+  // The chunk's bag is freed here: a draw record kept past this would point
+  // at it (big-city crashed after a few blocks of driving).
+  DrawEpochs::ClassWriter epochWriter(DrawEpochs::kMaskRoadChunk);
   RsItem& it = rsItems_[(size_t)item];
   if (!rsOn_[(size_t)item]) return;
   rsOn_[(size_t)item] = 0;

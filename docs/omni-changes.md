@@ -104,6 +104,9 @@ that only touch the PS2 side are offered back upstream.
 | 93 | The front page: a walk down the street by evening, and its measured speed | Docs (no engine change) |
 | 94 | Modern path: `Scene::sea`, a sea with rolling and breaking waves on a mesh of its own round the eye (`pc_modern_sea.hpp`, `modern_sea.glsl`), and `M::seaHeight()` for what floats on it | PC target |
 | 95 | Runtime procedural volumes are drawn off the PS2 (`StaPipCore::canPackGeometry` says no there); the road streamer compiles and reads its rows on a big-endian console; the raytraced mirror's stand-in writes bytes. 2.29.2 | PC, Xbox and PS3 targets; generated road code (PS2 engine code the same but for line numbers in asserts) |
+| 96 | Streamed road chunks bump the road revision class when they are built or dropped; the retained draw records kept a freed chunk's bag and big-city crashed while driving. 2.29.3 | Fix in generated code for every platform (no engine change) |
+| 97 | The raytraced mirror traces its reflection off the PS2 too: `vu0_raytracer_pc.cpp` follows the VU0 kernel's rules in plain C++ instead of painting the sky. 2.29.4 | PC, Xbox and PS3 targets |
+| 98 | 2.30.0, Modern path only, all off or unchanged by default unless said: shadows of lamps (`Scene::lampShadows`), see-through glass (`Material::Clear`), packed pictures (`makePacked`: BC1, BC3, BC7), `Scene::depthFirst` (what is in front first), lamps kept by blocks of 2 m where they crowd, water mirrored only where it shows, patterns looked up instead of worked out; what each view shows is chosen on several cores | PC target |
 
 ## Platform rule
 
