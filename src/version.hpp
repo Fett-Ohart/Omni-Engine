@@ -5625,7 +5625,7 @@
 // 2.30.0 (Omni): the Modern path on PC grows - a sea, moving water, doorways,
 // real glass, lamps that throw shadows, pictures on the screen - and costs
 // less (Scene::depthFirst, lamps by blocks, reflections only where they show).
-// Nothing outside vendor/tyra/pc's Vulkan path changes.
+// Nothing outside vendor/tyra/pc changes, and there only the Vulkan build.
 // 2.29.4 (Omni): the raytraced mirror traces its reflection on PC, Xbox and PS3
 // too: vendor/tyra/pc/src/vu0_raytracer_pc.cpp follows the VU0 kernel's rules in
 // plain C++ instead of painting the sky. Nothing generated changes; the PS2
