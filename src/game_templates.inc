@@ -2869,7 +2869,8 @@ inline void drawDebugHud(Engine* engine, const Vec4& camPos, const Vec4& camAt) 
       memFreeMB = engine->info.getAvailableRAM();
       memRefresh = everyFrames(2.0F);
     }
-    snprintf(line, sizeof(line), "MEM %.1f/32 MB", 32.0F - memFreeMB);
+    snprintf(line, sizeof(line), "MEM %.1f/%.0f MB",
+             Info::getTotalRAM() - memFreeMB, Info::getTotalRAM());
     drawHudText(engine, line, 16.0F, y);
     y += 20.0F;
     // GS VRAM, beside it and deliberately so. MEM is the EE's 32 MB of main
@@ -2919,8 +2920,9 @@ inline void drawDebugHud(Engine* engine, const Vec4& camPos, const Vec4& camAt) 
       // headless emulator) can be read without a picture of the HUD - with
       // the EE memory in use, which a dense scene runs out of first.
       char mem[24];
-      snprintf(mem, sizeof(mem), "MEM %.1f/32",
-               32.0F - engine->info.getAvailableRAM());
+      snprintf(mem, sizeof(mem), "MEM %.1f/%.0f",
+               Info::getTotalRAM() - engine->info.getAvailableRAM(),
+               Info::getTotalRAM());
       char worst[24];
       snprintf(worst, sizeof(worst), "WORST %.2f",
                frameWorst * (1.0F / 294912.0F));
@@ -27022,7 +27024,7 @@ void TerrainGame::logGeometryMemory() {
     batchBytes += (b.vertices.capacity() + b.sts.capacity()) * sizeof(Vec4) +
                   b.colors.capacity() * sizeof(Color);
   }
-  const int usedKB = (int)((32.0F - engine->info.getAvailableRAM()) * 1024.0F);
+  const int usedKB = (int)((Info::getTotalRAM() - engine->info.getAvailableRAM()) * 1024.0F);
   TYRA_LOG("MEMSTAT used ", usedKB, " KB | object tables ", kb(tables),
            " KB | parts+bags ", kb(partBytes), " KB | solo ", soloObjects,
            " objects ", soloParts, " parts ", (int)soloVerts, " verts ",

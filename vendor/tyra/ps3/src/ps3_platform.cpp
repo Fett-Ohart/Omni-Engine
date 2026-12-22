@@ -20,6 +20,8 @@
 #include <utility>
 #include <vector>
 
+#include <sys/systime.h>
+
 #include "ps3_gpu.hpp"
 
 #include "renderer/core/renderer_core.hpp"
@@ -247,9 +249,28 @@ void beginFrame(RendererCore*, const Color& clear) {
   TyraPs3::beginScreen(clear.r, clear.g, clear.b);
 }
 
+// One line every five seconds, in RPCS3's TTY.log or over the network on a
+// console: there is no other way to read a game's speed from outside.
+void countFrame() {
+  static u64 since = sysGetSystemTime(), last = since;
+  static u32 frames = 0, slowest = 0;
+  const u64 now = sysGetSystemTime();
+  const u32 took = static_cast<u32>(now - last);
+  last = now;
+  if (took > slowest) slowest = took;
+  frames++;
+  if (now - since < 5000000) return;
+  std::printf("TyraX PS3: %.1f frames a second, slowest %.1f ms\n",
+              frames * 1000000.0 / static_cast<double>(now - since),
+              slowest / 1000.0);
+  since = now;
+  frames = slowest = 0;
+}
+
 void endFrame(RendererCore*) {
   Vif1Queue::beforeForeignWork();
   TyraPs3::present();
+  countFrame();
   if (!TyraPs3::running()) std::exit(0);
 }
 

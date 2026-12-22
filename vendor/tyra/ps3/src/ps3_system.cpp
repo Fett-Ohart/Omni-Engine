@@ -87,6 +87,14 @@ int nanosleep(const struct timespec* want, struct timespec* left) {
   return 0;
 }
 
+size_t tyraPs3TotalRamBytes(void) {
+  struct {
+    u32 total, available;
+  } info = {0, 0};
+  lv2syscall1(352, reinterpret_cast<u64>(&info));
+  return info.total;
+}
+
 size_t tyraPs3FreeRamBytes(void) {
   struct {
     u32 total, available;
