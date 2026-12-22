@@ -133,7 +133,8 @@ validation layers.
   half a second before heavy work brings the size down before the first slow
   picture, `M::release(token)` ends it, and `brace(reason, most, seconds)` ends
   by itself. During one it may go to `leastBraced` (0.65) and stays down between
-  bursts. For each reason it learns how many times the usual work it brings, so
+  bursts; while the heavy work itself leaves room, a size it guessed too low goes
+  up again step by step (never above one you gave). For each reason it learns how many times the usual work it brings, so
   it holds at any size and on any card; keep that with `bracesLearned()` and
   `learnBraces()` (lines from before 2.26 are ignored and learned anew).
   When smaller isn't enough, the far shadows are drawn seldomer and simpler.
