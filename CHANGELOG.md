@@ -8,7 +8,7 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
-## 2.29.0
+## 2.30.0
 
 - **Pictures on the screen.** A Modern game can lay a picture over its 3D, soft or with every dot a sharp square: maps, portraits, or a small old-console game inside the game.
 - **Water that moves.** Stones, fish, rain and swimmers make rings and wakes on the water of a Modern game, and gusts run over it in patches.
