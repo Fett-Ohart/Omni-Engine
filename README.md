@@ -57,6 +57,24 @@ things in it, wire up what happens in a visual graph, and press one key to play.
   <sub><b>Every house has an inside.</b> Six rooms from the same village, with fires that light the room.</sub>
 </p>
 
+### How detailed can it get?
+
+<p align="center">
+  <img src="docs/img/show-street-morning.jpg" alt="A Paris street corner in the morning sun: a green cafe with red awnings, tables and a blue scooter on the cobbles, ivy on a yellow house, black street lamps, and an archway behind them." width="100%">
+</p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/img/show-street-evening.jpg" alt="The same cafe in the evening: warm light from its windows and round lamps falls on tables and potted bushes, with coloured bulbs strung over a dark street."></td>
+    <td width="50%"><img src="docs/img/show-street-archway.jpg" alt="Looking through a tall stone archway towards a courtyard with an old tree, ivy and flowers on both sides."></td>
+  </tr>
+</table>
+
+**A street in the Modern look**, by morning and by evening, not retouched. Drawn by a test build of the
+next Omni version, which adds see-through glass and lamps that throw shadows.
+
+<sub>Scene: [Amazon Lumberyard Bistro](https://developer.nvidia.com/orca/amazon-lumberyard-bistro), Open Research Content Archive (ORCA), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: our own light and camera. The street was made by others and isn't part of a Rune Paw game. What is ours is the engine that draws it.</sub>
+
 <p align="center">
   <img src="docs/img/show-detailed-models.webp" alt="A stone courtyard in sunlight. The camera glides round a leather flight helmet with goggles and a breathing hose on a wooden stand. A dark science fiction helmet, a wooden lamp post, a red chair, a toy car and a corset on a stand are around it." width="100%">
   <br>
@@ -73,7 +91,7 @@ measured it at 4K on a Radeon RX 6800:
 | 133 | 24.2 million | 87 |
 | 265 | 46.3 million | 54 |
 
-<sub>Measured 2026-12-21 at full 4K, shadows included, with a build of the next Omni version. The clip is a smaller arrangement, filmed separately. Models: CC0, from [Khronos' glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets).</sub>
+<sub>Measured 2026-12-21 at full 4K, shadows included, with a test build of what became Omni 2.28.0. The clip is a smaller arrangement, filmed separately. Models: CC0, from [Khronos' glTF Sample Assets](https://github.com/KhronosGroup/glTF-Sample-Assets).</sub>
 
 <table>
   <tr>
@@ -89,6 +107,20 @@ measured it at 4K on a Radeon RX 6800:
 Both of these come with the engine and are made for a real PlayStation 2. They
 were filmed here from their PC builds.
 
+### Sharp Enough, built in
+
+When a scene suddenly gets heavy, a Modern game draws its 3D a little smaller for
+a moment, so the game stays smooth. Menus and text stay sharp. It started as our
+free [Godot plugin](https://github.com/Fett-Ohart/Sharp-Enough), and since 2.28.0
+it is part of Omni ([how it works](docs/pc-target.md)).
+
+<p align="center">
+  <img src="docs/img/show-sharp-enough.png" alt="Late frames in a 20 second run with four sudden heavy moments, on a Radeon RX 6800 at 4K and 120 Hz. Built into Omni: 723 with Sharp Enough off, 2 with it on, 0 with a heads-up. The plugin in Godot 4.8: 745 off, 97 on, 55 with a heads-up." width="100%">
+</p>
+
+The two scenes are different, each made equally heavy for its own engine. So this
+shows how much Sharp Enough helps in each one, not which engine is faster.
+
 ### Why use it
 
 - **One project, three systems.** The same project builds for PC, PlayStation 2 and the original Xbox.
@@ -99,10 +131,6 @@ were filmed here from their PC builds.
 - **No code needed to start** a Classic game. Wire up what happens in a visual graph, and write C++ when you want more.
 - **Built for small machines.** A PlayStation 2 has 32 MB of memory, and the tricks that make a city fit in there help everywhere.
 - **Free and open source.** Use it, change it, sell what you make with it.
-
-**Also from Rune Paw:** using Godot instead? [Sharp Enough](https://github.com/Fett-Ohart/Sharp-Enough)
-is our free plugin that keeps a game smooth by lowering the 3D sharpness just
-enough when the graphics card falls behind.
 
 ## One project, three systems
 
@@ -117,6 +145,7 @@ One editor, one project file, three builds:
 | **PlayStation 2** (blue) | Everything TyraX does. PC and Xbox work is checked so it never changes the PS2 build's machine code. | [native toolchain](docs/native-toolchain.md) |
 | **PC** (orange) | Native Linux first, plus Windows and macOS, on OpenGL 3.3, or Vulkan 1.3 if you build it so. Each project is *Classic* (the same picture on all three systems, the default) or *Modern* (adds sun shadows, grass, water and light per pixel for PC games). Editor projects build and run, with lights, fog, shadows, camera feeds, mirrors, rain and ground cover. A parity check compares PC frames against PCSX2, so the PC can stand in for quick tests, and soak runs leave it playing for hours. | [pc-target](docs/pc-target.md), [Classic or Modern](docs/modern-view.md), [soak-runs](docs/soak-runs.md) |
 | **Original Xbox** (green) | Early but real. Built with the open-source nxdk only. Editor-made examples boot in xemu, up to the Motor District roads example with traffic. Lighting and skinning run on the Xbox GPU, with compressed textures (plus optional sharper Xbox-only ones), 720p/480p/widescreen and 4x anti-aliasing. Xbox controllers (pressure buttons, rumble) and an optional install to the hard drive work. | [xbox-target](docs/xbox-target.md), [hdd-install](docs/hdd-install.md) |
+| **PlayStation 3** (experiment) | Built with the open-source PSL1GHT kit only (*Build > Build for PS3*, on Linux). The showcase and other editor-made examples run in the RPCS3 emulator with animation, sound and the controller; not tried on a real console yet. | [ps3-target](docs/ps3-target.md) |
 
 What is still missing on PC and Xbox is tracked in [docs/backlog.md](docs/backlog.md).
 
@@ -152,8 +181,8 @@ Every change, one row per merged pull request, is listed in
 [docs/omni-changes.md](docs/omni-changes.md).
 
 Pictures on this page come from the engine's example projects, except the village
-and its rooms, which are from Rune Paw's own RPG, and the courtyard, which is a
-speed test.
+and its rooms, which are from Rune Paw's own RPG, the courtyard, which is a
+speed test, and the detailed street, which is credited beside it.
 
 ---
 
@@ -1050,7 +1079,7 @@ the [VS Code extension](docs/vscode-extension.md) for `.flownode`/`.screenfx`
 files, and the [profiling](docs/profiling.md) / [VU1 clipping](docs/vu1-clipping-plan.md)
 / [GS VRAM residency](docs/gs-vram.md) developer notes, and the
 [PC target](docs/pc-target.md) prototype (the same engine in a PC window), the
-[Xbox target](docs/xbox-target.md) proof of concept (the same engine on an original Xbox, via nxdk). Per-feature example projects are listed above; the developer
+[Xbox target](docs/xbox-target.md) proof of concept (the same engine on an original Xbox, via nxdk) and the [PS3 target](docs/ps3-target.md) experiment. Per-feature example projects are listed above; the developer
 architecture guides live under [.claude/skills/](.claude/skills).
 
 ## Structure
@@ -1063,6 +1092,9 @@ architecture guides live under [.claude/skills/](.claude/skills).
 - `vendor/tyra/xbox` — the [Xbox target](docs/xbox-target.md) proof of concept:
   the original-Xbox layer (nxdk, pbGL) on top of the PC one; `tools/xbox/setup.sh`
   fetches its toolchain.
+- `vendor/tyra/ps3` — the [PS3 target](docs/ps3-target.md) experiment: the
+  PlayStation 3 layer (PSL1GHT) on top of the PC one; `tools/ps3/setup.sh`
+  builds its toolchain.
 - `src/` — editor code: the UI shell (`app`) with the big panels in sibling TUs
   (`props_ui`, `flowgraph_ui`, `hud_ui`, `cutscene_ui`, `mateditor_ui`,
   `devkit_ui`, `chat_ui`), `assetbrowser`, `viewport` (GL preview),

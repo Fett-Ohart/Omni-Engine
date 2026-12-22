@@ -285,7 +285,7 @@ void Runner::buildAndRun(const Project& p, bool runEmulator, bool rebuild,
     cancelRequested_ = false;
     state_ = State::Running;
     thread_ = std::thread(&Runner::worker, this, p, true, runEmulator, false, rebuild,
-                          launchScene);
+                          launchScene, false);
 }
 
 void Runner::runEmulatorOnly(const Project& p, int launchScene) {
@@ -294,7 +294,7 @@ void Runner::runEmulatorOnly(const Project& p, int launchScene) {
     cancelRequested_ = false;
     state_ = State::Running;
     thread_ = std::thread(&Runner::worker, this, p, false, true, false, false,
-                          launchScene);
+                          launchScene, false);
 }
 
 void Runner::buildAndRunPs2(const Project& p, bool build, bool rebuild,
@@ -304,7 +304,28 @@ void Runner::buildAndRunPs2(const Project& p, bool build, bool rebuild,
     cancelRequested_ = false;
     state_ = State::Running;
     thread_ = std::thread(&Runner::worker, this, p, build, true, true, rebuild,
-                          launchScene);
+                          launchScene, false);
+}
+
+bool Runner::canBuildPs3() {
+#if defined(__linux__)
+    return true;
+#else
+    return false;
+#endif
+}
+
+void Runner::buildPs3(const Project& p, bool rebuild) {
+    if (busy()) return;
+    join();
+    cancelRequested_ = false;
+    if (!canBuildPs3()) {
+        appendLine("[editor] Build for PS3 needs the editor on Linux (docs/ps3-target.md).");
+        state_ = State::Failed;
+        return;
+    }
+    state_ = State::Running;
+    thread_ = std::thread(&Runner::worker, this, p, true, false, false, rebuild, -1, true);
 }
 
 void Runner::clean(const Project& p) {
@@ -1477,8 +1498,10 @@ bool Runner::deployToPs2(const Project& p) {
 }
 
 void Runner::worker(Project p, bool build, bool run, bool ps2, bool rebuild,
-                    int launchScene) {
+                    int launchScene, bool ps3) {
     bool ok = true;
+    // The game's files come out of the native helper; Docker has no such mode.
+    if (ps3) p.buildBackend = "native";
     // exec() reads this to export TYRAX_IMAGE for the compose commands. Latched
     // here rather than passed down: every compose call site would otherwise have
     // to remember, and a new one added later would silently build in the wrong
@@ -1496,7 +1519,7 @@ void Runner::worker(Project p, bool build, bool run, bool ps2, bool rebuild,
     // an editor from before the marker existed, which gets the same treatment;
     // a project that was never built just builds.
     const fs::path editorMarker = fs::path(p.dir) / "obj" / ".tyrax-editor";
-    if (build && !rebuild) {
+    if (build && !rebuild && !ps3) {
         std::error_code ec;
         std::string built;
         {
@@ -1514,7 +1537,8 @@ void Runner::worker(Project p, bool build, bool run, bool ps2, bool rebuild,
     }
 
     if (build) {
-        appendLine(rebuild ? "[editor] === Rebuild started: " + p.name + " ==="
+        appendLine(ps3 ? "[editor] === Build for PS3 started: " + p.name + " ==="
+                   : rebuild ? "[editor] === Rebuild started: " + p.name + " ==="
                            : "[editor] === Build started: " + p.name + " ===");
 
         // A user script in a stale namespace (the usual cause: the project was
@@ -1653,12 +1677,14 @@ void Runner::worker(Project p, bool build, bool run, bool ps2, bool rebuild,
                                   platform::shellArg(toolchain.string());
                 if (rebuild) cmd += " -Rebuild";
 #else
-                std::string cmd = "bash " + platform::shellArg(script) + " " +
+                // For the PS3 this step only fills bin/ (native-build.sh).
+                std::string cmd = std::string(ps3 ? "TYRAX_ASSETS_ONLY=1 " : "") +
+                                  "bash " + platform::shellArg(script) + " " +
                                   platform::shellArg(projectDir) + " " +
                                   platform::shellArg(engineSource.string()) + " " +
                                   platform::shellArg(cache.string()) + " " +
                                   platform::shellArg(toolchain.string()) +
-                                  (rebuild ? " 1" : " 0");
+                                  (rebuild && !ps3 ? " 1" : " 0");
 #endif
                 ok = exec(cmd, projectDir) == 0;
                 if (!ok)
@@ -2246,14 +2272,35 @@ void Runner::worker(Project p, bool build, bool run, bool ps2, bool rebuild,
         // claim that is never checked rots. This reads the ELF that was just
         // produced and says so in the build log, with the real numbers - see
         // docs/devkit.md and `--audit-release`.
-        if (ok && p.settings.buildProfile == "release") {
+        if (ok && !ps3 && p.settings.buildProfile == "release") {
             const elfsym::Audit audit = elfsym::auditRelease(p.elfPath());
             appendLine("[editor] " + audit.summary());
             for (const elfsym::AuditFinding& f : audit.findings)
                 appendLine("[editor]   leaked: " + f.what + " (" + f.where + ")");
         }
 
-        if (ok) {
+        if (ok && ps3 && !cancelRequested_) {
+            const std::string script = findTool("ps3/build.sh");
+            if (script.empty()) {
+                appendLine("[editor] tools/ps3/build.sh is missing. Run the editor from a "
+                           "complete checkout or package.");
+                ok = false;
+            } else {
+                const std::string name = fs::path(p.elfPath()).stem().string();
+                ok = exec("bash " + platform::shellArg(script) + " " +
+                              platform::shellArg(absoluteNativePath(p.dir)) + " " +
+                              platform::shellArg(name) + " " +
+                              platform::shellArg(
+                                  (platform::configDir() / "toolchain" / "ps3").string()) +
+                              (rebuild ? " 1" : " 0"),
+                          absoluteNativePath(p.dir)) == 0;
+                if (ok)
+                    appendLine("[editor] In RPCS3: File > Boot (S)ELF, then ps3/" + name +
+                               "/" + name + ".self in the project folder.");
+            }
+        }
+
+        if (ok && !ps3) {
             std::error_code ec;
             fs::create_directories(editorMarker.parent_path(), ec);
             std::ofstream out(editorMarker, std::ios::trunc);

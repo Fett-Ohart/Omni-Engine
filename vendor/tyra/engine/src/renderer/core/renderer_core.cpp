@@ -11,6 +11,7 @@
 */
 
 #include "platform/pc.hpp"
+#include "platform/hw_register.hpp"
 #include "platform/cycles.hpp"
 #include <string.h>  // Modified by TyraX: fog epoch compare
 
@@ -675,7 +676,7 @@ void RendererCore::endFrame() {
   if (!Vif1Queue::recordingFrame()) {
   Vif1Queue::drain();
   {
-    volatile u32* const vif1Stat = reinterpret_cast<volatile u32*>(0x10003C00);
+    volatile u32* const vif1Stat = TYRA_HW_REGISTER(0x10003C00);
     constexpr u32 kVif1Busy = 0x1F000003;  // FQC (FIFO qwords) | VPS
     while (*vif1Stat & kVif1Busy) {
     }

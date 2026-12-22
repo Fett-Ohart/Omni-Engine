@@ -5620,8 +5620,15 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 28
+#define TYRAX_VERSION_MINOR 29
 #define TYRAX_VERSION_PATCH 0
+// 2.29.0 (Omni): the PS3 target, an experiment (docs/ps3-target.md): the layer in
+// vendor/tyra/ps3 and its kit, tools/ps3/setup.sh. Generated code asks
+// Info::getTotalRAM() for the HUD's MEM total (32 everywhere but the PS3) and
+// passes the reflection panorama's numbers through Platform::fromFile (a no-op).
+// Build > Build for PS3 and --build-ps3 make the game (tools/ps3/build.sh).
+// Wheels of a car whose wheel model kept only its strip are drawn again.
+// No format change.
 // 2.28.0 (Omni): the Modern path (docs/pc-target.md): Sharp Enough built in,
 // any frame rate and adaptive sync, reflections, the time of year, weather,
 // stars and moons, any number of lamps, and a pipeline for each material.

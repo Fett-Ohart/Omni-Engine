@@ -1,0 +1,8 @@
+// The GS's modulate: 128 = the texel unchanged, alpha 128 = opaque.
+void main(float4 color : TEXCOORD0, float3 uv : TEXCOORD1,
+          float4 fog : TEXCOORD2, uniform sampler2D uTex : TEXUNIT0,
+          out float4 oColor : COLOR) {
+  float4 t = tex2D(uTex, uv.xy / uv.z);
+  float4 c = saturate(t * color * (1.0 / 128.0));
+  oColor = float4(lerp(fog.xyz, c.xyz, fog.w), c.w);
+}

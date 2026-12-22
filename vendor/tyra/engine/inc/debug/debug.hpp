@@ -81,7 +81,7 @@ class TyraDebug {
         return;
       }
     }
-#if defined(TYRA_PC) && !defined(TYRA_XBOX)
+#if defined(TYRA_PC) && !defined(TYRA_XBOX) && !defined(TYRA_PS3)
     // Modified by TyraX: a PC soak run copies every line to the console,
     // which pc_soak.cpp tees into soak.log (docs/soak-runs.md).
     if (Tyra::Soak::active() && Tyra::Info::writeLogsToFile) {

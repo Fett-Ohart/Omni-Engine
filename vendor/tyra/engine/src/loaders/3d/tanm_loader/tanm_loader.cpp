@@ -18,6 +18,7 @@
 #include "debug/debug.hpp"
 #include "file/file_utils.hpp"
 #include "math/vec4.hpp"
+#include "platform/file_order.hpp"
 
 namespace Tyra {
 
@@ -36,7 +37,15 @@ bool readWholeFile(const std::string& fullPath, std::vector<u8>& out) {
   return !out.empty();
 }
 
-/** Bounds-checked sequential reader over the in-memory file. */
+// The reader takes every block for 4-byte numbers, the first four letters too.
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define TANM_MAGIC "MNAT"
+#else
+#define TANM_MAGIC "TANM"
+#endif
+
+/** Bounds-checked sequential reader over the in-memory file: numbers through
+ *  bytes(), text through fixedString(). */
 struct Reader {
   const u8* p;
   size_t left;
@@ -44,6 +53,7 @@ struct Reader {
   bool bytes(void* dst, size_t n) {
     if (n > left) return false;
     memcpy(dst, p, n);
+    TYRA_FROM_FILE4(dst, n / 4);
     p += n;
     left -= n;
     return true;
@@ -74,7 +84,7 @@ std::unique_ptr<TanmModel> TanmLoader::load(const std::string& relativePath) {
   char magic[4];
   u32 version = 0, partCount = 0, frameCount = 0, clipCount = 0;
   auto model = std::make_unique<TanmModel>();
-  if (!in.bytes(magic, 4) || memcmp(magic, "TANM", 4) != 0 ||
+  if (!in.bytes(magic, 4) || memcmp(magic, TANM_MAGIC, 4) != 0 ||
       !in.u32le(&version) || version != 1 || !in.u32le(&partCount) ||
       !in.u32le(&frameCount) || !in.u32le(&clipCount) ||
       !in.f32le(&model->fps)) {

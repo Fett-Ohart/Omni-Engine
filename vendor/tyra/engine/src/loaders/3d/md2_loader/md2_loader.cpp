@@ -14,6 +14,7 @@
 #include "debug/debug.hpp"
 #include "loaders/3d/md2_loader/anorms.hpp"
 #include "file/file_utils.hpp"
+#include "platform/file_order.hpp"
 
 namespace Tyra {
 
@@ -95,6 +96,7 @@ std::unique_ptr<MeshBuilderData> MD2Loader::load(const char* fullpath,
   md2_t header;
 
   fread(reinterpret_cast<char*>(&header), sizeof(md2_t), 1, file);
+  TYRA_FROM_FILE4(&header, sizeof(md2_t) / 4);
 
   TYRA_ASSERT((header.ident == MD2_IDENT) && (header.version == MD2_VERSION),
               "This MD2 file is not in correct format!");
@@ -112,10 +114,12 @@ std::unique_ptr<MeshBuilderData> MD2Loader::load(const char* fullpath,
   auto stsBuffer = new char[stsCount * sizeof(texCoord_t)];
   fseek(file, header.ofs_st, SEEK_SET);
   fread(stsBuffer, stsCount * sizeof(texCoord_t), 1, file);
+  TYRA_FROM_FILE2(stsBuffer, stsCount * 2);
 
   auto trianglesBuffer = new char[trianglesCount * sizeof(triangle_t)];
   fseek(file, header.ofs_tris, SEEK_SET);
   fread(trianglesBuffer, trianglesCount * sizeof(triangle_t), 1, file);
+  TYRA_FROM_FILE2(trianglesBuffer, trianglesCount * 6);
 
   fclose(file);
 
@@ -148,6 +152,7 @@ std::unique_ptr<MeshBuilderData> MD2Loader::load(const char* fullpath,
   for (u32 frameIndex = 0; frameIndex < framesCount; frameIndex++) {
     auto* frame = reinterpret_cast<frame_t*>(
         &framesBuffer[header.framesize * frameIndex]);
+    TYRA_FROM_FILE4(frame->scale, 6);  // scale, then translate
 
     for (u32 vertexIndex = 0; vertexIndex < vertexCount; vertexIndex++) {
       temp.set(((frame->verts[vertexIndex].v[0] * frame->scale[0]) +

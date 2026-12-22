@@ -1,0 +1,43 @@
+// TyraX PS3 target: std::condition_variable on the PS3's own kernel (see
+// mutex). A PS3 condition belongs to one mutex: it is made at the first wait,
+// which is where the mutex is known. A notify before any wait wakes nobody,
+// as it should.
+#pragma once
+#include_next <condition_variable>
+#include <mutex>
+#include <sys/cond.h>
+
+namespace std {
+class condition_variable {
+ public:
+  condition_variable() noexcept = default;
+  ~condition_variable() {
+    if (made) sysCondDestroy(id);
+  }
+  condition_variable(const condition_variable&) = delete;
+  condition_variable& operator=(const condition_variable&) = delete;
+  void notify_one() noexcept {
+    if (made) sysCondSignal(id);
+  }
+  void notify_all() noexcept {
+    if (made) sysCondBroadcast(id);
+  }
+  void wait(unique_lock<mutex>& lock) {
+    if (!made) {  // under the lock, so only one waiter makes it
+      sys_cond_attr_t a;
+      sysCondAttrInitialize(a);
+      sysCondCreate(&id, lock.mutex()->native_handle(), &a);
+      made = true;
+    }
+    sysCondWait(id, 0);
+  }
+  template <class Predicate>
+  void wait(unique_lock<mutex>& lock, Predicate ready) {
+    while (!ready()) wait(lock);
+  }
+
+ private:
+  sys_cond_t id = 0;
+  volatile bool made = false;
+};
+}  // namespace std

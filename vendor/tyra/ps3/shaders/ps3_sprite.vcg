@@ -1,0 +1,8 @@
+// 2D over the scene: position already in -1..1, colour 1 = the texel as it is.
+void main(float4 aPosUV : POSITION, uniform float4 uColor,
+          out float4 oPos : POSITION, out float4 oColor : TEXCOORD0,
+          out float2 oUV : TEXCOORD1) {
+  oPos = float4(aPosUV.xy, 0.0, 1.0);
+  oColor = uColor;
+  oUV = aPosUV.zw;
+}

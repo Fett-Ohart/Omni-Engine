@@ -1,0 +1,74 @@
+// TyraX PS3 target: one static-pipeline bag, the Cg twin of kVertex in
+// vendor/tyra/pc/src/pc_platform.cpp (docs/ps3-target.md). The RSX is slow at
+// changing fragment constants, so everything a pixel needs travels as an
+// interpolant and each kind of bag is a program of its own:
+//   LIT      directional lights + ambient on the normal
+//   ENV      a matcap reflection: the normal picks the texel
+//   LIGHTS   how many dynamic (spot / point) lights are added (0 or 5)
+void main(float4 aPos : POSITION,
+#ifdef LIT
+          float4 aNormal : NORMAL,
+          uniform float4 uLightDirs[3],
+          uniform float4 uLightCols[4],
+#else
+          float4 aColor : COLOR0,
+#endif
+          float4 aUV : TEXCOORD0,
+#ifdef ENV
+          uniform float4 uEnvRight,
+          uniform float4 uEnvUp,
+#endif
+#if LIGHTS > 0
+          uniform float4 uSpot[15],
+#endif
+          uniform float4x4 uModel,
+          uniform float4x4 uViewProj,
+          uniform float4 uScale,
+          uniform float4 uFog,       // scale, offset; offset < 0 = no fog
+          uniform float4 uFogColor,  // 0..1
+          out float4 oPos : POSITION,
+          out float4 oColor : TEXCOORD0,
+          out float3 oUV : TEXCOORD1,
+          out float4 oFog : TEXCOORD2) {
+  float4 world = mul(uModel, float4(aPos.xyz, 1.0));
+  float4 c = mul(uViewProj, world);
+  // Tyra's projection: raster units, y down, depth falling away from the eye.
+  oPos = float4(c.x * uScale.x, c.y * uScale.y, -c.z, c.w);
+#ifdef LIT
+  float3 n = mul(uModel, float4(aNormal.xyz, 0.0)).xyz;
+  float3 i = uLightDirs[0].xyz * n.x + uLightDirs[1].xyz * n.y +
+             uLightDirs[2].xyz * n.z;
+  i = min(max(i, uLightCols[3].www), float3(1.0, 1.0, 1.0));
+  float3 lit = uLightCols[3].xyz + uLightCols[0].xyz * i.x +
+               uLightCols[1].xyz * i.y + uLightCols[2].xyz * i.z;
+  float4 color = float4(lit, 128.0);
+#else
+  float4 color = aColor;
+#endif
+#if LIGHTS > 0
+#define ONE_LIGHT(k)                                                         \
+  {                                                                          \
+    float3 d = world.xyz - uSpot[k * 3].xyz;                                 \
+    float dist2 = dot(d, d);                                                 \
+    float t = max(dot(d, uSpot[k * 3 + 1].xyz), 0.0);                        \
+    float cone = saturate((t * t - uSpot[k * 3 + 1].w * dist2) *             \
+                          uSpot[k * 3].w);                                   \
+    float axial = saturate(1.0 - dist2 * uSpot[k * 3 + 2].w);                \
+    color.xyz += uSpot[k * 3 + 2].xyz * (cone * axial);                      \
+  }
+  ONE_LIGHT(0)
+  ONE_LIGHT(1)
+  ONE_LIGHT(2)
+  ONE_LIGHT(3)
+  ONE_LIGHT(4)
+#endif
+  oColor = min(max(color, 0.0), 255.0);
+  float clear = min(max(c.w * uFog.x + uFog.y, 0.0), 255.0) / 255.0;
+  oFog = float4(uFogColor.xyz, uFog.y < 0.0 ? 1.0 : clear);
+#ifdef ENV
+  oUV = float3(0.5 + 0.5 * dot(aUV.xyz, uEnvRight.xyz),
+               0.5 - 0.5 * dot(aUV.xyz, uEnvUp.xyz), 1.0);
+#else
+  oUV = float3(aUV.xy, abs(aUV.z) < 0.000001 ? 1.0 : aUV.z);
+#endif
+}

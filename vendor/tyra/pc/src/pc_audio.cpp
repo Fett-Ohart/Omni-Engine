@@ -26,14 +26,25 @@
 #define MA_ENABLE_ONLY_SPECIFIC_BACKENDS
 #define MA_ENABLE_NULL
 #endif
+#if defined(TYRA_PS3)
+// The PS3 (docs/ps3-target.md) plays through its own sound port and needs
+// nothing of miniaudio but these names.
+#include "ps3_sound.hpp"
+#include <tamtypes.h>
+typedef u32 ma_uint32;
+struct ma_device {};
+static inline void ma_device_uninit(ma_device*) { TyraPs3::closeSound(); }
+#else
 #define MA_IMPLEMENTATION
 #include "miniaudio.h"
+#endif
 #if defined(NXDK)
 #include <cstdlib>
 #include <SDL.h>
 #endif
 
 #include <audsrv.h>
+#include "platform/file_order.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -243,6 +254,15 @@ bool startDevice() {
   deviceUp = true;
   return true;
 }
+#elif defined(TYRA_PS3)
+void ps3Callback(float* stereo, u32 frames) {
+  callback(nullptr, stereo, nullptr, frames);
+}
+
+bool startDevice() {
+  if (!deviceUp) deviceUp = TyraPs3::openSound(ps3Callback);
+  return deviceUp;
+}
 #else
 bool startDevice() {
   if (deviceUp) return true;
@@ -286,7 +306,7 @@ bool startDevice() {
 }
 #endif
 
-#if !defined(TYRA_XBOX)
+#if !defined(TYRA_XBOX) && !defined(TYRA_PS3)
 // A sound system that never answers must not keep the game from starting: after
 // a few seconds it goes on in silence, and the sound joins in if it still comes.
 void startSound() {
@@ -324,8 +344,9 @@ int audsrv_init() {
   // the device starts, and the callback takes that lock. Holding it here froze
   // the program on every PC with a desktop's sound system.
   // Xbox: SDL opens the sound chip at once, on this thread. From a thread of its
-  // own (startSound) the console never got past its first black frame.
-#if defined(TYRA_XBOX)
+  // own (startSound) the console never got past its first black frame. The PS3's
+  // sound port answers at once too.
+#if defined(TYRA_XBOX) || defined(TYRA_PS3)
   startDevice();
 #else
   startSound();  // no sound card is not an error: the game keeps running
@@ -424,7 +445,9 @@ int audsrv_load_adpcm(audsrv_adpcm_t* adpcm, void* buffer, int size) {
   // The header audsrv's IOP side reads: "APCM", info (channels << 8, loop
   // << 16), pitch, reserved - then the SPU2 blocks.
   if (!adpcm || !buffer || size < 16) return -AUDSRV_ERR_ARGS;
-  const auto* words = static_cast<const uint32_t*>(buffer);
+  uint32_t words[3];
+  std::memcpy(words, buffer, sizeof(words));
+  Tyra::Platform::fromFile4(words, 3);
   Sample s;
   s.pitch = (int)words[2];
   decodeAdpcm(static_cast<const uint8_t*>(buffer) + 16, (size_t)size - 16, s);

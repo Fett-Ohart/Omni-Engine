@@ -2021,6 +2021,14 @@ void App::drawMainMenus() {
                 "source from scratch.\nSlow on purpose - it is the way out "
                 "when an incremental build\nmisbehaves. Clean also wipes "
                 "bin\\ on this machine; Rebuild does not.");
+        if (menuact::MenuItem("Build for PS3 (experiment)", nullptr, false,
+                              !busy && Runner::canBuildPs3()))
+            runner_.buildPs3(projectForBuild());
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(
+                "A PlayStation 3 program in the project's ps3 folder, for the RPCS3\n"
+                "emulator. Not tried on a real console yet. Linux only, and it needs\n"
+                "the free PS3 kit once: tools/ps3/setup.sh.");
         if (menuact::MenuItem("Build && Run in PCSX2", "F5", false, !busy))
             runner_.buildAndRun(projectForBuild(), true, false, project_.activeScene);
         if (menuact::MenuItem("Run in PCSX2 (no build)", "Ctrl+F5", false, !busy))

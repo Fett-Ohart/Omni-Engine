@@ -20,6 +20,7 @@
 
 #include "debug/debug.hpp"
 #include "file/file_utils.hpp"
+#include "platform/file_order.hpp"
 
 namespace Tyra {
 
@@ -188,6 +189,7 @@ std::unique_ptr<LeanObjMesh> LeanObjLoader::load(
         aoText.size() >= 8 && aoText.compare(0, 4, "TXAO") == 0) {
       u32 count = 0;
       memcpy(&count, aoText.data() + 4, 4);
+      Platform::fromFile4(&count, 1);
       if (aoText.size() >= 8 + (size_t)count)
         aoTable.assign(aoText.begin() + 8, aoText.begin() + 8 + count);
     }

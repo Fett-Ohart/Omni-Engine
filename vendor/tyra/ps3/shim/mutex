@@ -1,0 +1,28 @@
+// TyraX PS3 target: std::mutex on the PS3's own kernel. The homebrew GCC is
+// built with the "single" thread model, so libstdc++ leaves these classes
+// out; the lock helpers (lock_guard, unique_lock) are its own.
+#pragma once
+#include_next <mutex>
+#include <sys/mutex.h>
+
+namespace std {
+class mutex {
+ public:
+  mutex() noexcept {
+    sys_mutex_attr_t a;
+    sysMutexAttrInitialize(a);
+    sysMutexCreate(&id, &a);
+  }
+  ~mutex() { sysMutexDestroy(id); }
+  mutex(const mutex&) = delete;
+  mutex& operator=(const mutex&) = delete;
+  void lock() { sysMutexLock(id, 0); }
+  bool try_lock() noexcept { return sysMutexTryLock(id) == 0; }
+  void unlock() { sysMutexUnlock(id); }
+  typedef sys_mutex_t native_handle_type;
+  native_handle_type native_handle() { return id; }
+
+ private:
+  sys_mutex_t id = 0;
+};
+}  // namespace std

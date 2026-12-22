@@ -98,6 +98,13 @@ class Info {
   /** @return Available RAM in MB */
   float getAvailableRAM();
 
+  /** MB the console has for a game: what "MEM used/total" is measured by. */
+#ifdef TYRA_PS3
+  static float getTotalRAM();  // its kernel says how much it gave us
+#else
+  static constexpr float getTotalRAM() { return 32.0F; }
+#endif
+
   /** EE heap bytes available across all free blocks and the unclaimed arena. */
   static size_t getFreeRAMBytes();
 

@@ -1,4 +1,5 @@
 #include "platform/cycles.hpp"
+#include "platform/hw_register.hpp"
 #include "renderer/core/paths/path1/frame_submission.hpp"
 #include "renderer/3d/pipeline/static/core/stapip_spot_bounds.hpp"
 /*
@@ -6986,7 +6987,7 @@ void StaPipQBufferRenderer::sendPacket() {
     Vif1Queue::drain();
     HardwareTrace::state("VIF1_WAIT_END"); }
     // VIF1_STAT: VPS (bits 0-1) = VIF status, VEW (bit 2) = waiting for VU1.
-    volatile u32* const vif1Stat = (volatile u32*)0x10003c00;
+    volatile u32* const vif1Stat = TYRA_HW_REGISTER(0x10003c00);
     for (int spin = 0; spin < 2000000 && (*vif1Stat & 0x7) != 0; ++spin) {
     }
     g_vuMemHook((const void*)0x1100c000, 1024 * 16);
