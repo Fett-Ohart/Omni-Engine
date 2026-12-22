@@ -70,18 +70,21 @@ things in it, wire up what happens in a visual graph, and press one key to play.
   </tr>
 </table>
 
-**A street in the Modern look**, by evening and by morning, not retouched. Drawn by a test build of the
-next Omni version, which adds see-through glass and lamps that throw shadows.
+**A street in the Modern look**, by evening and by morning, drawn by Omni and not
+retouched. See-through glass and lamps that throw shadows are new in 2.30.0.
 
 The same walk, measured live at 4K on a Radeon RX 6800:
 
 | The street | Frames per second, on average | In the slowest 1% |
 |---|---|---|
-| Morning | 111 | 99 |
-| Morning, with [Sharp Enough](#sharp-enough-built-in) | 120 (the test's limit) | no late frame in 3,481 |
-| Evening, 96 lamps | 75 | 53 |
+| Morning | 117 | 106 |
+| Evening, 96 lamps | 94 | 70 |
+| Evening, with [Sharp Enough](#sharp-enough-built-in) | 120 (the test's limit) | no late frame in 3,480 |
 
-<sub>Measured 2026-12-22 with a Ryzen 7 5800X3D. With Sharp Enough the 3D was drawn at about 80% size; the other two are full 4K. In the evening, 8 of the lamps throw shadows. The clip was saved picture by picture, so it shows the look, not the speed.</sub>
+In our first test the evening ran at 75. Since then, the card first finds out what is in
+front, and each spot asks only the lamps near it. The picture stays the same.
+
+<sub>Measured 2026-12-22 with a Ryzen 7 5800X3D and a test build of 2.30.0. With Sharp Enough the 3D was drawn at 68% size on average; the other two are full 4K. In the evening, 8 of the lamps throw shadows. The clip was saved picture by picture, so it shows the look, not the speed.</sub>
 
 <sub>Scene: [Amazon Lumberyard Bistro](https://developer.nvidia.com/orca/amazon-lumberyard-bistro), Open Research Content Archive (ORCA), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: our own light and camera. The street was made by others and isn't part of a Rune Paw game. What is ours is the engine that draws it.</sub>
 
