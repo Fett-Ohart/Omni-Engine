@@ -144,8 +144,8 @@ inline StandInPicture standInPicture(const std::vector<Vertex>& leaves, const st
 struct StandIn {
   int mesh = -1, surface = -1;
 };
-inline StandIn makeStandIn(const std::vector<Vertex>& leaves, const std::vector<uint32_t>& leavesI, const std::vector<Vertex>& wood, const std::vector<uint32_t>& woodI) {
-  const StandInPicture p = standInPicture(leaves, leavesI, wood, woodI);
+/** From a picture painted before, which standInPicture() may do on any thread. */
+inline StandIn makeStandIn(const StandInPicture& p) {
   if (p.color.empty()) return {};
   Surface s;
   s.color = makeTexture(StandInPicture::kW, StandInPicture::kH, p.color.data());
@@ -161,6 +161,9 @@ inline StandIn makeStandIn(const std::vector<Vertex>& leaves, const std::vector<
     for (uint8_t& c : v[k].color) c = 255;
   }
   return {makeMesh(v, {0, 1, 2, 0, 2, 3}), makeSurface(s)};
+}
+inline StandIn makeStandIn(const std::vector<Vertex>& leaves, const std::vector<uint32_t>& leavesI, const std::vector<Vertex>& wood, const std::vector<uint32_t>& woodI) {
+  return makeStandIn(standInPicture(leaves, leavesI, wood, woodI));
 }
 
 }  // namespace Modern
