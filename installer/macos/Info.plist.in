@@ -4,9 +4,9 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>TyraX Omni</string>
+	<string>Omni</string>
 	<key>CFBundleDisplayName</key>
-	<string>TyraX Omni</string>
+	<string>Omni</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.doctorspider42.tyrax</string>
 	<key>CFBundleExecutable</key>

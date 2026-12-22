@@ -1153,7 +1153,7 @@ void App::drawFlowGraphWindow() {
                 endCombo();
             }
             if (!n.str.empty() && !project_.input.findAction(n.str)) {
-                ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.3f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.55f, 0.3f, 1.0f)),
                                    "unknown action - the trigger never fires");
             } else if (const InputAction* a = project_.input.findAction(n.str)) {
                 ImGui::TextDisabled("bound to %s",
@@ -1684,7 +1684,7 @@ void App::drawFlowGraphWindow() {
                 // list of names, which is the whole reason to declare one.
                 const int fi = facts::indexOf(project_.facts, n.str);
                 if (fi < 0)
-                    ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.3f, 1.0f),
+                    ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.55f, 0.3f, 1.0f)),
                                        "No such fact - it was\nrenamed or "
                                        "deleted.");
             }
@@ -1700,7 +1700,7 @@ void App::drawFlowGraphWindow() {
             changed |= ImGui::IsItemDeactivatedAfterEdit();
             paramTip(t->strTip);
             if (event && n.str.empty())
-                ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.3f, 1.0f),
+                ImGui::TextColored(theme::legible(ImVec4(1.0f, 0.55f, 0.3f, 1.0f)),
                                    "Name it - an unnamed event\ncompiles out.");
             // Same-namespace names already used anywhere in the project
             // (variables and events are game-global; picking beats

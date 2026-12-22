@@ -28,6 +28,9 @@ everywhere it reads `src/scripts`:
 - events and sounds that scripts name (`tyrax::Events::X`, `tyrax::Sounds::X`),
 - the *Project > Scripts* page.
 
+The [Plugins tab](plugins.md) turns an extension off and on again: off moves
+its folder to `<project>/extensions-off`, which nothing builds.
+
 ## Managing extensions
 
 ![Project panel > Scripts: Essentials as one group of object scripts with its version, each class with the objects that use it, and the Global scripts, Flow graphs and Extensions sections](img/script-extensions-page.png)

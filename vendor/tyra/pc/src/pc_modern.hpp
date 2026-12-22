@@ -121,10 +121,11 @@ struct Scene {
    * within 150 m count. Empty costs nothing. */
   std::vector<float> dark;
   /** Size the 3D is drawn at, as a part of the window: 0 = automatic, holding
-   * targetMs on the graphics card. Under 1 it is scaled up with FSR 1. */
+   * the frame rate (Sharp Enough, below). Under 1 it is scaled up with FSR 1;
+   * the 2D over it always stays sharp. */
   float renderScale = 1.0F;
-  float targetMs = 13.0F;
-  float leastScale = 0.5F;
+  float targetMs = 0.0F;  // time a picture may take; 0 = by Pc::frameRate()
+  float leastScale = 0.75F, leastBraced = 0.65F;  // every day, in a heads-up
   float detail = 1.0F;  // multiplies every lod and gone distance
   bool cull = true;     // off: draw everything, everywhere (to compare)
   /** Cel shading: 0 = soft light, 1 = light and shade with a drawn edge. */
@@ -137,6 +138,7 @@ struct Scene {
   float corners = 1.0F;  // soft shade where things meet, 0..1
   float rays = 1.0F;     // sunlight streaming past trees and roofs, 0..1
   float fade = 0.22F;   // the part of a distance spent changing; 0 = at once
+  bool hide = true;     // leave out what is behind the shapes given to hide()
   /** The time of year, each 0..1 and all 0 by default: fresh green and more
    * flowers, turning leaves and straw, leaves fallen from the trees, and snow
    * lying on whatever faces up (nobody with a skeleton is snowed in). */
@@ -149,6 +151,7 @@ struct Scene {
 /** What the last measured frame cost. */
 struct Stats {
   float cardMs = 0.0F;  // 0 when the card cannot tell
+  float frameMs = 0.0F, processorMs = 0.0F;  // from one picture to the next, and its work
   // Where that time went: shadows, things and land, grass, sky and water,
   // then glow, colours and scaling up.
   static constexpr int kSteps = 5;
@@ -157,6 +160,8 @@ struct Stats {
   int width = 0, height = 0;    // size the 3D was drawn at
   size_t triangles = 0, blades = 0;  // sent to the card, shadows included
   int drawn = 0, skipped = 0;   // things in the main view
+  int hidden = 0;       // of the skipped, those behind a hill or a wall
+  float hideMs = 0.0F;  // the processor's time for finding that out
 };
 
 /** Meshes go to the graphics card with the next picture, without a pause, so
@@ -191,6 +196,14 @@ void updateGround(int x, int z, int w, int h, const std::vector<float>& rgba);
 /** Joint matrices (column-major 4x4) for one character this frame. */
 int addSkin(const float* matrices, int joints);
 void add(const Draw& draw);
+/** A simple shape that hides what is behind it: a hill as a few large
+ * triangles, a house as a box. It is never seen itself and must stay inside
+ * the thing it stands for, or that thing's surroundings vanish too early.
+ * points: x, y, z... Nothing is hidden by a house one can see into. */
+int makeHider(const std::vector<float>& points, const std::vector<uint32_t>& triangles);
+void freeHider(int hider);
+/** Hides with it this frame, wherever `instances` stand. */
+void hide(int hider, int instances);
 const Stats& stats();
 /** Flat things over the picture for this frame, in pixels from the top left, the
  * later ones on top. Colours are red, green, blue and how solid, 0..1. */
@@ -204,6 +217,27 @@ void ring(float cx, float cy, float inner, float outer, float from, float to, co
 void blob(const std::vector<float>& rim, float cx, float cy, const float rgba[4]);
 /** Lines of plain text on a dark plate. */
 void label(const std::string& text, float x, float y, float size);
+/** Sharp Enough: with Scene::renderScale 0 the 3D is drawn a little smaller
+ * while the graphics card is short of time, and larger again when there is
+ * room. A heads-up tells it that something heavy is about to start (a storm, a
+ * great spell, an AI at work), so that it goes down before the first slow
+ * picture instead of after it, and stays down until `release`:
+ *
+ *   const int token = M::brace("storm");
+ *   ...
+ *   M::release(token);
+ *
+ * It learns how low each reason needs to go. `most` caps the size by hand,
+ * `seconds` ends it by itself. Keep what it learned with the game's settings:
+ * bracesLearned gives lines of text, learnBraces takes them back. */
+int brace(const std::string& reason, float most = -1.0F, float seconds = -1.0F);
+void release(int token);
+void releaseBraces();
+std::string bracesLearned();
+void learnBraces(const std::string& lines);
+/** What it is doing, in a line for a readout. */
+std::string paceWords();
+
 /** Draws everything added since the last call, under the engine's 2D. */
 void render(const Scene& scene);
 

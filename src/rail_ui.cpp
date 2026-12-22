@@ -348,12 +348,13 @@ void App::drawAssetsSection() {
             const ImVec2 b0(p.x + tw - bw - scaled(4), p.y + scaled(4));
             dl->AddRectFilled(b0, ImVec2(b0.x + bw, b0.y + bfs * 1.4f), IM_COL32(8, 9, 12, 190), bfs * 0.7f);
             dl->AddText(ImGui::GetFont(), bfs, ImVec2(b0.x + bfs * 0.5f, b0.y + bfs * 0.2f),
-                        col(uses == 0 ? sem.warn : sem.text), ub);
+                        uses == 0 ? IM_COL32(245, 184, 74, 255) : IM_COL32(236, 238, 242, 255), ub);
             if (const char* kt = kindTag(item.kind); kt[0]) {
                 const float kw = ImGui::GetFont()->CalcTextSizeA(bfs, FLT_MAX, 0, kt).x + bfs;
                 const ImVec2 k0(p.x + scaled(4), p.y + th - bfs * 1.4f - scaled(4));
                 dl->AddRectFilled(k0, ImVec2(k0.x + kw, k0.y + bfs * 1.4f), IM_COL32(8, 9, 12, 190), scaled(3));
-                dl->AddText(ImGui::GetFont(), bfs, ImVec2(k0.x + bfs * 0.5f, k0.y + bfs * 0.2f), col(sem.textDim), kt);
+                dl->AddText(ImGui::GetFont(), bfs, ImVec2(k0.x + bfs * 0.5f, k0.y + bfs * 0.2f),
+                            IM_COL32(186, 192, 202, 255), kt);
             }
             dl->PushClipRect(ImVec2(p.x, p.y + th), ImVec2(p.x + tw, p.y + th + fs * 2.4f), true);
             const std::string stem = fs::path(item.name).stem().string();

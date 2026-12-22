@@ -10,8 +10,12 @@
 
 #include "pc_internal.hpp"
 #include "pc_modern.hpp"
+#include "pc_modern_pace.hpp"
+
+#include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -33,6 +37,7 @@
 #include "modern_tone_frag.h"
 #include "modern_upscale_frag.h"
 #include "pc_vk_internal.hpp"
+#include "pc_modern_hide.hpp"
 #include "pc_paint.hpp"
 #include "pc_modern_screen.hpp"
 #include "pc_style.hpp"
@@ -143,6 +148,7 @@ struct Mesh {
   uint32_t count = 0;
   V3 centre{0, 0, 0};  // a ball round the mesh, for leaving out what is unseen
   float radius = 0;
+  V3 half{0, 0, 0};    // and a box, which fits closer
 };
 struct Tex {
   Img img;
@@ -185,11 +191,21 @@ struct Group {
   std::vector<Instance> list;
   V3 centre{0, 0, 0};
   float radius = -1, biggest = 1;  // radius < 0: ask each one
+  V3 half{0, 0, 0};
 };
 std::vector<Group> groups;
 Stream streams[kFrameSlots];
 size_t streamUsed = 0;
 std::vector<Draw> draws;
+struct Hider {
+  std::vector<float> points;
+  std::vector<uint32_t> triangles;
+  float centre[3] = {}, radius = 0;
+};
+std::vector<Hider> hiders;
+std::vector<int> freeHiders;
+std::vector<std::pair<int, int>> hiding;  // this frame's, and where they stand
+HidePicture hidden;
 std::vector<float> joints;
 Img groundImg;
 float groundSize = 512.0F, groundShift = 0.0F;
@@ -219,8 +235,7 @@ constexpr uint32_t kMarks = Stats::kSteps + 1;
 bool clockUsed[kFrameSlots] = {};
 float clockStep = 0;  // nanoseconds a tick, 0 = the card has no clock
 Stats counted, shown;
-float autoScale = 1.0F, meanMs = 0.0F;
-int sinceChange = 0;
+Pace pace;
 Stream screenBuf[kFrameSlots];
 std::map<int, VkDescriptorSet> screenSets;  // by texture
 VkImageView hdrTop;
@@ -1036,7 +1051,44 @@ struct Eye {
   float detail;
   bool cull;
   float fade;  // the part of a distance over which one level turns into the next
+  const HidePicture* hidden = nullptr;  // what is behind this is left out
 };
+bool behind(const HidePicture& h, const Group& g, const Mesh& m) {
+  const float room = (std::sqrt(dot(m.centre, m.centre)) + m.radius) * g.biggest + 0.5F;
+  const float half[3] = {g.half.x + room, g.half.y + room, g.half.z + room};
+  constexpr float still[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+  return h.hides(&g.centre.x, half, still);
+}
+bool behind(const HidePicture& h, const Instance& at, const Mesh& m, float wind) {
+  // Wind bends a thing out of its box; that much is in metres of the world.
+  const float* r = at.rows;
+  const float size = std::max(std::sqrt(r[0] * r[0] + r[4] * r[4] + r[8] * r[8]), 1e-3F), room = (wind > 0.01F ? 0.5F : 0.02F) / size;
+  const float half[3] = {m.half.x + room, m.half.y + room, m.half.z + room};
+  return h.hides(&m.centre.x, half, r);
+}
+// Draws the hiders in view, as the processor sees them.
+void drawHidden(const Scene& sc, const M4& viewProj) {
+  const auto from = std::chrono::steady_clock::now();
+  const Sides sides = sidesOf(viewProj);
+  hidden.begin(viewProj.m);
+  for (const auto& [shape, where] : hiding) {
+    const Hider& h = hiders[static_cast<size_t>(shape)];
+    for (const Instance& at : groups[static_cast<size_t>(where)].list) {
+      Mesh ball;
+      ball.centre = {h.centre[0], h.centre[1], h.centre[2]}, ball.radius = h.radius;
+      if (!inside(sides, ball, at)) continue;
+      const float* r = at.rows;
+      const V3 c = ball.centre;
+      const V3 to{r[0] * c.x + r[1] * c.y + r[2] * c.z + r[3] - sc.eye[0], r[4] * c.x + r[5] * c.y + r[6] * c.z + r[7] - sc.eye[1],
+                  r[8] * c.x + r[9] * c.y + r[10] * c.z + r[11] - sc.eye[2]};
+      const float size = std::sqrt(r[0] * r[0] + r[4] * r[4] + r[8] * r[8]);
+      if (h.radius * size < 0.01F * std::sqrt(dot(to, to))) continue;  // a few dots: hides nothing
+      hidden.add(h.points, h.triangles, r);
+    }
+  }
+  hidden.finish();
+  counted.hideMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - from).count();
+}
 
 // Things without a surface of their own: painted if they are plain-coloured,
 // just their picture if they have one.
@@ -1062,14 +1114,29 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     const Group& group = groups[d.instances];
     const auto& all = group.list;
     if (all.empty()) continue;
+    // A box round all its levels: far trees have fewer, bigger leaves.
+    Mesh box = whole;
+    if (eye.hidden) {
+      V3 lo = sub(whole.centre, whole.half), hi{whole.centre.x + whole.half.x, whole.centre.y + whole.half.y, whole.centre.z + whole.half.z};
+      for (const auto& l : d.lod)
+        if (l.mesh >= 0 && meshes[l.mesh].count) {
+          const Mesh& q = meshes[l.mesh];
+          lo = {std::min(lo.x, q.centre.x - q.half.x), std::min(lo.y, q.centre.y - q.half.y), std::min(lo.z, q.centre.z - q.half.z)};
+          hi = {std::max(hi.x, q.centre.x + q.half.x), std::max(hi.y, q.centre.y + q.half.y), std::max(hi.z, q.centre.z + q.half.z)};
+        }
+      box.centre = {(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2}, box.half = sub(hi, box.centre);
+      box.radius = std::sqrt(dot(box.half, box.half));
+    }
     if (eye.cull && d.skin < 0 && group.radius >= 0) {
       const float r = group.radius + (std::sqrt(dot(whole.centre, whole.centre)) + whole.radius) * group.biggest;
       const V3 to = sub(group.centre, eye.at);
       bool seen = d.gone <= 0 || (std::sqrt(dot(to, to)) - r) / eye.detail < d.gone * group.biggest;
       for (const auto& q : eye.sides.p)
         seen = seen && q[0] * group.centre.x + q[1] * group.centre.y + q[2] * group.centre.z + q[3] > -r;
-      if (!seen) {
+      const bool covered = seen && eye.hidden && behind(*eye.hidden, group, box);
+      if (!seen || covered) {
         if (cascade < 0) counted.skipped += static_cast<int>(all.size());
+        if (covered) counted.hidden += static_cast<int>(all.size());
         continue;
       }
     }
@@ -1091,6 +1158,10 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
           std::max(std::sqrt(dot(to, to)) - whole.radius * size, 0.0F) / eye.detail;
       // Big things matter from further away than small ones.
       if (d.gone > 0 && far > d.gone * size) continue;
+      if (eye.hidden && behind(*eye.hidden, at, box, d.wind)) {
+        counted.hidden++;
+        continue;
+      }
       int level = 0;
       for (int k = 0; k < 3; k++)
         if (d.lod[k].mesh >= 0 && far > d.lod[k].from * size) level = k + 1;
@@ -1232,6 +1303,7 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
     m.centre = {(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2};
     const V3 half{hi[0] - m.centre.x, hi[1] - m.centre.y, hi[2] - m.centre.z};
     m.radius = std::sqrt(half.x * half.x + half.y * half.y + half.z * half.z);
+    m.half = half;
   }
   return m;
 }
@@ -1320,6 +1392,7 @@ Group grouped(const std::vector<Instance>& list) {
   g.centre = {(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2};
   const V3 half = sub(hi, g.centre);
   g.radius = std::sqrt(dot(half, half));
+  g.half = half;
   return g;
 }
 }  // namespace
@@ -1415,7 +1488,71 @@ int addSkin(const float* matrices, int count) {
 
 const Stats& stats() { return shown; }
 
+namespace {
+double seconds() {
+  static const auto start = std::chrono::steady_clock::now();
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+// The size for this picture (Sharp Enough, pc_modern_pace.hpp).
+float sizeFor(const Scene& sc) {
+  static double last = -1;
+  const double now = seconds();
+  const float frame = last < 0 ? 0 : static_cast<float>((now - last) * 1000);
+  last = now;
+  shown.frameMs = frame, shown.processorMs = std::max(0.0F, frame - Tyra::Platform::Pc::waited());
+  if (sc.renderScale > 0) return sc.renderScale;
+  static int seen = 0;
+  if (seen++ % 30 == 0) pace.budget = sc.targetMs > 0 ? sc.targetMs : 1000 / Tyra::Platform::Pc::frameRate();
+  pace.least = std::clamp(sc.leastScale, 0.25F, 1.0F), pace.leastBraced = std::clamp(sc.leastBraced, 0.25F, pace.least);
+  // Times from a window nobody sees mean nothing.
+  if (glfwGetWindowAttrib(Tyra::Platform::Pc::window(), GLFW_ICONIFIED)) pace.forget(now);
+  else if (frame > 0) pace.sample(frame, shown.cardMs, shown.processorMs, now);
+  return pace.evaluate(now);
+}
+}  // namespace
+
+int brace(const std::string& reason, float most, float forSeconds) { return pace.brace(reason, most, forSeconds, seconds()); }
+void release(int token) { pace.release(token); }
+void releaseBraces() { pace.releaseAll(); }
+std::string bracesLearned() { return pace.remembered(); }
+void learnBraces(const std::string& lines) { pace.remember(lines); }
+std::string paceWords() {
+  static const char* const limits[] = {"not known", "nothing", "graphics card", "processor"};
+  char t[200];
+  std::snprintf(t, sizeof t, "Sharp Enough: %.0f%%, aims at %.0f a second, held back by: %s", shown.scale * 100, 1000 / pace.budget, limits[static_cast<int>(pace.limit)]);
+  std::string s = t;
+  const auto why = pace.reasons();
+  for (size_t k = 0; k < why.size(); k++) s += (k ? ", " : "; heads-up: ") + why[k];
+  return s;
+}
+
 void add(const Draw& draw) { draws.push_back(draw); }
+
+int makeHider(const std::vector<float>& points, const std::vector<uint32_t>& triangles) {
+  Hider h{points, triangles};
+  if (!points.empty()) {
+    float lo[3] = {points[0], points[1], points[2]}, hi[3] = {points[0], points[1], points[2]};
+    for (size_t k = 0; k < points.size(); k++) lo[k % 3] = std::min(lo[k % 3], points[k]), hi[k % 3] = std::max(hi[k % 3], points[k]);
+    for (int k = 0; k < 3; k++) h.centre[k] = (lo[k] + hi[k]) / 2, h.radius += (hi[k] - lo[k]) * (hi[k] - lo[k]) / 4;
+    h.radius = std::sqrt(h.radius);
+  }
+  if (!freeHiders.empty()) {
+    const int id = freeHiders.back();
+    freeHiders.pop_back();
+    hiders[static_cast<size_t>(id)] = std::move(h);
+    return id;
+  }
+  hiders.push_back(std::move(h));
+  return static_cast<int>(hiders.size()) - 1;
+}
+void freeHider(int hider) {
+  if (hider < 0) return;
+  hiders[static_cast<size_t>(hider)] = {};
+  freeHiders.push_back(hider);
+}
+void hide(int hider, int instances) {
+  if (hider >= 0 && instances >= 0) hiding.push_back({hider, instances});
+}
 
 void render(const Scene& sc) {
   prepare();
@@ -1446,21 +1583,7 @@ void render(const Scene& sc) {
       vkCmdWriteTimestamp2(to, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, clock_, slot * kMarks + marks++);
   };
   mark(cmd);
-  // Automatic size: hold the card's time, changing seldom and in small steps.
-  float scale = sc.renderScale;
-  if (scale <= 0) {
-    if (shown.cardMs > 0) {
-      meanMs = meanMs > 0 ? meanMs + (shown.cardMs - meanMs) * 0.15F : shown.cardMs;
-      if (++sinceChange > 15 && (meanMs > sc.targetMs * 1.08F ||
-                                 (meanMs < sc.targetMs * 0.80F && autoScale < 1.0F))) {
-        const float want = std::sqrt(sc.targetMs * 0.94F / meanMs);
-        autoScale *= std::clamp(want, 0.80F, 1.08F);
-        sinceChange = 0;
-      }
-    }
-    autoScale = std::clamp(autoScale, sc.leastScale, 1.0F);
-    scale = autoScale;
-  }
+  float scale = sizeFor(sc);
   scale = std::clamp(scale, 0.25F, 1.0F);
   if (scale > 0.97F) scale = 1.0F;
   const int drawW = std::max(static_cast<int>(static_cast<float>(width) * scale), 16);
@@ -1570,8 +1693,7 @@ void render(const Scene& sc) {
   for (const Draw& q : draws) most += groups[q.instances].list.size() * (kCascades + 1) * 2;
   Stream& stream = streams[slot];
   if (most > stream.room) {
-    if (stream.buf.buffer) {
-      vkDeviceWaitIdle(device());
+    if (stream.buf.buffer) {  // the card is done with this slot's last picture
       vkDestroyBuffer(device(), stream.buf.buffer, nullptr);
       vkFreeMemory(device(), stream.buf.memory, nullptr);
     }
@@ -1654,7 +1776,9 @@ void render(const Scene& sc) {
   ri.pDepthAttachment = &d;
   vkCmdBeginRendering(cmd, &ri);
   view(cmd, drawW, drawH, true);
-  const Eye seen{sidesOf(b.viewProj), eye, sc.detail, sc.cull, std::max(sc.fade, 1e-4F)};
+  const bool hides = sc.hide && sc.cull && !hiding.empty();
+  if (hides) drawHidden(sc, b.viewProj);
+  const Eye seen{sidesOf(b.viewProj), eye, sc.detail, sc.cull, std::max(sc.fade, 1e-4F), hides ? &hidden : nullptr};
   drawList(cmd, slot, -1, false, seen);
   const VkDescriptorSet sets[2] = {sceneSet[slot], texs[whiteTex].paint};
   vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2,
@@ -1757,7 +1881,6 @@ void render(const Scene& sc) {
     Stream& t = screenBuf[slot];
     if (screenList.size() > t.room) {
       if (t.buf.buffer) {
-        vkDeviceWaitIdle(device());
         vkDestroyBuffer(device(), t.buf.buffer, nullptr);
         vkFreeMemory(device(), t.buf.memory, nullptr);
       }
@@ -1786,10 +1909,11 @@ void render(const Scene& sc) {
     view(cmd, width, height, true);
     screenList.clear(), screenBatches.clear();
   }
-  counted.cardMs = shown.cardMs;
+  counted.cardMs = shown.cardMs, counted.frameMs = shown.frameMs, counted.processorMs = shown.processorMs;
   std::copy(shown.steps, shown.steps + Stats::kSteps, counted.steps);
   shown = counted;
   draws.clear();
+  hiding.clear();
   joints.clear();
   nextPicture();
 }

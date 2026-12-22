@@ -510,7 +510,7 @@ void App::drawDroneSimple(bool& dirty, bool& openNewAsk) {
             }
             if (ImGui::Selectable("Open file...##drn_trackopen")) {
                 const std::string path = platform::pickFile(
-                    "Open drone patch", {{"TyraX drone patch (*.drone)", {"*.drone"}}});
+                    "Open drone patch", {{"Drone patch (*.drone)", {"*.drone"}}});
                 if (!path.empty()) droneLoadPatch(path);
             }
             ImGui::EndCombo();
@@ -566,7 +566,7 @@ void App::drawDroneSimple(bool& dirty, bool& openNewAsk) {
             }
             if (ImGui::MenuItem("Open file...")) {
                 const std::string path = platform::pickFile(
-                    "Open drone patch", {{"TyraX drone patch (*.drone)", {"*.drone"}}});
+                    "Open drone patch", {{"Drone patch (*.drone)", {"*.drone"}}});
                 if (!path.empty()) droneLoadPatch(path);
             }
             ImGui::Separator();

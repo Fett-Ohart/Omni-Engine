@@ -18,6 +18,23 @@ GLFWwindow* window();
  * has menus to close and a save to write first. */
 void keepEscape();
 
+/** Vulkan build: how pictures meet the screen. A game made for 60 a second
+ * leaves all this alone; one that measures its own time may ask for more. */
+enum class Screen {
+  Steady,    // wait for the screen, the default
+  Adaptive,  // for a screen with adaptive sync (FreeSync, G-Sync): stay a little
+             // under its highest rate, where it follows the game
+  Late,      // like Steady, but a late picture is shown at once and may tear
+  Free       // never wait; the newest picture is shown
+};
+/** Pictures a second at most; 0 = as many as the screen shows. */
+void frameRate(float most, Screen how = Screen::Steady);
+/** What that comes to on the screen the window is on. */
+float frameRate();
+/** Milliseconds of the last picture spent waiting: for the screen, for the
+ * graphics card, or to keep the rate. The rest was the processor's work. */
+float waited();
+
 /** Vulkan build, TYRA_PC_HIDDEN=1: the program draws for another one (the
  * editor's modern view) and its window never shows. hiddenSize sets the size
  * of the next frames; grabFrame copies the last finished frame, RGBA8, top row

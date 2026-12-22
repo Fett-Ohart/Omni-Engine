@@ -2031,6 +2031,8 @@ private:
     // titleBarMerged_ is what THIS session actually did, so flipping the
     // preference changes nothing until the next start.
     bool nativeTitleBar_ = false;
+    bool opening_ = true;       // the opening animation at startup (intro.hpp)
+    bool openingSound_ = true;
     bool titleBarMerged_ = false;
     // "Windows can leave the main window" (editor.ini multiViewports, Edit >
     // Preferences > Appearance; multiviewport.hpp). Applied live, between
@@ -4067,6 +4069,14 @@ private:
     char newExtensionName_[64] = "my-extension";
     std::string extensionRemovePending_;
     void drawExtensionsSection();
+    // The Plugins page (plugins_ui.cpp): the fifth tab of the top bar. A page
+    // over the work area, not a window layout, so projects save as before.
+    bool pluginsOpen_ = false;
+    std::string gamePluginsRoot_;       // the finished game's plugins folder
+    bool gamePluginsRootRead_ = false;  // remembered in <configDir>/plugins-folder.txt
+    double pluginsScannedAt_ = -1.0;
+    void drawPluginsPage();
+    void setGamePluginsRoot(const std::string& root);
 
     // Object script classes registered in src/scripts/*.cpp with
     // TYRA_OBJECT_SCRIPT(Name), for the Properties attach UI. Per-file cache
@@ -4243,7 +4253,7 @@ private:
     char prefSearch_[64] = "";      // filters rows across every page
     std::string prefDetectedPcsx2_; // what an empty PCSX2 path resolves to
     bool prefSwatchesReady_ = false;
-    ImVec4 prefSwatches_[4][5];     // the theme cards' colours, read once
+    ImVec4 prefSwatches_[(int)theme::Id::Count - 1][5];     // the theme cards' colours, read once
 
     // "Generate with AI" modal (Flow Graph window). The Generator runs on its
     // own worker thread; the modal polls it every frame, shows a spinner and a
