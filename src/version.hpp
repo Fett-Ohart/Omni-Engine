@@ -5619,7 +5619,10 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 24
-#define TYRAX_VERSION_PATCH 0
+#define TYRAX_VERSION_PATCH 1
+// 2.24.1 (Omni): XBOX STARTS AGAIN. pc_audio's audsrv_init opens the device on
+// the calling thread under TYRA_XBOX; startSound's second thread (2.23.0) is PC
+// only. tools/xbox/setup.sh builds vp20compiler. No project-format change.
 // 2.24.0 (Omni): THE EDITOR'S OWN LOOK (docs/editor-theme.md). Visible name
 // "Omni"; themes storybook (default, light), runePaw, ember; Lexend as the
 // interface font; the opening (src/intro.cpp); the Plugins tab
