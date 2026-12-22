@@ -339,6 +339,10 @@ void text(const std::string& words, float x, float y, float px, const float rgba
 float textWidth(const std::string& words, float px, bool bold = false);
 /** A box with round corners. */
 void panel(float x, float y, float w, float h, float round, const float rgba[4]);
+/** A picture from makeTexture, times `rgba`. `sharp`: every dot of it stays a
+ * square, however large, as on an old console. setTexture() with every frame is
+ * fine for a small one. Scene moods and the help for colours leave it alone. */
+void picture(int texture, float x, float y, float w, float h, const float rgba[4], bool sharp = false);
 /** Part of a ring: 0 is straight up, 1 once round, clockwise. */
 void ring(float cx, float cy, float inner, float outer, float from, float to, const float rgba[4]);
 /** Any shape whose whole rim can be seen from cx, cy: x, y, x, y... */

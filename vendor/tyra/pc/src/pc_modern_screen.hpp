@@ -31,7 +31,7 @@ struct ScreenVertex {
   uint8_t color[4];
 };
 struct ScreenBatch {
-  int page;  // whose letters, -1 = any
+  int page;  // whose letters, -1 = any, below that picture -2 - page
   uint32_t first, count;
 };
 std::vector<ScreenVertex> screenList;
@@ -98,9 +98,9 @@ ScreenVertex inked(float x, float y, float u, float v, const float c[4], float p
   return o;
 }
 void screenPut(int page, const ScreenVertex* v, uint32_t n) {
-  if (screenBatches.empty() || (page >= 0 && screenBatches.back().page >= 0 && screenBatches.back().page != page))
+  if (screenBatches.empty() || (page != -1 && screenBatches.back().page != -1 && screenBatches.back().page != page))
     screenBatches.push_back({page, static_cast<uint32_t>(screenList.size()), 0});
-  if (page >= 0) screenBatches.back().page = page;
+  if (page != -1) screenBatches.back().page = page;
   screenList.insert(screenList.end(), v, v + n);
   screenBatches.back().count += n;
 }
@@ -224,6 +224,18 @@ void panel(float x, float y, float w, float h, float round, const float rgba[4])
       rim.push_back(cx + round * std::cos(a)), rim.push_back(cy + round * std::sin(a));
     }
   blob(rim, x + w / 2, y + h / 2, rgba);
+}
+
+void picture(int texture, float x, float y, float w, float h, const float rgba[4], bool sharp) {
+  if (texture < 0) return;
+  ScreenVertex c[4];
+  for (int k = 0; k < 4; k++) {
+    const float u = k == 1 || k == 2 ? 1.0F : 0.0F, v = k > 1 ? 1.0F : 0.0F;
+    c[k] = {x + w * u, y + h * v, u + (sharp ? 4.0F : 2.0F), v, {}};
+    for (int q = 0; q < 4; q++) c[k].color[q] = static_cast<uint8_t>(std::clamp(rgba[q], 0.0F, 1.0F) * 255 + 0.5F);
+  }
+  const ScreenVertex all[6] = {c[0], c[1], c[2], c[0], c[2], c[3]};
+  screenPut(-2 - texture, all, 6);
 }
 
 void ring(float cx, float cy, float inner, float outer, float from, float to, const float rgba[4]) {
