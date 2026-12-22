@@ -8,6 +8,11 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.30.2
+
+- **PS3 games have smoother edges.** Everything is drawn with two samples a pixel (2x anti-aliasing). It takes 14.7 MB of the PS3's graphics memory; how much speed it costs on a real console is not known yet. `-DTYRA_PS3_SMOOTH_EDGES=OFF` leaves it out.
+- **No pale line around leaves on PS3.** Where one tree stood in front of another, every leaf had a thin outline of sky. PS2, PC and Xbox still draw it as before.
+
 ## 2.30.1
 
 - **Bloom, colour grading, film grain, motion blur, depth of field, god rays and heat haze are drawn on PC and PS3.** On PC this is a choice per project, off until you make it, so existing PC games keep their look: *Preferences > Picture > Screen effects on PC*. PS3 games always have them. PC games that draw with Vulkan do not have them yet, and Xbox still has only bloom, grading and heat haze. Seen on PC and in the PS3 emulator, not on a real PS3.

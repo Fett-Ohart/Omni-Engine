@@ -51,6 +51,11 @@ list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_(platform|pad|soak|kernel|hw_shadow|.*
 add_library(tyra_ps3 STATIC ${ENGINE_SOURCES} ${PC_SOURCES}
   src/ps3_platform.cpp src/ps3_kernel.cpp src/ps3_system.cpp src/ps3_pad.cpp src/ps3_early.c)
 target_compile_definitions(tyra_ps3 PUBLIC TYRA_PC=1 TYRA_PS3=1)
+# Two samples a pixel: 14.7 MB of graphics memory at 720p, and the graphics
+# chip fills twice as much.
+option(TYRA_PS3_SMOOTH_EDGES "Draw games with 2x multisampling" ON)
+set_source_files_properties(src/ps3_platform.cpp PROPERTIES
+  COMPILE_DEFINITIONS TYRA_PS3_SMOOTH_EDGES=$<BOOL:${TYRA_PS3_SMOOTH_EDGES}>)
 target_include_directories(tyra_ps3 PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/shim
   ${PC_DIR}/shim
