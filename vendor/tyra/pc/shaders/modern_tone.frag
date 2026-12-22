@@ -9,6 +9,14 @@ layout(push_constant) uniform P {
   vec4 grade[3];  // rows: what red, green, blue become of the three and 1
   vec4 lens;  // what is sharp (as depth), blur of the rest, flare, height / width
 } p;
+layout(set = 2, binding = 0, std140) uniform F {
+  mat4 before;  // from a place on this picture to where it was on the last
+  vec4 how;   // how bright, smear of what moves, seconds, heat
+  vec4 more;  // bounced light, the depth nearer than which nothing smears, fires, width / height
+  vec4 lens;
+  vec4 hot[8];  // where on the picture, half width in heights, depth
+} f;
+layout(set = 2, binding = 1) uniform sampler2D uBounce;
 float depth(vec2 uv) { return textureLod(uDepth, uv, 0.0).r; }
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
@@ -55,15 +63,61 @@ vec3 flare(vec2 at) {
   sum += vec3(1.0, 0.75, 0.5) * smoothstep(0.07, 0.0, abs(halo - 1.0)) * 0.10;
   return sum * seen * p.lens.z * p.sun.rgb;
 }
+// Hot air bends what is seen through it.
+vec2 trembles(vec2 at, vec2 part) {
+  vec2 sum = vec2(0.0);
+  float d = depth(at * part), t = f.how.z;
+  for (int i = 0; i < int(f.more.z); i++) {
+    vec4 h = f.hot[i];
+    vec2 q = (at - h.xy) * vec2(f.more.w, -1.0) / h.z;  // up from the fire, in its own widths
+    if (q.y < 0.0 || q.y > 6.0 || d > h.w * 1.02) continue;
+    float in_ = smoothstep(1.0 + q.y * 0.25, 0.2, abs(q.x)) * smoothstep(0.0, 0.6, q.y) * smoothstep(6.0, 2.0, q.y);
+    sum += vec2(sin(q.y * 5.0 - t * 9.0 + sin(q.x * 4.0 + t * 3.0)), 0.5 * sin(q.y * 7.0 - t * 11.0 + q.x * 3.0)) * in_ * h.z * 0.045;
+  }
+  if (f.how.w > 0.0 && d > 1e-5) {
+    float away = f.lens.z / d, in_ = smoothstep(45.0, 160.0, away) * f.how.w;
+    sum += vec2(sin(at.y * 420.0 - t * 5.0 + sin(at.x * 60.0 + t)), 0.6 * sin(at.y * 300.0 - t * 7.0 + at.x * 90.0)) * in_ * 0.0011;
+  }
+  return sum * vec2(1.0 / f.more.w, 1.0);
+}
+// The picture smeared along the way each spot has gone since the last one.
+float smear = 0.0;  // how much of that there was
+vec3 smeared(vec2 at, vec2 part, vec3 c) {
+  float d = depth(at * part);
+  if (d > f.more.y) return c;
+  vec4 was = f.before * vec4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, d, 1.0);
+  if (was.w <= 0.0) return c;
+  vec2 way = (at - vec2(was.x / was.w * 0.5 + 0.5, 0.5 - was.y / was.w * 0.5)) * f.how.y * smoothstep(1.0, 0.6, d / f.more.y);
+  float l = length(way * vec2(f.more.w, 1.0));
+  if (l < 0.0015) return c;
+  way *= min(1.0, 0.045 / l), smear = smoothstep(0.002, 0.010, l);
+  float all = 1.0, turn = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+  for (int i = 0; i < 10; i++) {
+    vec2 q = at + way * ((float(i) + 0.5 + turn) / 10.0 - 0.5);
+    if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0 || depth(q * part) > f.more.y) continue;
+    c += min(textureLod(uScene, min(q * part, part - 1.0 / p.size.zw), 0.0).rgb, vec3(12.0)), all += 1.0;
+  }
+  return c / all;
+}
 void main() {
   // The scene may fill only the top left part of its image.
   vec2 part = p.size.xy / p.size.zw, uv = vUV * part;
+  if (f.more.z > 0.0 || f.how.w > 0.0) uv = clamp(vUV + trembles(vUV, part), vec2(0.0), 1.0 - 1.0 / p.size.xy) * part;
   vec4 seen = textureLod(uScene, uv, 0.0);
   vec3 c = seen.rgb;
   float soft = 0.0;
   if (p.lens.y > 0.0) {
     soft = vague(depth(uv));
     c = blurred(uv, part, soft);
+  } else if (f.how.y > 0.0) {
+    c = smeared(uv / part, part, c);
+  }
+  if (f.more.x > 0.0) {
+    // It takes on the colour of what it falls on, which is guessed from the
+    // picture: that colour without its light.
+    vec3 comes = textureLod(uBounce, uv, 0.0).rgb * f.more.x;
+    float most = max(c.r, max(c.g, c.b));
+    c += comes * (c / (most + 0.05)) * 1.6 * smoothstep(1.1, 0.25, most);
   }
   vec2 corner = textureLod(uCorner, uv, 0.0).rg;
   // Shade in corners is blue, like the sky that still reaches them.
@@ -78,7 +132,7 @@ void main() {
     float line = smoothstep(0.025, 0.09, bend / max(d, 1e-6));
     line *= smoothstep(0.0011, 0.0035, d) * p.how.z;  // gone by 90 m
     line *= clamp(seen.a * 2.0 - 1.0, 0.0, 1.0);  // and in fog
-    line *= 1.0 - min(soft * 3.0, 1.0);
+    line *= (1.0 - min(soft * 3.0, 1.0)) * (1.0 - smear);
     c *= mix(vec3(1.0), vec3(0.12, 0.09, 0.10), line);
   }
   vec3 glow = vec3(0.0);
@@ -92,7 +146,7 @@ void main() {
   c = mix(c, glow / 16.0, 0.10);
   c += p.sun.rgb * corner.g * p.how.y;
   if (p.lens.z > 0.0) c += flare(vUV);
-  c *= 0.92;
+  c *= 0.92 * f.how.x;
   c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
   c = clamp(c, 0.0, 1.0);
   c = pow(c, vec3(1.0 / 2.2));

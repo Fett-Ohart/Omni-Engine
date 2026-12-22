@@ -221,7 +221,9 @@ vec3 shade(vec3 albedo, vec3 n, vec3 w, float shadow, Stuff m) {
   // Drawn shade is flat: what faces down takes one tone, what faces up another.
   up = mix(up, 0.30 + 0.55 * smoothstep(0.38, 0.50, up), cel * 0.6);
   vec3 nightSky = kNightSky * s.night.y, nightGround = kNightGround * s.night.y;
-  vec3 ambient = mix(mix(nightGround, kDayGround, day),
+  // The ground gives back its own colour: green, straw or white.
+  vec3 ground = kDayGround * mix(vec3(1.0), mix(mix(vec3(0.94, 1.10, 0.76), vec3(1.16, 1.06, 0.72), s.season.y), vec3(1.45, 1.55, 1.85), s.season.w), open);
+  vec3 ambient = mix(mix(nightGround, ground, day),
                      s.skyTop.rgb * 0.62 + mix(nightSky, kDaySky, day), up);
   if (s.moonLight.w > 1.5) ambient += s.moonLight.rgb * mix(max(dot(n, s.moon[1].xyz), 0.0), smoothstep(0.05, 0.12, dot(n, s.moon[1].xyz)), cel);
   // And one cool colour for all shade, so that it reads as a shape.

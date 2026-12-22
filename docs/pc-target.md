@@ -214,6 +214,12 @@ validation layers.
   the names for `surfaceType("wood")` live in `src/pc_style.hpp`, and
   `makeSurface` adds pictures for colour, bumps, roughness/metal and glow.
   [The painterly rules](pc-style.md) say which numbers to stay inside.
+- **Light that lives.** `Scene::bounce` lets lit walls and ground shine back on
+  what is beside them, from the picture itself; `Scene::adjust` dazzles for a
+  moment after a dark place (it always settles on the painted look);
+  `Scene::motion` smears what moves past, never what is as near as `player`;
+  `Scene::hot` and `heat` make the air tremble over fires and far, hot land.
+  All are off by default.
 - **Soft particles.** `Material::Haze` draws smoke, sparks, drops, flames and
   bubbles as cards that never write depth: one mesh from `makeCard()`, one
   instance from `card()` for each, the furthest first. Smoke is lit like

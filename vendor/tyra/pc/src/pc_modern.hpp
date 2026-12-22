@@ -199,6 +199,17 @@ struct Scene {
   /** Blurs what is nearer and further than `focus` metres, 0..1: photos, talks. */
   float focus = 5.0F, blur = 0.0F;
   float flare = 0.0F;  // the sun's light playing in the lens, 0..1
+  /** Eyes that get used to the light: coming out of a dark place dazzles for a
+   * moment, going in it is darker at first. 0..1. */
+  float adjust = 0.0F;
+  /** Light coming back from lit things onto those beside them, 0..1. */
+  float bounce = 0.0F;
+  /** Fast turns and runs smear what is further off than `player`, 0..1. */
+  float motion = 0.0F;
+  /** Hot air: x, y, z, size in metres of fires it trembles over, the nearest 8;
+   * and how much it trembles far off over hot ground, 0..1. */
+  std::vector<float> hot;
+  float heat = 0.0F;
 };
 /** Colours for Scene::grade. Apply one after another with then(). */
 struct Mood {

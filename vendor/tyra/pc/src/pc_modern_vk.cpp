@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <utility>
 
 #include "modern_full_vert.h"
 #include "modern_grass_frag.h"
@@ -31,6 +32,7 @@
 #include "modern_screen_vert.h"
 #include "modern_shadow_frag.h"
 #include "modern_sharpen_frag.h"
+#include "modern_bounce_frag.h"
 #include "modern_corner_frag.h"
 #include "modern_sky_frag.h"
 #include "modern_soften_frag.h"
@@ -249,6 +251,17 @@ struct Growing {
 Growing jointBuf[kFrameSlots], lampBuf[kFrameSlots], lampMap[kFrameSlots];
 Img shadowMap;
 VkImageView shadowLayer[kCascades];
+Img bounced;  // light from lit things nearby, at a quarter of the size
+VkDescriptorSetLayout finishLayout;
+// What the last passes want to know, and the smallest copy of the last picture,
+// from which the processor sees how bright it was.
+struct FinishBlock {
+  M4 before;
+  float how[4], more[4], lens[4], hot[8][4];
+};
+Buf finishBuf[kFrameSlots], tinyBuf[kFrameSlots];
+VkDescriptorSet finishSet[kFrameSlots];
+int tinyW[kFrameSlots] = {}, tinyH[kFrameSlots] = {}, tinyRoom[kFrameSlots] = {};
 Img msColor, msDepth, flatDepth, corner, soft, hdr;  // hdr: the resolved picture, with mips for glow
 Img small, big;  // tone-mapped at the drawn size, then scaled up (FSR 1)
 VkDescriptorSet smallSet, bigSet;
@@ -276,7 +289,7 @@ constexpr int kMaterials = static_cast<int>(Material::Mirror) + 1;
 VkPipeline pMesh[kMaterials], pMeshSeen[kMaterials];  // one for each material
 VkPipeline pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
 int width = 0, height = 0, hdrMips = 1;
-VkPipeline pShadow, pGrass, pSky, pTone, pToneSmall, pUpscale,
+VkPipeline pBounce, pShadow, pGrass, pSky, pTone, pToneSmall, pUpscale,
     pSharpen, pScreen;
 int whiteTex = -1;
 VkDescriptorSet landPaint;
@@ -728,6 +741,7 @@ struct Recipe {
   bool screenInput = false;
   bool mirrored = false;  // sides swapped, no anti-aliasing
   int material = -1;      // the one it is for
+  bool bright = false;    // a picture of light, not of finished colours
 };
 
 VkPipeline build(const Recipe& r) {
@@ -830,7 +844,7 @@ VkPipeline build(const Recipe& r) {
   ri.colorAttachmentCount = cb.attachmentCount;
   ri.pColorAttachmentFormats =
       r.into == Recipe::FrameTarget     ? &frameColor
-      : r.into == Recipe::PictureTarget ? &kPicture
+      : r.into == Recipe::PictureTarget ? (r.bright ? &kHdr : &kPicture)
                                         : &kHdr;
   ri.depthAttachmentFormat = r.into == Recipe::FrameTarget ? frameDepthFormat()
                              : r.into == Recipe::PictureTarget
@@ -912,6 +926,8 @@ void prepare() {
   li.bindingCount = 2;
   li.pBindings = two;
   check(vkCreateDescriptorSetLayout(device(), &li, nullptr, &pairLayout), "layout");
+  two[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  check(vkCreateDescriptorSetLayout(device(), &li, nullptr, &finishLayout), "layout");
   VkDescriptorSetLayoutBinding four[4];
   for (uint32_t i = 0; i < 4; i++) four[i] = b[1], four[i].binding = i;
   li.bindingCount = 4;
@@ -974,6 +990,11 @@ void prepare() {
   depthSet = newSet(texLayout);
   cornerSet = newSet(texLayout);
   pairSet = newSet(pairLayout);
+  for (int i = 0; i < kFrameSlots; i++) {
+    finishSet[i] = newSet(finishLayout);
+    finishBuf[i] = hostBuf(sizeof(FinishBlock), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+    bindBuffer(finishSet[i], 0, finishBuf[i].buffer, sizeof(FinishBlock));
+  }
   uint32_t families = 0;
   vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice(), &families, nullptr);
   std::vector<VkQueueFamilyProperties> fp(families);
@@ -1013,8 +1034,8 @@ void prepare() {
   // The tone pass reads its image from set 0 of its own little layout.
   VkPipelineLayout keep = layout;
   // Set 1 holds the shade in corners and the depth.
-  const VkDescriptorSetLayout toneSets[2] = {texLayout, pairLayout};
-  pl.setLayoutCount = 2;
+  const VkDescriptorSetLayout toneSets[3] = {texLayout, pairLayout, finishLayout};
+  pl.setLayoutCount = 3;
   pl.pSetLayouts = toneSets;
   const VkPushConstantRange small32{
       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 112};
@@ -1027,6 +1048,8 @@ void prepare() {
                       Recipe::PictureTarget});
   pCorner = build({fullV, shader(modern_corner_frag), false, false, false,
                    VK_CULL_MODE_NONE, Recipe::PictureTarget});
+  pBounce = build({fullV, shader(modern_bounce_frag), false, false, false,
+                   VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
   pSoften = build({fullV, shader(modern_soften_frag), false, false, false,
                    VK_CULL_MODE_NONE, Recipe::PictureTarget});
   pUpscale = build({fullV, shader(modern_upscale_frag), false, false, false,
@@ -1070,6 +1093,7 @@ void sizeTargets() {
   drop(flatDepth);
   drop(corner);
   drop(soft);
+  drop(bounced);
   if (hdrTop) vkDestroyImageView(device(), hdrTop, nullptr);
   drop(hdr);
   drop(small);
@@ -1092,11 +1116,14 @@ void sizeTargets() {
     *im = makeImg(static_cast<uint32_t>(std::max(w / 2, 1)), static_cast<uint32_t>(std::max(h / 2, 1)), 1, 1, VK_SAMPLE_COUNT_1_BIT, kPicture,
                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                   VK_IMAGE_ASPECT_COLOR_BIT);
+  bounced = makeImg(static_cast<uint32_t>(std::max(w / 4, 1)), static_cast<uint32_t>(std::max(h / 4, 1)), 1, 1, VK_SAMPLE_COUNT_1_BIT, kHdr,
+                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
   const auto kReadDepth = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
   const auto kReadColor = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   bindImage(depthSet, 0, pointSampler, flatDepth.view, kReadDepth);
   bindImage(cornerSet, 0, pointSampler, corner.view, kReadColor);
   bindImage(pairSet, 0, groundSampler, soft.view, kReadColor);
+  for (const VkDescriptorSet s : finishSet) bindImage(s, 1, groundSampler, bounced.view, kReadColor);
   bindImage(pairSet, 1, pointSampler, flatDepth.view, kReadDepth);
   hdrMips = kBloomMips;
   while (hdrMips > 1 && (std::min(w, h) >> (hdrMips - 1)) < 1) hdrMips--;
@@ -1984,6 +2011,42 @@ void hide(int hider, int instances) {
   if (hider >= 0 && instances >= 0) hiding.push_back({hider, instances});
 }
 
+float halfToFloat(uint16_t h) {
+  const int e = h >> 10 & 31, m = h & 1023;
+  const float v = e == 0 ? std::ldexp(static_cast<float>(m), -24) : e == 31 ? 65504.0F : std::ldexp(static_cast<float>(m | 1024), e - 25);
+  return h & 0x8000 ? -v : v;
+}
+// How much brighter or darker to show the picture while the eyes get used to a
+// new place. What it settles on is always 1, so the painted look stays as it is.
+float eyes(const Scene& sc, int slot) {
+  static float used = 0, now = 0;  // both in doublings of light
+  static bool known = false;
+  static std::chrono::steady_clock::time_point last;
+  const auto t = std::chrono::steady_clock::now();
+  const float dt = std::clamp(std::chrono::duration<float>(t - last).count(), 0.0F, 0.1F);
+  last = t;
+  const int w = std::exchange(tinyW[slot], 0), h = tinyH[slot];
+  if (sc.adjust <= 0) return known = false, 1.0F;
+  if (w) {  // this slot's last picture is finished
+    const auto* p = static_cast<const uint16_t*>(tinyBuf[slot].map);
+    float sum = 0, all = 0;
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++, p += 4) {
+        const float dx = (static_cast<float>(x) + 0.5F) / static_cast<float>(w) - 0.5F, dy = (static_cast<float>(y) + 0.5F) / static_cast<float>(h) - 0.5F;
+        const float k = 1.2F - 2 * (dx * dx + dy * dy);  // the middle counts most
+        const float light = 0.30F * halfToFloat(p[0]) + 0.59F * halfToFloat(p[1]) + 0.11F * halfToFloat(p[2]);
+        sum += k * std::log2(std::clamp(light, 0.004F, 4.0F)), all += k;
+      }
+    now = sum / all;
+    if (!known) used = now, known = true;
+  }
+  if (!known) return 1.0F;
+  // Quicker towards the light than into the dark, as real ones are.
+  used += (now - used) * (1 - std::exp(-dt * (now > used ? 1.3F : 0.8F)));
+  const float off = now - used, felt = std::copysign(std::max(std::fabs(off) - 0.35F, 0.0F), off);  // a turn of the head is not felt
+  return std::exp2(std::clamp(felt * 0.55F * std::min(sc.adjust, 1.0F), -1.1F, 0.95F));
+}
+
 void render(const Scene& sc) {
   prepare();
   static int early = 0;
@@ -2367,6 +2430,62 @@ void render(const Scene& sc) {
   barrier(cmd, hdr.image, VK_IMAGE_ASPECT_COLOR_BIT, kColor,
           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
   blitMips(cmd, hdr.image, drawW, drawH, hdrMips);
+  FinishBlock f{};
+  f.how[0] = eyes(sc, slot);
+  if (sc.adjust > 0) {
+    const auto level = static_cast<uint32_t>(hdrMips - 1);
+    tinyW[slot] = std::max(drawW >> level, 1), tinyH[slot] = std::max(drawH >> level, 1);
+    if (const int need = tinyW[slot] * tinyH[slot] * 8; need > tinyRoom[slot]) {
+      if (tinyBuf[slot].buffer) vkDestroyBuffer(device(), tinyBuf[slot].buffer, nullptr), vkFreeMemory(device(), tinyBuf[slot].memory, nullptr);
+      tinyBuf[slot] = hostBuf(static_cast<VkDeviceSize>(need), VK_BUFFER_USAGE_TRANSFER_DST_BIT), tinyRoom[slot] = need;
+    }
+    barrier(cmd, hdr.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, level, 1);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+    c.imageExtent = {static_cast<uint32_t>(tinyW[slot]), static_cast<uint32_t>(tinyH[slot]), 1};
+    vkCmdCopyImageToBuffer(cmd, hdr.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tinyBuf[slot].buffer, 1, &c);
+    barrier(cmd, hdr.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, level, 1);
+    VkMemoryBarrier2 m{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    m.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT, m.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    m.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT, m.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    VkDependencyInfo d2{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    d2.memoryBarrierCount = 1, d2.pMemoryBarriers = &m;
+    vkCmdPipelineBarrier2(cmd, &d2);
+  }
+  {
+    // Where everything was on the last picture; after a leap to elsewhere, or
+    // while time stands still, nothing has moved.
+    static M4 lastView;
+    static V3 lastEye{1e9F, 0, 0};
+    static float lastTime = 0;
+    const float passed = sc.time - lastTime, went = std::hypot(eye.x - lastEye.x, eye.y - lastEye.y, eye.z - lastEye.z);
+    const bool goes = sc.motion > 0 && passed > 0 && passed < 0.25F && went < 4;
+    if (goes) f.before = mul(lastView, b.invViewProj);
+    // The shutter stays open as long at any number of pictures a second.
+    f.how[1] = goes ? std::min(sc.motion, 1.0F) * std::min(1.0F, 0.016F / passed) : 0.0F;
+    lastView = b.viewProj, lastEye = eye, lastTime = sc.time;
+  }
+  f.how[2] = std::fmod(sc.time, 628.3F), f.how[3] = std::clamp(sc.heat, 0.0F, 1.0F);
+  f.more[0] = std::clamp(sc.bounce, 0.0F, 1.0F);
+  f.more[1] = nearAt / (std::hypot(sc.player[0] - eye.x, sc.player[1] + 1 - eye.y, sc.player[2] - eye.z) + 1.3F);
+  f.more[3] = aspect;
+  f.lens[0] = tanY * aspect, f.lens[1] = tanY, f.lens[2] = nearAt;
+  {
+    std::vector<std::pair<float, std::array<float, 4>>> near;
+    for (size_t k = 0; k + 3 < sc.hot.size(); k += 4) {
+      const float p[4] = {sc.hot[k], sc.hot[k + 1], sc.hot[k + 2], 1};
+      float at[4] = {0, 0, 0, 0};
+      for (int r = 0; r < 4; r++)
+        for (int e = 0; e < 4; e++) at[r] += b.viewProj.m[e * 4 + r] * p[e];
+      if (at[3] < 0.3F || at[3] > 40) continue;
+      near.push_back({at[3], {at[0] / at[3] * 0.5F + 0.5F, 0.5F - at[1] / at[3] * 0.5F, sc.hot[k + 3] / at[3] / tanY * 0.5F, nearAt / at[3]}});
+    }
+    std::sort(near.begin(), near.end());
+    const size_t many = std::min<size_t>(near.size(), 8);
+    for (size_t k = 0; k < many; k++) std::copy(near[k].second.begin(), near[k].second.end(), f.hot[k]);
+    f.more[2] = static_cast<float>(many);
+  }
+  std::memcpy(finishBuf[slot].map, &f, sizeof f);
   const auto stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
   const float* extra = nullptr;
   uint32_t extraSize = 32;
@@ -2401,6 +2520,8 @@ void render(const Scene& sc) {
   };
   const float sizes[4] = {static_cast<float>(drawW), static_cast<float>(drawH),
                           static_cast<float>(width), static_cast<float>(height)};
+  const VkDescriptorSet others[2] = {pairSet, finishSet[slot]};
+  static VkImage bouncedNew = VK_NULL_HANDLE;
   // Shade in corners and rays of sunlight, at half the size.
   float sunU = 0.5F, sunV = 0.5F, sunThere = 0;
   {
@@ -2423,8 +2544,12 @@ void render(const Scene& sc) {
     extra = lens;
     into(corner, partW, partH, pCorner, depthSet, sizes);
     extra = nullptr;
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 1, 1, &pairSet, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 1, 2, others, 0, nullptr);
     into(soft, partW, partH, pSoften, cornerSet, sizes);
+    if (f.more[0] > 0) into(bounced, std::clamp(drawW / 4, 1, std::max(width / 4, 1)), std::clamp(drawH / 4, 1, std::max(height / 4, 1)), pBounce, toneSet, sizes);
+    else if (bouncedNew != bounced.image)  // read by nobody, but it must be readable
+      barrier(cmd, bounced.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    bouncedNew = bounced.image;
   }
   // Low sun colours the rays most.
   const float strong = 0.16F + 0.30F * std::clamp(1 - disc.y * 1.6F, 0.0F, 1.0F);
@@ -2442,7 +2567,7 @@ void render(const Scene& sc) {
     fullScreen(pSharpen, bigSet, sizes);
   } else {
     cmd = framePass();
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 1, 1, &pairSet, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, toneLayout, 1, 2, others, 0, nullptr);
     fullScreen(pTone, toneSet, sizes);
   }
   mark(cmd);
