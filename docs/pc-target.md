@@ -180,6 +180,8 @@ validation layers.
   both are drawn, each in its own share of the dots, so nothing pops.
   `Stats::steps` is the card's time for each step of a picture; the last,
   `steps[6]`, is smoothing the edges (all of the picture, whatever is in it).
+  With `Scene::depthFirst` the grass comes between finding out what is in front
+  and colouring the rest, so the ground it covers costs nothing.
 - **Behind hills and houses.** `makeHider` takes a simple shape that stays
   inside a hill or a house, `hide` puts it in a frame. The processor draws them
   into a small depth picture (`src/pc_modern_hide.hpp`, 256 x 144) and leaves
@@ -458,6 +460,11 @@ A controller is read through GLFW's gamepad mapping, Xbox layout: A = Cross,
 B = Circle, X = Square, Y = Triangle, bumpers and triggers = L1/R1/L2/R2,
 Back = Select, Start = Start, stick clicks = L3/R3.
 
+A game made for PC can also shake it: `Tyra::Platform::Pc::shake(heavy, light)`,
+each 0 to 1, said every picture (`src/pc_rumble.cpp`; Linux only so far). One
+that reads its keys itself calls `Pc::padKeys(false)`, and then controller 1 is
+only what the controller says. `padSetActDirect` still does nothing on PC.
+
 Without a controller, the keyboard is pad 1:
 
 | Key | PS2 button |
@@ -593,8 +600,8 @@ can answer:
 
 - **The Xbox target reuses this layer.** `vendor/tyra/xbox`
   ([docs/xbox-target.md](xbox-target.md)) compiles every file here except
-  `pc_platform.cpp` and `pc_pad.cpp`, with `NXDK` defined: keep anything
-  GLFW- or OpenGL-3.3-specific in those two files, and the rest portable to a
+  `pc_platform.cpp`, `pc_pad.cpp` and `pc_rumble.cpp`, with `NXDK` defined: keep
+  anything GLFW- or OpenGL-3.3-specific in those files, and the rest portable to a
   32-bit, exception-free nxdk build.
 
 - **The PS2 build does not change.** Every engine edit for the PC is either
