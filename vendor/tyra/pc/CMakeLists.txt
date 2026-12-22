@@ -136,6 +136,12 @@ target_link_libraries(tyra_pc PUBLIC glfw PNG::PNG Threads::Threads ${CMAKE_DL_L
 if(TYRA_PC_VULKAN)
   target_include_directories(tyra_pc PRIVATE ${CMAKE_BINARY_DIR}/vk-shaders)
   target_link_libraries(tyra_pc PUBLIC Vulkan::Vulkan)
+  # Simpler shapes for far away (Modern::makeSimpler); without it there are none.
+  if(EXISTS ${TYRAX_DIR}/vendor/meshoptimizer/src/simplifier.cpp)
+    target_sources(tyra_pc PRIVATE ${TYRAX_DIR}/vendor/meshoptimizer/src/simplifier.cpp
+                                   ${TYRAX_DIR}/vendor/meshoptimizer/src/allocator.cpp)
+    target_include_directories(tyra_pc PRIVATE ${TYRAX_DIR}/vendor/meshoptimizer/src)
+  endif()
 endif()
 
 # --- samples ---
