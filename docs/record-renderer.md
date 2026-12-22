@@ -92,7 +92,8 @@ A list is rewritten from the producer's live state when the producer's
 Every writer of these bags already bumps its class for the stamp pass
 (`DrawEpochs::ClassWriter` around `buildTerrainChunk`, `updateTerrainChunks`,
 `rebuildStaticBatch`, `buildStaticBatchList`, `procFinishChunks`,
-`procGenerateVolume`, `spawnPrefabAt`, `applyBakedLampsToChunk`,
+`procGenerateVolume`, `roadStreamBuild`, `roadStreamDrop`, `spawnPrefabAt`,
+`applyBakedLampsToChunk`,
 `loadScene`, ...). So the change report for phase 1 is the existing class
 bump, and STAMPVERIFY's revision counters already police it for the bags'
 companions. What the class contract did not cover before is the producer's
