@@ -15,6 +15,11 @@ under it as that release's notes, and the release's own page carries the date.
 - **Smoother or faster edges, while playing.** A Modern game can choose 1, 2, 4 or 8 samples for its edges and change that at any time (`Scene::edges`), without a pause while the shaders are built.
 - **No more lost sounds on PC.** A sound played from a script or a flow graph without a priority or a fixed channel was never heard on PC, because every voice looked busy. It plays now, as on PS2; a game may sound fuller than before.
 - **Mud, dust and dirt.** In a Modern game long rain can turn paths to mud with puddles that stay, and a dry spell can leave pale dust (`Scene::mud`, `Scene::parched`). People can carry mud, soot and blood on each part of the body (`addSkin`, `Draw::dirty`). Off unless a game asks for it.
+- **Skies of another world.** A Modern game on PC can ask for a sky in colours of its own, with whirls, stacked clouds or lit towers of cloud, a planet's ring, a small far planet, and light, water and leaves to match (`Scene::other`). Off unless a game asks for it.
+
+## 2.32.1
+
+- **Guns are heard again.** In games made from the first-person template, shots, reloads and hits made no sound and threw no sparks, on every system. Build the game again to get them.
 
 ## 2.32.0
 
