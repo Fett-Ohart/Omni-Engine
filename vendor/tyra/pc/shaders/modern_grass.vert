@@ -69,8 +69,10 @@ void main() {
   float angle = r2 * 6.283;
   vec2 dir = vec2(cos(angle), sin(angle));
   float t = s.eye.w, wind = gust(xz);
-  vec2 lean = s.wind.xy * (0.12 + 0.75 * wind + 0.10 * sin(t * 4.0 + r1 * 20.0) * wind);
-  vec2 bend = dir.yx * (0.25 + 0.45 * r3) + lean;
+  // In a storm nothing stands up any more, not even between two gusts.
+  float storm = smoothstep(0.9, 1.8, length(s.wind.xy));
+  vec2 lean = s.wind.xy * (0.12 + 0.36 * storm + 0.75 * wind + 0.10 * sin(t * 4.0 + r1 * 20.0) * wind);
+  vec2 bend = dir.yx * (0.25 + 0.45 * r3) * (1.0 - 0.6 * storm) + lean;
   // Blades lean away from whoever walks through them.
   vec2 off = xz - s.player.xz;
   // In natural land only right at the feet, so that one stands in it, not on it.

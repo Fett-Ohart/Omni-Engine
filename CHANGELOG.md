@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.37.0
+
+- **A wind one can see.** In a Modern game on PC thin veils of mist or loose snow can drift along with the wind (`Card::Wisp`), and in a storm the grass bends right over and stays down between the gusts, instead of being drawn out sideways. In a light wind the grass moves as before, and no veil shows unless a game puts one there.
+
 ## 2.36.0
 
 - **Open land as in nature.** A Modern game on PC can ask for photographed ground, rock, bark and leaves, rivers one sees the bed through, and grass that thins out blade by blade instead of along a line that runs ahead of the player (`Scene::natural`, `Surface::photographed`, `Surface::leaf`). Off unless a game asks for it.

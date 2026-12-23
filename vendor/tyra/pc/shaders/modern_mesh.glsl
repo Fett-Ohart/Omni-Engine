@@ -193,13 +193,14 @@ vec4 haze(vec2 q, float opacity, float which, bool shining, vec3 view) {
   int look = int(which + 0.004);
   seed = max(which - float(look), 0.0) * 40.0;
   if (look > 4 && look != 20) return flatThing(q, opacity, look, seed, view);
-  if (look == 20) {  // a veil: threads that part, cross and trail behind
-    float t = s.eye.w * 0.35, sway = (fbm(vec2(q.x * 1.3 - t, seed)) - 0.5) * 0.9 * (0.4 + 0.6 * (0.5 - 0.5 * q.x));
-    float y = q.y + sway, x = q.x * 1.6 - t * 0.5;
-    float threads = 1.0 - abs(2.0 * fbm(vec2(x * 0.9 + seed, y * 4.2 + 0.8 * sin(x + seed))) - 1.0);
-    float thin = 1.0 - abs(2.0 * noise(vec2(x * 1.7 - seed, y * 13.0 + 2.0 * sin(x * 1.3))) - 1.0);
-    a = 0.30 * smoothstep(0.35, 0.95, threads) + 0.70 * pow(threads, 5.0) * mix(0.5, 1.0, thin);
-    a *= smoothstep(1.0, 0.25, abs(q.x)) * smoothstep(0.95, 0.10, abs(y)) * smoothstep(1.0, 0.8, abs(q.y));
+  if (look == 20) {  // a veil: threads side by side that swing together, part and cross
+    float t = s.eye.w * 0.30, x = q.x * 1.5 - t;
+    float y = q.y + 0.34 * sin(x * 1.7 + seed) + 0.5 * (fbm(vec2(x * 0.8, seed)) - 0.5);
+    y *= mix(1.0, 1.9, smoothstep(-0.2, 0.9, q.x * sin(seed * 3.0)));  // drawn together at one end
+    float wavy = y + 0.10 * sin(x * 3.1 + y * 4.0 + seed);
+    float broad = noise(vec2(x * 0.7 + seed, wavy * 5.0)), fine = noise(vec2(x * 0.5 - seed, wavy * 21.0));
+    float threads = 0.10 + pow(broad, 2.0) * 0.75 + pow(fine, 3.0) * (0.35 + broad) + pow(noise(vec2(x * 0.4, wavy * 47.0 + seed)), 4.0) * 0.8;
+    a = threads * smoothstep(1.0, 0.35, abs(q.x)) * smoothstep(0.85, 0.05, abs(y)) * smoothstep(1.0, 0.75, abs(q.y));
   } else if (look == 0) {  // a drop: darker at the rim, so it shows in front of white too
     a = (1.0 - smoothstep(0.75, 1.0, r)) * mix(0.95, 0.6, r);
     light = mix(1.0, 0.45, smoothstep(0.3, 0.9, r));
