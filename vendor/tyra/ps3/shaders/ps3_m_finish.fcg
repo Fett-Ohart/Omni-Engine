@@ -5,12 +5,35 @@ uniform float4 uHow;  // shade in corners, brightness, outlines, sun rays
 uniform float4 uSun;  // the colour of the rays
 uniform float4 uGrade0, uGrade1, uGrade2;
 uniform float4 uDot;  // one dot across and down
+#ifdef XBOX360
+// uCorner is half as large. At the edge of a thing, take the one of the four
+// dots around that lies as far away as this one: else the edge has steps, seen
+// most against lit fog.
+float2 beside(sampler2D depth, float2 uv) {
+  float2 size = uDot.xy * 2.0, first = (floor(uv / size - 0.5) + 0.5) * size;
+  float2 b = first + float2(size.x, 0.0), c = first + float2(0.0, size.y), e = first + size;
+  float d = nearness(depth, uv);
+  float4 off = abs(float4(nearness(depth, first), nearness(depth, b), nearness(depth, c), nearness(depth, e)) - d);
+  float2 at = first;
+  float least = off.x;
+  float k = step(off.y, least);
+  at = lerp(at, b, k), least = min(least, off.y), k = step(off.z, least);
+  at = lerp(at, c, k), least = min(least, off.z), k = step(off.w, least);
+  at = lerp(at, e, k);
+  float most = max(max(off.x, off.y), max(off.z, off.w));
+  return lerp(uv, at, step(0.1 * d + 0.00002, most));
+}
+#endif
 void main(float2 uv : TEXCOORD0, uniform sampler2D uPicture : TEXUNIT0, uniform sampler2D uCorner : TEXUNIT1,
           uniform sampler2D uGlowA : TEXUNIT2, uniform sampler2D uGlowB : TEXUNIT3, uniform sampler2D uGlowC : TEXUNIT4,
           uniform sampler2D uGlowD : TEXUNIT5, uniform sampler2D uDepth : TEXUNIT6, out float4 o : COLOR) {
   float4 seen = tex2D(uPicture, uv);
   float3 c = spread(seen.xyz);
+#ifdef XBOX360
+  float4 corner = tex2D(uCorner, beside(uDepth, uv));
+#else
   float4 corner = tex2D(uCorner, uv);
+#endif
   // Shade in corners is blue, like the sky that still reaches them.
   c *= lerp(float3(1.0, 1.0, 1.0), lerp(float3(0.26, 0.31, 0.44), float3(1.0, 1.0, 1.0), corner.x), uHow.x * (1.0 - 0.5 * uHow.z));
 #ifdef INK

@@ -18,6 +18,11 @@ void main(float2 uv : TEXCOORD0, uniform sampler2D uCorner : TEXUNIT0, uniform s
   float d = nearness(uDepth, uv), w = 0.0;
   float2 how = float2(d, 14.0 / max(d, 0.000001)), down = float2(0.0, uSize.w);
   float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+#ifdef XBOX360
+  // To the middles of the same sixteen dots. On their borders the light would
+  // come from one dot and its distance from the next.
+  uv += uSize.zw * 0.5;
+#endif
   row(uCorner, uDepth, uv - down * 1.5, uSize.z, how, sum, w);
   row(uCorner, uDepth, uv - down * 0.5, uSize.z, how, sum, w);
   row(uCorner, uDepth, uv + down * 0.5, uSize.z, how, sum, w);
