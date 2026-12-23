@@ -311,11 +311,56 @@ struct FragmentSide {
   }
   // Written into the program by the card itself, in its turn between two
   // draws. use() afterwards, so that the card reads the program anew.
+#ifdef TYRA_XBOX360
+  static constexpr bool waits = false;
   void set(const char* name, const float* v) const {
     if (const rsxProgramConst* c = rsxFragmentProgramGetConst(fp, name))
       rsxSetFragmentProgramParameter(gpu(), fp, c, v, offset, GCM_LOCATION_RSX);
   }
   void use() const { rsxLoadFragmentProgramLocation(gpu(), fp, offset, GCM_LOCATION_RSX); }
+#else
+  // Light, weather and each mirror's view go to all programs, but a picture is
+  // drawn with a few of them. So set() only keeps the numbers, and use() writes
+  // those that are others than what the program has.
+  struct Number {
+    char name[20];
+    const rsxProgramConst* place;  // null: this program has none of that name
+    float wanted[4], written[4];
+    bool any, waits;  // has it ever been written; is `wanted` still to be
+  };
+  mutable std::vector<Number> numbers;
+  mutable size_t next = 0;  // they are asked for in the same order each time
+  mutable bool waits = false;
+  Number& numberOf(const char* name) const {
+    for (size_t k = 0; k < numbers.size(); k++, next++) {
+      if (next >= numbers.size()) next = 0;
+      if (!std::strcmp(numbers[next].name, name)) return numbers[next++];
+    }
+    Number n{};
+    if (std::strlen(name) >= sizeof(n.name)) std::printf("TyraX PS3: %s is too long a name\n", name), std::exit(1);
+    std::strcpy(n.name, name), n.place = rsxFragmentProgramGetConst(fp, name);
+    numbers.push_back(n), next = numbers.size();
+    return numbers.back();
+  }
+  void set(const char* name, const float* v) const {
+    Number& n = numberOf(name);
+    if (!n.place) return;
+    if (n.place->rows) return rsxSetFragmentProgramParameter(gpu(), fp, n.place, v, offset, GCM_LOCATION_RSX);
+    std::memcpy(n.wanted, v, sizeof(n.wanted));
+    n.waits = !n.any || std::memcmp(n.wanted, n.written, sizeof(n.wanted)) != 0;
+    waits = waits || n.waits;
+  }
+  void use() const {
+    if (waits)
+      for (Number& n : numbers)
+        if (n.waits) {
+          rsxSetFragmentProgramParameter(gpu(), fp, n.place, n.wanted, offset, GCM_LOCATION_RSX);
+          std::memcpy(n.written, n.wanted, sizeof(n.wanted)), n.any = true, n.waits = false;
+        }
+    waits = false;
+    rsxLoadFragmentProgramLocation(gpu(), fp, offset, GCM_LOCATION_RSX);
+  }
+#endif
 };
 
 enum VertexKind { kMesh, kMeshNight, kSkin, kSkinNight, kFurV, kShadow, kShadowSkin, kStandV, kShadowStand, kGrassV, kGrassNight, kSkyV, kStrangeV, kHazeV, kSheetV, kScreenV,
@@ -1621,7 +1666,7 @@ void useVertex(VertexKind which) {
   v.set(v.wind, told.wind), v.set(v.kind, told.kind), v.set(v.player, told.player), v.set(v.year, told.year), v.set(v.banks, told.banks), v.set(v.bankSize, told.banks + 4), v.set(v.bankMuch, told.banks + 8);
 }
 void useFragment(FragmentKind which) {
-  if (fragmentNow == &fragmentSide[which]) return;
+  if (fragmentNow == &fragmentSide[which] && !fragmentNow->waits) return;
   fragmentNow = &fragmentSide[which];
   fragmentNow->use();
 }
@@ -2482,13 +2527,11 @@ void render(const Scene& sc) {
     const float weather[4] = {part01(sc.snow), part01(sc.wet), dusk, 0}, none[4] = {0, 0, dusk, 0};
     for (int k : {kSpecial, kSpecialPeople, kSpecialWood, kSpecialRound, kSpecialPeopleRound, kWorn, kSpecialLand, kSpecialLeaves, kSpecialStand, kSpecialGrass}) {
       const FragmentSide& f = fragmentSide[k];
-      char name[16];
-      for (int i = 0; i < 8; i++) std::snprintf(name, sizeof(name), "uDark[%d]", i), f.set(name, ball[i]);
+      static const char* const kDarks[8] = {"uDark[0]", "uDark[1]", "uDark[2]", "uDark[3]", "uDark[4]", "uDark[5]", "uDark[6]", "uDark[7]"};
+      static const char* const kRoofs[4] = {"uRoof[0]", "uRoof[1]", "uRoof[2]", "uRoof[3]"}, *const kMore[4] = {"uRoofMore[0]", "uRoofMore[1]", "uRoofMore[2]", "uRoofMore[3]"};
+      for (int i = 0; i < 8; i++) f.set(kDarks[i], ball[i]);
       f.set("uDarkHow[0]", how), f.set("uDarkHow[1]", how + 4), f.set("uWeather", k == kSpecialPeople || k == kSpecialPeopleRound || k == kWorn ? none : weather);
-      for (int i = 0; i < 4; i++) {
-        std::snprintf(name, sizeof(name), "uRoof[%d]", i), f.set(name, roof[i]);
-        std::snprintf(name, sizeof(name), "uRoofMore[%d]", i), f.set(name, more[i]);
-      }
+      for (int i = 0; i < 4; i++) f.set(kRoofs[i], roof[i]), f.set(kMore[i], more[i]);
     }
   }
   if (tell) {

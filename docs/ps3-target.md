@@ -159,6 +159,9 @@ stand-in that touches no window, graphics card or thread library is reused.
 - **Fragment constants are slow on the RSX** (they are patched into the
   program), so everything a pixel needs is an interpolant, and each kind of bag
   has a program of its own instead of one program with switches.
+  The Modern look has some eighty of them, and light and weather go to nearly
+  all: `FragmentSide::set()` only keeps the numbers, and `use()` writes the ones
+  that changed when a picture really draws with that program.
 - **There is no current folder.** `main` is wrapped at link time
   (`--wrap=main`) to read the program's own path; `FileUtils::fromCwd` builds
   on that. Do not open relative paths directly.
