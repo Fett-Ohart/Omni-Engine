@@ -50,9 +50,11 @@ git -C "$ROOT/xsdk" submodule update --init --depth 1 xenos-toolchain
 # xsdk-show-in-xenia: Xenia has no display controller, which xsdk asks for;
 #   without one, show the frames through the system's swap alone. A console is
 #   not affected.
-# xsdk-scalar-pow: pow() of one number left its result in x alone, and
-#   lerp(a, b, pow(x, y)) read y and z beside it: a sky with the wrong colours.
-for p in xsdk-show-in-xenia xsdk-scalar-pow; do
+# xsdk-shader-lanes: two faults of its shader compiler. pow() of one number left
+#   its result in x alone, though lerp(a, b, pow(x, y)) reads y and z too; and
+#   length(), distance(), normalize(), reflect() and refract() of a float2 added
+#   up all four lanes, whatever the other two held.
+for p in xsdk-show-in-xenia xsdk-shader-lanes; do
   if git -C "$ROOT/xsdk" apply --check "$HERE/$p.patch" 2>/dev/null; then
     git -C "$ROOT/xsdk" apply "$HERE/$p.patch"
   fi
