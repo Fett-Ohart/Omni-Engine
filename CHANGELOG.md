@@ -8,6 +8,83 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.42.0
+
+- **Lakes that mirror up to your feet.** In a Modern game on PC a sheet of water that holds a lake and the sloping river running down to it now gets its mirror picture for each level part (it got none, so the lake's picture ended in a hard line some metres in front of the player).
+- **Simpler shapes for what is made of boards and boxes.** `simplerShape()` for Modern games takes `across`: seams and hard edges may then be crossed. A house built board by board is nothing but such edges and hardly got simpler before.
+- **Soft shade in corners reads less.** In a Modern game on PC it takes the depth of far spots from a small copy instead of the whole picture. It looks the same; how much time that saves is still to be measured on a real card.
+- **Water that ends softly.** In a Modern game on PC the last few centimetres of clear water run out in a ragged, see-through line instead of a hard edge along the triangles of the land. Over a ground picture that rolls along (`setGroundRolling`) no straight line crosses the sea far out any more.
+- **Snow that looks like snow.** In a Modern game on PC the snow that lies on photographed land all year (`Surface::zoned`, `snowLine`) has soft drifts and wind ripples, no longer turns pure white in the sun, and covers the stones below it instead of letting dark dots through.
+- **Land with many climates.** In a Modern game on PC photographed land can be told corner by corner how high the water near it stands, how much snow lies there and how green its grass is (`Surface::zoned`), for worlds with lakes high in the mountains and warm and cold regions side by side. Off unless a game asks for it.
+- **Water in tubs and pools.** In a Modern game on PC, PS3 and Xbox 360, `Surface::basin` makes a sheet of `Material::Water` into still, running, bubbling or glowing water of any colour, lit by the lamps round it. How fast it runs, how high its waves go and how much one sees through it can be set. Rivers and the sea are as they were.
+- **Two doorways with reflections off.** A Modern game on PC no longer crashes when `Scene::reflections` is 0 and two or more doorways that show what lies behind them are in view; the largest one shows it.
+
+## 2.41.3
+
+- **PS3 and Xbox 360: many people at once cost the processor less.** The joints of each body are taken over in one piece (`addSkin()`), not number by number.
+
+## 2.41.2
+
+- **PS3: finding room in graphics memory no longer reads graphics memory.** The console's kit keeps its list of free places inside the graphics chip's memory, where the main processor reads very slowly. The engine keeps that list in main memory now, and knows at once when nothing fits.
+- **PS3: less waiting in a Modern picture.** What mirrors and water will show is known before the shadows are drawn, so an add-on can work it out meanwhile.
+- **PS3: a render target that changes its size gives its old memory back.** It was lost until the program ended.
+
+## 2.41.1
+
+- **Xbox 360, PS3 and PC: less work for the processor in water and mirrors.** How much of the picture a river takes up is found without looking twice at what is known to be seen.
+- **Xbox 360 and PS3: less work in every Modern picture with dark places in it, and under skies of another world.** Whether a thing stands in the dark is asked only of what is drawn.
+- **Xbox 360: light, weather and each mirror's view are written only into the programs a picture uses,** as on PS3 since 2.41.0.
+
+## 2.41.0
+
+- **PS3: simpler shapes for far away hardly take memory.** In a Modern game they were copies of their own; now they are drawn with the corners of the full shape and only bring a short list. The picture is the same. Make the full shape first (`makeMesh()`), then the simpler ones.
+- **PS3: main memory lent to the graphics chip comes in smaller blocks.** Shapes and pictures that find no room in the chip's own memory took 8 MB of the program's at a time, much of it empty. Now it is 2 MB, taken from the system in one piece, so it goes back whole and leaves no holes. Pictures move into the chip's memory once there is room, as shapes did already.
+- **PS3: less work for the processor in every Modern picture.** Light, weather and each mirror's view were written into every drawing program; now only into those a picture uses, and only what changed.
+- **PS3: quicker sines, powers and roundings,** the ones the Xbox 360 got in 2.40.1, as exact as a PC's. That helps every game.
+
+## 2.40.1
+
+- **Xbox 360: a rough sea costs a third less.** Its surface is worked out on several processors at once, and sines, powers and what is left over a division come from quicker functions of our own, as exact as the C library's. That helps every game that uses many of them.
+
+## 2.40.0
+
+- **A project's own VU programs work on every system.** What a project writes for the PS2's vector units (`src/vu/`, `src/vu0/`, *Tools > VU Programs*) now runs on PC, Xbox, Xbox 360 and PS3 too, from the same C++. Before, such a project could be built for the PS2 only. On a PS3 the SPUs do the work.
+- **VU0 kernels: `runAll()`.** Takes any number of elements and goes through them batch by batch; `run()` is as it was.
+- **Example vu-lab** builds for PC and PS3, with all four looks.
+
+## 2.39.1
+
+- **PS3 and Xbox 360: lanterns light the grass.** Blades of grass had no light from lamps and stood dark on lit ground by night. Now they shine as on PC. Grass that no lamp reaches costs what it did.
+- **PS3 and Xbox 360: the lamps nearest to you light the ground.** Ground and houses that many lamps reach can have eight of them; it was the first eight in the list, so with many lamps about the ground at one's feet could stay dark.
+- **Xbox 360: a Modern game's own mixer.** Sounds from places, with walls and echoes ([docs/modern-sound.md](docs/modern-sound.md)), play there too, beside the engine's own, and a Modern game can shake the controller.
+- **Xbox 360: far shapes made on the PC.** The program reads the files of `TYRA_PC_SIMPLER` from `simpler/` beside it, as on PS3, instead of working every shape out again. In a large game that took most of the time after loading and much of every picture after it.
+- **PS3 and Xbox 360: skies of another world cost the processor less.** Where whirls, pillars and rings stand is worked out once, not for every picture and mirror.
+
+## 2.39.0
+
+- **PS3: shapes take less room.** In a Modern game a corner of a shape takes 20 bytes instead of 28, so more fits into the graphics chip's memory. The picture is the same: no corner moves by more than half a millimetre, and very large shapes stay as they were.
+- **PS3: memory lent to the graphics chip comes back.** What finds the chip's own memory full while a game loads is kept in main memory. It now moves over once there is room, a little with each picture, and the program gets its main memory back.
+- **PC and PS3: making a simpler shape takes less memory.** Its corners are counted first and get their room at once.
+- **PS3 and Xbox 360: large trees take up to half the room.** A shape that brings the same corner many times keeps it once.
+
+## 2.38.2
+
+- **PS3 and Xbox 360: fog in banks.** Fog drifts in banks with clear places between them there too (`Scene::banks`), in the same places as on PC, and lit windows and lanterns shine through it. Days without it cost what they did. `WANDER_LAMPS=0,0.35` with `WANDER_STORM=0,0,1,0` shows it.
+
+## 2.38.1
+
+- **PS3 and Xbox 360: water as clear as on PC.** Shallow water mirrored too much and looked blue-grey; now its own colour and the ground show through, as in the PC's picture. Mirrors, panes, the open sea and falling water use the same correction, and by night a river's edge is no longer a bright line.
+
+## 2.38.0
+
+- **PS3: storms.** The dark, torn ceiling of clouds with the gap that light falls through (`Scene::storm`, `gap`), lightning inside it (`flash`), and rings where rain falls on water, the sea and puddles (`rain`) show on PS3 too. Dry days cost what they did. `WANDER_STORM=1,1,0,0.5` shows it.
+- **PS3: brushed round things show no seam.** A dull round mirror showed a hard line where two of the six pictures of its surroundings meet; now each reaches a little past its edge.
+- **PS3 and Xbox 360: veils of mist as dense as on PC.** Their threads were made from too soft a pattern, so little of them was left.
+
+## 2.37.1
+
+- **Xbox 360: fire, lightning and mist too.** Moving pictures on cards (`Card::Sheet`), bolts of light (`Card::Beam`) and veils that drift with the wind (`Card::Wisp`) show there as on PS3. Flames and lightning in daylight keep their colour and fine tongues instead of melting into a bright glow.
+
 ## 2.37.0
 
 - **Under water.** A Modern game on PC can say that the eye is under water (`Scene::under`, `surface`, `clearness`): the water swallows what is far, red first, light comes down in shafts and wanders over the ground in bright threads, and from below the surface is a round window to the sky with a mirror round it. Free of cost unless a game asks for it.

@@ -312,6 +312,63 @@ vec4 stream(vec3 n, vec3 view) {
   float thick = clamp(mix(0.40 + depth * 0.7, 0.50, wild) + foam * 0.55, 0.0, 0.97) * frays * vColor.a;
   return vec4(air(c, vWorld) * thick, thick);
 }
+// Water in a tub or a pool, see Surface::basin. How high it stands at `q`, in
+// metres that go with vUV; `kind` as there.
+float basinHigh(vec2 q, int kind) {
+  float t = s.eye.w, run = t * 0.42 * p.look.y;
+  if (kind == 2) {  // what a river has, as small as a tub: it runs along v
+    vec2 a = vec2(q.x, q.y - run), b = vec2(q.x, q.y - run * 1.5);
+    return fbm(vec2(a.x * 5.5, a.y * 2.6) + 3.0) + 0.45 * fbm(vec2(b.x * 13.0, b.y * 6.0) + 9.0);
+  }
+  vec2 drift = vec2(run * 0.35, run * 0.22);
+  float h = 0.34 * (fbm(q * 3.2 + drift) + 0.5 * fbm(q * 7.5 - drift * 1.4));
+  if (kind == 3) h += 0.9 * fbm(q * 9.0 + vec2(0.0, run * 1.8)) + 0.4 * noise(q * 26.0 - vec2(run * 3.0, 0.0));
+  return h;
+}
+vec4 basin(vec3 n, vec3 view) {
+  int kind = int(p.look.w + 0.5);
+  vec2 q = vUV;
+  float waves = p.look.x, clear_ = p.look.z, t = s.eye.w, e = 0.012;
+  float h = basinHigh(q, kind);
+  vec2 slope = vec2(basinHigh(q + vec2(e, 0.0), kind) - h, basinHigh(q + vec2(0.0, e), kind) - h) / e;
+  slope *= 0.075 * waves / (1.0 + distance(vWorld, s.eye.xyz) * 0.05);
+  vec3 across = normalize(cross(vec3(0.0, 1.0, 0.001), abs(n.y) > 0.99 ? vec3(1, 0, 0) : n)), down = cross(n, across);
+  vec2 ring = rings(vWorld.xz);
+  n = normalize(n - across * slope.x - down * slope.y - vec3(ring.x, 0.0, ring.y));
+  vec3 own = p.tint.rgb;
+  // Deeper in the troughs, and light comes through the crests.
+  float lift = clamp((h - (kind == 2 ? 0.72 : kind == 3 ? 0.95 : 0.25)) * (kind == 2 ? 1.5 : 1.1) * min(waves, 1.5), -0.5, 0.7);
+  vec3 body = own * (1.0 + 0.75 * lift) + vec3(0.02) * max(lift, 0.0);
+  float foam = 0.0;
+  if (kind == 2) {  // threads of foam that are drawn out along it
+    float run = t * 0.42 * p.look.y;
+    float thread = 1.0 - abs(fbm(vec2(q.x * 7.0 + 0.8 * h, (q.y - run) * 2.2)) * 2.0 - 0.95);
+    foam = smoothstep(0.90, 0.99, thread) * smoothstep(0.55, 0.95, h) * 0.55 * min(waves, 1.6);
+  } else if (kind == 3) {  // bubbles come up, grow, and burst
+    for (int k = 0; k < 2; k++) {
+      vec2 g = q * (k == 0 ? 9.0 : 17.0) + float(k) * 5.3, cell = floor(g);
+      float dice = hash(cell + 11.0), life = fract(t * (0.5 + 0.7 * dice) * max(p.look.y, 0.05) + dice * 7.0);
+      vec2 mid = vec2(0.3) + 0.4 * vec2(hash(cell + 3.7), hash(cell + 27.1));
+      float r = length(g - cell - mid), size = 0.27 * sqrt(life);
+      float there = step(0.35, hash(cell + 51.0)) * smoothstep(1.0, 0.93, life);
+      foam = max(foam, there * (0.80 * smoothstep(0.05, 0.0, abs(r - size)) + 0.22 * step(r, size)));
+    }
+  }
+  float dark = darkness(vWorld);
+  vec3 c = shade(mix(body, vec3(0.86, 0.92, 0.93), foam), n, vWorld, sunlight(vWorld, vNormal), Stuff(mix(0.10, 0.7, foam), 0.0, 0.0, 0.0));
+  vec3 r = reflect(-view, n);
+  r.y = abs(r.y);
+  float f = 0.03 + 0.97 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0);
+  c = mix(c, sky(r) * mix(1.0, 0.12, dark), f * 0.6 * (1.0 - foam));
+  if (kind == 4) {  // shines from below, in clouds and threads that drift
+    vec2 under = q * 3.0 + n.xz * 0.8, drift = vec2(t * 0.10, t * 0.16) * p.look.y;
+    float wide = fbm(under * 0.9 + drift), threads = 1.0 - abs(fbm(under * 2.1 - drift + wide * 2.0) * 2.0 - 0.95);
+    c += own * (0.35 + 1.5 * smoothstep(0.35, 0.75, wide) + 1.9 * smoothstep(0.80, 0.98, threads)) * mix(1.5, 1.0, s.world.z);
+  }
+  float thick = clamp(mix(0.98, 0.25, clear_) + 0.5 * f + foam, 0.0, 0.98) * vColor.a;
+  return vec4(air(c, vWorld) * thick, thick);
+}
+
 // Whether one looks at a spot of the water through the opening of a boat.
 bool inHull(vec3 w) {
   for (int k = 0; k < int(s.hulls.x) * 8; k += 8) {
@@ -418,6 +475,10 @@ void main() {
     outColor = stream(gl_FrontFacing ? n : -n, view);
     return;
   }
+  if (MATERIAL == 3 && p.look.w > 0.5) {
+    outColor = basin(gl_FrontFacing ? n : -n, view);
+    return;
+  }
   if (MATERIAL == 3) {  // water
     if (inHull(vWorld)) discard;
     if (vColor.g > 0.5 && vColor.r < 0.5) {  // something dark just under the surface, soft towards its rim
@@ -465,9 +526,9 @@ void main() {
       return;
     }
     float depth = open > 0.0 ? max(seaDeep(q) + vWorld.y - s.sunDir.w, 0.0) : max(vWorld.y - ground(vWorld.xz).x, 0.0);
-    // Past the ground picture the mesh says how deep it is.
+    // Past the ground picture the mesh says how deep it is. A rolling one follows in steps, so its rim is not to be trusted.
     vec2 off = abs(vWorld.xz - s.player.xz);
-    if (open <= 0.0 && (max(off.x, off.y) > s.world.x * 0.46 || depth > 500.0)) depth = vColor.r * 8.0;
+    if (open <= 0.0 && (max(off.x, off.y) > s.world.x * 0.38 || depth > 500.0)) depth = vColor.r * 8.0;
     float shadow = sunlight(vWorld, vec3(0, 1, 0));
     vec3 body = mix(vec3(0.10, 0.42, 0.40), vec3(0.02, 0.13, 0.19), smoothstep(0.2, 2.2, depth));
     if (open > 0.0) {
@@ -535,6 +596,8 @@ void main() {
       float all_ = 1.0 - (1.0 - hides) * (1.0 - f) * (1.0 - wash);
       vec3 lit = body * hides * (1.0 - f) + seen * f + s.sunColor.rgb * pow(max(dot(r, s.sunDir.xyz), 0.0), 350.0) * 3.0 * shadow;
       lit = mix(lit, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), wash) / max(all_, 0.02);
+      // The last hand's breadth runs out in a ragged line, not where two flat pieces of the land's mesh happen to cut the water.
+      all_ *= smoothstep(0.0, 0.10, depth + (patchy(q * 3.1 + flow * 0.3) - 0.5) * 0.08);
       c = mix(c, lit, NATURAL.x), thick = mix(thick, all_, NATURAL.x);
     }
     outColor = vec4(air(c, vWorld) * thick, thick);

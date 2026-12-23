@@ -3,9 +3,15 @@
 #include "ps3_modern.cgh"
 #include "ps3_modern_mirror.cgh"
 #include "ps3_modern_alive.cgh"
+#ifdef RAIN
+#include "ps3_modern_rain.cgh"
+#endif
 void main(FROM_VERTEX, uniform sampler2D uRingSheet : TEXUNIT0, uniform float4 uRings, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D uPatches : TEXUNIT2,
           uniform sampler2D uGround : TEXUNIT5, uniform sampler2D uWaves : TEXUNIT3, uniform sampler2D uMirror : TEXUNIT4,
           uniform float4 uWorld, uniform float4 uAround,
+#ifdef RAIN
+          uniform sampler2D uRain : TEXUNIT10,
+#endif
           uniform float4 uOwn, uniform float4 uGlows,  // Scene::other: the water's colour, and of the light that lives in it
           uniform float4 uMirrorAt,  // the height it is for, how near that, how rough the water is
           out float4 o : COLOR) {
@@ -17,7 +23,12 @@ void main(FROM_VERTEX, uniform sampler2D uRingSheet : TEXUNIT0, uniform float4 u
   // Rings (ps3_modern_rings.hpp): their slopes.
   float2 rings = (tex2D(uRingSheet, q * uRings.x + uRings.yz).xy - 0.50196) * uRings.w;
   lean += rings;
-  float3 n = normalize(float3(-lean.x, 1.0, -lean.y)), v = (uEye.xyz - world.xyz) / world.w;
+#ifdef RAIN
+  lean += rainRings(uRain, q, world.w);
+#endif
+  // Not over world.w: that comes from the corners, and on wide pieces like these it is
+  // too long in between, which mirrors as if one looked along the water.
+  float3 n = normalize(float3(-lean.x, 1.0, -lean.y)), v = normalize(uEye.xyz - world.xyz);
   float depth = max(world.y - tex2D(uGround, (q + uWorld.y) * uWorld.x).x, 0.0);
   float2 off = abs(q - uAround.xy);  // past the ground picture the mesh says how deep it is
   depth = lerp(depth, tint.x * 8.0, step(uAround.z, max(off.x, off.y)));
@@ -39,6 +50,7 @@ void main(FROM_VERTEX, uniform sampler2D uRingSheet : TEXUNIT0, uniform float4 u
   float3 c = lerp(body, lerp(skyAt(r), seen, has), f);
   c += uSunColor.xyz * (pow(max(dot(r, uSun.xyz), 0.0), 350.0) * 3.0 * shadow) + lamps * 0.05;
   float foam = smoothstep(0.42, 0.05, depth + (tex2D(uPatches, (q * 2.2 + flow) * 0.0156).x - 0.5) * 0.45);
+  foam *= lerp(0.30, 1.0, uSun.w);  // a river's edge is a thin wash: by night it is barely seen
   c = lerp(c, float3(0.85, 0.92, 0.92) * (lerp(0.06, 0.45, uSun.w) + sunny), foam * 0.75);
   float hides = clamp(0.35 + depth * 0.8 + foam, 0.0, 0.97), dark = step(0.5, tint.y) * step(tint.x, 0.5);
   // Something dark just under the surface, soft towards its rim.

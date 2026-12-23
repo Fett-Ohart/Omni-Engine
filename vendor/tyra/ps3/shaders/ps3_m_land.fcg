@@ -4,6 +4,9 @@
 #ifdef SPECIAL
 #include "ps3_modern_special.cgh"
 #include "ps3_modern_detail.cgh"
+#ifdef RAIN
+#include "ps3_modern_rain.cgh"
+#endif
 #endif
 float3 paint(sampler2D from, float2 at) { return lerp(tex2D(from, at).xyz * 2.0, float3(1.0, 1.0, 1.0), uFlat.w * 0.8); }
 void main(FROM_VERTEX, uniform sampler2D uTurf : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1,
@@ -14,6 +17,9 @@ void main(FROM_VERTEX, uniform sampler2D uTurf : TEXUNIT0, uniform sampler2D uSh
           uniform float4 uSea,  // a spot on the line where the sea begins, and the way out from there
 #ifdef SPECIAL
           uniform float4 uSoil,  // how muddy the ground is and how parched
+#ifdef RAIN
+          uniform sampler2D uRain : TEXUNIT10,
+#endif
 #endif
           uniform float4 uYear, out float4 o : COLOR) {
   float3 n = normalize(normal), v = (uEye.xyz - world.xyz) / world.w;
@@ -89,7 +95,12 @@ void main(FROM_VERTEX, uniform sampler2D uTurf : TEXUNIT0, uniform sampler2D uSh
   float low = tex2D(uPatches, q * 0.00703 + 0.2656).x;
   float soaked = max(wet, min(uSoil.x * 1.6, 1.0) * wet / uWeather.y);
   float pool = smoothstep(0.56, 0.60, low + 0.10 * what.x + 0.075 * uSoil.x) * max(smoothstep(0.25, 0.7, what.x), smoothstep(0.45, 0.85, mire) * 0.95) * smoothstep(0.3, 0.9, soaked) * flatEnough;
+#ifdef RAIN
+  float2 ring = rainRings(uRain, q, world.w);
+  n = normalize(lerp(n, float3(-ring.x, 1.0, -ring.y), pool));
+#else
   n = normalize(lerp(n, float3(0.0, 1.0, 0.0), pool));
+#endif
   rough = lerp(1.0 - 0.432 * max(smoothstep(0.3, 0.8, what.x), mire) * soaked * step(0.001, uSoil.x), 0.06, pool);
   c = linear_(c) * (1.0 - 0.45 * pool) * (1.0 - 0.30 * wet);
   float3 seenLamps = lamps * lerp(1.0, uWeather.z, day), albedo = c;

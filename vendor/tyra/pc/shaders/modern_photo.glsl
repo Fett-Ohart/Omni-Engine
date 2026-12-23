@@ -13,11 +13,28 @@ vec4 photo(sampler2D from, vec2 at, float away) {
   float mean = max(dot(textureLod(from, vec2(0.5), 20.0).rgb, vec3(0.333)), 0.05);
   return vec4(mix(c.rgb, c.rgb * dot(wide.rgb, vec3(0.333)) / mean, away * 0.8), mix(c.a, wide.a, away));
 }
+// Snow that lies there all year: soft drifts over whatever is below, whose
+// bumps it covers. `land` = the way the land faces without them.
+vec3 snowed(vec3 w, vec3 c, inout vec3 n, vec3 land, float lies, float away) {
+  if (lies <= 0.0) return c;
+  float drift = patchy(w.xz * 0.09), soft = noise(w.xz * vec2(1.3, 0.8)), grain = noise(w.xz * 31.0);
+  n = normalize(mix(n, land, lies));
+  if (away < 1.0) {  // ripples from the wind
+    vec2 at = w.xz * vec2(1.3, 0.8);
+    vec2 up = vec2(noise(at + vec2(0.15, 0.0)), noise(at + vec2(0.0, 0.15))) - soft;
+    n = normalize(n - vec3(up.x, 0.0, up.y) * 0.55 * lies * (1.0 - away));
+  }
+  return mix(c, kSnow * (0.84 + 0.14 * drift + 0.08 * (soft - 0.5) + 0.07 * (grain - 0.5) * (1.0 - away)), lies);
+}
 vec3 photoLand(vec3 w, inout vec3 n, vec3 paint_, inout Stuff m) {
+  vec3 land = n;
   float dist = distance(w, s.eye.xyz), away = smoothstep(18.0, 90.0, dist);
   float mid = patchy(w.xz * 0.21), small = patchy(w.xz * 1.1), big = patchy(w.xz * 0.028);
   // How much of each: grass, rock, earth, gravel.
-  float over = w.y - s.sunDir.w;
+  bool zoned = p.more.z < 0.0;  // Surface::zoned: the corners know better
+  float over = zoned ? vUV.x : w.y - s.sunDir.w;
+  vec3 green = grassTint(w.xz);
+  if (zoned) green *= vHair / max(NATURAL.yzw, vec3(0.05));
   float steep = smoothstep(0.84, 0.70, n.y + (small - 0.5) * 0.16 + (mid - 0.5) * 0.10);
   vec4 part;
   part.y = max(steep, smoothstep(0.30, 0.70, paint_.g + (mid - 0.5) * 0.5));
@@ -30,7 +47,7 @@ vec3 photoLand(vec3 w, inout vec3 n, vec3 paint_, inout Stuff m) {
   if (part.x > 0.004) {
     grass = photo(uTex, w.xz * 0.42, away);
     // The blades standing on it have the colour of the meadow, so it has some of it too.
-    vec3 blades = grassTint(w.xz);
+    vec3 blades = green;
     grass.rgb = mix(grass.rgb, blades * dot(grass.rgb, vec3(0.3, 0.6, 0.1)) / 0.36, 0.55 + 0.25 * away) * mix(0.86, 1.12, big);
   }
   if (part.y > 0.004) {
@@ -45,7 +62,7 @@ vec3 photoLand(vec3 w, inout vec3 n, vec3 paint_, inout Stuff m) {
     // Beds of paler and darker stone, and moss where it lies flat or damp.
     rock.rgb *= mix(vec3(0.80, 0.80, 0.82), vec3(1.14, 1.10, 1.03), noise(vec2(w.y * 0.22 + mid, big * 3.0)));
     float moss = smoothstep(0.66, 0.90, n.y + (rock.a - 0.5) * 0.30 + (mid - 0.5) * 0.35);
-    rock.rgb = mix(rock.rgb, grassTint(w.xz) * (0.45 + 0.7 * rock.a), moss * 0.75);
+    rock.rgb = mix(rock.rgb, green * (0.45 + 0.7 * rock.a), moss * 0.75);
   }
   if (part.z > 0.004) {
     earth = photo(uRough, w.xz * 0.46, away);
@@ -80,8 +97,12 @@ vec3 photoLand(vec3 w, inout vec3 n, vec3 paint_, inout Stuff m) {
   c *= mix(0.62, 1.08, smoothstep(0.1, 0.75, dot(vec4(grass.a, rock.a, earth.a, gravel.a), much)));
   // Snow on the heights: it stays off what is steep, and reaches down in gullies.
   if (p.more.z > 0.0) {
-    float lies = smoothstep(0.0, 1.0, (w.y - p.more.z) / (0.55 * p.more.z) + (patchy(w.xz * 0.013) - 0.5) * 1.1) * smoothstep(0.56, 0.72, n.y + (noise(w.xz * 0.05) - 0.5) * 0.16);
-    c = mix(c, vec3(0.90, 0.92, 0.97), lies);
+    float lies = smoothstep(0.0, 1.0, (w.y - p.more.z) / (0.55 * p.more.z) + (patchy(w.xz * 0.013) - 0.5) * 1.1) * smoothstep(0.56, 0.72, land.y + (noise(w.xz * 0.05) - 0.5) * 0.16);
+    c = snowed(w, c, n, land, lies, away);
+  }
+  if (zoned && vUV.y > 0.0) {
+    float lies = smoothstep(0.25, 0.75, vUV.y + (patchy(w.xz * 0.05) - 0.5) * 0.5 * (1.0 - abs(vUV.y * 2.0 - 1.0))) * smoothstep(0.50, 0.70, land.y + (noise(w.xz * 0.05) - 0.5) * 0.16);
+    c = snowed(w, c, n, land, lies, away);
   }
   // Wet where the water reaches, dark and shining.
   float wet = smoothstep(0.30, 0.02, over + (small - 0.5) * 0.20);

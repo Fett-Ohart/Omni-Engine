@@ -63,7 +63,9 @@ file(GLOB PC_SOURCES ${PC_DIR}/src/*.cpp)
 list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_(platform|pad|rumble|modern_.*|soak|hw_shadow|.*_vk)\\.cpp$")
 add_library(tyra_xbox360 STATIC ${ENGINE_SOURCES} ${PC_SOURCES}
   src/x360_platform.cpp src/x360_system.cpp src/x360_pad.cpp
-  src/x360_modern_chip.cpp src/x360_jobs.cpp src/x360_math.cpp ${TYRA_DIR}/ps3/src/ps3_modern.cpp)
+  src/x360_modern_chip.cpp src/x360_jobs.cpp src/x360_math.cpp ${TYRA_DIR}/ps3/src/ps3_modern.cpp
+  # the mixer of a Modern game (docs/modern-sound.md), and its sound card here
+  ${PC_DIR}/src/pc_modern_sound.cpp ${PC_DIR}/src/pc_modern_speaker.cpp src/x360_modern_speaker.cpp)
 set_source_files_properties(src/x360_math.cpp PROPERTIES COMPILE_OPTIONS -fno-builtin)
 target_compile_definitions(tyra_xbox360 PUBLIC TYRA_PC=1 TYRA_XBOX360=1)
 target_include_directories(tyra_xbox360 PUBLIC
@@ -102,6 +104,18 @@ endif()
 add_executable(omni-360-hello ${PC_DIR}/samples/hello/src/main.cpp)
 target_link_libraries(omni-360-hello PRIVATE tyra_xbox360)
 x360_program(omni-360-hello ${PC_DIR}/samples/hello/res)
+
+# --- the checks of a Modern game's mixer, no picture ---
+add_executable(omni-360-test-sound ${PC_DIR}/tests/sound.cpp)
+target_include_directories(omni-360-test-sound PRIVATE ${PC_DIR}/src)
+target_link_libraries(omni-360-test-sound PRIVATE tyra_xbox360)
+x360_program(omni-360-test-sound "")
+
+# --- the checks of src/x360_math.cpp, no picture ---
+add_executable(omni-360-test-math tests/math.cpp)
+set_source_files_properties(tests/math.cpp PROPERTIES COMPILE_OPTIONS -fno-builtin)
+target_link_libraries(omni-360-test-math PRIVATE tyra_xbox360)
+x360_program(omni-360-test-math "")
 
 # --- the PC target's walk through a small valley, unchanged, in the modern look.
 # What it asks of a PC is answered by the PS3's stand-ins. ---

@@ -37,7 +37,8 @@ function(ps3_shaders out_list)
   set(_all)
   file(GLOB _shared ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.cgh ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_land.fcg
        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_leaves.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_grass.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_things.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_special.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_shiny.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_detail.fcg
-       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_sky.fcg)
+       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_sky.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_water.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_sea.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_storm.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_glow.fcg
+       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_window.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.vcg)
   foreach(_s ${ARGN})
     get_filename_component(_n ${_s} NAME_WE)
     get_filename_component(_e ${_s} EXT)
@@ -79,7 +80,7 @@ option(TYRA_PS3_SPU "Give work to the SPUs" ON)
 if(SPU_GCC AND TYRA_PS3_SPU)
   get_filename_component(SPU_ROOT ${SPU_GCC} DIRECTORY)
   get_filename_component(SPU_ROOT ${SPU_ROOT} DIRECTORY)
-  file(GLOB _spu_heads ${CMAKE_CURRENT_SOURCE_DIR}/spu/*.h ${CMAKE_CURRENT_SOURCE_DIR}/../pc/src/pc_modern_crowd.hpp)
+  file(GLOB _spu_heads ${CMAKE_CURRENT_SOURCE_DIR}/spu/*.h ${CMAKE_CURRENT_SOURCE_DIR}/../engine/inc/platform/vu0_elsewhere.hpp ${CMAKE_CURRENT_SOURCE_DIR}/../pc/src/pc_modern_crowd.hpp)
   set(_spu_elf ${CMAKE_CURRENT_BINARY_DIR}/omni_spu.elf)
   # A game's own jobs, in C, run there too (spu/own.cpp).
   set(_own_jobs)
@@ -89,11 +90,27 @@ if(SPU_GCC AND TYRA_PS3_SPU)
       COMMAND ${SPU_GCC} -O3 -std=gnu99 -mno-branch-hints -Wall -I${TYRA_PS3_GAME}/iop -c ${TYRA_PS3_GAME}/iop/user_jobs.c -o ${_own_jobs}
       DEPENDS ${TYRA_PS3_GAME}/iop/user_jobs.c ${TYRA_PS3_GAME}/iop/txiop.h)
   endif()
+  # Its kernels for the PS2's VU0 as well: the C++ the generator wrote beside
+  # each microprogram. Without -ffast-math, which would undo their sine.
+  if(TYRA_PS3_GAME)
+    include(vu0_jobs.cmake)
+    if(VU0_NAMES)
+      set(_vu0_flags -O3 -std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics -mno-branch-hints -Wall -Wno-unused-label
+        -DTYRA_PC=1 -DTYRA_VU0_BODY_ONLY=1 -I${SPU_ROOT}/include -I${CMAKE_CURRENT_SOURCE_DIR}/../engine/inc)
+      foreach(_s ${VU0_SOURCES} ${CMAKE_CURRENT_BINARY_DIR}/vu0_bodies.cpp)
+        get_filename_component(_n ${_s} NAME)
+        add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/spu_${_n}.o
+          COMMAND ${SPU_GCC} ${_vu0_flags} -c ${_s} -o ${CMAKE_CURRENT_BINARY_DIR}/spu_${_n}.o
+          DEPENDS ${_s} ${CMAKE_CURRENT_SOURCE_DIR}/../engine/inc/platform/vu0_elsewhere.hpp)
+        list(APPEND _own_jobs ${CMAKE_CURRENT_BINARY_DIR}/spu_${_n}.o)
+      endforeach()
+    endif()
+  endif()
   # -mno-branch-hints: the assembler refuses hints that reach too far.
   add_custom_command(OUTPUT ${_spu_elf}
     COMMAND ${SPU_GCC} -O3 -std=c++17 -ffast-math -fno-exceptions -fno-rtti -fno-threadsafe-statics
       -mno-branch-hints -Wall -Wextra -I${SPU_ROOT}/include -I${CMAKE_CURRENT_SOURCE_DIR}/spu
-      -I${CMAKE_CURRENT_SOURCE_DIR}/../pc/src ${SPU_FILES} ${_own_jobs} -L${SPU_ROOT}/lib
+      -I${CMAKE_CURRENT_SOURCE_DIR}/../pc/src -I${CMAKE_CURRENT_SOURCE_DIR}/../engine/inc ${SPU_FILES} ${_own_jobs} -L${SPU_ROOT}/lib
       -lsputhread -s -o ${_spu_elf}
     DEPENDS ${SPU_FILES} ${_own_jobs} ${_spu_heads} ${SPU_HEADS})
   ps3_embed(SPU_C ${_spu_elf} omni_spu_elf)

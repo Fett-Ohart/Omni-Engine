@@ -6,7 +6,7 @@ somewhere in the world, for music made of them, and for people who speak.
 The engine's own audio ([sound.md](sound.md)) works as the PS2 does: 48 voices,
 four bits a sample, a hundred steps of loudness, and no distance unless the game
 works it out. It stays as it is, on every system. The mixer plays beside it, only
-in the Vulkan build of the PC target and on PS3 ([ps3-target.md](ps3-target.md)),
+in the Vulkan build of the PC target, on PS3 ([ps3-target.md](ps3-target.md)) and on Xbox 360 ([xbox360-target.md](xbox360-target.md)),
 and only in a game that makes one: Classic projects, PS2 and Xbox have nothing of it.
 
 What it does:
@@ -74,4 +74,4 @@ what comes out.
 
 `vendor/tyra/pc/tests/sound.cpp` listens in numbers, without a sound card
 (`ninja tyra-pc-test-sound`, or the line at its top). The same checks on
-PS3 are the program `omni-ps3-test-sound`.
+PS3 are the program `omni-ps3-test-sound`, on Xbox 360 `omni-360-test-sound`.

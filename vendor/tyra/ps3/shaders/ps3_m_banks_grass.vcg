@@ -1,0 +1,3 @@
+// TyraX PS3 target, the modern look: with fog in banks (Scene::banks).
+#define BANKS
+#include "ps3_m_grass.vcg"

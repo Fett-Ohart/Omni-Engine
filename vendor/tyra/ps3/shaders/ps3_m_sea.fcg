@@ -3,9 +3,15 @@
 #include "ps3_modern.cgh"
 #include "ps3_modern_mirror.cgh"
 #include "ps3_modern_alive.cgh"
+#ifdef RAIN
+#include "ps3_modern_rain.cgh"
+#endif
 void main(FROM_VERTEX, uniform sampler2D uRingSheet : TEXUNIT0, uniform float4 uRings, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D uPatches : TEXUNIT2,
           uniform sampler2D uGround : TEXUNIT5, uniform sampler2D uWaves : TEXUNIT3, uniform sampler2D uMirror : TEXUNIT4,
           uniform float4 uWorld, uniform float4 uAround,
+#ifdef RAIN
+          uniform sampler2D uRain : TEXUNIT10,
+#endif
           uniform float4 uSea,      // a spot on the line where it begins, and the way out from there
           uniform float4 uSeaMore,  // x: how high the waves go
           uniform float4 uOwn, uniform float4 uGlows,  // Scene::other: the water's colour, and of the light that lives in it
@@ -24,7 +30,12 @@ void main(FROM_VERTEX, uniform sampler2D uRingSheet : TEXUNIT0, uniform float4 u
   // Rings (ps3_modern_rings.hpp): their slopes.
   float2 rings = (tex2D(uRingSheet, q * uRings.x + uRings.yz).xy - 0.50196) * uRings.w;
   lean += rings;
-  float3 n = normalize(float3(normal.x - lean.x, normal.y, normal.z - lean.y)), v = (uEye.xyz - world.xyz) / world.w;
+#ifdef RAIN
+  lean += rainRings(uRain, q, world.w);
+#endif
+  // Not over world.w: that comes from the corners, and on wide pieces like these it is
+  // too long in between, which mirrors as if one looked along the water.
+  float3 n = normalize(float3(normal.x - lean.x, normal.y, normal.z - lean.y)), v = normalize(uEye.xyz - world.xyz);
   float depth = max(world.y - tex2D(uGround, (q + uWorld.y) * uWorld.x).x, 0.0);
   float2 off = abs(q - uAround.xy);
   depth = lerp(depth, 30.0, smoothstep(0.83, 0.98, max(off.x, off.y) / uAround.z));

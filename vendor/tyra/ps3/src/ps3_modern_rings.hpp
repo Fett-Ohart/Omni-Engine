@@ -57,7 +57,7 @@ void passRings(const Scene& sc) {
     if (show) ringNow = (ringNow + 1) % 3;
     if (show || shown) {
       const float none[4] = {};
-      for (int k : {kWater, kSea}) fragmentSide[k].set("uRings", show ? w.where : none);
+      for (int k : {kWater, kSea, kBasin}) fragmentSide[k].set("uRings", show ? w.where : none);
     }
     shown = show;
   }
@@ -69,6 +69,7 @@ void passRings(const Scene& sc) {
 void passRings(const Scene& sc) {
   static Ripples rings;
   static bool told_ = false;
+  if (rainTurned) told_ = false;
   rings.pass(sc.time, sc.player, sc.stirs, sc.shore);
   const bool moves = ringsMove(rings);
   if (!moves && told_) return;
@@ -80,6 +81,6 @@ void passRings(const Scene& sc) {
     drawRings(rings, to, where);
   }
   told_ = !moves;
-  for (int k : {kWater, kSea}) fragmentSide[k].set("uRings", where);
+  for (int k : {kWater, kSea, kBasin}) fragmentSide[k].set("uRings", where);
 }
 #endif

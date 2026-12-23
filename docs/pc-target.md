@@ -196,6 +196,14 @@ validation layers.
   deeper blue sky, stronger sun and darker shade; clouds take it back, nights
   stay the same. `Scene::paleNight` lightens the shade of a night, for a fight
   under storm clouds where one has to see what is coming.
+- **Water in a tub.** `Material::Water` with `Surface::basin` set (`Still`,
+  `River`, `Bubbling`, `Glowing`) is water in a tub, a basin or a pool: in the
+  colour of `tint` (linear), lit by the lamps round it, and knowing nothing of
+  the land's rivers. `flow` and `waves` are 1 as is usual for the kind, `clear`
+  is how much one sees through it. The mesh: u, v in metres, v the way it runs;
+  white vertex colours, alpha lets it fade. It casts no good shadow, so leave
+  that off. PS3 and Xbox 360 draw it with a program of their own
+  (`vendor/tyra/ps3/shaders/ps3_m_basin.fcg`); change the look in both places.
 - **Running water.** `Material::Stream` is a sheet of water that goes somewhere:
   a brook, rapids, a waterfall. The game makes the mesh; u = metres across, v =
   seconds since the water set out, so where it runs faster its pattern is drawn
@@ -214,6 +222,12 @@ validation layers.
   has no fine lines, so in pictures more than 720 dots high it is drawn on
   fewer, down to half as many each way, and laid over the sky;
   `TYRA_PC_CLOUDS_FULL=1` draws it dot by dot, to compare.
+- Soft shade in corners (`Scene::corners`) looks at twelve spots round every
+  dot. Those further off than 12 dots are read from a small copy of the depth,
+  one dot in every four by four (`modern_fewer.frag`), which fits the card's fast
+  memory. `TYRA_PC_CORNERS_FULL=1`, or `Scene::without` with 8 in it, reads all of
+  them from the whole picture, to compare. The shade is the same but for about
+  half a step in 255.
 - **Skies of another world.** `Scene::other` (`OtherSky`), off at `part` 0 and
   the picture is then as it was. Its colours are those of a fine afternoon;
   night, dusk, rain and moonlight follow by themselves, and so do light, shade,
@@ -293,7 +307,7 @@ validation layers.
   character. `WANDER_AT="x,z,yaw,pitch"`, `WANDER_DEMO=1`, `WANDER_STEP`
   (seconds a frame), `WANDER_GRASS` (blades), `WANDER_HOUR`, `WANDER_SCALE`,
   `WANDER_SNOW`, `WANDER_WET` (0 to 1), `WANDER_MUD`
-  (how muddy, how parched: `1,0`), `WANDER_BALLS=1` (three metal balls that show what lies round), `WANDER_CARDS=1` (a fire out of a moving picture, lightning, veils of mist), `WANDER_DARK` (metres: the first house
+  (how muddy, how parched: `1,0`), `WANDER_BALLS=1` (three metal balls that show what lies round), `WANDER_STORM` (torn clouds, rain on water, fog in banks, lightning: `1,1,0,0.5`), `WANDER_CARDS=1` (a fire out of a moving picture, lightning, veils of mist), `WANDER_DARK` (metres: the first house
   becomes a place without daylight), `WANDER_LENS` (blur, focus in metres, motion,
   flare, heat, bounced light, eyes, with commas between), `WANDER_LAMPS` (how many
   throw shadows, mist), `WANDER_WORN` (mud on the hero, wetness), `WANDER_FUR` (hair on the
@@ -326,11 +340,10 @@ validation layers.
   mesh than the body and a `Draw::gone` of some 9 m, and `Draw::lod` for further
   off, since every layer has all its triangles. `Scene::hairs` limits what many
   furry folk close by may cost together; `Draw::dear` gives the one looked at a share of their own, so a crowd never thins them.
-  `TYRA_PC_WHOLE_HAIR=1` draws all layers, to compare. `TYRA_PC_HAIR_TWICE=1`
-  finds out first which layer is seen where and colours only that; the same
-  picture, but whether it is faster is not known yet. It throws no shadow, isn't
-  shown in mirrors, lies flat when wet and is followed by `Scene::steady`. Seen
-  in software drawing only, not timed on a card.
+  `TYRA_PC_WHOLE_HAIR=1` draws all layers, to compare. It is
+  drawn in two goes: first which layer is seen where, then only that is coloured
+  (1.7 to 3.2 ms less close by, RX 6800 at 4K); `TYRA_PC_HAIR_ONCE=1` goes back. It throws no shadow, isn't
+  shown in mirrors, lies flat when wet and is followed by `Scene::steady`.
   With `Surface::fine`, on this surface and on the skin's, the hairs are thin
   and close together (2.3 mm apart) and end in points, for bodies whose coat
   should look real and not painted. Long ones gather in tufts, and those that

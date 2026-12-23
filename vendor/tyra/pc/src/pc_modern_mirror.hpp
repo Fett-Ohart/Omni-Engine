@@ -72,26 +72,30 @@ void coverSheet(float* rect, const M4& vp, const Mesh& m, const Instance& at) {
   for (int c = 0; c < 2; c++) rect[c] = std::min(rect[c], std::max(own[c], -1.0F)), rect[c + 2] = std::max(rect[c + 2], std::min(own[c + 2], 1.0F));
 }
 
-// A level sheet in up to 8x8 pieces, by where its triangles have their middles.
+// A sheet in up to 8x8 pieces, by where its triangles have their middles, and
+// each height by itself: a lake and the river that leaves it may be one sheet.
+// What slopes is left out, for no picture is right there.
 std::vector<std::pair<V3, V3>> partsOf(const Mesh& m, const std::vector<Vertex>& v, const std::vector<uint32_t>& corners) {
   constexpr int kSide = 8;
   struct Box {
-    float x0 = 1e30F, z0 = 1e30F, x1 = -1e30F, z1 = -1e30F;
+    float x0 = 1e30F, z0 = 1e30F, x1 = -1e30F, z1 = -1e30F, y0 = 1e30F, y1 = -1e30F;
   };
-  std::vector<Box> box(kSide * kSide);
+  std::map<std::pair<int, int>, Box> box;
   const auto cell = [](float at, float centre, float half) { return std::clamp(static_cast<int>((at - centre + half) / std::max(half * 2, 1e-3F) * kSide), 0, kSide - 1); };
   for (size_t k = 0; k + 2 < corners.size(); k += 3) {
     float x = 0, z = 0;
+    const float a = v[corners[k]].pos[1], b1 = v[corners[k + 1]].pos[1], c1 = v[corners[k + 2]].pos[1];
+    if (std::max({a, b1, c1}) - std::min({a, b1, c1}) >= 0.01F) continue;
     for (size_t e = 0; e < 3; e++) x += v[corners[k + e]].pos[0] / 3, z += v[corners[k + e]].pos[2] / 3;
-    Box& b = box[static_cast<size_t>(cell(z, m.centre.z, m.half.z) * kSide + cell(x, m.centre.x, m.half.x))];
+    Box& b = box[{cell(z, m.centre.z, m.half.z) * kSide + cell(x, m.centre.x, m.half.x), static_cast<int>(std::lround(a * 50))}];
     for (size_t e = 0; e < 3; e++) {
       const float* q = v[corners[k + e]].pos;
-      b.x0 = std::min(b.x0, q[0]), b.x1 = std::max(b.x1, q[0]), b.z0 = std::min(b.z0, q[2]), b.z1 = std::max(b.z1, q[2]);
+      b.x0 = std::min(b.x0, q[0]), b.x1 = std::max(b.x1, q[0]), b.z0 = std::min(b.z0, q[2]), b.z1 = std::max(b.z1, q[2]), b.y0 = std::min(b.y0, q[1]), b.y1 = std::max(b.y1, q[1]);
     }
   }
   std::vector<std::pair<V3, V3>> out;
-  for (const Box& b : box)
-    if (b.x1 >= b.x0) out.push_back({{(b.x0 + b.x1) / 2, m.centre.y, (b.z0 + b.z1) / 2}, {(b.x1 - b.x0) / 2, m.half.y, (b.z1 - b.z0) / 2}});
+  for (const auto& [where, b] : box)
+    out.push_back({{(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2}, {(b.x1 - b.x0) / 2, (b.y1 - b.y0) / 2, (b.z1 - b.z0) / 2}});
   return out;
 }
 
@@ -140,10 +144,14 @@ Sides sidesOf(const MirrorView& v) {
 void coverSeen(float* rect, const M4& vp, const Eye& seen, const Instance& at, V3 middle, V3 half) {
   Mesh piece;
   piece.centre = middle, piece.half = half, piece.radius = std::sqrt(dot(half, half));
-  if (!inside(seen.sides, piece, at) || (seen.hidden && behind(*seen.hidden, at, piece, 0))) return;
+  if (!inside(seen.sides, piece, at)) return;
+  float grown[4] = {rect[0], rect[1], rect[2], rect[3]};
+  coverSheet(grown, vp, piece, at);
+  if (std::equal(grown, grown + 4, rect)) return;  // it lies in what is known to be seen
+  if (seen.hidden && behind(*seen.hidden, at, piece, 0)) return;
   const V3 from = sub(placed(at.rows, middle), seen.at);
   const float wide = std::max(half.x, half.z);
-  if (!seen.hidden || wide < 0.6F || wide < 0.03F * std::sqrt(dot(from, from))) return coverSheet(rect, vp, piece, at);
+  if (!seen.hidden || wide < 0.6F || wide < 0.03F * std::sqrt(dot(from, from))) return void(std::copy(grown, grown + 4, rect));
   for (int k = 0; k < 4; k++)
     coverSeen(rect, vp, seen, at, {middle.x + (k & 1 ? 0.5F : -0.5F) * half.x, middle.y, middle.z + (k & 2 ? 0.5F : -0.5F) * half.z}, {half.x / 2, half.y, half.z / 2});
 }
@@ -168,18 +176,25 @@ void chooseMirrors(const Scene& sc, const M4& viewProj, const Eye& seen) {
       if (!inside(seen.sides, m, at) || (seen.hidden && behind(*seen.hidden, at, m, 0))) continue;
       const V3 centre = placed(at.rows, m.centre);
       if (q.material == Material::Water) {
+        if (inTub(q.surface)) continue;  // a tub has no picture of its own
         if (q.mesh == seaMesh[1] && q.mesh >= 0) continue;  // from far inland the sky's colours do
-        if (m.half.y >= 0.01F || m.radius < 2) continue;  // the shade of a fish is no water
-        if (seen.at.y <= centre.y + 0.02F) continue;
-        auto w = std::find_if(waters.begin(), waters.end(), [&](const MirrorView& v) { return std::fabs(v.high - centre.y) < 0.05F; });
-        if (w == waters.end()) {
-          if (waters.size() == kWaters) continue;
-          w = waters.insert(w, MirrorView{});
-          w->water = true, w->high = centre.y;
-        }
-        // Piece by piece: a river's box is mostly land.
-        if (m.parts.empty()) cover(w->rect, viewProj, m, at);
-        for (const auto& [middle, half] : m.parts) coverSeen(w->rect, viewProj, seen, at, middle, half);
+        if (m.radius < 2 || (m.parts.empty() && m.half.y >= 0.01F)) continue;  // the shade of a fish is no water
+        const auto at_ = [&](float high) -> MirrorView* {
+          if (seen.at.y <= high + 0.02F) return nullptr;
+          auto w = std::find_if(waters.begin(), waters.end(), [&](const MirrorView& v) { return std::fabs(v.high - high) < 0.05F; });
+          if (w == waters.end()) {
+            if (waters.size() == kWaters) return nullptr;
+            w = waters.insert(w, MirrorView{});
+            w->water = true, w->high = high;
+          }
+          return &*w;
+        };
+        if (m.parts.empty())
+          if (MirrorView* w = at_(centre.y)) cover(w->rect, viewProj, m, at);
+        // Piece by piece: a river's box is mostly land, and one sheet may hold
+        // a lake and the river that runs down to it. What slopes shows the sky.
+        for (const auto& [middle, half] : m.parts)
+          if (MirrorView* w = at_(placed(at.rows, middle).y)) coverSeen(w->rect, viewProj, seen, at, middle, half);
         continue;
       }
       if (!m.flat) continue;
@@ -198,7 +213,8 @@ void chooseMirrors(const Scene& sc, const M4& viewProj, const Eye& seen) {
       if (v.worth > (q.through ? 0.0F : 0.002F)) mirrorViews.push_back(v), doors += q.through;
     }
   }
-  if (doors) room = std::max(room, 1);
+  // As many as sizeMirrors() makes: with reflections off, one for a doorway.
+  if (!reflects) room = doors ? 1 : 0;
   for (MirrorView& w : waters) {
     if (w.rect[2] <= w.rect[0]) continue;
     w.plane[1] = 1, w.plane[3] = -w.high;

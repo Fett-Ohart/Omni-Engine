@@ -109,6 +109,12 @@ struct Surface {
    * up from its middle. A number below 0 is coloured glass, which nothing is
    * seen through; one with u 0 just glows, like a lantern in the same mesh. */
   float room = 0.0F;
+  /** Material::Water only: water in a tub, a basin or a pool, in the colour of
+   * `tint` and lit by the lamps round it. It knows nothing of the land's rivers
+   * and works anywhere. The picture's place goes in metres, v the way it runs. */
+  enum class Basin { None, Still, River, Bubbling, Glowing } basin = Basin::None;
+  float flow = 1.0F, waves = 1.0F;  // 1 = as is usual for that kind, 0..3
+  float clear = 0.35F;              // how much one sees through it, 0..1
   float fur = 0.0F;  // Material::Fur only: metres from the skin to the tips
   /** Material::Leaves only: a photograph of twigs with clear dots round them,
    * in place of the painted leaves. A card's uv lies within one whole step, and
@@ -121,6 +127,12 @@ struct Surface {
    * instead of grass; gravel lies along the water. */
   bool photographed = false;
   float snowLine = 0.0F;  // with it: metres up where snow begins to lie, 0 = none
+  /** With `photographed`, for land with many climates and with water at many
+   * heights: each corner says for itself, in place of snowLine and Scene::water,
+   * u = metres over the water near it (much, if there is none) and v = how much
+   * snow lies there, 0..1. Its first three weights, 128 = 1, multiply the green
+   * of grass and moss there; Scene::grassTone is then for the blades alone. */
+  bool zoned = false;
   /** Material::Fur, and the skin below it: thin hairs, 2.3 mm apart, as an animal seen close up
    * has them, instead of broad painted locks. The corners' red must then be the
    * same all over each patch of the picture, or the hairs are pulled out of
@@ -415,7 +427,9 @@ struct Scene {
   };
   std::vector<Stir> stirs;
   /** For measuring what each costs: 1 = no land, 2 = nothing solid but the land
-   * and whoever has a skin, 4 = no sun shadows beyond a doorway. */
+   * and whoever has a skin, 4 = no sun shadows beyond a doorway,
+   * 8 = shade in corners read from the whole picture of depths, as before 2.39.0
+   * (same as TYRA_PC_CORNERS_FULL=1): not less, but dearer. */
   int without = 0;
   /** How much hair (Material::Fur) a picture may have, in millions of its dots
    * times layers, the `dear` ones not counted; when more are near, they get
@@ -522,8 +536,11 @@ void freeMesh(int mesh);
  * or in a build without vendor/meshoptimizer. */
 int makeSimpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most = 0.05F);
 /** The work of makeSimpler() without its mesh, which may be done on any thread;
- * give what comes out to makeMesh(). False when little would be saved. */
-bool simplerShape(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, std::vector<Vertex>& outV, std::vector<uint32_t>& outI);
+ * give what comes out to makeMesh(). False when little would be saved. With
+ * `across` seams and hard edges may be crossed, as they always may with less
+ * than 0.15 of the triangles: things put together from boxes and boards are
+ * nothing but such edges, and hardly get simpler without it. */
+bool simplerShape(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, std::vector<Vertex>& outV, std::vector<uint32_t>& outI, bool across = false);
 /** Nothing waits for the card: the picture travels with the next render(). */
 int makeTexture(int w, int h, const unsigned char* rgba);
 /** A picture already packed into blocks of 4 x 4 dots, as .dds files hold it:

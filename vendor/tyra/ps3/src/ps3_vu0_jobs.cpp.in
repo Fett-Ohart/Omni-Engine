@@ -1,0 +1,49 @@
+/*
+# TyraX PS3 target - a project's programs for the PS2's VU0 and VU1
+# (docs/vu-authoring.md, "On other systems") on the SPUs. CMake fills in their names. A small number of
+# elements is done on the main processor, where the game stands: asking an SPU and
+# waiting for its answer would take longer.
+# Licensed under Apache License 2.0
+*/
+#include <cstring>
+#include <iterator>
+
+#include "platform/vu0_elsewhere.hpp"
+#include "ps3_spu.hpp"
+
+namespace {
+
+namespace Spu = TyraPs3::Spu;
+using Tyra::Vu0::Reg;
+
+constexpr const char* kNames[] = {@VU0_QUOTED@};
+constexpr int kFew = 256;  // up to so many quadwords are done here
+
+bool share(const char* name, const Tyra::Vu0::Layout& l, const float* params, const float* time, const Reg* in, Reg* out, int count) {
+  if (count * l.wide <= kFew || Spu::count() == 0) return false;
+  u32 kernel = 0;
+  while (kernel < std::size(kNames) && std::strcmp(kNames[kernel], name)) kernel++;
+  if (kernel == std::size(kNames)) return false;
+  static OmniSpu::Vu0Ask ask __attribute__((aligned(128)));
+  static Spu::Batch batch;
+  ask.kernel = kernel;
+  ask.control = static_cast<u32>(l.control), ask.paramsAt = static_cast<u32>(l.params), ask.in = static_cast<u32>(l.in);
+  ask.out = static_cast<u32>(l.out), ask.most = static_cast<u32>(l.most), ask.wide = static_cast<u32>(l.wide);
+  std::memcpy(ask.params, params, sizeof(ask.params)), std::memcpy(ask.time, time, sizeof(ask.time));
+  // About as much for each SPU, in whole batches.
+  const int batches = (count + l.most - 1) / l.most, each = (batches + Spu::count() - 1) / Spu::count() * l.most;
+  for (int k = 0; k < count; k += each) {
+    Spu::Job& j = Spu::blank();
+    j.a[0] = Spu::at(&ask), j.a[1] = 1, j.a[2] = Spu::at(in + k * l.wide), j.a[3] = Spu::at(out + k * l.wide);
+    j.a[4] = static_cast<u32>(count - k < each ? count - k : each);
+    Spu::post(OmniSpu::kTest, OmniSpu::kOwn, batch);
+  }
+  Spu::wait(batch);
+  return true;
+}
+
+const struct Known {
+  Known() { Tyra::Vu0::helpers() = share; }
+} known;
+
+}  // namespace

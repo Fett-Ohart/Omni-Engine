@@ -35,7 +35,7 @@ PS3 yet**.
 | Hardware shadow, two controllers | not tried | |
 | A `.pkg` to install | installed and run in RPCS3, never on a real console | made by PSL1GHT's own tools |
 | A project's own IOP jobs ([iop-compute.md](iop-compute.md)) | yes | on an SPU, from the same `iop/user_jobs.c`; example iop-compute |
-| vu-lab | does not build | it is about programs for the PS2's vector units |
+| A project's own VU0 and VU1 programs ([vu-authoring.md](vu-authoring.md#on-other-systems)) | yes | on the SPUs, from the same C++; example vu-lab |
 | The Modern look ([below](#the-modern-look)) | yes | drawn like the PC's; the list below says what is missing |
 | The SPUs ([below](#the-spus)) | yes | grass and moving people; Modern only so far |
 
@@ -159,6 +159,14 @@ stand-in that touches no window, graphics card or thread library is reused.
 - **Fragment constants are slow on the RSX** (they are patched into the
   program), so everything a pixel needs is an interpolant, and each kind of bag
   has a program of its own instead of one program with switches.
+  The Modern look has some eighty of them, and light and weather go to nearly
+  all: `FragmentSide::set()` only keeps the numbers, and `use()` writes the ones
+  that changed when a picture really draws with that program.
+- **The C library's sines, powers and roundings are slow here.** They take
+  numbers apart bit by bit, with a trip through memory each time.
+  `src/ps3_math.cpp` takes in the Xbox 360's own, whose processor is much the
+  same (`xbox360/src/x360_math.cpp`). The kit's sine of a double is only good to
+  about 1e-11 and runs wild from about 1e9 on, so check them against a PC's.
 - **There is no current folder.** `main` is wrapped at link time
   (`--wrap=main`) to read the program's own path; `FileUtils::fromCwd` builds
   on that. Do not open relative paths directly.
@@ -212,7 +220,9 @@ water shows (`Scene::mirrors`), leaves that make way for the player (one by one)
 shade in corners, sun rays, beams, glow, outlines, places without daylight,
 snow, wet ground and moss, old flagstones on paths, soft cards
 (`Material::Haze`: smoke, sparks, drops, prints, leaves, moving pictures of
-fire or splashes, bolts of lightning, veils of mist), grading, text and
+fire or splashes, bolts of lightning, veils of mist), the torn clouds of a storm
+and lightning in them (`Scene::storm`, `flash`), rings where rain falls
+(`Scene::rain`), grading, text and
 flat pictures, windows that are glass by day (`Surface::room`), blur, the sun in
 the lens, hot air and smear (`Scene::blur`, `flare`, `hot`, `heat`, `motion`),
 light that comes back from lit things and eyes that get used to the light
@@ -256,7 +266,8 @@ What is done another way than on the PC, because the graphics chip is of 2005:
 - What lies round the player (`Scene::around`, `ps3_modern_around.hpp`): six
   small pictures in one sheet instead of a cube, one of them new with every
   third picture and none while nothing shiny is in sight, and a second sheet an eighth as large for what is a little rough. At
-  most 128 dots a side. Only shiny things within 20 metres use the longer
+  most 128 dots a side. Each reaches half a dot of the second sheet past its own
+  edge, so that two neighbours know the same there and no seam shows. Only shiny things within 20 metres use the longer
   programs that look it up. The six views are drawn with the shapes meant for
   further away, and what would be a few dots wide stays out of them and of
   mirrors (`Eye::small`): in a village this work was four times that of the
@@ -265,10 +276,34 @@ What is done another way than on the PC, because the graphics chip is of 2005:
 - What the processors write for each picture (`TyraPs3::stream`) starts with
   1.5 MB for each of the two pictures under way and gets more pieces of 2 MB
   when a picture needs them. They are kept: a game pays for its own heaviest.
-- A corner of a shape takes 28 bytes: its normal is one number of three parts
-  (11, 11 and 10 bits). Which joints it hangs on is kept only for shapes that
+- A corner of a shape takes 20 bytes (`SmallVertex`): place and place in the
+  picture are whole numbers of 16 bits, counted from the shape's middle in steps
+  of a half of a half and so on of a metre, half a millimetre at most for a shape
+  up to 31 m from its middle. The middle lies on such a step too, so pieces of
+  the same size still meet. `uBox` and `uSheet` in `ps3_modern_vertex.cgh` say
+  how to read them. Larger shapes, pictures repeated more than about 16 times
+  within one shape, flat stand-ins and Xbox 360 keep plain numbers and 28 bytes
+  (`CardVertex`). A shape with 16,384 corners or more that brings a tenth of them
+  twice, as trees made of leaves do, keeps each once (`alikeCorners`, on Xbox 360
+  too). The normal is one number of three parts (11, 11 and 10 bits). Which joints it hangs on is kept only for shapes that
   are drawn on joints. A shape with more than 60 joints, such as a large flag,
   is drawn in parts (`takeApart`): the chip has room for no more at once.
+- A simpler shape for far away (`simplerShape()`) is drawn with the corners of
+  the shape it came from and only has a list of its own, and shapes with the
+  same corners have them once (`ps3_modern_share.hpp`). A game does nothing for
+  it, except that the full shape comes to `makeMesh()` before the simpler ones.
+- A shape or picture that finds the chip's own memory full stays in main
+  memory, in blocks of 2 MB lent to the chip (`room()`). `moveHome` in
+  `ps3_modern.cpp` looks at some of them with each picture and moves a megabyte
+  or more over while 4 MB in a row stay free there. What finds no room yet, and
+  what is meant for main memory (the orders, which the main processor writes,
+  and grass), moves to earlier blocks, so that the last ones empty and go back
+  to the program.
+- The engine takes the chip's own memory whole and shares it out by itself
+  (`room()`, and `cardRoom()` for what the chip draws into, in `ps3_gpu.cpp`).
+  The kit's `rsxMemalign` keeps its list of what is free inside that memory,
+  which the main processor reads at some 16 MB a second on a console; an
+  emulator doesn't show it. After the first of them it has none left to give.
 - `Material::Haze`: the PC thinks up every dot of a soft card in every picture.
   Here the kinds are painted once into one sheet, puffs in eight versions,
   flames in eight steps and veils (`Card::Wisp`) in four, and the main processor
@@ -278,6 +313,15 @@ What is done another way than on the PC, because the graphics chip is of 2005:
   own (`ps3_m_sheet`), two frames of it mixed; one order draws all that follow
   one another out of the same picture. Pack a large one beforehand
   (`makePacked`, DXT1 or DXT5): 4096 x 4096 dots are 11 MB then, not 85.
+- A storm's ceiling (`ps3_m_storm`) is laid over the usual sky, only while there
+  is one. The PC works out the rings of rain for every dot; here 32 steps of
+  them lie in one picture (`ps3_modern_rain.hpp`), and water, the sea and wet
+  land each have a second program that looks there while it rains. Not here:
+  water running down steep stone.
+- Fog in banks (`Scene::banks`, `ps3_modern_banks.hpp`): whatever works out the
+  air has a second program for it, in use only while there are banks. They are
+  worked out for each corner, from numbers and not from a picture. A program may
+  hold few numbers of its own on the Xbox 360, so some come as constants.
 - Mirrors, doorways and water (`ps3_modern_mirror.hpp`): the PC's own code
   chooses which get a picture. What lies in front of a mirror isn't drawn
   because the surface takes the place of the near edge of the view; the PC's
@@ -300,6 +344,9 @@ What is done another way than on the PC, because the graphics chip is of 2005:
   out is written there, a small file for each shape. Put those files in
   `simpler/` beside the PS3 program and it reads them; a shape without a file is
   still worked out on the console.
+- A thing has at most eight lamps: the nearest ones, and of those it lies among,
+  as land does, the ones nearest to the eye. Patches of grass that lamps reach
+  have a program of their own (`ps3_m_night_grass.vcg`).
 - People and animals (whatever is drawn on joints) take their simpler shapes at
   half the PC's distances, because the picture has half the lines, and in the
   last shadow map a shape two steps simpler (`choose` in `ps3_modern.cpp`).
@@ -324,6 +371,9 @@ What is done another way than on the PC, because the graphics chip is of 2005:
 - Numbers that are the same for a whole picture are written into the fragment
   programs once a picture; air, lamps and wind are worked out for each corner.
   A large sheet, such as water, needs one every 30 metres or so.
+  How far off a spot is comes from the corners too and is too long in between, so
+  wide flat things (water, sea, mirrors, panes) work out the way to the eye for
+  every dot: `normalize(uEye.xyz - world.xyz)`, not `/ world.w`.
 - The chip has no cheap way to skip part of a fragment program, so the dark,
   the weather and moss are in programs of their own (`ps3_m_special*.fcg`), and
   only what is touched by them is drawn with those: `Scene::dark` is asked for
@@ -425,7 +475,7 @@ Spu::wait(batch);
 |---|---|
 | `kGrow` | Grows one patch of grass into a place of its own; it then moves into memory of just its size. |
 | `kPose` | Moves the joints of up to 16 bodies. |
-| `kOwn` | One of the game's own jobs (`spu/own.cpp`). |
+| `kOwn` | One of the game's own jobs, or a share of the work of its VU0 and VU1 programs (`spu/own.cpp`). |
 
 **A project's own jobs.** With *IOP compute* on ([iop-compute.md](iop-compute.md))
 a project has jobs in C in `iop/user_jobs.c`, for the PS2's second processor.
@@ -434,6 +484,15 @@ a project has jobs in C in `iop/user_jobs.c`, for the PS2's second processor.
 `submit()` and `poll()` work as they do there. `available()` is
 false without SPUs, and the game does the work itself. `info()` gives the SPU's
 times under the IOP's names; floats are no trouble here.
+
+**Its VU0 and VU1 programs.** What a project has in `src/vu/` and `src/vu0/`
+([vu-authoring.md](vu-authoring.md#on-other-systems)) runs on the SPUs as well.
+`vu0_jobs.cmake` finds the C++ functions the generator wrote, compiles their
+files for the SPUs and lists them in two small files, `vu0_bodies.cpp` for the
+SPUs and `ps3_vu0_jobs.cpp` for the game, which shares the elements out.
+Each SPU works through its share a batch at a time, fetching the next while it
+works. Those files are compiled without `-ffast-math`, which would undo the VU's
+way to round down.
 
 To add one: a name in `Work` (`spu/omni_spu.h`), a function in `spu/*.cpp`, its
 line in `kRuns` (`spu/main.cpp`), and the same work for the main processor. Keep

@@ -4,6 +4,9 @@
 // modern_sky.frag; NORTH is the one for the night, with two moons.
 #include "ps3_modern.cgh"
 #include "ps3_modern_cover.cgh"
+#ifdef BANKS
+#include "ps3_modern_banks.cgh"
+#endif
 #ifdef PAINTED
 uniform float4 uPaint;  // heaps, streaks, rainbow, northern lights
 uniform float4 uWay;    // xy: where the wind blows, z: 1 - what clouds hide
@@ -138,6 +141,10 @@ void main(float3 way : TEXCOORD0, uniform sampler2D uPatches : TEXUNIT2,
 #if defined(PAINTED) && !defined(NORTH)
   c += rainbow(near) * uPaint.z * smoothstep(0.0, 0.06, d.y);
 #endif
+#ifdef BANKS
+  c = skyInFog(c, d, uEye.xyz, uEye.w, lerp(uHorizon.xyz, uTop.xyz, 0.15), uSun.xyz, uSunColor.xyz);
+#else
   c = lerp(c, lerp(uHorizon.xyz, uTop.xyz, 0.15), uStars.z * saturate(1.0 - d.y * 1.5));
+#endif
   o = float4(kept(c), 0.0);
 }
