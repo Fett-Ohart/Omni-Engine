@@ -1,0 +1,30 @@
+// TyraX PS3 target, the modern look (ps3_modern_strange.cgh): the low torn ceiling
+// of a storm (Scene::storm), after tempest() in vendor/tyra/pc/shaders/
+// modern_sky.frag; change both. It lies over all of the sky.
+#include "ps3_modern_strange.cgh"
+uniform float4 uStorm;  // xy: how far it has drifted, z: how thick the fog, w: how much storm
+uniform float4 uGap;    // towards the place light falls through, w: how much
+uniform float4 uFlash;  // towards the lightning, w: how bright
+void main(FROM_SKY, out float4 o : COLOR) {
+  float3 d = normalize(way);
+  float h = max(d.y, 0.0);
+  float2 u = d.xz / (h + 0.13) * 0.62 + uStorm.xy;
+  float2 bent = float2(fbm(uPatches, u * 1.1), fbm(uPatches, u * 1.1 + 17.0));
+  float2 v = u + bent * 1.15, to = normalize(uGap.xz);
+  float thick = fbm(uPatches, v * 0.9) * 0.68 + fbm(uPatches, v * 4.6 + bent * 1.2) * 0.32;
+  float relief = thick - fbm(uPatches, (v + to * 0.16) * 0.9) * 0.68 - fbm(uPatches, v * 4.6 + to * 0.22 + bent * 1.2) * 0.32;
+  float near = max(dot(d, uGap.xyz), 0.0), wide = pow(near, 9.0);
+  float tone = 0.16 + 2.6 * max(relief, -0.02) + 0.42 * smoothstep(0.54, 0.30, thick) * (0.45 + wide) + 0.16 * smoothstep(0.30, 0.05, d.y);
+  // The gap itself, with ragged rims.
+  float open = smoothstep(0.52, 0.36, thick + 0.55 * (1.0 - pow(near, 48.0))) * uGap.w;
+  float3 c = lerp(uCloud.xyz * clamp(tone, 0.05, 1.3), uCloud.xyz * float3(1.38, 1.38, 1.34), open);
+  c = lerp(c, uHorizon.xyz, 0.75 * exp2(-h * 13.0));
+  float at = max(dot(d, uFlash.xyz), 0.0);
+  c += float3(0.55, 0.72, 1.25) * (uFlash.w * (0.10 + 1.1 * pow(at, 14.0) + 2.0 * pow(at, 90.0)) * smoothstep(0.20, 0.62, thick));
+  // Beams out of the gap, spreading towards the land.
+  float below = uGap.y - d.y, x = dot(d.xz, float2(-to.y, to.x)), lies = (x + 0.10 * below) / (0.22 + max(below, 0.0)), t = uTop.w * 0.03;
+  float rays = smoothstep(0.35, 0.80, noise(uPatches, float2(lies * 9.0 + t, 3.0 + t * 0.4))) * 0.65 + smoothstep(0.40, 0.85, noise(uPatches, float2(lies * 23.0 - t, 9.0))) * 0.35;
+  c += uCloud.xyz * (0.85 * uGap.w * rays * smoothstep(-0.03, 0.05, below) * exp2(-max(below, 0.0) * 6.5 - lies * lies * 2.3) * smoothstep(0.55, 0.65, near));
+  c = lerp(c, lerp(uHorizon.xyz, uTop.xyz, 0.15), uStorm.z * saturate(1.0 - d.y * 1.5));
+  o = float4(kept(c), uStorm.w * smoothstep(0.0, 0.03, d.y));
+}

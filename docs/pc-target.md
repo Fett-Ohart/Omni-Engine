@@ -293,7 +293,7 @@ validation layers.
   character. `WANDER_AT="x,z,yaw,pitch"`, `WANDER_DEMO=1`, `WANDER_STEP`
   (seconds a frame), `WANDER_GRASS` (blades), `WANDER_HOUR`, `WANDER_SCALE`,
   `WANDER_SNOW`, `WANDER_WET` (0 to 1), `WANDER_MUD`
-  (how muddy, how parched: `1,0`), `WANDER_BALLS=1` (three metal balls that show what lies round), `WANDER_DARK` (metres: the first house
+  (how muddy, how parched: `1,0`), `WANDER_BALLS=1` (three metal balls that show what lies round), `WANDER_CARDS=1` (a fire out of a moving picture, lightning, veils of mist), `WANDER_DARK` (metres: the first house
   becomes a place without daylight), `WANDER_LENS` (blur, focus in metres, motion,
   flare, heat, bounced light, eyes, with commas between), `WANDER_LAMPS` (how many
   throw shadows, mist), `WANDER_WORN` (mud on the hero, wetness), `WANDER_FUR` (hair on the

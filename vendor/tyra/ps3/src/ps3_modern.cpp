@@ -66,6 +66,7 @@ TYRA_PS3_PROGRAM(ps3_m_shadow_stands_vpo)
 TYRA_PS3_PROGRAM(ps3_m_grass_vpo)
 TYRA_PS3_PROGRAM(ps3_m_sky_vpo)
 TYRA_PS3_PROGRAM(ps3_m_haze_vpo)
+TYRA_PS3_PROGRAM(ps3_m_sheet_vpo)
 TYRA_PS3_PROGRAM(ps3_m_screen_vpo)
 TYRA_PS3_PROGRAM(ps3_m_fur_vpo)
 TYRA_PS3_PROGRAM(ps3_m_fur_fpo)
@@ -110,6 +111,7 @@ TYRA_PS3_PROGRAM(ps3_m_plates_fpo)
 TYRA_PS3_PROGRAM(ps3_m_grass_fpo)
 TYRA_PS3_PROGRAM(ps3_m_none_fpo)
 TYRA_PS3_PROGRAM(ps3_m_haze_fpo)
+TYRA_PS3_PROGRAM(ps3_m_sheet_fpo)
 TYRA_PS3_PROGRAM(ps3_m_holes_fpo)
 TYRA_PS3_PROGRAM(ps3_m_screen_fpo)
 TYRA_PS3_PROGRAM(ps3_m_copy_fpo)
@@ -290,7 +292,7 @@ struct FragmentSide {
   void use() const { rsxLoadFragmentProgramLocation(gpu(), fp, offset, GCM_LOCATION_RSX); }
 };
 
-enum VertexKind { kMesh, kMeshNight, kSkin, kSkinNight, kFurV, kShadow, kShadowSkin, kStandV, kShadowStand, kGrassV, kSkyV, kStrangeV, kHazeV, kScreenV,
+enum VertexKind { kMesh, kMeshNight, kSkin, kSkinNight, kFurV, kShadow, kShadowSkin, kStandV, kShadowStand, kGrassV, kSkyV, kStrangeV, kHazeV, kSheetV, kScreenV,
                   kStandMany, kShadowStandMany,  // many of one thing with one order
 #ifdef TYRA_XBOX360
                   kMeshMany, kMeshNightMany, kShadowMany,
@@ -300,7 +302,7 @@ enum VertexKind { kMesh, kMeshNight, kSkin, kSkinNight, kFurV, kShadow, kShadowS
 // cel shaded in its own measure (Scene::cel).
 enum FragmentKind {
   kThings, kPeople, kWood, kAside, kShiny, kShinyPeople, kShinyWood, kDetail, kDetailPeople, kDetailWood, kSpecial, kSpecialPeople, kSpecialWood, kShinyRound, kShinyPeopleRound, kDetailRound, kDetailPeopleRound, kSpecialRound, kSpecialPeopleRound, kCoat, kWorn, kFurF, kFurFine, kLeaves, kSpecialLeaves, kStand, kSpecialStand, kLand, kSpecialLand, kGlow, kWindow, kWater, kSea, kStream, kClear, kMirror, kSky, kSkyDay, kSkyNight, kVeins, kRing, kPlanet, kWhirl, kPillar, kPlates, kGrassF, kSpecialGrass, kLit,
-  kHazeF = kLit, kNone, kHoles, kLeafHoles, kScreenF, kCopy, kCorner, kRays, kBeams, kSoften, kSmall, kFinish, kFinishInk, kBlur, kSmear, kFlare, kHeat, kBounce, kEyes, kLight, kLampShade, kLampAir, kSharp, kEighth, kFragmentKinds
+  kHazeF = kLit, kNone, kHoles, kLeafHoles, kScreenF, kCopy, kCorner, kRays, kBeams, kSoften, kSmall, kFinish, kFinishInk, kBlur, kSmear, kFlare, kHeat, kBounce, kEyes, kLight, kLampShade, kLampAir, kSharp, kEighth, kSheetF, kFragmentKinds
 };
 VertexSide vertexSide[kVertexKinds];
 FragmentSide fragmentSide[kFragmentKinds];
@@ -775,7 +777,7 @@ void prepare() {
 #ifdef TYRA_XBOX360  // what its other processors do (x360_jobs.cpp)
   TyraPs3::Spu::does(OmniSpu::kGrow, growJob), TyraPs3::Spu::does(OmniSpu::kPose, poseJob);
 #endif
-  const u8* v[] = {ps3_m_mesh_vpo, ps3_m_mesh_night_vpo, ps3_m_skin_vpo, ps3_m_skin_night_vpo, ps3_m_fur_vpo, ps3_m_shadow_vpo, ps3_m_shadow_skin_vpo, ps3_m_stand_vpo, ps3_m_shadow_stand_vpo, ps3_m_grass_vpo, ps3_m_sky_vpo, ps3_m_strange_vpo, ps3_m_haze_vpo, ps3_m_screen_vpo,
+  const u8* v[] = {ps3_m_mesh_vpo, ps3_m_mesh_night_vpo, ps3_m_skin_vpo, ps3_m_skin_night_vpo, ps3_m_fur_vpo, ps3_m_shadow_vpo, ps3_m_shadow_skin_vpo, ps3_m_stand_vpo, ps3_m_shadow_stand_vpo, ps3_m_grass_vpo, ps3_m_sky_vpo, ps3_m_strange_vpo, ps3_m_haze_vpo, ps3_m_sheet_vpo, ps3_m_screen_vpo,
 #ifdef TYRA_XBOX360
                    x360_m_stand_many_vpo, x360_m_shadow_stand_many_vpo, x360_m_mesh_many_vpo, x360_m_mesh_night_many_vpo, x360_m_shadow_many_vpo,
 #else
@@ -786,7 +788,7 @@ void prepare() {
   const u8* f[] = {ps3_m_things_fpo, ps3_m_things_fpo, ps3_m_things_fpo, ps3_m_aside_fpo, ps3_m_shiny_fpo, ps3_m_shiny_fpo, ps3_m_shiny_fpo, ps3_m_detail_fpo, ps3_m_detail_fpo, ps3_m_detail_fpo, ps3_m_special_fpo, ps3_m_special_fpo, ps3_m_special_fpo, ps3_m_shiny_round_fpo, ps3_m_shiny_round_fpo, ps3_m_detail_round_fpo, ps3_m_detail_round_fpo, ps3_m_special_round_fpo, ps3_m_special_round_fpo, ps3_m_coat_fpo, ps3_m_worn_fpo, ps3_m_fur_fpo, ps3_m_fur_fine_fpo, ps3_m_leaves_fpo, ps3_m_special_leaves_fpo, ps3_m_stand_fpo, ps3_m_special_stand_fpo, ps3_m_land_fpo, ps3_m_special_land_fpo, ps3_m_glow_fpo, ps3_m_window_fpo,
                    ps3_m_water_fpo, ps3_m_sea_fpo, ps3_m_stream_fpo, ps3_m_clear_fpo, ps3_m_mirror_fpo, ps3_m_sky_fpo, ps3_m_sky_day_fpo, ps3_m_sky_night_fpo, ps3_m_veins_fpo, ps3_m_ring_fpo, ps3_m_planet_fpo, ps3_m_whirl_fpo, ps3_m_pillar_fpo, ps3_m_plates_fpo, ps3_m_grass_fpo, ps3_m_special_grass_fpo, ps3_m_haze_fpo, ps3_m_none_fpo, ps3_m_holes_fpo, ps3_m_holes_fpo, ps3_m_screen_fpo,
                    ps3_m_copy_fpo, ps3_m_corner_fpo, ps3_m_rays_fpo, ps3_m_beams_fpo, ps3_m_soften_fpo, ps3_m_small_fpo, ps3_m_finish_fpo, ps3_m_finish_ink_fpo,
-                   ps3_m_blur_fpo, ps3_m_smear_fpo, ps3_m_flare_fpo, ps3_m_heat_fpo, ps3_m_bounce_fpo, ps3_m_eyes_fpo, ps3_m_light_fpo, ps3_m_lamp_shade_fpo, ps3_m_lamp_air_fpo, ps3_m_sharp_fpo, ps3_m_eighth_fpo};
+                   ps3_m_blur_fpo, ps3_m_smear_fpo, ps3_m_flare_fpo, ps3_m_heat_fpo, ps3_m_bounce_fpo, ps3_m_eyes_fpo, ps3_m_light_fpo, ps3_m_lamp_shade_fpo, ps3_m_lamp_air_fpo, ps3_m_sharp_fpo, ps3_m_eighth_fpo, ps3_m_sheet_fpo};
   for (int k = 0; k < kFragmentKinds; k++) fragmentSide[k].load(f[k]);
 
   sheetsFor(TyraPs3::backBuffer().width, TyraPs3::backBuffer().height);
