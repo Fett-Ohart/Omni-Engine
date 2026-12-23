@@ -5620,8 +5620,11 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 36
-#define TYRAX_VERSION_PATCH 6
+#define TYRAX_VERSION_MINOR 37
+#define TYRAX_VERSION_PATCH 0
+// 2.37.0 (Omni): the Modern path on PC gets storms, the eye under water, a wind
+// one can see and shadows beyond doorways, and land that costs less to draw; on
+// PS3 pictures and beams on cards. All of it off unless a game asks. No format change.
 // 2.36.6 (Omni): the Modern path on Xbox 360 and PS3 - lit fog no longer glows
 // over the edges of things in front of it. No format change.
 // 2.36.5 (Omni): games on PS3 can save over an older save more than twice: the

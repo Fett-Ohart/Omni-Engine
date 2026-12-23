@@ -36,7 +36,9 @@
 #include "modern_glow_frag.h"
 #include "modern_grass_frag.h"
 #include "modern_grass_vert.h"
+#include "modern_hair_first_frag.h"
 #include "modern_hair_frag.h"
+#include "modern_hair_seen_frag.h"
 #include "modern_mesh_frag.h"
 #include "modern_mesh_vert.h"
 #include "modern_screen_frag.h"
@@ -210,7 +212,7 @@ struct SceneBlock {
       moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4], around[4], paint[4], waterAt[4],
       hulls[4], hull[32][4];  // eight to a boat: M::Hull
   float other[4], veins[4], odd[4], ring[4], deep[4], glow[4], charge[4], leaves[3][4], mid[4], sand[4];  // Scene::other
-  float natural[4], airy[4];
+  float natural[4], airy[4], storm[4], gap[4], flash[4], under[4];
 };
 struct Push {
   int skin, cascade, material;
@@ -286,6 +288,11 @@ Img shadowMap;
 constexpr uint32_t kAroundAt = 13;     // and what lies round the player
 constexpr uint32_t kLampShadeAt = 12;  // where shaders find the shadows of lamps
 VkImageView shadowLayer[kCascades];
+// The sun's shadows where a doorway leads to, near and far: the others lie
+// round the player. Made with the first doorway one sees.
+constexpr int kDoorShades = 2;
+Img doorShade;
+VkImageView doorShadeLayer[kDoorShades];
 // At a quarter of the size: light from lit things nearby, the glow round
 // bright ones, and what the air catches on the way.
 Img bounced, glowed, airy, drifting;
@@ -352,9 +359,15 @@ Img aroundPic, aroundDepth, aroundCube, noCube;  // one side while it is drawn, 
 VkImageView aroundTop;
 int aroundSide = 0, aroundMips = 1;
 constexpr int kMaterials = static_cast<int>(Material::Fur) + 1;
-VkPipeline pMesh[kMaterials], pMeshSeen[kMaterials];  // one for each material
+constexpr int kFurSeen = kMaterials;  // in pMesh: hair once pFurFirst has left its depth
+VkPipeline pMesh[kMaterials + 1], pMeshSeen[kMaterials];  // one for each material
 VkPipeline pDrift, pSkyFrom;  // clouds apart, and the sky that takes them from there
 VkPipeline pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
+VkPipeline pFurFirst;
+bool hairTwice() {
+  static const bool asked = std::getenv("TYRA_PC_HAIR_TWICE") != nullptr;
+  return asked;
+}
 VkPipeline pFirst, pFirstHoled, pFirstSeen;  // the depth alone, see Scene::depthFirst
 VkPipeline pDoor;  // a doorway in the scene
 int width = 0, height = 0, hdrMips = 1;
@@ -404,6 +417,18 @@ void drop(Img& im) {
   if (im.image) vkDestroyImage(device(), im.image, nullptr);
   if (im.memory) vkFreeMemory(device(), im.memory, nullptr);
   im = Img{};
+}
+
+// One view for each layer of a shadow map, to draw into.
+void shadowLayers(const Img& map, VkImageView* to, int many) {
+  for (int i = 0; i < many; i++) {
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image = map.image;
+    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vi.format = kDepth;
+    vi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, static_cast<uint32_t>(i), 1};
+    check(vkCreateImageView(device(), &vi, nullptr, &to[i]), "view");
+  }
 }
 
 void barrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
@@ -530,6 +555,7 @@ void leave(const Span& s) {
 }
 
 // Room in ordinary memory for data on its way to the card.
+Crew& crew();
 std::pair<VkBuffer, VkDeviceSize> onWay(const void* data, VkDeviceSize size) {
   Waiting* w = nullptr;
   for (Waiting& q : waiting)
@@ -541,7 +567,11 @@ std::pair<VkBuffer, VkDeviceSize> onWay(const void* data, VkDeviceSize size) {
     w->buf = hostBuf(w->size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
   }
   const VkDeviceSize at = w->used;
-  std::memcpy(static_cast<char*>(w->buf.map) + at, data, size);
+  char* const to = static_cast<char*>(w->buf.map) + at;
+  // A big picture is 64 MB: too long for one alone while somebody plays.
+  constexpr size_t kPart = 1u << 20;
+  if (size < 8 * kPart) std::memcpy(to, data, size);
+  else crew().work((size + kPart - 1) / kPart, 1, [&](size_t k) { std::memcpy(to + k * kPart, static_cast<const char*>(data) + k * kPart, std::min<size_t>(kPart, size - k * kPart)); });
   w->used = (at + size + 15) / 16 * 16;
   w->used = std::min(w->used, w->size);
   w->until = pictureNo;
@@ -871,10 +901,12 @@ struct Recipe {
   bool screenInput = false;
   bool mirrored = false;  // for a mirror's picture: no anti-aliasing, and which side is the front is set while drawing
   int material = -1;      // the one it is for
+  int left = 0;           // kLeft in modern_common.glsl: what its shader needn't ask for
   bool bright = false;    // a picture of light, not of finished colours
   bool close = false;     // drawn however near the eye is
   bool ways = false;      // where things went, for what is seen of them
   bool unseen = false;    // only the depth is kept
+  bool same = false;      // only where just this depth is there already
   VkPipelineLayout layout = VK_NULL_HANDLE;
   int samples = 1;        // of a dot's edges; begin() fills it in
   bool smooth() const { return into == SceneTarget && !mirrored && !ways; }
@@ -889,10 +921,10 @@ VkPipeline build(const Recipe& r) {
   st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
   st[1].module = r.frag;
   st[0].pName = st[1].pName = "main";
-  // kMirrored and kMaterial in modern_common.glsl.
-  const int32_t values[2] = {r.mirrored, r.material};
-  const VkSpecializationMapEntry entries[2] = {{0, 0, sizeof(int32_t)}, {1, sizeof(int32_t), sizeof(int32_t)}};
-  const VkSpecializationInfo special{2, entries, sizeof(values), values};
+  // kMirrored, kMaterial and kLeft in modern_common.glsl.
+  const int32_t values[3] = {r.mirrored, r.material, r.left};
+  const VkSpecializationMapEntry entries[3] = {{0, 0, sizeof(int32_t)}, {1, sizeof(int32_t), sizeof(int32_t)}, {2, 2 * sizeof(int32_t), sizeof(int32_t)}};
+  const VkSpecializationInfo special{3, entries, sizeof(values), values};
   st[0].pSpecializationInfo = st[1].pSpecializationInfo = &special;
   const VkVertexInputBindingDescription vb[2] = {
       {0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX},
@@ -958,7 +990,7 @@ VkPipeline build(const Recipe& r) {
   ds.depthWriteEnable = r.depthWrite && ds.depthTestEnable;
   ds.depthCompareOp = r.into == Recipe::ShadowTarget
                           ? VK_COMPARE_OP_LESS_OR_EQUAL
-                          : VK_COMPARE_OP_GREATER_OR_EQUAL;
+                          : r.same ? VK_COMPARE_OP_EQUAL : VK_COMPARE_OP_GREATER_OR_EQUAL;
   VkPipelineColorBlendAttachmentState ba{};
   ba.colorWriteMask = r.unseen ? 0 : 0xF;
   ba.blendEnable = r.blend;
@@ -1056,6 +1088,23 @@ int samplesFor(int asked) {
     if (n <= asked && samplesThere & static_cast<VkSampleCountFlags>(n)) return n;
   return 1;
 }
+// The shaders for things ask at every dot whether it rains, what season it is
+// and so on, though the answer is the same all over a picture and mostly no.
+// So there are shorter ones for when it is no, built on the other cores the
+// first time they are wanted; until then the whole ones do.
+Recipe recipes[kMaterials + 1];
+struct Trimmed {
+  VkPipeline used = VK_NULL_HANDLE;
+  bool waits = false;  // for its turn to be built
+  Recipe recipe{};
+  std::future<VkPipeline> next{};
+};
+// Weather and seasons fade out and never quite arrive at 0: too little to be
+// seen is none, or the whole shaders would stay on for it.
+float some(float v) { return v < 0.004F ? 0.0F : std::min(v, 1.0F); }
+std::map<int, Trimmed> trims;  // by what is left out, material and which eye
+int leftNow = 0;               // the scene's part of kLeft
+int flatNow[3] = {};           // and how cel shaded things, people and land are
 // Everything whose edges are smoothed, and the same again for another number
 // of samples: built on the other cores while the game goes on with the old.
 struct Smoothed {
@@ -1065,6 +1114,7 @@ struct Smoothed {
 };
 std::vector<Smoothed> smoothed;
 int nextSamples = 0;  // 0 = nothing is being built
+bool trimming();
 void begin(bool quietly);
 void prepare() {
   if (!ready) begin(false);
@@ -1159,14 +1209,7 @@ void begin(bool quietly) {
                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
                           VK_IMAGE_USAGE_SAMPLED_BIT,
                       VK_IMAGE_ASPECT_DEPTH_BIT);
-  for (uint32_t i = 0; i < kCascades; i++) {
-    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    vi.image = shadowMap.image;
-    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    vi.format = kDepth;
-    vi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, i, 1};
-    check(vkCreateImageView(device(), &vi, nullptr, &shadowLayer[i]), "view");
-  }
+  shadowLayers(shadowMap, shadowLayer, kCascades);
   hashes = makeHashes();
   const auto aside = [quietly](std::vector<unsigned char> (*paint)()) { return std::async(std::launch::async, [paint, quietly] { return stepBack(quietly), paint(); }); };
   patchDots = aside(paintPatches), landDots[0] = aside(Painted::turf), landDots[1] = aside(Painted::rock), landDots[2] = aside(Painted::earth);
@@ -1236,6 +1279,17 @@ void begin(bool quietly) {
     Recipe r{meshV, i == static_cast<int>(Material::Fur) ? hairF : meshF, true, !clear, clear};
     r.material = i;
     make(pMesh[i], r), make(pMeshSeen[i], seen(r));
+    recipes[i] = r, recipes[i].layout = layout;
+  }
+  // Hair in two goes: which layer is to be seen in each sample, then that one
+  // coloured. Not timed on a card yet, so only when asked for.
+  if (hairTwice()) {
+    Recipe coat = recipes[static_cast<int>(Material::Fur)];
+    coat.frag = shader(modern_hair_first_frag), coat.unseen = true;
+    make(pFurFirst, coat);
+    coat.frag = shader(modern_hair_seen_frag), coat.unseen = false, coat.depthWrite = false, coat.same = true;
+    make(pMesh[kFurSeen], coat);
+    recipes[kFurSeen] = coat;
   }
   Tyra::Platform::Pc::doing("building the shaders: shadows, grass, sky");
   make(pShadow, {meshV, shadowF, true, true, false, VK_CULL_MODE_NONE,
@@ -1308,7 +1362,7 @@ void begin(bool quietly) {
 // Scene::edges. True once everything uses the new number.
 bool changeEdges(int asked) {
   if (nextSamples == 0) {
-    if (edgesTold || asked <= 0) return false;
+    if (edgesTold || asked <= 0 || trimming()) return false;
     const int to = samplesFor(asked);
     if (to == msaa) return false;
     nextSamples = to;
@@ -1325,6 +1379,46 @@ bool changeEdges(int asked) {
   msaa = std::exchange(nextSamples, 0);
   shaderCache.keep();
   return true;
+}
+
+bool trimming() {
+  return std::any_of(trims.begin(), trims.end(), [](const auto& t) { return t.second.waits || t.second.next.valid(); });
+}
+// Once a picture: those that are done are used from now on.
+void trimsDone() {
+  // New weather wants many at once. A few at a time leave the game its cores.
+  static const int most = std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 4, 1, 4);
+  bool done = false;
+  int busy = 0;
+  for (auto& [key, t] : trims) {
+    if (!t.next.valid()) continue;
+    if (t.next.wait_for(std::chrono::seconds(0)) == std::future_status::ready) t.used = t.next.get(), done = true;
+    else busy++;
+  }
+  for (auto& [key, t] : trims)
+    if (t.waits && busy < most) t.waits = false, busy++, t.next = std::async(std::launch::async, [r = t.recipe] { return stepBack(true), build(r); });
+  if (done && !trimming()) shaderCache.keep();
+}
+// Whose cel shading it takes: as celNow in modern_mesh.glsl.
+int flatness(const Draw& d) {
+  const bool built = (d.material == Material::Plain && d.wind == 0) || d.material == Material::Glow || d.material == Material::Mirror;
+  return flatNow[d.skin >= 0 ? 1 : built ? 0 : 2];
+}
+VkPipeline meshPipe(int material, bool seen, int left) {
+  const VkPipeline whole = seen ? pMeshSeen[material] : pMesh[material];
+  static const bool never = std::getenv("TYRA_PC_WHOLE_SHADERS") != nullptr;
+  if (!left || never) return whole;
+  const int key = left * 64 + material * 2 + (seen ? 1 : 0);
+  const auto known = trims.find(key);
+  if (known != trims.end()) return known->second.used ? known->second.used : whole;
+  if (nextSamples) return whole;  // everything is being built anew already
+  Recipe r = recipes[material];
+  r.left = left, r.mirrored = seen;
+  r.samples = r.smooth() ? msaa : 1;
+  Trimmed& t = trims[key];
+  t.recipe = r, t.waits = true;
+  if (r.smooth()) smoothed.push_back({&t.used, r});
+  return whole;
 }
 
 // What needs the card and nothing of it before the first picture.
@@ -1646,9 +1740,14 @@ struct Choice {
   size_t total = 0;
   int hidden = 0;
 };
+int withoutNow = 0;  // Scene::without
 void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, Choice& to_) {
   for (auto& k : to_.kept) k.clear();
   to_.total = 0, to_.hidden = 0;
+  if (withoutNow & 3 && cascade < 0) {
+    const bool land = d.material == Material::Terrain || d.material == Material::Land;
+    if (land ? withoutNow & 1 : withoutNow & 2 && d.material == Material::Plain && d.skin < 0) return;
+  }
   const Group& group = groups[d.instances];
   const auto& all = group.list;
   const bool seeThrough = d.material == Material::Water || d.material == Material::Haze || sheer(d.material);
@@ -1759,7 +1858,16 @@ void chooseAll() {
 
 // Hair: the nearer, the more layers.
 constexpr int kFurLayers = 40;
-int furLayers(float far) { return std::clamp(static_cast<int>(std::lround(std::max(46 - 14 * far, 30 - 3.2F * far))), 5, kFurLayers); }
+constexpr float kLeastHair = 5;
+float furLayers(float far) { return std::clamp(std::max(46 - 14 * far, 30 - 3.2F * far), kLeastHair, static_cast<float>(kFurLayers)); }
+// But no more than one each so many of the picture's dots its hairs are long:
+// closer together nobody can tell them apart.
+constexpr float kApart = 1.9F, kApartDear = 1.5F;
+struct {
+  float dots = 1000;  // how many of them a metre is long, a metre before the eye
+  float all = 1e9F;   // of one picture
+  float most = 0;     // Scene::hairs, in dots
+} hairNow;
 
 // `grass` is called where it costs the least: once the depth of everything else
 // is known (Scene::depthFirst), and before the ground it covers is coloured.
@@ -1805,19 +1913,90 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
   // `from` is its draw here.
   static std::vector<Job> furs;
   furs.clear();
+  struct Tuft {
+    const Job* job;
+    Push push;
+    Run run;
+  };
   const auto hair = [&] {
+    // How many layers each may have, by how big it is in the picture, and then
+    // all of them together: when they would cost too much, everybody's layers
+    // move apart alike, and if that isn't enough the furthest lose their hair,
+    // but nobody within kBare metres.
+    struct Coat {
+      float layers, dots, most, far;  // dots: how much of the picture one layer covers
+      bool dear;
+      float shown = 1;
+    };
+    static std::vector<Coat> coats;
+    coats.clear();
+    const float mirrored = eye.set ? 0.5F : 1.0F;
+    static const bool whole = std::getenv("TYRA_PC_WHOLE_HAIR");  // to compare: as many as before
     for (const Job& j : furs) {
       const Draw& d = draws[j.from];
       const float length = d.surface >= 0 ? paints[d.surface].s.fur : 0.02F;
-      ready(j.want, j.sets, j.push);
+      for (int level = 0; level < 4; level++)
+        for (const Kept& k : look_.of[j.from].kept[level]) {
+          const float* r = k.at->rows;
+          const float size = std::sqrt(r[0] * r[0] + r[4] * r[4] + r[8] * r[8]), round = std::max(stands[j.from].radius * size, 0.1F);
+          const float far = k.far * eye.detail, metre = hairNow.dots * mirrored / std::max(far, 0.15F), wide = hairNow.dots * mirrored * 2 * round / (far + round);
+          const float most = furLayers(k.far), layers = whole ? most : std::clamp(length * size * metre / (d.dear ? kApartDear : kApart), kLeastHair, most);
+          coats.push_back({layers, std::min(0.3F * wide * wide, 0.6F * hairNow.all * mirrored * mirrored) * std::fabs(k.shown), most, far, d.dear});
+        }
+    }
+    // The dear ones have a share of their own, so that a crowd never thins them:
+    // only their own nearness does, when they fill the picture.
+    if (hairNow.most > 0) for (const bool dear : {false, true}) {
+      const float most = hairNow.most * mirrored * mirrored;
+      const auto cost = [&](float apart) {
+        float sum = 0;
+        for (const Coat& c : coats) sum += c.dear != dear ? 0 : c.dots * std::max(c.layers / apart, kLeastHair);
+        return sum;
+      };
+      constexpr float kFurthest = 2.5F, kBare = 5;
+      float apart = 1;
+      if (cost(1) > most) {
+        float low = 1, high = kFurthest;
+        for (int k = 0; k < 12; k++) (cost((low + high) / 2) > most ? low : high) = (low + high) / 2;
+        apart = high;
+      }
+      float over = cost(apart) - most;
+      for (Coat& c : coats)
+        if (c.dear == dear) c.layers = std::max(c.layers / apart, kLeastHair);
+      if (!dear && apart >= kFurthest - 0.01F && over > 0) {
+        static std::vector<Coat*> furthest;
+        furthest.clear();
+        for (Coat& c : coats)
+          if (!c.dear && c.far > kBare) furthest.push_back(&c);
+        std::sort(furthest.begin(), furthest.end(), [](const Coat* a, const Coat* b) { return a->far > b->far; });
+        for (Coat* c : furthest) {
+          if (over <= 0) break;
+          const float whole = c->dots * c->layers, less = std::min(over, whole);
+          c->shown = 1 - less / std::max(whole, 1.0F), over -= less;
+        }
+      }
+    }
+    if (!eye.set && !water)
+      for (const Coat& c : coats) counted.hairs += c.dots * c.layers * c.shown * 1e-6F;
+    const bool two = hairTwice() && !eye.set && !water;
+    static std::vector<Tuft> tufts;
+    tufts.clear();
+    size_t coat = 0;
+    for (const Job& j : furs) {
+      const Draw& d = draws[j.from];
+      const float length = d.surface >= 0 ? paints[d.surface].s.fur : 0.02F;
+      if (!two) ready(j.want, j.sets, j.push);
       for (int level = 0; level < 4; level++) {
         const int mesh = level ? d.lod[level - 1].mesh : d.mesh;
         for (const Kept& k : look_.of[j.from].kept[level]) {
           const Mesh& m = meshes[mesh];
-          if (!m.count) continue;
-          const int layers = furLayers(k.far);
+          const Coat& c = coats[coat++];
+          if (!m.count || c.shown < 0.02F) continue;
+          // A part of a layer more is one that only just comes out of the
+          // skin, so that nothing jumps when somebody walks up.
+          const int layers = std::min(static_cast<int>(std::ceil(c.layers)), kFurLayers);
           Push q = j.push;
-          q.more[0] = static_cast<float>(msaa), q.more[1] = static_cast<float>(layers), q.more[3] = length;
+          q.more[0] = static_cast<float>(msaa), q.more[1] = c.layers, q.more[3] = length;
           std::copy(d.air, d.air + 3, q.air), q.air[3] = d.airWaves;
           if (!d.aired) {  // whatever the scene has there
             const float* r = k.at->rows;
@@ -1826,11 +2005,13 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
             q.air[3] = std::fmod(airNow.time * 6.0F, 6.2831853F);
           }
           for (int e = 0; e < 3; e++) q.air[e] = std::clamp(q.air[e], -5.0F, 5.0F);
-          vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(q), &q);
+          if (!two) vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(q), &q);
           const size_t begin = streamUsed;
-          for (int i = 0; i <= layers; i++) out[streamUsed] = *k.at, out[streamUsed++].tint[3] = k.shown;
-          draw({&m, begin, static_cast<size_t>(layers)});
-          counted.triangles += m.count / 3 * static_cast<size_t>(layers);
+          for (int i = 0; i <= layers; i++) out[streamUsed] = *k.at, out[streamUsed++].tint[3] = k.shown * c.shown;
+          const Run all_{&m, begin, static_cast<size_t>(layers)};
+          if (two) tufts.push_back({&j, q, all_});
+          else draw(all_);
+          counted.triangles += m.count / 3 * static_cast<size_t>(two ? 2 * layers : layers);
           // One more, for modern_ways.vert: it sets out the tips' layer alone.
           out[streamUsed - 1].tint[0] = -length, out[streamUsed - 1].tint[1] = (10 + q.air[1]) * (d.surface >= 0 && paints[d.surface].s.fine ? 1.0F : -1.0F);
           out[streamUsed - 1].tint[2] = q.air[0], out[streamUsed - 1].tint[3] = q.air[2];
@@ -1838,6 +2019,8 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
         }
       }
     }
+    for (const Tuft& t : tufts) ready(pFurFirst, t.job->sets, t.push), draw(t.run);
+    for (const Tuft& t : tufts) ready(t.job->want, t.job->sets, t.push), draw(t.run);
   };
   // The nearest first, so that the card needn't colour what gets covered; the
   // ground, which lies under everything, last.
@@ -1887,7 +2070,6 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       counted.skipped += static_cast<int>(all.size() - total);
     }
     if (!total) continue;
-    const VkPipeline want = cascade >= 0 ? pShadow : (eye.set ? pMeshSeen : pMesh)[static_cast<int>(d.material)];
     const Surface& look = d.surface >= 0 ? paints[d.surface].s : bare(d.texture < 0);
     const VkDescriptorSet sets[2] = {
         eye.set ? eye.set : sceneSet[slot], (d.material == Material::Land || d.material == Material::Terrain) && d.surface < 0 && d.texture < 0 ? landPaint
@@ -1900,6 +2082,12 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
                  {look.roughness, look.metal, look.sheen, d.material == Material::Glow ? look.room : look.through},
                  {look.bumps, look.brush, worn < 0 ? worn : d.material == Material::Land ? look.snowLine : look.moss, d.material == Material::Leaves ? (look.leaf >= 0 ? 1.0F : 0.0F) : d.material == Material::Land ? (look.photographed ? 1.0F : 0.0F) : look.glowing},
                  {look.tint[0], look.tint[1], look.tint[2], (look.normal >= 0 ? 1.0F : 0.0F) + (d.aside ? 2.0F : 0.0F) + (look.fine && d.skin >= 0 ? 4.0F : 0.0F)}};
+    const bool fine = look.fine && d.skin >= 0;
+    // Dust lies on land alone, and nearly always in dry weather.
+    const bool grows = d.material == Material::Land || d.material == Material::Terrain;
+    const bool spotless = worn >= 0 && !(d.material == Material::Leaves && look.leaf >= 0) && !(d.material == Material::Land && look.photographed);
+    const bool twoGoes = d.material == Material::Fur && hairTwice() && !eye.set && !water;
+    const VkPipeline want = cascade >= 0 ? pShadow : meshPipe(twoGoes ? kFurSeen : static_cast<int>(d.material), eye.set != VK_NULL_HANDLE, leftNow | (grows ? 0 : 64) | (spotless ? 8 : 0) | (d.material == Material::Fur && fine ? 32 : fine ? 0 : 16) | flatness(d));
     if (d.material == Material::Fur) {
       furs.push_back({want, {sets[0], sets[1]}, p, n, 0});
       continue;
@@ -2051,6 +2239,44 @@ void drawGrass(VkCommandBuffer cmd, const Scene& sc, const Ring& ring, const Eye
     counted.blades += n;
     counted.triangles += static_cast<size_t>(n) * (simple == 2 ? 3 : simple ? 1 : 5);
   }
+}
+
+// The sun's shadows beyond the doorway that fills most of the screen; the
+// others, if there are any, go without.
+struct DoorShade {
+  int view = -1;  // which of mirrorViews, or none
+  M4 shadow[kDoorShades];
+  bool redraw[kDoorShades] = {};
+};
+DoorShade shadeDoor(V3 forward, V3 sun, float nearAt, float tanY, float aspect, bool sunMoved, int every) {
+  static M4 last[kDoorShades];
+  static float led[12] = {};
+  static int turn = 0, unseen = 1;
+  DoorShade o;
+  unseen++;
+  for (size_t k = 0; k < mirrorViews.size() && o.view < 0; k++)
+    if (mirrorViews[k].door) o.view = static_cast<int>(k);
+  if (o.view < 0) return o;
+  const MirrorView& v = mirrorViews[static_cast<size_t>(o.view)];
+  const float* to = draws[v.draw].leads;
+  const bool other = unseen > 1 || !doorShade.image || !std::equal(to, to + 12, led);
+  if (!doorShade.image) {
+    doorShade = makeImg(kShadowSize, kShadowSize, 1, kDoorShades, VK_SAMPLE_COUNT_1_BIT, kDepth, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+    shadowLayers(doorShade, doorShadeLayer, kDoorShades);
+  }
+  std::copy(to, to + 12, led), unseen = 0, turn++;
+  // Nothing on this side of the doorway is seen.
+  const float from = std::clamp(-over(v.plane, v.eye), nearAt, 150.0F), ends[kDoorShades + 1] = {from, from + 28, 220};
+  const V3 ahead{to[0] * forward.x + to[1] * forward.y + to[2] * forward.z, to[4] * forward.x + to[5] * forward.y + to[6] * forward.z, to[8] * forward.x + to[9] * forward.y + to[10] * forward.z};
+  for (int i = 0; i < kDoorShades; i++) {
+    o.shadow[i] = shadowMatrix(v.eye, ahead, sun, i ? ends[i] * 0.8F : from, ends[i + 1], tanY, aspect);
+    const float *a = o.shadow[i].m, *was = last[i].m;
+    const float off = std::max(std::fabs(a[12] - was[12]), std::fabs(a[13] - was[13]));
+    o.redraw[i] = i == 0 || other || sunMoved || every == 1 || a[0] != was[0] || off > 0.03F || turn % every == 0;
+    if (o.redraw[i]) last[i] = o.shadow[i];
+    else o.shadow[i] = last[i];
+  }
+  return o;
 }
 
 // Pictures for `many` mirrors, as large as this part of the window.
@@ -2803,6 +3029,15 @@ void render(const Scene& sc) {
     const float full = std::clamp(first.full, 0.0F, 1.0F), up = sc.moons.empty() ? 1.0F : std::clamp(disc.y / 0.12F + 0.5F, 0.0F, 1.0F);
     for (int c = 0; c < 3; c++) now.light[c] *= first.light * full * full * up * first.color[c] / kOne[0].color[c];
   }
+  // Torn storm clouds: a dark ceiling, brighter only where it lets light in.
+  // Lightning lifts it all for a moment.
+  if (const float torn = to01(sc.storm), flash = to01(sc.flash[3]); torn > 0 || flash > 0) {
+    constexpr float kFlash[3] = {0.30F, 0.38F, 0.60F};
+    for (int c = 0; c < 3; c++) {
+      now.top[c] = now.top[c] * (1 - 0.62F * torn) + kFlash[c] * 0.5F * flash, now.horizon[c] = now.horizon[c] * (1 - 0.42F * torn) + kFlash[c] * 0.4F * flash;
+      now.cloud[c] *= 1 - 0.15F * torn, now.light[c] *= 1 - 0.35F * torn, b.mid[c] *= 1 - torn;
+    }
+  }
   // Starlight has no direction: it lifts the shade and the sky itself.
   const float starry = std::clamp(sc.starlight, 0.0F, 1.0F) * now.stars;
   b.night[0] = starry, b.night[1] = 1 + 4.5F * starry + 5 * std::clamp(sc.paleNight, 0.0F, 1.0F), b.night[2] = std::clamp(sc.meadow, 0.0F, 1.0F);
@@ -2811,6 +3046,8 @@ void render(const Scene& sc) {
   const V3 sun = unit({disc.x, std::max(disc.y, 0.16F), disc.z});
   const float aspect = static_cast<float>(width) / static_cast<float>(height);
   const float tanY = std::tan(sc.fovY * 0.5F);
+  withoutNow = sc.without;
+  hairNow = {static_cast<float>(drawH) / (2 * tanY), static_cast<float>(drawW) * static_cast<float>(drawH), sc.hairs * 1e6F};
   const float nearAt = 0.1F;
   M4 proj;  // reversed depth, no far edge
   std::memset(proj.m, 0, 64);
@@ -2891,11 +3128,12 @@ void render(const Scene& sc) {
     }
   }
   const float dusk = std::max(0.0F, 1.0F - now.day / 0.7F);
-  set4(b.darkMore, static_cast<float>(shut), dusk, std::clamp(sc.wet, 0.0F, 1.0F), 0.32F * blue * bold);
+  set4(b.darkMore, static_cast<float>(shut), dusk, some(sc.wet), 0.32F * blue * bold);
   const auto cel = [&](float own) { return std::clamp(own < 0 ? sc.cel : own, 0.0F, 1.0F); };
   set4(b.cel, cel(sc.cel), cel(sc.celPeople), cel(sc.celLand), cel(sc.celSky));
-  const auto part01 = [](float v) { return std::clamp(v, 0.0F, 1.0F); };
-  set4(b.season, part01(sc.spring), part01(sc.autumn), part01(sc.bare), part01(sc.snow));
+  // Where drawn() begins and ends.
+  for (int k = 0; k < 3; k++) flatNow[k] = b.cel[k] <= 0.55F ? 128 : b.cel[k] >= 1 ? 256 : 0;
+  set4(b.season, some(sc.spring), some(sc.autumn), some(sc.bare), some(sc.snow));
   if (sc.snow > 0 || sc.wet > 0 || sc.mud > 0) {
     std::vector<std::pair<float, size_t>> near;
     for (size_t k = 0; k + 5 < sc.roofs.size(); k += 6)
@@ -2961,9 +3199,22 @@ void render(const Scene& sc) {
     for (const Hull& h : sc.hulls) near.push_back({std::hypot(h.at.rows[3] - eye.x, h.at.rows[7] - eye.y, h.at.rows[11] - eye.z), &h});
     std::sort(near.begin(), near.end());
     const size_t many = std::min<size_t>(near.size(), 4);
-    set4(b.natural, std::clamp(sc.natural, 0.0F, 1.0F), sc.grassTone[0], sc.grassTone[1], sc.grassTone[2]);
-    set4(b.airy, sc.natural > 0 ? std::clamp(sc.airy, 0.0F, 5.0F) : 0, 0, 0, 0);
-    set4(b.hulls, static_cast<float>(many), std::clamp(sc.mud, 0.0F, 1.0F), std::clamp(sc.parched, 0.0F, 1.0F), 0);
+    set4(b.natural, some(sc.natural), sc.grassTone[0], sc.grassTone[1], sc.grassTone[2]);
+    {
+      const auto part = [](float v) { return std::clamp(v, 0.0F, 1.0F); };
+      const float torn = part(sc.storm) * now.day, wide = std::hypot(sc.gap[0], sc.gap[1]);
+      set4(b.storm, some(sc.storm), some(sc.rain), some(sc.banks), part(sc.flash[3]));
+      const V3 to = unit(wide > 0.01F ? V3{sc.gap[0] / wide, 0.24F, sc.gap[1] / wide} : V3{b.sunDir[0], 0.24F * std::max(0.1F, std::hypot(b.sunDir[0], b.sunDir[2])), b.sunDir[2]});
+      set4(b.gap, to.x, to.y, to.z, torn);
+      const V3 at = unit({sc.flash[0], sc.flash[1] + 1e-4F, sc.flash[2]});
+      set4(b.flash, at.x, at.y, at.z, 0);
+    }
+    set4(b.under, std::clamp(sc.under, 0.0F, 1.0F), sc.surface, std::max(sc.clearness, 1.0F), 0);
+    set4(b.airy, some(sc.natural) > 0 ? std::clamp(sc.airy, 0.0F, 5.0F) : 0, 0, 0, 0);
+    set4(b.hulls, static_cast<float>(many), some(sc.mud), some(sc.parched), 0);
+    trimsDone();
+    const auto none = [](std::initializer_list<float> all) { return std::all_of(all.begin(), all.end(), [](float v) { return some(v) <= 0; }); };
+    leftNow = (none({sc.mud, sc.wet, sc.storm, sc.rain, sc.banks, sc.under}) ? 1 : 0) | (none({sc.parched}) ? 64 : 0) | (none({sc.spring, sc.autumn, sc.bare, sc.snow}) ? 2 : 0) | (none({sc.natural}) ? 4 : 0);
     for (size_t k = 0; k < many; k++) {
       const Hull& h = *near[k].second;
       float(*to)[4] = b.hull + k * 8;
@@ -2973,6 +3224,7 @@ void render(const Scene& sc) {
       std::copy(h.wide, h.wide + 8, to[4]), std::copy(h.rim, h.rim + 8, to[6]);
     }
   }
+  const DoorShade beyond = sc.without & 4 ? DoorShade{} : shadeDoor(forward, sun, nearAt, tanY, aspect, sunMoved, every);
   set4(b.mirrorMore, -1, std::clamp(sc.waves, 0.0F, 3.0F), static_cast<float>(mirrorMips - 1), std::clamp(std::hypot(sc.wind[0], sc.wind[1]) * 1.4F - 0.14F, 0.0F, 1.0F));
   for (size_t k = 0; k < mirrorViews.size(); k++) {
     SceneBlock m = b;
@@ -2984,6 +3236,11 @@ void render(const Scene& sc) {
       set4(m.player, on.x, on.y, on.z, sc.grassRadius);
     }
     std::copy(v.plane, v.plane + 4, m.clip);
+    if (static_cast<int>(k) == beyond.view)
+      for (int i = 0; i < kCascades; i++) {
+        if (i < kDoorShades) m.shadow[i] = beyond.shadow[i];
+        else m.shadow[i] = M4{}, m.shadow[i].m[12] = 9;  // holds no spot at all
+      }
     if (v.side >= 0) m.around[3] = -1;
     std::memcpy(mirrorBuf[slot][placeOf(k)].map, &m, sizeof(m));
   }
@@ -3008,7 +3265,7 @@ void render(const Scene& sc) {
   }
   // Room for every instance in every view, twice for those between two levels.
   size_t most = 0;
-  for (const Draw& q : draws) most += groups[q.instances].list.size() * (q.material == Material::Fur ? static_cast<size_t>(kFurLayers + 1) * 2 : (kCascades + 1 + mirrorViews.size()) * 2);
+  for (const Draw& q : draws) most += groups[q.instances].list.size() * (q.material == Material::Fur ? static_cast<size_t>(kFurLayers + 1) * 2 : (kCascades + kDoorShades + 1 + mirrorViews.size()) * 2);
   Stream& stream = streams[slot];
   if (most > stream.room) {
     if (stream.buf.buffer) {  // the card is done with this slot's last picture
@@ -3025,6 +3282,9 @@ void render(const Scene& sc) {
   size_t lookOf[kCascades] = {};
   for (int i = 0; i < kCascades; i++)
     if (redraw[i]) lookOf[i] = looksNow, newLook(i, {sidesOf(b.shadow[i]), eye, sc.detail * (i && pace.strained && sc.renderScale <= 0 ? 0.6F : 1.0F), sc.cull, std::max(sc.fade, 1e-4F)});
+  size_t doorLook[kDoorShades] = {};
+  for (int i = 0; i < kDoorShades; i++)
+    if (beyond.view >= 0 && beyond.redraw[i]) doorLook[i] = looksNow, newLook(i, {sidesOf(beyond.shadow[i]), mirrorViews[static_cast<size_t>(beyond.view)].eye, sc.detail * (i ? 0.6F : 1.0F), sc.cull, std::max(sc.fade, 1e-4F), nullptr, mirrorSet[slot][placeOf(static_cast<size_t>(beyond.view))]});
   const size_t mirrorLooks = looksNow;
   // Simpler shapes will do in a mirror, more so in water, which is never still.
   for (size_t k = 0; k < mirrorViews.size(); k++) {
@@ -3038,14 +3298,22 @@ void render(const Scene& sc) {
   // --- the shadows of lamps, then the sun's
   lampPass.draw(cmd, slot, std::max(sc.lampSides, 1), pictureNo);
   counted.lampShadows = lampPass.shades.inUse(), counted.lampSides = lampPass.sides;
-  barrier(cmd, shadowMap.image, VK_IMAGE_ASPECT_DEPTH_BIT,
-          drawnOnce ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
-          VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-  drawnOnce = true;
-  for (int i = 0; i < kCascades; i++) {
-    if (!redraw[i]) continue;
+  for (size_t k = 0; k < mirrorViews.size(); k++) {
+    const VkDescriptorSet mineSet = mirrorSet[slot][placeOf(k)];
+    // All but its own constants it shares with the main view.
+    VkCopyDescriptorSet same[kFirstMirror - 1];
+    for (uint32_t q = 1; q < kFirstMirror; q++) {
+      same[q - 1] = VkCopyDescriptorSet{VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET};
+      same[q - 1].srcSet = sceneSet[slot], same[q - 1].dstSet = mineSet;
+      same[q - 1].srcBinding = same[q - 1].dstBinding = q, same[q - 1].descriptorCount = 1;
+    }
+    vkUpdateDescriptorSets(device(), 0, nullptr, kFirstMirror - 1, same);
+    bindImage(mineSet, kLampShadeAt, shadowSampler, lampPass.map.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+    if (static_cast<int>(k) == beyond.view) bindImage(mineSet, 1, shadowSampler, doorShade.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+  }
+  const auto shade = [&](VkImageView layer, int i, size_t look) {
     VkRenderingAttachmentInfo d{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    d.imageView = shadowLayer[i];
+    d.imageView = layer;
     d.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     d.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     d.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -3056,12 +3324,23 @@ void render(const Scene& sc) {
     ri.pDepthAttachment = &d;
     vkCmdBeginRendering(cmd, &ri);
     view(cmd, kShadowSize, kShadowSize, false);
-    drawList(cmd, slot, i, false, views[lookOf[i]]);
+    drawList(cmd, slot, i, false, views[look]);
     vkCmdEndRendering(cmd);
+  };
+  constexpr auto kShut = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, kOpen = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+  barrier(cmd, shadowMap.image, VK_IMAGE_ASPECT_DEPTH_BIT, drawnOnce ? kShut : VK_IMAGE_LAYOUT_UNDEFINED, kOpen);
+  drawnOnce = true;
+  for (int i = 0; i < kCascades; i++)
+    if (redraw[i]) shade(shadowLayer[i], i, lookOf[i]);
+  barrier(cmd, shadowMap.image, VK_IMAGE_ASPECT_DEPTH_BIT, kOpen, kShut);
+  if (beyond.view >= 0) {
+    static bool before = false;
+    barrier(cmd, doorShade.image, VK_IMAGE_ASPECT_DEPTH_BIT, before ? kShut : VK_IMAGE_LAYOUT_UNDEFINED, kOpen);
+    before = true;
+    for (int i = 0; i < kDoorShades; i++)
+      if (beyond.redraw[i]) shade(doorShadeLayer[i], i, doorLook[i]);
+    barrier(cmd, doorShade.image, VK_IMAGE_ASPECT_DEPTH_BIT, kOpen, kShut);
   }
-  barrier(cmd, shadowMap.image, VK_IMAGE_ASPECT_DEPTH_BIT,
-          VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-          VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
 
   mark(cmd);
 
@@ -3071,19 +3350,9 @@ void render(const Scene& sc) {
     const MirrorView& v = mirrorViews[k];
     const int seenW = v.w, seenH = v.h;
     const bool side = v.side >= 0;
-    const VkDescriptorSet mineSet = mirrorSet[slot][placeOf(k)];
     const VkImage pic = side ? aroundPic.image : mirrorPic[k].image;
     const Img& deepPic = side ? aroundDepth : mirrorDepth;
     const int allW = side ? aroundSide : mirrorW, allH = side ? aroundSide : mirrorH;
-    // All but its own constants it shares with the main view.
-    VkCopyDescriptorSet same[kFirstMirror - 1];
-    for (uint32_t q = 1; q < kFirstMirror; q++) {
-      same[q - 1] = VkCopyDescriptorSet{VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET};
-      same[q - 1].srcSet = sceneSet[slot], same[q - 1].dstSet = mineSet;
-      same[q - 1].srcBinding = same[q - 1].dstBinding = q, same[q - 1].descriptorCount = 1;
-    }
-    vkUpdateDescriptorSets(device(), 0, nullptr, kFirstMirror - 1, same);
-    bindImage(mineSet, kLampShadeAt, shadowSampler, lampPass.map.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     barrier(cmd, pic, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, kColor, 0, 1);
     if ((side ? aroundMips : mirrorMips) > 1) barrier(cmd, pic, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1);
     barrier(cmd, deepPic.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);

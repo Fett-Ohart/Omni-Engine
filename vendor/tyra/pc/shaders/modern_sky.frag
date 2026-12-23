@@ -234,6 +234,30 @@ vec4 planet(vec3 d) {
   float part = ball * (0.35 + 0.65 * lit);
   return vec4(mix(c, s.ring.rgb * 1.1, a), max(part, a)) * vec4(1.0, 1.0, 1.0, s.odd.w * smoothstep(0.02, 0.2, d.y));
 }
+// Scene::storm: a low torn ceiling. Thick clouds are dark, thin places let
+// light through, and round the gap their rims are bright.
+vec3 tempest(vec3 d) {
+  vec2 u = d.xz / (d.y + 0.13) * 0.62 + s.wind.zw * 0.0009 + s.eye.w * vec2(0.004, 0.002);
+  vec2 bent = vec2(fbm(u * 1.1), fbm(u * 1.1 + 17.0));
+  vec2 v = u + bent * 1.15;
+  float big = fbm(v * 0.9), fine = fbm(v * 4.6 + bent * 1.2);
+  float thick = big * 0.68 + fine * 0.32;
+  vec2 to = normalize(s.gap.xz + 1e-5);
+  float relief = thick - (fbm((v + to * 0.16) * 0.9) * 0.68 + fbm(v * 4.6 + to * 0.22 + bent * 1.2) * 0.32);
+  float near = max(dot(d, s.gap.xyz), 0.0), round_ = pow(near, 9.0);
+  float thin = smoothstep(0.54, 0.30, thick);
+  float tone = 0.16 + 2.6 * max(relief, -0.02) + 0.42 * thin * (0.45 + round_) + 0.16 * smoothstep(0.30, 0.05, d.y);
+  vec3 c = s.cloudColor.rgb * clamp(tone, 0.05, 1.3);
+  // The gap itself, with ragged rims.
+  float open = smoothstep(0.52, 0.36, thick + 0.55 * (1.0 - pow(near, 48.0))) * s.gap.w;
+  c = mix(c, s.cloudColor.rgb * vec3(1.38, 1.38, 1.34), open);
+  c = mix(c, s.skyHorizon.rgb, 0.75 * exp(-max(d.y, 0.0) * 9.0));
+  if (s.storm.w > 0.0) {
+    float at = max(dot(d, s.flash.xyz), 0.0);
+    c += vec3(0.55, 0.72, 1.25) * s.storm.w * (0.10 + 1.1 * pow(at, 14.0) + 2.0 * pow(at, 90.0)) * smoothstep(0.20, 0.62, thick) ;
+  }
+  return c;
+}
 vec4 over(vec4 c, vec3 with_, float a) { return vec4(mix(c.rgb, with_, a), c.w * (1.0 - a)); }
 // Clouds and northern lights: what they add, and how much of the sky behind
 // them is left (w).
@@ -277,8 +301,9 @@ vec4 drift(vec3 d) {
     float k = drawn();
     cover = mix(cover, smoothstep(0.30, 0.36, cover) * (0.72 + 0.28 * smoothstep(0.62, 0.68, cover)), k);
     cloud = mix(cloud, mix(s.cloudColor.rgb * vec3(0.70, 0.78, 0.93), s.cloudColor.rgb, smoothstep(-0.012, -0.004, a - b)), k);
-    c = over(c, cloud, cover * 0.9 * usual);
+    c = over(c, cloud, cover * 0.9 * usual * (1.0 - s.storm.x));
   }
+  if (s.storm.x > 0.0 && d.y > 0.0) c = over(c, tempest(d), s.storm.x * smoothstep(0.0, 0.03, d.y));
   return c;
 }
 void main() {
@@ -349,6 +374,8 @@ void main() {
     c += s.sunColor.rgb * min(s.airy.x, 1.6) * (1.0 - s.sunColor.w) * (0.035 * pow(to, 6.0) + 0.09 * pow(to, 40.0));
   }
   // Up through the fog; the ground's own is in air().
-  if (s.skyHorizon.w > 0.0) c = mix(c, fogColour(d), fog(4000.0, d.y * 4000.0));
+  if (s.gap.w > 0.0) c += s.cloudColor.rgb * 0.85 * shafts(d);
+  if (s.skyHorizon.w > 0.0) c = mix(c, fogColour(d), banked(fog(4000.0, d.y * 4000.0), d, 4000.0) * (1.0 - 0.35 * s.storm.z * smoothstep(0.10, 0.45, d.y)));
+  if (UNDER.x > 0.0) c = drowned(c, d, 4000.0);
   outColor = vec4(c, 0.0);
 }
