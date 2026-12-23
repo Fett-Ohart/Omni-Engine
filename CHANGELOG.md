@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.41.4
+
+- **PS3: shapes no longer stay away when memory is short for a moment.** After a jump to another place, what was let go of still waits for the graphics chip while the new shapes come. A shape that found no room then was missing for good. Now the engine frees what waits and tries again, and makes do with a smaller piece of main memory when that is all there is.
+
 ## 2.41.3
 
 - **PS3 and Xbox 360: many people at once cost the processor less.** The joints of each body are taken over in one piece (`addSkin()`), not number by number.

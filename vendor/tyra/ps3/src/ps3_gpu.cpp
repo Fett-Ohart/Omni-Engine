@@ -561,9 +561,11 @@ void* fromMain(u32 bytes, u32* offset) {
         *offset = (b.offset + static_cast<u32>(p - b.base)) | 0x80000000U;
         return p;
       }
-    const u32 size = bytes > kBlock ? (bytes + kMegabyte - 1) & ~(kMegabyte - 1) : kBlock;
+    u32 size = bytes > kBlock ? (bytes + kMegabyte - 1) & ~(kMegabyte - 1) : kBlock;
     if (blockBytes + size > TYRA_PS3_SHARED_MB * kMegabyte) return nullptr;
     void* base = memalign(kMegabyte, size);
+    // Nearly full, there may still be half a block in a row.
+    if (!base && size == kBlock && bytes <= kMegabyte) size = kMegabyte, base = memalign(kMegabyte, size);
     u32 io = 0;
     if (!base) return nullptr;
     if (gcmMapMainMemory(base, size, &io) != 0) {

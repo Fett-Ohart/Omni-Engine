@@ -227,6 +227,16 @@ u32 pictureNumber = 0;
 // is large but read once a picture.
 void* cardMemory(u32 bytes, u32* offset, bool main = false) {
   void* m = TyraPs3::room(bytes, offset, main);
+  // What was let go of waits three pictures for the chip. When there is no room
+  // otherwise, rather wait for the chip right now: a shape that finds none stays
+  // away for good. This picture's own may still be about to be drawn.
+  if (!m && std::any_of(gone.begin(), gone.end(), [](const Gone& g) { return g.when != pictureNumber; })) {
+    TyraPs3::finish();
+    for (size_t k = 0; k < gone.size();)
+      if (gone[k].when != pictureNumber) TyraPs3::freeRoom(gone[k].memory), gone[k] = gone.back(), gone.pop_back();
+      else k++;
+    m = TyraPs3::room(bytes, offset, main);
+  }
   static bool said = false;
   if (!m && !said) std::printf("TyraX PS3: the modern look is out of memory (%u bytes wanted)\n", bytes), said = true;
   return m;
