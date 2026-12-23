@@ -245,7 +245,8 @@ float snowOn(vec3 w, vec3 n) {
   float uneven = (noise(w.xz * 1.9) - 0.5) * 0.22 + (noise(w.xz * 0.31) - 0.5) * 0.30;
   // On the shoulders of stones it breaks up into clumps.
   if (n.y < 0.93) uneven += ((noise(w.xz * 7.3 + w.y * 2.1) - 0.5) * 0.34 + (noise(w.xz * 19.0 + w.y * 7.0) - 0.5) * 0.18) * NATURAL.x;
-  float from = mix(1.05, 0.42, deep);
+  // With next to none left even the best spots are bare, so the last of it goes bit by bit.
+  float from = mix(1.05, 0.42, deep) + 0.34 * (1.0 - smoothstep(0.0, 0.16, deep));
   float lies = smoothstep(from, from + mix(0.22, 0.10, drawn()), n.y + uneven * (1.0 - deep * 0.55));
   if (lies <= 0.0 || !outside(w)) return 0.0;
   return lies * (1.0 - darkness(w));
