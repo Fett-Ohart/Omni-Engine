@@ -32,6 +32,8 @@ enum : u32 {
   GCM_VERTEX_ATTRIB_TEX0,
   GCM_VERTEX_ATTRIB_TEX1,
   GCM_VERTEX_ATTRIB_TEX2,
+  GCM_VERTEX_ATTRIB_TEX3,
+  GCM_VERTEX_ATTRIB_TEX4,
   // 1: signed 16-bit numbers and 4: bytes, both as 0..1 or -1..1; 6: a
   // direction packed into one number, four signed bytes on the 360
   GCM_VERTEX_DATA_TYPE_F32 = 2,

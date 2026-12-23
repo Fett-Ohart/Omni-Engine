@@ -8,6 +8,12 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.36.1
+
+- **Xbox 360: far fewer drawing orders.** The Modern look draws many copies of a thing with one order and sends only what changed since the last one. A village picture that took about 11,000 orders takes under 800, and the picture is the same. Grass and people's joints are worked out on the console's other processors. How fast a real console is, is still unknown.
+- **Xbox 360: no more dark, blurry picture** in Modern games whose eyes get used to the dark (`Scene::adjust`), and rings on water are read right.
+- **Xbox 360 and PS3: no more stops when grass burns.** A change to the land lets only the grass in that place grow anew, not all of it.
+
 ## 2.36.0
 
 - **Open land as in nature.** A Modern game on PC can ask for photographed ground, rock, bark and leaves, rivers one sees the bed through, and grass that thins out blade by blade instead of along a line that runs ahead of the player (`Scene::natural`, `Surface::photographed`, `Surface::leaf`). Off unless a game asks for it.

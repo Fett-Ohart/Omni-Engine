@@ -63,6 +63,14 @@ void finish();
 uint32_t frameNumber();
 /** Seconds spent in present() waiting for the chip and the screen, in all. */
 double waited();
+/** The same in its parts, in seconds since the start: for the next picture's
+ * turn, in finish(), and for room while orders are written. */
+struct Waits {
+  double turn, finish, room;
+  uint32_t finishes;
+  uint64_t words;  // orders written
+};
+Waits waits();
 
 /** Memory for this frame's vertices: written by the CPU, read by the chip,
  * reused two frames later. nullptr when a frame asks for too much. */

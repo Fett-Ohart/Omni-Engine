@@ -35,7 +35,7 @@ because the test machine has no graphics card, so its speed says nothing.
 
 ### What is missing
 
-- **A real console.** Nothing is known about speed, heat or the disc drive.
+- **A real console.** Nothing is known about its speed, heat or the disc drive.
 - Music and a second controller have not been tried.
 - In the Modern look: shadows of lamps (`Scene::lampShadows`) and what lies round
   shiny things (`Scene::around`) are not drawn. Each draws into a part of a large
@@ -150,6 +150,29 @@ What is different from the PS3:
 - **Memory for pictures takes whole 32-bit words only**, so pairs of 16-bit
   numbers are written together (`putShorts`).
 - **At most 53 joints** for each piece of a body (the PS3: 60).
+- **Many copies of a thing take one order** (`x360_modern_many.hpp`), because
+  the orders were what the processor and the chip spent their time on. The place
+  and tint of each copy come from a list, and `x360_m_*_many` programs read it.
+  Things with lamps of their own near them are sorted by those lamps first.
+- **Only values that changed are sent** to the programs, four numbers at a time.
+- **Pictures the chip fills are tiled, those the processor writes are row by
+  row.** The chip must be told which: `drawnInto` in `x360_modern_chip.cpp`
+  remembers the ones it filled.
+- **Grass and people's joints are worked out on the other processors**
+  (`x360_jobs.cpp`), where the PS3 uses its SPUs: threads on hardware threads 2,
+  3, 5 and 1. The game is on 0 and the sound on 4. A thread a game starts itself
+  stays on the processor of the one that started it.
+
+To compare, in `environment.txt`: `TYRA_360_ONE_BY_ONE=1` draws each copy with an
+order of its own, `TYRA_360_JOBS=0` to `4` sets how many other processors help.
+
+The log says every five seconds where the time went: "each picture" counts the
+waits for the picture's turn, for the chip and for room for orders, and the KB
+of orders; "the other processors" what those did.
+
+**Measuring the processor alone.** `xenia_canary --gpu=null` draws nothing and
+runs a game in real time on a machine without a graphics card. The time of a
+picture is then the processor's.
 
 `omni-360-wander` is the PC's `wander` sample. The console has no environment
 variables, so a file `environment.txt` beside `default.xex` holds them, a line

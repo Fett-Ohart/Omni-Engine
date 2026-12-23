@@ -92,6 +92,13 @@ TYRA_PS3_PROGRAM(ps3_m_sky_fpo)
 TYRA_PS3_PROGRAM(ps3_m_sky_day_fpo)
 TYRA_PS3_PROGRAM(ps3_m_sky_night_fpo)
 TYRA_PS3_PROGRAM(ps3_m_strange_vpo)
+#ifdef TYRA_XBOX360
+TYRA_PS3_PROGRAM(x360_m_mesh_many_vpo)
+TYRA_PS3_PROGRAM(x360_m_mesh_night_many_vpo)
+TYRA_PS3_PROGRAM(x360_m_stand_many_vpo)
+TYRA_PS3_PROGRAM(x360_m_shadow_many_vpo)
+TYRA_PS3_PROGRAM(x360_m_shadow_stand_many_vpo)
+#endif
 TYRA_PS3_PROGRAM(ps3_m_veins_fpo)
 TYRA_PS3_PROGRAM(ps3_m_ring_fpo)
 TYRA_PS3_PROGRAM(ps3_m_planet_fpo)
@@ -275,7 +282,11 @@ struct FragmentSide {
   void use() const { rsxLoadFragmentProgramLocation(gpu(), fp, offset, GCM_LOCATION_RSX); }
 };
 
-enum VertexKind { kMesh, kMeshNight, kSkin, kSkinNight, kFurV, kShadow, kShadowSkin, kStandV, kShadowStand, kGrassV, kSkyV, kStrangeV, kHazeV, kScreenV, kVertexKinds };
+enum VertexKind { kMesh, kMeshNight, kSkin, kSkinNight, kFurV, kShadow, kShadowSkin, kStandV, kShadowStand, kGrassV, kSkyV, kStrangeV, kHazeV, kScreenV,
+#ifdef TYRA_XBOX360  // many of one thing with one order
+                  kMeshMany, kMeshNightMany, kStandMany, kShadowMany, kShadowStandMany,
+#endif
+                  kVertexKinds };
 // Things, people and plants have programs of their own, because each kind is
 // cel shaded in its own measure (Scene::cel).
 enum FragmentKind {
@@ -445,10 +456,19 @@ struct OnLines {
   template <class U>
   bool operator!=(const OnLines<U>&) const { return false; }
 };
+// So many of a group, one after the other in its list: a game puts together
+// what stands together, so most can be passed over at once.
+constexpr size_t kFlock = 16;
+struct Flock {
+  V3 centre, half;
+  float radius, biggest;
+};
 struct Group {
   std::vector<Instance, OnLines<Instance>> list;
   V3 centre{0, 0, 0}, half{0, 0, 0};
   float radius = -1, biggest = 1;  // radius < 0: ask each one
+  std::vector<Flock> flocks;       // of a large one; empty: ask each one
+  std::vector<std::array<float, 4>> spots;  // with them: where each stands, and its size
   u32 edition = 0;                 // another number whenever the list changes
 };
 u32 newEdition() {
@@ -474,21 +494,34 @@ float sizeOf(const Instance& at) {
   for (int k = 0; k < 3; k++) grow = std::max(grow, r[k] * r[k] + r[k + 4] * r[k + 4] + r[k + 8] * r[k + 8]);
   return std::sqrt(grow);
 }
+// Where they stand, without how large they are.
+Flock flockOf(const Instance* from, size_t many) {
+  V3 lo{1e9F, 1e9F, 1e9F}, hi{-1e9F, -1e9F, -1e9F};
+  Flock f;
+  f.biggest = 0;
+  for (size_t k = 0; k < many; k++) {
+    const float* r = from[k].rows;
+    lo = {std::min(lo.x, r[3]), std::min(lo.y, r[7]), std::min(lo.z, r[11])};
+    hi = {std::max(hi.x, r[3]), std::max(hi.y, r[7]), std::max(hi.z, r[11])};
+    f.biggest = std::max(f.biggest, sizeOf(from[k]));
+  }
+  f.centre = {(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2};
+  f.half = sub(hi, f.centre), f.radius = std::sqrt(dot(f.half, f.half));
+  return f;
+}
 Group grouped(const std::vector<Instance>& list) {
   Group g;
   g.edition = newEdition();
   g.list.assign(list.begin(), list.end());
   if (list.empty()) return g;
-  V3 lo{1e9F, 1e9F, 1e9F}, hi{-1e9F, -1e9F, -1e9F};
-  g.biggest = 0;
-  for (const Instance& at : list) {
-    const float* r = at.rows;
-    lo = {std::min(lo.x, r[3]), std::min(lo.y, r[7]), std::min(lo.z, r[11])};
-    hi = {std::max(hi.x, r[3]), std::max(hi.y, r[7]), std::max(hi.z, r[11])};
-    g.biggest = std::max(g.biggest, sizeOf(at));
+  const Flock all = flockOf(list.data(), list.size());
+  g.centre = all.centre, g.half = all.half, g.radius = all.radius, g.biggest = all.biggest;
+  if (list.size() >= kFlock * 2) {
+    g.flocks.reserve((list.size() + kFlock - 1) / kFlock);
+    for (size_t k = 0; k < list.size(); k += kFlock) g.flocks.push_back(flockOf(&list[k], std::min(kFlock, list.size() - k)));
+    g.spots.reserve(list.size());
+    for (const Instance& at : list) g.spots.push_back({at.rows[3], at.rows[7], at.rows[11], sizeOf(at)});
   }
-  g.centre = {(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2};
-  g.half = sub(hi, g.centre), g.radius = std::sqrt(dot(g.half, g.half));
   return g;
 }
 
@@ -679,7 +712,14 @@ void prepare() {
   if (done) return;
   done = true;
   addonBegin();
-  const u8* v[] = {ps3_m_mesh_vpo, ps3_m_mesh_night_vpo, ps3_m_skin_vpo, ps3_m_skin_night_vpo, ps3_m_fur_vpo, ps3_m_shadow_vpo, ps3_m_shadow_skin_vpo, ps3_m_stand_vpo, ps3_m_shadow_stand_vpo, ps3_m_grass_vpo, ps3_m_sky_vpo, ps3_m_strange_vpo, ps3_m_haze_vpo, ps3_m_screen_vpo};
+#ifdef TYRA_XBOX360  // what its other processors do (x360_jobs.cpp)
+  TyraPs3::Spu::does(OmniSpu::kGrow, growJob), TyraPs3::Spu::does(OmniSpu::kPose, poseJob);
+#endif
+  const u8* v[] = {ps3_m_mesh_vpo, ps3_m_mesh_night_vpo, ps3_m_skin_vpo, ps3_m_skin_night_vpo, ps3_m_fur_vpo, ps3_m_shadow_vpo, ps3_m_shadow_skin_vpo, ps3_m_stand_vpo, ps3_m_shadow_stand_vpo, ps3_m_grass_vpo, ps3_m_sky_vpo, ps3_m_strange_vpo, ps3_m_haze_vpo, ps3_m_screen_vpo,
+#ifdef TYRA_XBOX360
+                   x360_m_mesh_many_vpo, x360_m_mesh_night_many_vpo, x360_m_stand_many_vpo, x360_m_shadow_many_vpo, x360_m_shadow_stand_many_vpo,
+#endif
+  };
   for (int k = 0; k < kVertexKinds; k++) vertexSide[k].load(v[k]);
   const u8* f[] = {ps3_m_things_fpo, ps3_m_things_fpo, ps3_m_things_fpo, ps3_m_aside_fpo, ps3_m_shiny_fpo, ps3_m_shiny_fpo, ps3_m_shiny_fpo, ps3_m_detail_fpo, ps3_m_detail_fpo, ps3_m_detail_fpo, ps3_m_special_fpo, ps3_m_special_fpo, ps3_m_special_fpo, ps3_m_shiny_round_fpo, ps3_m_shiny_round_fpo, ps3_m_detail_round_fpo, ps3_m_detail_round_fpo, ps3_m_special_round_fpo, ps3_m_special_round_fpo, ps3_m_coat_fpo, ps3_m_worn_fpo, ps3_m_fur_fpo, ps3_m_fur_fine_fpo, ps3_m_leaves_fpo, ps3_m_special_leaves_fpo, ps3_m_stand_fpo, ps3_m_special_stand_fpo, ps3_m_land_fpo, ps3_m_special_land_fpo, ps3_m_glow_fpo, ps3_m_window_fpo,
                    ps3_m_water_fpo, ps3_m_sea_fpo, ps3_m_stream_fpo, ps3_m_clear_fpo, ps3_m_mirror_fpo, ps3_m_sky_fpo, ps3_m_sky_day_fpo, ps3_m_sky_night_fpo, ps3_m_veins_fpo, ps3_m_ring_fpo, ps3_m_planet_fpo, ps3_m_whirl_fpo, ps3_m_pillar_fpo, ps3_m_plates_fpo, ps3_m_grass_fpo, ps3_m_special_grass_fpo, ps3_m_haze_fpo, ps3_m_none_fpo, ps3_m_holes_fpo, ps3_m_holes_fpo, ps3_m_screen_fpo,
@@ -815,6 +855,7 @@ void freeInstances(int instances) {
 void setInstances(int instances, const std::vector<Instance>& list) { groups[instances] = grouped(list); }
 void moveInstance(int instances, int index, const Instance& value) {
   groups[instances].list[index] = value;
+  groups[instances].flocks.clear(), groups[instances].spots.clear();
   groups[instances].radius = -1, groups[instances].edition = newEdition();
 }
 
@@ -957,14 +998,17 @@ void freeSurface(int surface) {
 // -------------------------------------------------------------------- the land
 
 namespace {
-void putGround(int x, int z, const float* rgba) {
+bool putGround(int x, int z, const float* rgba) {
   const auto at = static_cast<size_t>(z) * groundTexels + x;
-  groundHigh[at] = rgba[0];
-  groundGrass[at] = static_cast<u8>(std::clamp(rgba[1], 0.0F, 1.0F) * 255 + 0.5F);
+  const u8 grass = static_cast<u8>(std::clamp(rgba[1], 0.0F, 1.0F) * 255 + 0.5F);
+  const bool other = groundHigh[at] != rgba[0] || groundGrass[at] != grass;
+  groundHigh[at] = rgba[0], groundGrass[at] = grass;
   putShorts(static_cast<u32*>(groundSheet.memory) + at * 2, 4, [rgba](size_t k) { return halfOf(rgba[k]); });
+  return other;
 }
 bool newGround(int size) {
   prepare();
+  stopGrowing();
   letGo(groundSheet.memory);
   groundSheet = {};
   groundTexels = 1 << bitsOf(size);
@@ -1005,9 +1049,12 @@ void setGroundRolling(int size, float spacing) {
 void updateGround(int x, int z, int w, int h, const std::vector<float>& rgba) {
   const int n = groundTexels;
   if (!n) return;
+  int left = w, right = -1, near = h, far = -1;  // what is another height, or grows more or less
   for (int j = 0; j < h; j++)
-    for (int i = 0; i < w; i++) putGround((((x + i) % n) + n) % n, (((z + j) % n) + n) % n, &rgba[(static_cast<size_t>(j) * w + i) * 4]);
-  grassWave++;
+    for (int i = 0; i < w; i++)
+      if (putGround((((x + i) % n) + n) % n, (((z + j) % n) + n) % n, &rgba[(static_cast<size_t>(j) * w + i) * 4]))
+        left = std::min(left, i), right = std::max(right, i), near = std::min(near, j), far = std::max(far, j);
+  if (right >= 0) landChanged.push_back({x + left, z + near, right - left + 1, far - near + 1});
 }
 
 int addSkin(const float* m, int count, const float* dirt) {
@@ -1166,7 +1213,8 @@ Cascade shadowOf(V3 eye, V3 forward, V3 sun, float nearAt, float farAt, float ta
 }
 
 struct Sides {
-  float p[4][4];
+  // The fifth is a mirror's surface; it leaves nothing out of other views.
+  float p[5][4] = {{}, {}, {}, {}, {0, 0, 0, 1e9F}};
 };
 Sides sidesOf(const M4& vp) {
   Sides s;
@@ -1233,13 +1281,42 @@ void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, std::
   // Bodies have by far the most triangles. With 720 lines, half of what a PC
   // has, one looks the same with a simpler shape at half the distance.
   const float nearer = skinned ? 0.5F : 1.0F;
-  for (const Instance& at : group.list) {
+  const float reach = (std::sqrt(dot(whole.centre, whole.centre)) + whole.radius) * (skinned ? 1.6F : 1.0F), hides = std::sqrt(dot(whole.centre, whole.centre)) + std::sqrt(dot(box, box));
+  const auto passed = [&](const Flock& f) {
+    if (whole.radius * f.biggest * (skinned ? 1.6F : 1.0F) < least) return true;
+    const float r = f.radius + reach * f.biggest + 0.5F;
+    if (!within(eye.sides, f.centre, r)) return true;
+    const V3 to = sub(f.centre, eye.at);
+    const float near = std::sqrt(dot(to, to)) - r, big = whole.radius * f.biggest * (skinned ? 1.6F : 1.0F);
+    if (gone > 0 && near / eye.detail > gone * f.biggest) return true;
+    if (eye.small > 0 && near > 0 && big < eye.small * near) return true;
+    if (!eye.hidden) return false;
+    const float room = hides * f.biggest + 0.5F, half[3] = {f.half.x + room, f.half.y + room, f.half.z + room};
+    constexpr float still[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    if (!eye.hidden->hides(&f.centre.x, half, still)) return false;
+    counted.hidden += static_cast<int>(kFlock);
+    return true;
+  };
+  for (size_t n = 0; n < group.list.size(); n++) {
+    if (n % kFlock == 0 && eye.cull && !group.flocks.empty() && passed(group.flocks[n / kFlock])) {
+      if (cascade < 0) counted.skipped += static_cast<int>(std::min(kFlock, group.list.size() - n));
+      n += kFlock - 1;
+      continue;
+    }
+    if (eye.cull && !group.spots.empty()) {  // most are out of sight, which takes no more to know
+      const auto& s = group.spots[n];
+      if (!within(eye.sides, {s[0], s[1], s[2]}, reach * s[3] + 0.5F)) {
+        if (cascade < 0) counted.skipped++;
+        continue;
+      }
+    }
+    const Instance& at = group.list[n];
     if (!eye.cull) {
       kept[0].push_back({&at, 0});
       continue;
     }
     const V3 c = placed(at, whole.centre);
-    const float size = sizeOf(at), radius = whole.radius * size * (skinned ? 1.6F : 1.0F);
+    const float size = group.spots.empty() ? sizeOf(at) : group.spots[n][3], radius = whole.radius * size * (skinned ? 1.6F : 1.0F);
     if (!within(eye.sides, c, radius + 0.5F)) {
       if (cascade < 0) counted.skipped++;
       continue;
@@ -1369,28 +1446,42 @@ std::vector<Lamp> lampsNow;
 constexpr int kLampsEach = 8;
 bool lampsReach(size_t draw) { return !lampsNow.empty() && (lampDusk > 0 || inTheDark[draw]); }
 /** `full`: the program itself makes them weaker outside the dark. */
-void giveLamps(const VertexSide& v, V3 c, float radius, bool full) {
-  if (v.lamp < 0) return;
-  std::pair<float, const Lamp*> best[kLampsEach];
+struct LampsOf {
+  const Lamp* lamp[kLampsEach] = {};
+  float nearer = 1;
+  bool operator==(const LampsOf& o) const { return !std::memcmp(lamp, o.lamp, sizeof(lamp)) && nearer == o.nearer; }
+};
+LampsOf lampsFor(V3 c, float radius, bool full) {
+  LampsOf found;
+  float far[kLampsEach];
   int many = 0;
-  const float nearer = full ? 1.0F : 1 / std::max(lampDusk * lampDusk, 0.0001F);  // they reach less far while it is still light
+  found.nearer = full ? 1.0F : 1 / std::max(lampDusk * lampDusk, 0.0001F);  // they reach less far while it is still light
   for (const Lamp& l : lampsNow) {
     const V3 to = sub({l.at[0], l.at[1], l.at[2]}, c);
     const float d = std::max(std::sqrt(dot(to, to)) - radius, 0.0F);
-    if (d * d * l.at[3] * nearer > 1) continue;
+    if (d * d * l.at[3] * found.nearer > 1) continue;
     int k = many < kLampsEach ? many++ : kLampsEach;
-    for (; k > 0 && best[k - 1].first > d; k--)
-      if (k < kLampsEach) best[k] = best[k - 1];
-    if (k < kLampsEach) best[k] = {d, &l};
+    for (; k > 0 && far[k - 1] > d; k--)
+      if (k < kLampsEach) far[k] = far[k - 1], found.lamp[k] = found.lamp[k - 1];
+    if (k < kLampsEach) far[k] = d, found.lamp[k] = &l;
   }
+  return found;
+}
+void giveLamps(const VertexSide& v, const LampsOf& those) {
+  if (v.lamp < 0) return;
   float at[kLampsEach * 4], color[kLampsEach * 4] = {};
   for (int k = 0; k < kLampsEach; k++) {
     const float none[4] = {0, -1000, 0, 1};
-    std::memcpy(at + k * 4, k < many ? best[k].second->at : none, 16);
-    if (k < many) at[k * 4 + 3] *= nearer;
-    if (k < many) std::memcpy(color + k * 4, best[k].second->color, 16);
+    const Lamp* l = those.lamp[k];
+    std::memcpy(at + k * 4, l ? l->at : none, 16);
+    if (!l) continue;
+    at[k * 4 + 3] *= those.nearer;
+    std::memcpy(color + k * 4, l->color, 16);
   }
   v.set(v.lamp, at, kLampsEach), v.set(v.lampColor, color, kLampsEach);
+}
+void giveLamps(const VertexSide& v, V3 c, float radius, bool full) {
+  if (v.lamp >= 0) giveLamps(v, lampsFor(c, radius, full));
 }
 
 const Surface& bare(bool plain) {
@@ -1398,6 +1489,14 @@ const Surface& bare(bool plain) {
   return plain ? painted : pictured;
 }
 const TyraPs3::TextureImage& pictureOf(int texture) { return pictures[static_cast<size_t>(texture >= 0 ? texture : white)].image; }
+
+#ifdef TYRA_XBOX360
+#include "x360_modern_many.hpp"
+#else
+constexpr bool atOnce(const Draw&, const Mesh&) { return false; }
+constexpr VertexKind kMeshMany = kMesh, kMeshNightMany = kMeshNight, kStandMany = kStandV, kShadowMany = kShadow, kShadowStandMany = kShadowStand;
+void drawAtOnce(const VertexSide&, const Mesh&, const std::vector<Kept>&, const float*, bool, bool) {}
+#endif
 
 bool inMirror = false;  // the add-on's lists are for the picture itself
 bool inRound = false;   // one of the pictures of all that lies round (Scene::around)
@@ -1439,7 +1538,7 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
     if (!ready) choose(d, whole, -1, eye, kept);
     for (int k = 0; k < 4; k++) many[k] = ready ? addonMany(n, 0, k) : static_cast<int>(kept[k].size());
     if (!many[0] && !many[1] && !many[2] && !many[3]) continue;
-    const bool skinned = d.skin >= 0 && whole.skin;
+    const bool skinned = d.skin >= 0 && whole.skin, together = atOnce(d, whole);
     const Surface own = d.surface >= 0 ? surfaces[d.surface] : [&] {
       Surface s = bare(d.texture < 0);
       s.color = d.texture;
@@ -1464,7 +1563,7 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
     if (round || (!inMirror && (which == kWindow || which == kClear))) roundAsked = pictureNumber;
     if (round && roundCounts())
       which = which == kShiny ? kShinyRound : which == kShinyPeople ? kShinyPeopleRound : which == kDetail ? kDetailRound : which == kDetailPeople ? kDetailPeopleRound : which == kSpecial ? kSpecialRound : which == kSpecialPeople ? kSpecialPeopleRound : which;
-    const VertexKind side = skinned ? (night ? kSkinNight : kSkin) : night ? kMeshNight : kMesh;
+    const VertexKind side = skinned ? (night ? kSkinNight : kSkin) : together ? (night ? kMeshNightMany : kMeshMany) : night ? kMeshNight : kMesh;
     useVertex(side);
     const VertexSide& v = vertexSide[side];
     const float kind[4] = {d.wind, told.kind[1], told.kind[2], told.kind[3]};
@@ -1512,8 +1611,9 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
       const Mesh& m = level ? meshes[d.lod[level - 1].mesh] : whole;
       if (!m.count) continue;
       if (m.stand) {
-        useVertex(kStandV);
-        vertexSide[kStandV].set(vertexSide[kStandV].kind, kind);
+        const VertexKind flat = together ? kStandMany : kStandV;
+        useVertex(flat);
+        vertexSide[flat].set(vertexSide[flat].kind, kind);
         useFragment(which == kSpecialLeaves ? kSpecialStand : kStand);
         TyraPs3::bindTexture(0, pictureOf(own.color), true, false), TyraPs3::bindTexture(3, pictureOf(own.normal), true, false);
         boundFrom = kStand, boundPicture = -2;
@@ -1523,6 +1623,10 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
       if (ready) {
         counted.triangles += static_cast<u32>(many[level]) * (m.count / 3), ordersSent += many[level];
         addonDraw(n, 0, level);
+        continue;
+      }
+      if (together) {
+        drawAtOnce(v, m, kept[level], own.tint, night && !m.stand, special);
         continue;
       }
       for (const Kept& k : kept[level]) {
@@ -1600,7 +1704,8 @@ void drawShadow(const Scene& sc, int cascade, const Cascade& s, V3 eye) {
     const bool ready = addonHas(n, cascade + 1);
     if (!ready) choose(d, whole, cascade, from, kept);
     const bool skinned = d.skin >= 0 && whole.skin;
-    const VertexKind kind = skinned ? kShadowSkin : kShadow;
+    const bool together = atOnce(d, whole);
+    const VertexKind kind = skinned ? kShadowSkin : together ? kShadowMany : kShadow;
     const VertexSide& v = vertexSide[kind];
     bool begun = false;
     for (int level = 0; level < 4; level++) {
@@ -1621,7 +1726,7 @@ void drawShadow(const Scene& sc, int cascade, const Cascade& s, V3 eye) {
         if ((leaves || holes) && bound != want) TyraPs3::bindTexture(0, leaves ? leafSheet : pictureOf(color), false, false), bound = want;
       }
       if (m.stand) {
-        useVertex(kShadowStand);
+        useVertex(together ? kShadowStandMany : kShadowStand);
         const int color = d.surface >= 0 ? surfaces[d.surface].color : -1;
         useFragment(kHoles);
         TyraPs3::bindTexture(0, pictureOf(color), true, false), bound = color;
@@ -1630,6 +1735,10 @@ void drawShadow(const Scene& sc, int cascade, const Cascade& s, V3 eye) {
       if (ready) {
         counted.triangles += static_cast<u32>(many) * (m.count / 3), ordersSent += many;
         addonDraw(n, cascade + 1, level);
+        continue;
+      }
+      if (together) {
+        drawAtOnce(v, m, kept[level], nullptr, false, false);
         continue;
       }
       for (const Kept& k : kept[level]) v.set(v.row, k.at->rows, 3), drawMesh(m);
@@ -1696,7 +1805,10 @@ void drawGrass(const Scene& sc, const Eye& eye) {
   const GrassLook look{step01(0.55F, 1.0F, cel), part(sc.spring), part(sc.autumn), part(sc.bare), part(sc.snow), part(sc.mud), part(sc.parched)};
   static int wave = -1, sideWas = -1;
   static float radiusWas = -1;
-  const bool anew = wave != grassWave || side != sideWas || radiusWas != sc.grassRadius;
+  static float lastX = 0, lastZ = 0;
+  // Set down somewhere else, all of it is wanted at once.
+  const bool anew = wave != grassWave || side != sideWas || radiusWas != sc.grassRadius || std::hypot(sc.player[0] - lastX, sc.player[2] - lastZ) > sc.grassRadius * 0.5F;
+  lastX = sc.player[0], lastZ = sc.player[2];
   // Seasons and weather change slowly: the patches follow in steps, a few with
   // each picture (tendRing).
   const auto moved = [&](float GrassLook::*v) { return std::fabs(look.*v - grassLook.*v) > 0.04F || (look.*v != grassLook.*v && (look.*v == 0 || look.*v == 1)); };
@@ -1714,7 +1826,7 @@ void drawGrass(const Scene& sc, const Eye& eye) {
         r.step = 2 * r.radius / static_cast<float>(side), r.cells = side / kGrassAcross;
       }
   }
-  if (side < kGrassAcross || !groundTexels) return;
+  if (side < kGrassAcross || !groundTexels) return landChanged.clear();
   // One list of corners fits all patches: they differ only in how many blades.
   static u32 fineAt = 0, plainAt = 0, cornersAt = 0;
   if (!fineAt) {
@@ -1741,6 +1853,7 @@ void drawGrass(const Scene& sc, const Eye& eye) {
   // corners again for each blade.
   rsxSetFrequencyDividerOperation(gpu(), 1 << GCM_VERTEX_ATTRIB_TEX1);
   for (GrassRing& r : grassRings) {
+    if (!landChanged.empty()) tellPatches(r);
     tendRing(r, sc.player, sc.detail, anew ? 1 << 20 : 3, anew);
     const float blade[4] = {OmniSpu::widestBlade(r.inner > 0, r.radius), grassLook.flat, 0, 0};
     v.set(v.blade, blade);
@@ -1766,6 +1879,7 @@ void drawGrass(const Scene& sc, const Eye& eye) {
       counted.blades += static_cast<size_t>(p.blades), counted.triangles += corners / 3;
     }
   }
+  landChanged.clear();
   for (int a : kAll) TyraPs3::unbind(a);
   rsxSetFrequencyDividerOperation(gpu(), 0);
 }
@@ -2076,6 +2190,9 @@ void render(const Scene& sc) {
   for (int k : {kLeaves, kSpecialLeaves}) fragmentSide[k].set("uClear", all);  // mirrors keep every leaf
   drawRound(sc, face, tiles);
   stage("drawing mirrors");
+#ifdef TYRA_XBOX360  // known already, and it tells how much of the water shows
+  if (sc.hide && sc.cull && !hiding.empty() && hidersDrawn()) seen.hidden = &hidden;
+#endif
   drawReflections(sc, seen, viewProj, to, forward, right, up, tanY * aspect, tanY, tiles);
   for (int k : {kLeaves, kSpecialLeaves, kAside}) fragmentSide[k].set("uClear", free_);
   TyraPs3::setSurface(to);
