@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.36.5
+
+- **PS3: games can save again and again.** The console refuses to rename a file onto one that is already there, so a game that keeps its last save as `.old` could save twice and then never again. `rename()` now replaces the old file, as on every other system.
+
 ## 2.36.4
 
 - **Xbox 360: less work for the main processor.** Rings on water are worked out on another processor, one picture late, on a grid of 128 by 128 as on PS3. Square roots use the console's own instruction instead of a long way round.
