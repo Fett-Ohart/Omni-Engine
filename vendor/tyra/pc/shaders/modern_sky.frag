@@ -208,7 +208,7 @@ vec4 ring(vec3 d) {
   if (t < 0.0 || t > 1.0) return vec4(0.0);
   float fine = max(fwidth(t), 0.0005);
   float bands = 0.25 + 0.75 * noise(vec2(t * 17.0, 3.0)) * mix(0.6 + 0.8 * noise(vec2(t * 61.0, 9.0)), 1.0, smoothstep(0.004, 0.02, fine));
-  bands *= 1.0 - 0.9 * smoothstep(0.022, 0.012, abs(t - 0.63));  // the gap
+  bands *= 1.0 - 0.9 * smoothstep(0.022, 0.012, abs(t - 0.63)) * smoothstep(0.012, 0.005, fine);  // the gap, unless it is finer than a dot
   float a = smoothstep(0.0, 0.03 + fine, t) * smoothstep(1.0, 0.97 - fine, t) * bands * smoothstep(0.02, 0.35, d.y);
   return vec4(s.ring.rgb * mix(vec3(1.12, 0.92, 0.80), vec3(0.86, 1.0, 1.16), t), a * s.ring.w);
 }
