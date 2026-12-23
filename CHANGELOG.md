@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.39.0
+
+- **Simpler shapes for what is made of boards and boxes.** `simplerShape()` for Modern games takes `across`: seams and hard edges may then be crossed. A house built board by board is nothing but such edges and hardly got simpler before.
+
 ## 2.38.0
 
 - **PS3: storms.** The dark, torn ceiling of clouds with the gap that light falls through (`Scene::storm`, `gap`), lightning inside it (`flash`), and rings where rain falls on water, the sea and puddles (`rain`) show on PS3 too. Dry days cost what they did. `WANDER_STORM=1,1,0,0.5` shows it.
