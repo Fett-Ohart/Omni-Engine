@@ -1,0 +1,25 @@
+// TyraX PS3 target, the modern look: bumps from a picture, and what smooth and
+// metal things shine back. bumped() of modern_mesh.frag and the end of shade()
+// of modern_common.glsl in the PC build.
+
+// The directions the normal picture runs in, from how it changes across the
+// screen. In metres and pictures these are small numbers: made larger first.
+float3 bumped(float3 n, float3 w, float2 uv, sampler2D bumps, float much) {
+  float3 dx = ddx(w) * 256.0, dy = ddy(w) * 256.0;
+  float2 ux = ddx(uv) * 256.0, uy = ddy(uv) * 256.0;
+  float3 a = cross(dy, n), b = cross(n, dx);
+  float3 t = a * ux.x + b * uy.x, u = a * ux.y + b * uy.y;
+  float big = max(max(dot(t, t), dot(u, u)), 1e-12);
+  float3 k = tex2D(bumps, uv).xyz * 2.0 - 1.0;
+  k.xy *= much * rsqrt(big);
+  return normalize(lerp(normalize(t * k.x - u * k.y + n * k.z), n, uFlat.w * 0.6));
+}
+float3 shine(float3 albedo, float3 n, float3 v, float shadow, float rough, float metal, float3 lamps, float open) {
+  float3 h = normalize(v + uSun.xyz);
+  float k = max(rough * rough, 0.02), nh = saturate(dot(n, h)), q = nh * nh * (k * k - 1.0) + 1.0;
+  float glint = min(k * k / (3.1416 * q * q), 40.0) * saturate(dot(n, uSun.xyz)) * shadow;
+  float3 r = reflect(-v, n), f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metal);
+  float3 f = f0 + (max(float3(1.0 - rough, 1.0 - rough, 1.0 - rough), f0) - f0) * pow(1.0 - saturate(dot(n, v)), 5.0);
+  float3 seen = lerp(uLow.xyz * 1.4, skyAt(float3(r.x, abs(r.y), r.z)), smoothstep(-0.25 - rough, 0.15 + rough, r.y)) * open;
+  return f * (uSunColor.xyz * glint + seen * lerp(0.55, 1.0, metal) + lamps * (1.0 - rough)) * step(rough, 0.97);
+}

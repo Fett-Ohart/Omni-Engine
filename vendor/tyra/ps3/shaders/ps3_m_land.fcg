@@ -1,0 +1,80 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): the land: turf, rock, earth and sand
+// by the ground picture, the slope and the height.
+#include "ps3_modern.cgh"
+#ifdef SPECIAL
+#include "ps3_modern_special.cgh"
+#include "ps3_modern_detail.cgh"
+#endif
+float3 paint(sampler2D from, float2 at) { return lerp(tex2D(from, at).xyz * 2.0, float3(1.0, 1.0, 1.0), uFlat.w * 0.8); }
+void main(FROM_VERTEX, uniform sampler2D uTurf : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1,
+          uniform sampler2D uPatches : TEXUNIT2, uniform sampler2D uRock : TEXUNIT3,
+          uniform sampler2D uEarth : TEXUNIT4, uniform sampler2D uGround : TEXUNIT5, uniform sampler2D uSlabs : TEXUNIT7,
+          uniform float4 uWorld,  // 1 / size of the ground picture, its shift; z: 1 = the land carries it itself; w: how high the sea goes
+          uniform float4 uSea,  // a spot on the line where the sea begins, and the way out from there
+          uniform float4 uYear, out float4 o : COLOR) {
+  float3 n = normalize(normal), v = (uEye.xyz - world.xyz) / world.w;
+  float2 q = world.xz;
+  float2 ground = tex2D(uGround, (q + uWorld.y) * uWorld.x).zw;
+  float2 what = lerp(ground, tint.xy, uWorld.z);  // path, bare rock
+  float4 wide = tex2D(uPatches, q * 0.000328), mid = tex2D(uPatches, q * 0.00422);
+  float small = tex2D(uPatches, q * 0.0141).x, flat = uFlat.w;
+  float k = saturate(wide.x * 1.15 - 0.08 + (mid.y - 0.5) * 0.35);
+  k = lerp(k, 0.30 + 0.28 * smoothstep(0.40, 0.42, k) + 0.28 * smoothstep(0.56, 0.58, k), flat);
+  float3 green = lerp(float3(0.225, 0.345, 0.150), float3(0.410, 0.480, 0.225), k);
+  green *= lerp(float3(1.0, 1.0, 1.0), float3(0.95, 1.05, 0.90), uYear.x);
+  green = lerp(green, float3(0.560, 0.450, 0.230) * (0.75 + 0.55 * k), max(uYear.y * 0.70, uYear.z * 0.62));
+  float3 grass = green * lerp(paint(uTurf, q * 0.5), float3(1.0, 1.0, 1.0), smoothstep(60.0, 260.0, world.w) * 0.6);
+  float steep = max(smoothstep(0.82, 0.68, n.y + (small - 0.5) * 0.14), smoothstep(0.35, 0.65, what.y + (small - 0.5) * 0.35));
+  // Bigger blocks far away, or a mountain turns to gravel.
+  float2 k5 = pow(abs(n.xz), 5.0), side = k5.x > k5.y ? world.zy : world.xy;
+  float3 face = lerp(paint(uRock, world.xy * float2(0.16, -0.16)), paint(uRock, world.zy * float2(0.16, -0.16)), k5.x / (k5.x + k5.y + 0.00001));
+  face = lerp(face, paint(uRock, side * float2(0.035, -0.035)), smoothstep(160.0, 220.0, world.w));
+  float layer = tex2D(uPatches, float2(world.y * 0.30 + small * 1.4, wide.x * 3.0) / 64.0).y;
+  float3 rock = lerp(float3(0.44, 0.41, 0.36), float3(0.60, 0.55, 0.46), layer) * face;
+  rock = lerp(rock, green * 0.92, smoothstep(0.62, 0.80, n.y + (face.y - 1.0) * 0.18) * 0.65);
+  float3 earth = paint(uEarth, q * 0.5);
+  float3 dirt = lerp(float3(0.47, 0.37, 0.24), float3(0.60, 0.50, 0.35), small) * earth;
+  float3 sand = lerp(float3(0.64, 0.57, 0.41), float3(0.74, 0.67, 0.50), small) * lerp(earth, float3(1.0, 1.0, 1.0), 0.5);
+  // A river's bank is dark where the water keeps it wet. A beach reaches
+  // higher, and stays wet as far as the waves come.
+  float over = world.y - uEye.w, past = dot(q - uSea.xy, uSea.zw);
+  float3 bank = lerp(float3(0.58, 0.56, 0.53), float3(1.0, 1.0, 1.0), smoothstep(0.05, 0.55, over + (small - 0.5) * 0.45));
+  float3 beach = lerp(float3(0.74, 0.72, 0.71), float3(1.10, 1.08, 1.02), smoothstep(0.08, 0.32, over / max(uWorld.w, 0.5) + (small - 0.5) * 0.12));
+  sand *= lerp(bank, beach, step(0.001, past));
+  over -= 0.9 * smoothstep(0.0, 60.0, past);
+  // Old flagstones along the busier stretches, sunk in and grown over: how
+  // far from the gap, how bright and whether it is still there, for 16 x 16.
+  float laid = smoothstep(0.46, 0.56, tex2D(uPatches, q * 0.000703 + 0.0781).y) * smoothstep(0.45, 0.8, what.x);
+  float2 bent = float2(tex2D(uPatches, q * 0.0203).y, tex2D(uPatches, q * 0.0203 + 0.1406).y);
+  float3 slab = tex2D(uSlabs, (q * float2(1.25, 1.6) + 0.35 * bent) / 16.0).xyz;
+  float stone = smoothstep(0.07, 0.13, slab.x + (small - 0.5) * 0.05) * step(1.22, slab.z + laid) * smoothstep(140.0, 90.0, world.w) * step(0.001, laid);
+  float3 laidStone = lerp(float3(0.52, 0.48, 0.41), float3(0.68, 0.62, 0.51), slab.y) * lerp(float3(1.0, 1.0, 1.0), paint(uRock, q * 0.35), 0.55);
+  dirt = lerp(lerp(dirt * lerp(1.0, 0.86, step(0.001, laid)), grass, laid * 0.55), laidStone * (0.82 + 0.30 * smoothstep(0.10, 0.30, slab.x)), stone);
+  float3 c = lerp(grass, rock, steep);
+  c = lerp(c, float3(0.86, 0.89, 0.93), smoothstep(88.0, 104.0, world.y + small * 14.0) * smoothstep(0.55, 0.75, n.y));
+  c = lerp(c, sand, smoothstep(0.60, 0.0, over + (small - 0.5) * 0.5));
+  float soft = lerp(0.15, 0.03, flat);
+  float way = smoothstep(0.5 - soft, 0.5 + soft, what.x + (small - 0.5) * 0.35 + (earth.y - 1.0) * 0.12);
+  c = lerp(c, dirt, way);
+  float snow = smoothstep(1.05 - 0.63 * uYear.w, 1.20 - 0.67 * uYear.w, n.y + (mid.y - 0.5) * 0.3) * step(0.01, uYear.w);
+  c = lerp(c, float3(0.74, 0.80, 0.90), snow * (1.0 - 0.55 * what.x));
+#ifdef SPECIAL
+  float day = daylight(world.xyz), open = 0.03 + 0.97 * day, wet = weatherAt(uPatches, world.xyz, n, day).y * (1.0 - snow), rough = 1.0;
+#endif
+  float shadow = sunlight(uShadow, uPatches, near, drift, world.w);
+#ifdef SPECIAL
+  // Rain darkens the ground and lies in the hollows of a path.
+  float low = tex2D(uPatches, q * 0.00703 + 0.2656).x;
+  float pool = smoothstep(0.56, 0.60, low + 0.10 * what.x) * smoothstep(0.25, 0.7, what.x) * smoothstep(0.3, 0.9, wet) * smoothstep(0.97, 0.99, n.y);
+  n = normalize(lerp(n, float3(0.0, 1.0, 0.0), pool));
+  rough = lerp(1.0, 0.06, pool);
+  c = linear_(c) * (1.0 - 0.45 * pool) * (1.0 - 0.30 * wet);
+  float3 seenLamps = lamps * lerp(1.0, uWeather.z, day), albedo = c;
+  shadow *= open;
+  c = shade(albedo, n, v, shadow, 0.0, 0.0, seenLamps, open) + shine(albedo, n, v, shadow, rough, 0.0, seenLamps, open);
+#else
+  c = shade(linear_(c), n, v, shadow, 0.0, 0.0, lamps, 1.0);
+#endif
+  if (air.w < -1.0) discard;
+  o = float4(kept(c * air.w + air.xyz), 0.0);
+}

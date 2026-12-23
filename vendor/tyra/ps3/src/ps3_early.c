@@ -10,6 +10,10 @@
 # kit's own table replaces it. In C, because the kit's header is not C++.
 */
 
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/dirent.h>
 #include <sys/reent.h>
 #include <sys/stat.h>
 #include <sys/syscalls.h>
@@ -40,4 +44,70 @@ __attribute__((constructor(80))) static void earlyLibrary(void) {
   __syscalls.sys_lwmutex_lock_r = takeLock;
   __syscalls.sys_lwmutex_trylock_r = freeLock;
   __syscalls.sys_lwmutex_unlock_r = freeLock;
+}
+
+/* The C library hands every path on as it is, and the system knows no "here":
+ * a path without a slash in front means a file beside the program. */
+static const char* here;
+static struct __syscalls_t asIs;
+typedef char Whole[1024];
+
+static const char* whole(Whole to, const char* path) {
+  if (!path || path[0] == '/' || strchr(path, ':')) return path;
+  while (path[0] == '.' && (path[1] == '/' || !path[1])) path += path[1] ? 2 : 1;
+  const size_t n = strlen(here);
+  if (n + strlen(path) >= sizeof(Whole)) return path;
+  strcat(strcpy(to, here), path);
+  if (!path[0] && n > 1) to[n - 1] = 0; /* "here" itself, without its slash */
+  return to;
+}
+
+static int openHere(struct _reent* r, const char* path, int flags, int mode) {
+  Whole w;
+  return asIs.open_r(r, whole(w, path), flags, mode);
+}
+static int statHere(struct _reent* r, const char* path, struct stat* s) {
+  Whole w;
+  return asIs.stat_r(r, whole(w, path), s);
+}
+static int stat64Here(struct _reent* r, const char* path, struct stat* s) {
+  Whole w;
+  return asIs.stat64_r(r, whole(w, path), s);
+}
+static DIR* opendirHere(struct _reent* r, const char* path) {
+  Whole w;
+  return asIs.opendir_r(r, whole(w, path));
+}
+static int mkdirHere(struct _reent* r, const char* path, mode_t mode) {
+  Whole w;
+  return asIs.mkdir_r(r, whole(w, path), mode);
+}
+static int rmdirHere(struct _reent* r, const char* path) {
+  Whole w;
+  return asIs.rmdir_r(r, whole(w, path));
+}
+/* C's remove() comes here with a folder too. */
+static int unlinkHere(struct _reent* r, const char* path) {
+  Whole w;
+  const char* at = whole(w, path);
+  const int no = asIs.unlink_r(r, at);
+  return no && r->_errno == EISDIR ? asIs.rmdir_r(r, at) : no;
+}
+static int renameHere(struct _reent* r, const char* from, const char* to) {
+  Whole a, b;
+  return asIs.rename_r(r, whole(a, from), whole(b, to));
+}
+
+void tyraPs3OpenHere(const char* folder) {
+  here = folder;
+  if (asIs.open_r) return; /* in place already: only the folder is another */
+  asIs = __syscalls;
+  __syscalls.open_r = openHere;
+  __syscalls.stat_r = statHere;
+  __syscalls.stat64_r = stat64Here;
+  __syscalls.opendir_r = opendirHere;
+  __syscalls.mkdir_r = mkdirHere;
+  __syscalls.rmdir_r = rmdirHere;
+  __syscalls.unlink_r = unlinkHere;
+  __syscalls.rename_r = renameHere;
 }

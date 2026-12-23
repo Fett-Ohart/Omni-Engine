@@ -92,6 +92,7 @@ Environment variables the PC build reads:
 | `TYRA_PC_FULLSCREEN=1` | Full screen on the main monitor at its own resolution (overrides the size above). |
 | `TYRA_PC_TITLE` | Window title (default `TyraX Omni (PC)`). |
 | `TYRA_PC_SCREENSHOT=path.png@N` | Saves frame N (default 120) as a PNG and exits. A `%` in the name (`p%.png@N`) saves every frame up to N, numbered. Frames are counted from the engine's start, so the first ~120 are the start-up banner. |
+| `TYRA_PC_SIMPLER=folder` | Writes every simpler shape for far away that the modern look works out into that folder, for a PS3 build to read ([ps3-target.md](ps3-target.md)). |
 | `TYRA_PC_DEBUG=1` | Prints the first few static-pipeline draws. |
 | `TYRA_PC_BAGDUMP=N` | Prints every static bag drawn in frame N with what it asks of the GS (texture, colours, env mapping, blend, depth, shadow-mask gate) and the dynamic lights it gets. The first thing to read when the PC picture differs from PCSX2. |
 | `TYRA_PC_SAVE_DIR` | Where memory card saves go (default `pc-memcard`). |
@@ -278,7 +279,9 @@ validation layers.
   `hero_walk.glb` and `hero_idle.glb` in the working directory for a rigged
   character. `WANDER_AT="x,z,yaw,pitch"`, `WANDER_DEMO=1`, `WANDER_STEP`
   (seconds a frame), `WANDER_GRASS` (blades), `WANDER_HOUR`, `WANDER_SCALE`,
-  `WANDER_DETAIL`, `WANDER_CULL=0`, `WANDER_READOUT=1` and `WANDER_LOG=1` help
+  `WANDER_SNOW`, `WANDER_WET` (0 to 1), `WANDER_DARK` (metres: the first house
+  becomes a place without daylight), `WANDER_DETAIL`, `WANDER_CULL=0`,
+  `WANDER_READOUT=1` and `WANDER_LOG=1` help
   testing. `WANDER_BENCH=1` walks six times with the savers off and on and
   writes `speed-report.txt` and `speed-frames.csv` (every frame). At start the
   Vulkan build prints the graphics cards, drivers and screen it found.

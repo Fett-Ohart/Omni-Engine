@@ -1,0 +1,45 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): cards of a few painted leaves; uTex is
+// one card's outline, drawn at the start.
+#include "ps3_modern.cgh"
+#ifdef SPECIAL
+#include "ps3_modern_special.cgh"
+#endif
+void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1,
+          uniform sampler2D uPatches : TEXUNIT2, uniform sampler2D uHash : TEXUNIT6,
+          uniform float4 uYear,
+          uniform float4 uClear,  // from the eye to the player, and how wide a way to keep free (Scene::clearView)
+          out float4 o : COLOR) {
+  float2 card = floor(uv);
+  float4 own = tex2Dlod(uHash, float4((card + 0.5) / 256.0, 0.0, 0.0));
+  float one = own.x;
+  if (tex2D(uTex, uv * 0.25).w < 0.5 || own.y < uYear.z) discard;
+  float3 n = normalize(normal), v = (uEye.xyz - world.xyz) / world.w;
+  // Leaves between the eye and the player, or right before the eye, go one by
+  // one; the PC thins them out dot by dot.
+  float3 at = world.xyz - uEye.xyz;
+  float along = dot(at, uClear.xyz) / max(dot(uClear.xyz, uClear.xyz), 0.01);
+  float beside = length(at - uClear.xyz * along) / max(uClear.w * max(along, 0.05), 0.0001);
+  float hides = smoothstep(1.1, 0.8, beside) * smoothstep(0.95, 0.80, along) * step(0.0, along);
+  hides = max(hides, smoothstep(1.0, 0.5, world.w) * step(along, 1.0)) * step(0.001, uClear.w);
+  if (own.z > 1.0 - 0.94 * hides) discard;
+  float3 albedo = linear_(tint.xyz) * lerp(0.85 + 0.3 * one, 1.0, uFlat.w * 0.8);
+  albedo *= lerp(float3(1.0, 1.0, 1.0), float3(1.02, 1.18, 0.80), uYear.x);
+  float4 place = tex2D(uPatches, world.xz * 0.0012);
+  float3 leaf = lerp(float3(0.78, 0.60, 0.16), float3(0.80, 0.33, 0.12), saturate(place.y * 1.5 - 0.35 + (own.z - 0.5) * 0.35));
+  float turn = saturate(uYear.y * 1.9 - place.x * 0.6 - own.w * 0.35);
+  albedo = lerp(albedo, linear_(leaf) * clamp(albedo.y * 5.0, 0.6, 1.4), turn);
+  float open = 1.0;
+#ifdef SPECIAL
+  float day = daylight(world.xyz);
+  open = 0.03 + 0.97 * day;
+  float2 weather = weatherAt(uPatches, world.xyz, n, day);
+  albedo = lerp(albedo, snowColor(uPatches, world.xyz), weather.x) * (1.0 - 0.45 * weather.y);
+#endif
+  float shadow = sunlight(uShadow, uPatches, near, drift, world.w) * open;
+  float3 c = shade(albedo, n, v, shadow, 0.45, 0.0, lamps
+#ifdef SPECIAL
+    * lerp(1.0, uWeather.z, day)
+#endif
+    , open);
+  o = float4(kept(c * air.w + air.xyz), 0.0);
+}

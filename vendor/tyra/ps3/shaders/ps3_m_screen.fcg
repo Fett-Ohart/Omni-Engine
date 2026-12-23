@@ -1,0 +1,8 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): letters, plain shapes (u below 0) and
+// pictures (u from 2 on, or 4 for sharp ones), as in vendor/tyra/pc/shaders/modern_screen.frag.
+void main(float2 uv : TEXCOORD0, float4 tint : TEXCOORD1, uniform sampler2D uTex : TEXUNIT0, out float4 o : COLOR) {
+  float pic = step(1.5, uv.x);
+  float4 t = tex2D(uTex, float2(uv.x - 2.0 * pic - 2.0 * step(3.5, uv.x), uv.y));
+  float ink = uv.x < 0.0 ? 1.0 : t.w;
+  o = lerp(float4(tint.xyz, tint.w * ink), tint * t, pic);
+}

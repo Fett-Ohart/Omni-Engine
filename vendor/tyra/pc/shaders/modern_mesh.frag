@@ -315,7 +315,7 @@ void main() {
   }
   if (MATERIAL == 3) {  // water
     if (inHull(vWorld)) discard;
-    if (vColor.g > 0.5) {  // something dark just under the surface, soft towards its rim
+    if (vColor.g > 0.5 && vColor.r < 0.5) {  // something dark just under the surface, soft towards its rim
       float deep = 0.62 * smoothstep(0.0, 0.8, vColor.b);
       outColor = vec4(air(vec3(0.004, 0.030, 0.045), vWorld) * deep, deep);
       return;

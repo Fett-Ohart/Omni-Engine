@@ -1,0 +1,24 @@
+// TyraX PS3 target, the modern look: vendor/tyra/pc/shaders/modern_corner.frag at half size:
+// how much sky lies between a spot and the sun on the picture (green).
+#include "ps3_modern_finish.cgh"
+uniform float4 uSize;  // dots across and down, and one over them
+uniform float4 uRays;  // where the sun is, 0..1, and its strength
+#define RAY(i)                                                                   \
+  {                                                                              \
+    float t = ((i) + turn) / 14.0;                                               \
+    float2 at = uv + to * t;                                                     \
+    float2 in_ = step(abs(at - 0.5), float2(0.5, 0.5));                          \
+    rays += step(nearness(uDepth, at), 0.00001) * in_.x * in_.y * (1.0 - t * 0.5); \
+  }
+void main(float2 uv : TEXCOORD0, uniform sampler2D uDepth : TEXUNIT0, out float4 o : COLOR) {
+  float2 cell = floor(frac(uv * uSize.xy * 0.25) * 4.0);
+  float turn = frac(cell.x * 1.75 + cell.y * 0.625);
+  float2 to = uRays.xy - uv;
+  to *= min(1.0, 0.55 / max(length(to), 0.0001));
+  float rays = 0.0;
+  RAY(0.0) RAY(1.0) RAY(2.0) RAY(3.0) RAY(4.0) RAY(5.0) RAY(6.0)
+  RAY(7.0) RAY(8.0) RAY(9.0) RAY(10.0) RAY(11.0) RAY(12.0) RAY(13.0)
+  float near = 1.0 - smoothstep(0.0, 0.95, distance(uRays.xy, uv));
+  rays *= near * near * uRays.z / 10.5;
+  o = float4(0.0, rays, 0.0, 0.0);
+}

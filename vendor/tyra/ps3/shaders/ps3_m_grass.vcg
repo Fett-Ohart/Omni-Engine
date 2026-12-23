@@ -1,0 +1,53 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): blades of grass, thought
+// up in patches by the processors (ps3_modern_grass.hpp); their corners are made,
+// swayed and thinned here.
+#include "ps3_modern_air.cgh"
+void main(float4 aFoot : POSITION,     // from the patch's middle; w: a number of its own, 0..1
+          float4 aShape : TEXCOORD0,   // which way it is wide, x and z; how tall; how it curls
+          float4 aLow : COLOR0, float4 aTip : TEXCOORD2,  // w: how wide; which flower
+          float4 aLand : NORMAL,       // w: how much snow lies on it
+          float4 aCorner : TEXCOORD1,  // up, sideways, up on a flower, a flower's head
+          uniform float4 uBlade,       // how wide the widest is, how flat the colours are
+          uniform float4 uAt,       // the patch's corner; w: where a ring of tufts begins, 0 = the blades near by
+          uniform float4 uView[4], uniform float4 uWind,
+          uniform float4 uPlayer,   // w: 1 / how far grass reaches
+          uniform float4 uNear[3], uniform float4 uDrift, uniform float4 uEye,
+          uniform float4 uSun, uniform float4 uSunColor, uniform float4 uTop, uniform float4 uHorizon,
+          uniform float4 uKind,
+          out float4 oPos : POSITION, out float4 oWorld : TEXCOORD0, out float3 oNormal : TEXCOORD1,
+          out float4 oColor : TEXCOORD3, out float4 oNear : TEXCOORD4, out float4 oDrift : TEXCOORD5,
+          out float4 oAir : TEXCOORD6) {
+  // Which corner this is.
+  float bloom = step(0.1, aTip.w), head = bloom * aCorner.w, side = aCorner.y, tall = aShape.z * 2.0;
+  float up = lerp(aCorner.x, aCorner.z, bloom), high = up * tall, bent = up * high;
+  float wide = lerp(aLow.w * uBlade.x, 0.004 + 0.018 * aCorner.w, bloom);
+  float2 way = aShape.xy;
+  // Sixteenths of a sixteen-bit number's range are metres.
+  float3 low = aFoot.xyz * 16.0 + uAt.xyz, w = low;
+  w.xz += way * (side * wide) + way.yx * (aShape.w * bent);
+  w.y += high;
+  float2 foot = low.xz, off = foot - uPlayer.xz;
+  float away = length(off), t = uWind.w;
+  float grow = smoothstep(1.0, 0.72, away * uPlayer.w) *
+               lerp(1.0, smoothstep(uAt.w * 0.72, uAt.w * 0.98 + 0.001, away), step(0.001, uAt.w));
+  grow *= smoothstep(0.8, 2.0, length(float3(foot.x, w.y, foot.y) - uEye.xyz));
+  float gust = saturate(0.35 + 0.35 * sin(foot.x * 0.16 - t * 1.05) + 0.35 * sin(foot.y * 0.13 + foot.x * 0.07 - t * 0.8));
+  gust = gust * gust * (3.0 - 2.0 * gust);
+  float push = smoothstep(0.75, 0.1, away);
+  float2 bend = uWind.xz * (0.12 + 0.75 * gust + 0.10 * sin(t * 4.0 + aFoot.w * 20.0) * gust) + off / max(away, 0.05) * push * 1.3;
+  w.xz += bend * bent * grow;
+  w.y -= high * (1.0 - grow * (1.0 - 0.45 * push) * (1.0 - 0.22 * gust));
+  float4 p = float4(w, 1.0);
+  oPos = float4(dot(uView[0], p), dot(uView[1], p), dot(uView[2], p), dot(uView[3], p));
+  oWorld = float4(w, length(w - uEye.xyz));
+  float tilt = 0.12 * (1.0 - uBlade.y) * side;
+  oNormal = aLand.xyz * 2.0 - 1.0 + float3(way.y * tilt, 0.0, -way.x * tilt);
+  float3 color = lerp(lerp(aLow.xyz, aTip.xyz, up), float3(0.74, 0.80, 0.90), aLand.w * lerp(0.75, 0.25, up));
+  float3 petal = lerp(lerp(float3(0.95, 0.93, 0.88), float3(0.96, 0.76, 0.22), step(0.5, aTip.w)), float3(0.56, 0.52, 0.92), step(0.8, aTip.w));
+  float top = lerp(up, 0.7, uBlade.y);
+  oColor = float4(lerp(color, petal, head) * (1.0 + 0.14 * gust * top), top);
+  p.y += 0.05;
+  oNear = float4(dot(uNear[0], p), dot(uNear[1], p), dot(uNear[2], p), 1.0);
+  oDrift = driftTo(w, uDrift);
+  oAir = airTo(w, uEye.xyz, uSun.xyz, uSunColor.xyz, uTop, uHorizon.xyz, uKind);
+}

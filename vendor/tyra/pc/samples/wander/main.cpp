@@ -99,6 +99,9 @@ class Wander : public Tyra::Game {
     if (const char* s = std::getenv("WANDER_SCALE")) scale = std::strtof(s, nullptr);
     if (const char* s = std::getenv("WANDER_DETAIL")) detail = std::strtof(s, nullptr);
     if (const char* s = std::getenv("WANDER_CULL")) cull = std::atoi(s) != 0;
+    if (const char* s = std::getenv("WANDER_SNOW")) snow = std::strtof(s, nullptr);
+    if (const char* s = std::getenv("WANDER_WET")) wet = std::strtof(s, nullptr);
+    if (const char* s = std::getenv("WANDER_DARK")) shut = std::strtof(s, nullptr);  // metres past the first house's walls
     if (const char* s = std::getenv("WANDER_READOUT")) readout = std::atoi(s) != 0;
     if (const char* s = std::getenv("WANDER_BENCH")) bench = std::atoi(s);
     if (!bench && !std::getenv("TYRA_PC_SCREENSHOT")) BootAnimation::play(engine);
@@ -232,6 +235,15 @@ class Wander : public Tyra::Game {
     s.renderScale = scale;
     s.detail = detail;
     s.cull = cull;
+    s.snow = snow, s.wet = wet;
+    if (shut > 0) {  // the first house is a room without daylight, with a lamp of its own
+      const Solid& h = houses.front();
+      const float middle = floorAt(h.x, h.z) + 1.5F, reach = std::max(h.hx, h.hz) + shut;
+      s.dark = {h.x, middle, h.z, reach, 1};
+      s.lamps.insert(s.lamps.end(), {h.x + std::sin(camYaw) * -(reach - 1), middle, h.z - std::cos(camYaw) * (reach - 1), 7});
+    }
+    if (snow > 0 || wet > 0)
+      for (const Solid& h : houses) s.roofs.insert(s.roofs.end(), {h.x, h.z, h.hx, h.hz, h.turn, floorAt(h.x, h.z) + 2.6F});
     if (readout || bench) showReadout(now);
 
     static Tyra::Vec4 eye(0, 0, 10), at(0, 0, 0);
@@ -262,7 +274,7 @@ class Wander : public Tyra::Game {
   int mouseSettle = 15;
   double mx = 0, my = 0, last = 0, fpsFrom = 0;
   static constexpr float kDaySeconds = 24 * 60;  // a day lasts 24 minutes
-  float hour = 15, scale = 0, detail = 1;
+  float hour = 15, scale = 0, detail = 1, snow = 0, wet = 0, shut = 0;
   bool cull = true, readout = false;
   std::map<int, bool> held;
   std::vector<float> lamps;
@@ -516,9 +528,13 @@ class Wander : public Tyra::Game {
       }
     Shape w;
     const float deep[3] = {1, 0, 0};  // red: how deep; green would be a dark patch under it (pc_modern.hpp)
-    const uint32_t base = 0;
-    for (int k = 0; k < 4; k++) w.vert({k == 1 || k == 2 ? 512.0F : -512.0F, 0.35F, k > 1 ? 512.0F : -512.0F}, {0, 1, 0}, 0, 0, deep);
-    for (uint32_t k : {0u, 1u, 2u, 0u, 2u, 3u}) w.i.push_back(base + k);
+    // In pieces of 32 metres: a console works out the air for each corner.
+    constexpr uint32_t kSide = 32;
+    for (uint32_t k = 0; k < (kSide + 1) * (kSide + 1); k++)
+      w.vert({static_cast<float>(k % (kSide + 1)) * 32 - 512, 0.35F, static_cast<float>(k / (kSide + 1)) * 32 - 512}, {0, 1, 0}, 0, 0, deep);
+    for (uint32_t z = 0; z < kSide; z++)
+      for (uint32_t x = 0; x < kSide; x++)
+        for (uint32_t q : {0u, 1u, kSide + 2, 0u, kSide + 2, kSide + 1}) w.i.push_back(z * (kSide + 1) + x + q);
     addMesh(w, {place(0, 0, 0, 0, 1)}, M::Material::Water, 0, false);
   }
 

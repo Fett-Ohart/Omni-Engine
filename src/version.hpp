@@ -5620,8 +5620,12 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 31
+#define TYRAX_VERSION_MINOR 32
 #define TYRAX_VERSION_PATCH 0
+// 2.32.0 (Omni): the Modern path runs on PS3 (vendor/tyra/ps3/src/ps3_modern.cpp),
+// with grass and people's joints on the SPUs. PS3 programs have real threads,
+// futures and folders. M::Crowd moves many bodies at once, on PC too. Classic
+// games and PS2, Xbox and PC builds come out as before. No format change.
 // 2.31.0 (Omni): the Modern path on PC grows again - windows that are glass by
 // day, running water, lakes at any height, painted skies, fur, made-up pictures,
 // boats that stay dry, a sound mixer with places - and costs less. All of it is

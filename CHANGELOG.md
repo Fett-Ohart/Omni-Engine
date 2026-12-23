@@ -13,8 +13,15 @@ under it as that release's notes, and the release's own page carries the date.
 - **No stop after the start animation.** A Modern game can build its shaders while the animation plays (`warmUp`), so the first picture no longer stands still.
 - **Smoother or faster edges, while playing.** A Modern game can choose 1, 2, 4 or 8 samples for its edges and change that at any time (`Scene::edges`), without a pause while the shaders are built.
 - **No more lost sounds on PC.** A sound played from a script or a flow graph without a priority or a fixed channel was never heard on PC, because every voice looked busy. It plays now, as on PS2; a game may sound fuller than before.
-- The river in the `wander` sample is water again, not dark glass.
 - **Mud, dust and dirt.** In a Modern game long rain can turn paths to mud with puddles that stay, and a dry spell can leave pale dust (`Scene::mud`, `Scene::parched`). People can carry mud, soot and blood on each part of the body (`addSkin`, `Draw::dirty`). Off unless a game asks for it.
+
+## 2.32.0
+
+- **The Modern look on PS3 (experiment).** Programs made for the Modern look can be built for PlayStation 3: sun with shadows, day and night, grass, water, a moving sea, mirrors, painted skies, weather, lamps, fog, glow and outlines. It has only been run in an emulator, never on a real PS3; what is still missing is listed in [docs/ps3-target.md](docs/ps3-target.md#the-modern-look).
+- **The PS3's small processors help.** Grass and people's joints are worked out by the SPUs, and a program can hand them jobs of its own ([docs/ps3-target.md](docs/ps3-target.md#the-spus)).
+- **Many people at once.** A Modern game can move a crowd of bodies through two mixed moves with one call (`Crowd::add`), on PC and PS3.
+- Water without colours of its own shows again in a Modern game on PC: it was taken for the shade of a fish.
+- PS3 programs can use C++ threads, locks, futures and folders.
 
 ## 2.31.0
 
