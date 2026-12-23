@@ -73,7 +73,8 @@ void main() {
   vec2 bend = dir.yx * (0.25 + 0.45 * r3) + lean;
   // Blades lean away from whoever walks through them.
   vec2 off = xz - s.player.xz;
-  float push = smoothstep(0.75, 0.1, length(off));
+  // In natural land only right at the feet, so that one stands in it, not on it.
+  float push = smoothstep(mix(0.75, 0.42, s.natural.x), 0.1, length(off)) * mix(1.0, 0.65, s.natural.x);
   bend += normalize(off + 0.001) * push * 1.3;
   vec3 w = vec3(xz.x, g.x - 0.02, xz.y);
   // Flowers grow in company: a thin stem with a small wide head.
