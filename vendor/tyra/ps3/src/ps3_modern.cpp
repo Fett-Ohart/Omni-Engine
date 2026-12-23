@@ -1349,9 +1349,11 @@ int addSkin(const float* m, int count, const float* dirt) {
     for (int j = 0; j < count; j++) all += std::clamp(dirt[j * 4], 0.0F, 1.0F);
     muddyJoints[first] = 1.2F * all / static_cast<float>(std::max(count, 1));
   }
-  for (int j = 0; j < count; j++, m += 16)
-    for (int r = 0; r < 3; r++)
-      for (int c = 0; c < 4; c++) joints.push_back(m[c * 4 + r]);
+  // Room for all of them at once: asking for each number costs more than copying it.
+  joints.resize(joints.size() + static_cast<size_t>(std::max(count, 0)) * 12);
+  float* to = joints.data() + static_cast<size_t>(first) * 12;
+  for (int j = 0; j < count; j++, m += 16, to += 12)
+    for (int r = 0; r < 3; r++) to[r * 4] = m[r], to[r * 4 + 1] = m[4 + r], to[r * 4 + 2] = m[8 + r], to[r * 4 + 3] = m[12 + r];
   return first;
 }
 int Crowd::add(const Bones& bones, const Move& one, const Move& two, Doing* bodies, int many, float dt, float faster) {

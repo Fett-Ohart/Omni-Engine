@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.41.3
+
+- **PS3 and Xbox 360: many people at once cost the processor less.** The joints of each body are taken over in one piece (`addSkin()`), not number by number.
+
 ## 2.41.2
 
 - **PS3: finding room in graphics memory no longer reads graphics memory.** The console's kit keeps its list of free places inside the graphics chip's memory, where the main processor reads very slowly. The engine keeps that list in main memory now, and knows at once when nothing fits.
