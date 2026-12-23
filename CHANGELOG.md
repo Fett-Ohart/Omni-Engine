@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.41.0
+
+- **PS3: simpler shapes for far away hardly take memory.** In a Modern game they were copies of their own; now they are drawn with the corners of the full shape and only bring a short list. The picture is the same. Make the full shape first (`makeMesh()`), then the simpler ones.
+
 ## 2.40.0
 
 - **A project's own VU programs work on every system.** What a project writes for the PS2's vector units (`src/vu/`, `src/vu0/`, *Tools > VU Programs*) now runs on PC, Xbox, Xbox 360 and PS3 too, from the same C++. Before, such a project could be built for the PS2 only. On a PS3 the SPUs do the work.

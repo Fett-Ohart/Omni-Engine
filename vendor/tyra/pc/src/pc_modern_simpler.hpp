@@ -72,9 +72,9 @@ inline bool readSimpler(const std::string& file, size_t corners, size_t most, st
   return fine;
 }
 
-// False when it would save less than a quarter.
+// False when it would save less than a quarter. `which`: which of v's corners are left.
 inline bool simpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most,
-                    std::vector<Vertex>& outV, std::vector<uint32_t>& outI) {
+                    std::vector<Vertex>& outV, std::vector<uint32_t>& outI, std::vector<uint32_t>* which = nullptr) {
 #ifdef TYRA_PC_SIMPLER
   if (i.size() < 192) return false;
 #if defined(TYRA_PS3) || defined(TYRA_XBOX360)
@@ -110,10 +110,14 @@ inline bool simpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i
   for (const uint32_t k : outI)
     if (at[k] == ~0U) at[k] = many++;
   outV.resize(many);  // at once: a list that grows needs three times its room
+  if (which) {
+    which->resize(many);
+    for (const uint32_t k : outI) (*which)[at[k]] = k;
+  }
   for (uint32_t& k : outI) outV[at[k]] = v[k], k = at[k];
   return true;
 #else
-  (void)v, (void)i, (void)part, (void)most, (void)outV, (void)outI;
+  (void)v, (void)i, (void)part, (void)most, (void)outV, (void)outI, (void)which;
   return false;
 #endif
 }

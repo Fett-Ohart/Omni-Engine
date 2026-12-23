@@ -28,6 +28,7 @@
 #include <cstring>
 #include <string>
 #include <map>
+#include <mutex>
 #include <vector>
 
 #include "pc_internal.hpp"
@@ -422,6 +423,12 @@ struct Mesh {
   bool stand = false;  // a far tree's flat stand-in (makeStandIn)
   u32 stiff = 0;    // so many corners, all on the first joint: `skin` is only made when it is drawn on one
   int rest = -1, restFrom = 0;  // with more joints than fit at once: the mesh that goes on, and its first joint
+  // ps3_modern_share.hpp: a simpler shape has only a list of its own.
+  int from = -1;        // whose corners it is drawn with; its `vertices` then stay empty
+  bool lent = false;    // `skin` is that one's too
+  bool jointed = false;  // `skin` came with the shape
+  u32 users = 0, corners = 0;  // who is drawn with its corners, and how many there are
+  u64 key = 0;          // what the corners are; 0: nobody can share them
 };
 // The chip's room for them, three numbers of four each.
 #ifdef TYRA_XBOX360
@@ -468,6 +475,7 @@ bool alikeCorners(const std::vector<Vertex>& v, std::vector<u32>& first, std::ve
   first = {}, now = {};
   return false;
 }
+#include "ps3_modern_share.hpp"
 Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   Mesh m;
   if (v.empty() || i.empty()) return m;
@@ -488,6 +496,7 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   m.facing = {v[0].normal[0], v[0].normal[1], v[0].normal[2]}, m.flat = true;
   for (const Vertex& q : v) m.flat = m.flat && dot(m.facing, {q.normal[0], q.normal[1], q.normal[2]}) > 0.9999F * dot(m.facing, m.facing);
   if (m.flat && m.facing.y > 0.99F && m.half.y < 0.01F && m.radius > 4) m.parts = partsOf(m, v, i);
+  if (shareCorners(m, v, i, stiff, skinned)) return m;
   std::vector<u32> first, now;
   const bool fewer = v.size() >= 16384 && alikeCorners(v, first, now);
   const size_t corners = fewer ? first.size() : v.size();
@@ -512,7 +521,8 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
     if (ix) TyraPs3::freeRoom(ix);
     return m;
   }
-  m.vertices = to, m.indices = ix, m.count = static_cast<u32>(i.size());
+  m.vertices = to, m.indices = ix, m.count = static_cast<u32>(i.size()), m.corners = static_cast<u32>(corners);
+  if (fewer) m.key = 0;
   for (size_t at = 0; at < corners; at++) {
     const Vertex& q = corner(at);
     CardVertex c;
@@ -544,7 +554,7 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   if (stiff && !skinned) m.stiff = static_cast<u32>(corners);
   if (skinned) {
     auto* s = static_cast<u8*>(cardMemory(static_cast<u32>(corners * 8), &m.skinOffset));
-    m.skin = s;
+    m.skin = s, m.jointed = s != nullptr;
     if (s)
       for (size_t at = 0; at < corners; at++) {
         const Vertex& q = corner(at);
@@ -556,7 +566,12 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   }
   return m;
 }
-void dropMesh(Mesh& m) { letGo(m.vertices), letGo(m.indices), letGo(m.skin), letGo(m.orders), m = {}; }
+void dropMesh(Mesh& m) {
+  handOver(m);
+  letGo(m.vertices), letGo(m.indices), letGo(m.orders);
+  if (!m.lent) letGo(m.skin);
+  m = {};
+}
 #ifndef TYRA_XBOX360
 /** While a game loads, shapes often find the chip's memory full and stay in main
  * memory. Once there is room again they move over, some with each picture. What
@@ -580,7 +595,8 @@ void moveHome(float frameMs) {
   for (u32 k = 0; k < kLooks && k < meshes.size() && moved < most; k++) {
     next = (next + 1) % meshes.size();
     Mesh& m = meshes[next];
-    move(m.vertices, m.vertexOffset), move(m.skin, m.skinOffset);
+    if (move(m.vertices, m.vertexOffset) && m.users) tellUsers(static_cast<int>(next));
+    if (!m.lent && move(m.skin, m.skinOffset) && m.users) tellUsers(static_cast<int>(next));
     if (move(m.indices, m.indexOffset)) letGo(m.orders), m.orders = nullptr, writeOrders(m);
     else if (m.orders) {
       u32 at = m.ordersAt | 0x80000000U;
@@ -733,13 +749,14 @@ void tellMemory() {
   for (const auto& [size, s] : sizes) most.push_back({s.second, {s.first, size.first}});
   std::sort(most.rbegin(), most.rend());
   for (size_t k = 0; k < most.size() && k < 8; k++) std::printf("%s%d of %d wide %.1f", k ? ", " : " (", most[k].second.first, most[k].second.second, most[k].first / mega);
-  u32 corners = 0, indices = 0, skins = 0, orders = 0;
+  u32 corners = 0, indices = 0, skins = 0, orders = 0, shared = 0;
   many = 0;
   std::vector<std::pair<u32, size_t>> heavy;
   for (size_t k = 0; k < meshes.size(); k++) {
     const Mesh& m = meshes[k];
-    const u32 v = TyraPs3::roomBytes(m.vertices), i = TyraPs3::roomBytes(m.indices), s = TyraPs3::roomBytes(m.skin);
-    if (v) heavy.push_back({v + i + s, k}), many++;
+    const u32 v = TyraPs3::roomBytes(m.vertices), i = TyraPs3::roomBytes(m.indices), s = m.lent ? 0 : TyraPs3::roomBytes(m.skin);
+    if (i) heavy.push_back({v + i + s, k}), many++;
+    if (m.from >= 0) shared += m.corners * ((m.small ? sizeof(SmallVertex) : sizeof(CardVertex)) + (m.lent ? 8 : 0));
     corners += v, indices += i, skins += s, orders += TyraPs3::roomBytes(m.orders);
   }
   std::sort(heavy.rbegin(), heavy.rend());
@@ -748,7 +765,7 @@ void tellMemory() {
   u32 grass = 0;
   for (const GrassRing& r : grassRings)
     for (const GrassPatch& p : r.patches) grass += TyraPs3::roomBytes(p.memory);
-  std::printf("); grass %.1f MB; on its way out %.1f MB\n", grass / mega, [] {
+  std::printf("); without sharing corners %.1f MB more; grass %.1f MB; on its way out %.1f MB\n", shared / mega, grass / mega, [] {
     u32 n = 0;
     for (const Gone& g : gone) n += TyraPs3::roomBytes(g.memory);
     return n / 1048576.0;
@@ -1025,12 +1042,12 @@ void setMesh(int mesh, const std::vector<Vertex>& v, const std::vector<uint32_t>
   meshes[mesh] = upload(v, i);
 }
 bool simplerShape(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, std::vector<Vertex>& outV, std::vector<uint32_t>& outI) {
-  return simpler(v, i, part, most, outV, outI);
+  return simplerOf(v, i, part, most, outV, outI);
 }
 int makeSimpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most) {
   std::vector<Vertex> fewV;
   std::vector<uint32_t> fewI;
-  return simpler(v, i, part, most, fewV, fewI) ? makeMesh(fewV, fewI) : -1;
+  return simplerOf(v, i, part, most, fewV, fewI) ? makeMesh(fewV, fewI) : -1;
 }
 int makeCard() {
   std::vector<Vertex> v(4);

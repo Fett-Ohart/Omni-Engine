@@ -280,6 +280,10 @@ What is done another way than on the PC, because the graphics chip is of 2005:
   too). The normal is one number of three parts (11, 11 and 10 bits). Which joints it hangs on is kept only for shapes that
   are drawn on joints. A shape with more than 60 joints, such as a large flag,
   is drawn in parts (`takeApart`): the chip has room for no more at once.
+- A simpler shape for far away (`simplerShape()`) is drawn with the corners of
+  the shape it came from and only has a list of its own, and shapes with the
+  same corners have them once (`ps3_modern_share.hpp`). A game does nothing for
+  it, except that the full shape comes to `makeMesh()` before the simpler ones.
 - A shape that finds the chip's own memory full stays in main memory, in blocks
   of 8 MB lent to the chip (`room()`). `moveHome` in `ps3_modern.cpp` looks at
   some shapes with each picture and moves a megabyte or more of them over while
