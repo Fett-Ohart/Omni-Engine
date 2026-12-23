@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.36.6
+
+- **Xbox 360 and PS3: clean edges in lit fog.** A dark post in front of fog with lamplight in it had glowing steps along its edges. On Xbox 360 they are gone, on PS3 the glow is; its light and shade are still enlarged without looking for edges, which would cost it time.
+
 ## 2.36.4
 
 - **Xbox 360: less work for the main processor.** Rings on water are worked out on another processor, one picture late, on a grid of 128 by 128 as on PS3. Square roots use the console's own instruction instead of a long way round.
