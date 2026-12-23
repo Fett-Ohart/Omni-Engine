@@ -34,7 +34,8 @@ PS3 yet**.
 | Hardware shadow, two controllers | not tried | |
 | A `.pkg` to install | installed and run in RPCS3, never on a real console | made by PSL1GHT's own tools |
 | iop-compute and vu-lab | do not build | they are about the PS2's own extra processors |
-| The SPUs | not written | |
+| The Modern look ([below](#the-modern-look)) | yes | drawn like the PC's; the list below says what is missing |
+| The SPUs ([below](#the-spus)) | yes | grass and moving people; Modern only so far |
 
 ## Building
 
@@ -115,6 +116,9 @@ stand-in that touches no window, graphics card or thread library is reused.
 | `vendor/tyra/ps3/shaders/` | Cg programs, compiled at build time by PSL1GHT's own `rsx-cgc` (NVIDIA's discontinued compiler is not needed) and linked in. |
 | `vendor/tyra/ps3/shim/` | What the kit's libraries lack: `std::mutex`, `std::condition_variable`, `nanosleep`, `aligned_alloc`, `getcwd`, a few header names. |
 | `vendor/tyra/ps3/cmake/ps2_registers.cmake` | Copies ps2sdk's register headers with each hardware address turned into a place in an ordinary array. |
+| `vendor/tyra/ps3/src/ps3_modern*`, `shaders/ps3_m*` | The Modern look. |
+| `vendor/tyra/ps3/src/ps3_spu.*`, `vendor/tyra/ps3/spu/` | Work for the SPUs. |
+| `vendor/tyra/ps3/src/ps3_threads.cpp` | What `std::thread` and its relatives stand on. |
 | Shared with PC | `pc_audio.cpp` (the mixer; the sound port is ours), `pc_memcard.cpp`, `ps2sdk_stubs.cpp`, `disc_map_pc.cpp`, `vu0_raytracer_pc.cpp`, `pc_postfx.hpp` (what the screen effects draw), `pc/shim/`. |
 
 ## What is different on this console
@@ -134,12 +138,20 @@ stand-in that touches no window, graphics card or thread library is reused.
   graphics chip's stop mark on by the size of its own command, from wherever
   it was. With unsent commands before it, the chip runs past the end into old
   ones: `rsxFlushBuffer` first (`TyraPs3::present`).
+- **The system's way of going round the command buffer doesn't know calls.** It
+  asks where the chip is reading to see whether the next piece is free, and
+  takes a chip that is away at orders written ahead of time for one that is
+  done. In a picture with more than 4 MB of orders it then wrote over some that
+  were still to be read. `nextPiece` in `src/ps3_gpu.cpp` replaces it: each
+  piece begins by writing its number where the processor can see it.
 - **The kit's own start-up order matters.** libstdc++ opens `std::cout` before
   the kit has filled newlib's table of system calls, and the program stops
   before `main`. `src/ps3_early.c` fills it first.
 - **The compiler thinks there is one thread.** GCC's homebrew build has no
-  `std::thread`, and `shared_ptr` counts without atomics: do not share one
-  between threads.
+  `std::thread`. `shim/bits/gthr-default.h` and `src/ps3_threads.cpp` put
+  `std::thread`, `std::mutex`, `std::condition_variable` and `std::future` back
+  on the system's own calls; a program that throws in several threads at once
+  needs the linker's `--wrap=_Unwind_Find_FDE`, which `engine.cmake` gives it.
 - **Fragment constants are slow on the RSX** (they are patched into the
   program), so everything a pixel needs is an interpolant, and each kind of bag
   has a program of its own instead of one program with switches.
@@ -148,8 +160,12 @@ stand-in that touches no window, graphics card or thread library is reused.
   on that. Do not open relative paths directly.
 - **Memory** is 256 MB for the program and 256 MB for the graphics chip, and
   the main thread's stack is 1 MB at most.
-- **The six small processors (SPUs) are not used.** Skinning and sound mixing
-  would be the first things to move there.
+- **`printf` knows no `%zu`.** The kit's C library is older than it, and what
+  follows is read from the wrong place. `engine.cmake` wraps `printf` and its
+  relatives so that `z`, `t` and `j` work.
+- **A large program needs `-mminimal-toc`** (programs built with
+  `TYRA_PS3_APP` get it): the table every function finds its numbers in ends at
+  64 KB, and past that the kit's own library reads somebody else's.
 
 ### Smoother edges and leaves
 
@@ -169,6 +185,196 @@ the solid part first, keeping its depth, then the soft edge without depth where
 nothing solid is in front. In one go the edge mixes with the sky and hides the
 tree drawn there later, which leaves a line of sky round every leaf; the PS2, PC
 and Xbox do that.
+
+## The Modern look
+
+`vendor/tyra/ps3/src/ps3_modern.cpp` answers the calls of
+`vendor/tyra/pc/src/pc_modern.hpp` ([modern-view.md](modern-view.md)), so a
+Modern program is built for the PS3 from the same sources: `omni-ps3-wander`
+(the valley walk) is the PC's sample, and `-DTYRA_PS3_APP=<folder>` builds a
+program kept elsewhere from its `CMakeLists.txt`. The numbers of the look are
+the PC shaders'; change both.
+
+There: the sun with three shadow maps, day and night, cel shading, painted
+unevenness, shine, bumps and glow from pictures, people with joints, leaves,
+land with paint, grass, water, brooks and falls (`Material::Stream`), the
+moving sea and its beaches, lamps, fog, clouds, painted skies, stars and two
+moons, panes and bottles (`Material::Clear`), mirrors, doorways and what still
+water shows (`Scene::mirrors`), leaves that make way for the player (one by one), simpler shapes further away, soft
+shade in corners, sun rays, beams, glow, outlines, places without daylight,
+snow, wet ground and moss, old flagstones on paths, soft cards
+(`Material::Haze`: smoke, sparks, drops, prints, leaves), grading, text and
+flat pictures, and Sharp Enough. Pictures packed as BC1 and BC3 are the chip's
+own DXT1 and DXT5; BC7 blocks are put into those when they are loaded.
+
+Not there yet: hiders, windows that are glass by day, fur, `Draw::aside`,
+dry boats, rings that turn back at the shore,
+`Scene::around`, falling rain, slow changes from one shape to
+the next, lamp shadows and beams, light bouncing off the ground, lens effects,
+mud and wet fur.
+
+What is done another way than on the PC, because the graphics chip is of 2005:
+
+- The PC's card thinks up every blade of grass in every picture. Here blades
+  are grown once, in square patches that stay where they are, and the chip
+  makes their corners and sways them (`ps3_modern_grass.hpp`, `spu/grass.h`).
+  A blade is stored once, in 28 bytes: the chip's frequency dividers hand it to
+  each of its three or seven corners, and a list of corners to every blade.
+- What the processors write for each picture (`TyraPs3::stream`) starts with
+  1.5 MB for each of the two pictures under way and gets more pieces of 2 MB
+  when a picture needs them. They are kept: a game pays for its own heaviest.
+- A corner of a shape takes 28 bytes: its normal is one number of three parts
+  (11, 11 and 10 bits). Which joints it hangs on is kept only for shapes that
+  are drawn on joints. A shape with more than 60 joints, such as a large flag,
+  is drawn in parts (`takeApart`): the chip has room for no more at once.
+- `Material::Haze`: the PC thinks up every dot of a soft card in every picture.
+  Here the nine kinds are painted once into one sheet, puffs in eight versions
+  and flames in eight steps, and the main processor turns and lights each card
+  as a whole (`ps3_modern_haze.hpp`). The sun's shadows don't fall on them.
+- Mirrors, doorways and water (`ps3_modern_mirror.hpp`): the PC's own code
+  chooses which get a picture. What lies in front of a mirror isn't drawn
+  because the surface takes the place of the near edge of the view; the PC's
+  clip planes are not needed. One mirror or doorway may have a picture as large
+  as the screen, the others half that, and one height of water at a time has
+  one. That is 9 MB of graphics memory, taken when a scene first needs it. A
+  rough mirror is softened with five looks at its picture, not with smaller ones.
+- Simpler shapes for far away (`makeSimpler`) take much memory and time to work
+  out. Run the game on a PC first with `TYRA_PC_SIMPLER=<folder>`: what it works
+  out is written there, a small file for each shape. Put those files in
+  `simpler/` beside the PS3 program and it reads them; a shape without a file is
+  still worked out on the console.
+- A far tree's flat picture (`makeStandIn`) has programs of its own
+  (`ps3_m_stand*`, `STAND` in `ps3_modern_vertex.cgh`): the vertex program turns
+  it to whoever looks and says which of the eight sides that is, once a corner.
+- Pictures that are all white and only more or less solid (letters, leaves) are
+  kept as one byte a dot, those with only red and green as two. `makeTexture`
+  sees that by itself, and nothing is lost.
+- Numbers that are the same for a whole picture are written into the fragment
+  programs once a picture; air, lamps and wind are worked out for each corner.
+  A large sheet, such as water, needs one every 30 metres or so.
+- The chip has no cheap way to skip part of a fragment program, so the dark,
+  the weather and moss are in programs of their own (`ps3_m_special*.fcg`), and
+  only what is touched by them is drawn with those: `Scene::dark` is asked for
+  each thing (`markDark` in `ps3_modern_orders.hpp`). The 8 nearest dark balls
+  and the 4 nearest roofs count.
+- The puffs of tall clouds (`Scene::heaps`) are a picture made once
+  (`ps3_modern_sky.hpp`), not worked out for every dot.
+- Light is kept squeezed into 8 bits a colour until the last pass.
+- With `renderScale` under 1 the 3D uses the upper left part of the picture and
+  the last pass spreads it out, without FSR.
+
+**Numbers in a vertex program have a place too.** Rows, tint and joints are
+pinned (`C252`, `C255`, `C256` in `ps3_modern_vertex.cgh`) so that the orders
+that fill them are the same for every program. In a program that doesn't use
+one of those, the compiler puts numbers of its own there: writing a tint into
+the shadow program changed its 1.0 and threw shadows to the wrong place.
+`rsx-cgc -profile rsx_vp <file>` prints them as `#const`.
+
+**The shader compiler can mix values up.** In programs of a few hundred steps
+`rsx-cgc` has put one value over another without a word: the ground was black
+where the sun shone, but only in the programs for the dark, snow and rain.
+`tools/ps3/run-shader.py` works the compiled programs out on the computer and
+holds each of those five against the ordinary program it is made from. Run it
+after every change to a shader; when one differs, work the values out in
+another order until it doesn't. Listings of PSL1GHT before `a6ddaea` name the
+wrong registers, so `tools/ps3/setup.sh` takes that version.
+
+## The SPUs
+
+The Cell has six small processors for a game (SPUs) beside its main one. Each
+has 256 KB of memory of its own and fetches what it needs. Work that can be cut
+into pieces is handed to them as jobs: `vendor/tyra/ps3/spu/` is the program that
+runs on all six, `src/ps3_spu.*` the main processor's side.
+
+Jobs stand in one line, and an SPU that is free takes the one in front. The
+line's numbers are 128 bytes in main memory, which an SPU can change in one
+indivisible step (`getllar`, `putllc`); without work it sleeps until they change.
+
+```cpp
+namespace Spu = TyraPs3::Spu;
+if (!Spu::takes(OmniSpu::kGrass)) return doItHere();   // no SPUs, or switched off
+Spu::Batch batch;
+Spu::Job& job = Spu::blank();
+job.a[0] = Spu::at(patch);                             // 28 numbers of your own
+Spu::post(OmniSpu::kGrass, OmniSpu::kGrow, batch);
+Spu::wait(batch);
+```
+
+| Job | What it does |
+|---|---|
+| `kGrow` | Grows one patch of grass, straight into the graphics chip's memory. |
+| `kPose` | Moves the joints of up to 16 bodies. |
+
+To add one: a name in `Work` (`spu/omni_spu.h`), a function in `spu/*.cpp`, its
+line in `kRuns` (`spu/main.cpp`), and the same work for the main processor. Keep
+the working lines in a header both can use, as `spu/grass.h` and
+`pc/src/pc_modern_crowd.hpp` do. A job's room is `roomFor<T>()`, shared by all;
+`static` things that need a constructor do not work there.
+
+**Switches for tests**, in `environment.txt` beside the program:
+
+| | |
+|---|---|
+| `TYRA_PS3_SPUS=0` | Off: the main processor does everything. 1 to 6: so many. |
+| `TYRA_PS3_PROVE=1` | Everything is worked out a second time by the main processor, and what differs is printed. |
+
+Every five seconds a program prints what the SPUs did and how long the main
+processor waited for them (`Spu::tellReport`). `-DTYRA_PS3_SPU=OFF`, or a kit
+without `spu-gcc`, builds a program without them. `omni-ps3-spu` tests them by
+themselves.
+
+**An add-on.** `-DTYRA_PS3_ADDON=<folder>` reads `addon.cmake` from a folder kept
+elsewhere, which may put sources of its own in the place of the engine's. Nothing
+in the engine needs one.
+
+**Sources.** Written from public ones only: IBM's published documents (*Cell
+Broadband Engine Architecture*, *Cell Broadband Engine Programming Handbook*,
+*SPU C/C++ Language Extensions*) and the headers, libraries and samples of
+PSL1GHT.
+
+## Licences, and selling a game
+
+What ends up inside a PS3 build, read from the link line and from each
+component's own licence text on 2026-12-22. None of them asks for a game's
+source, and none forbids charging for it. What they ask for is their notice:
+keep the texts in the `THIRD-PARTY-NOTICES.txt` beside the game (or in its
+credits). This is a reading of the licences, not legal advice.
+
+| Part | Licence | In a paid, closed game | What it asks for |
+| --- | --- | --- | --- |
+| Tyra engine, TyraX and Omni changes | Apache 2.0 | Yes | Licence text, `NOTICE`, changed files marked |
+| Generated game code | the template exception (`LICENSE-EXCEPTION.md`) | Yes | Nothing |
+| PSL1GHT: graphics, pads, sound, system calls, start code | MIT | Yes | Notice |
+| PSL1GHT's `nv40.h` (names of the graphics chip's registers) | MIT style, nouveau project | Yes | Notice |
+| PSL1GHT's `simdmath` (only if a game includes it; the engine doesn't) | BSD, 3 clauses | Yes | Notice; no use of the holder's name to promote |
+| newlib 1.20 and libgloss, the C library, both processors | BSD and MIT style, many holders | Yes | Notice (`COPYING.NEWLIB`, `COPYING.LIBGLOSS`) |
+| libstdc++ and libgcc, both processors | GPL 3 with the GCC Runtime Library Exception | Yes | Nothing, as long as the compiler is GCC itself (patched for the console or not) |
+| zlib | zlib | Yes | Don't claim to have written it |
+| libpng | libpng 2 | Yes | The same |
+| stb, miniaudio | MIT / MIT-0 or public domain | Yes | Nothing, if public domain is chosen |
+| cgltf, meshoptimizer | MIT | Yes | Notice |
+| Lua (only with plugins) | MIT | Yes | Notice |
+| Geist letters | SIL OFL 1.1 | Yes | Licence text; the font isn't sold by itself |
+| PS2SDK headers (type names only) | AFL 2.0 | Yes | Notice |
+
+A game adds its own: a physics library such as Jolt and a path finder such as
+Recast are MIT and zlib, which allow it too. **Sounds, pictures, models and
+recordings need the same check one by one**; that is where a non-commercial
+licence hides most easily.
+
+Used to make a build but not inside it: GCC and binutils (GPL), `rsx-cgc`
+(NVIDIA's permissive Cg licence and Apache 2.0) and the packers. They can be used
+for a paid game; only passing on the tools themselves brings their terms along.
+
+Not covered by any of the above:
+
+- **The emulator.** RPCS3 is GPL 2. Pointing players to it costs nothing;
+  shipping it along with a game means shipping its source as well. Sony's
+  firmware may not be shipped at all.
+- **Names and marks.** Without Sony's licence a game can't carry PlayStation
+  logos or look like an official release. Saying in plain words what it runs on
+  is a different matter, and worth a lawyer's look before a first sale.
+- **Shops.** Each has its own rules about homebrew for consoles.
 
 ## Rules for the repository
 

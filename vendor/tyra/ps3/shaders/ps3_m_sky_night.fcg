@@ -1,0 +1,4 @@
+// TyraX PS3 target, the modern look: a painted sky by night.
+#define PAINTED
+#define NORTH
+#include "ps3_m_sky.fcg"

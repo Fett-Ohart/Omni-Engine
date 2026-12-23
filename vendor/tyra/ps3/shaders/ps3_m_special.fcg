@@ -1,0 +1,39 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): every solid thing in the dark, in
+// snow or rain, or with moss on it; with or without pictures of its surface.
+#include "ps3_modern.cgh"
+#include "ps3_modern_special.cgh"
+#include "ps3_modern_detail.cgh"
+void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1,
+          uniform sampler2D uPatches : TEXUNIT2, uniform sampler2D uNormal : TEXUNIT3,
+          uniform sampler2D uRough : TEXUNIT4, uniform sampler2D uGround : TEXUNIT5, uniform sampler2D uGlow : TEXUNIT7,
+          uniform float4 uSurface, uniform float4 uShine, uniform float4 uWorld, out float4 o : COLOR) {
+  float4 base = tex2D(uTex, uv);
+  if (base.a < 0.4) discard;
+  float3 orm = tex2D(uRough, uv).xyz, v = (uEye.xyz - world.xyz) / world.w;
+  float3 n = bumped(normalize(normal), world.xyz, uv, uNormal, uShine.w);
+  if (dot(normal, v) < -0.15) n = -n;
+  float3 a = abs(n);
+  float2 q = a.y > 0.6 ? world.xz : a.x > a.z ? world.zy : world.xy;
+  float flat = uFlat.w;
+  float uneven = 0.62 + 0.42 * tex2D(uPatches, q * 0.078).x + 0.34 * tex2D(uPatches, q * 0.0125).x;
+  float worn = tex2D(uPatches, q * float2(0.0172, 0.0297) + 0.047).x;
+  uneven = lerp(uneven, 1.03 - 0.10 * smoothstep(0.55, 0.57, worn) - 0.10 * smoothstep(0.64, 0.66, worn), flat);
+  float3 albedo = linear_(base.xyz * tint.xyz) * lerp(0.55, 1.0, orm.x) * lerp(1.0, uneven, uSurface.x);
+  float rough = clamp(orm.y * uShine.x, 0.05, 1.0), metal = orm.z * uShine.y;
+  float day = daylight(world.xyz), open = 0.03 + 0.97 * day;
+  // Moss and damp creep up from the ground.
+  float up = world.y - tex2D(uGround, (world.xz + uWorld.y) * uWorld.x).x;
+  float damp = step(-0.5, up) * smoothstep(0.9, 0.0, up + (tex2D(uPatches, q * 0.0328).x - 0.5) * 1.6) * (1.0 - a.y * 0.5);
+  albedo = lerp(albedo, float3(0.055, 0.085, 0.022), damp * 0.7 * uSurface.w);
+  float2 weather = weatherAt(uPatches, world.xyz, n, day);
+  albedo = lerp(albedo, snowColor(uPatches, world.xyz), weather.x) * (1.0 - 0.45 * weather.y);
+  rough = lerp(lerp(rough, 1.0, weather.x), min(rough, 0.38), weather.y);
+  metal *= 1.0 - weather.x;
+  float shadow = sunlight(uShadow, uPatches, near, drift, world.w) * open;
+  float3 seenLamps = lamps * lerp(1.0, uWeather.z, day);
+  float3 c = shade(albedo * (1.0 - metal), n, v, shadow, uSurface.y * (1.0 - 0.7 * weather.x), uSurface.z, seenLamps, open);
+  c += shine(albedo, n, v, shadow, rough, metal, seenLamps, open);
+  c += linear_(tex2D(uGlow, uv).xyz * tint.xyz) * uShine.z * lerp(1.8, 1.0, uSun.w) * (1.0 - weather.x);
+  // Alpha: outlines, for what is strongly cel shaded, and less in fog.
+  o = float4(kept(c * air.w + air.xyz), air.w * step(0.6, uHorizon.w));
+}

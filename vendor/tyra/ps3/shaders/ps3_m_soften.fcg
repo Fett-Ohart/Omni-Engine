@@ -1,0 +1,26 @@
+// TyraX PS3 target, the modern look: vendor/tyra/pc/shaders/modern_soften.frag: smooths the
+// speckles over their 4x4 square, never across the edge of a thing.
+#include "ps3_modern_finish.cgh"
+void one(sampler2D corner, sampler2D depth, float2 at, float2 how, inout float4 sum, inout float w) {
+  float4 c = tex2D(corner, at);
+  float k = max(1.0 - abs(nearness(depth, at) - how.x) * how.y, 0.0) + 0.0001;
+  sum += float4(c.x * k, c.y, c.zw * c.zw * k);
+  w += k;
+}
+void row(sampler2D corner, sampler2D depth, float2 at, float across, float2 how, inout float4 sum, inout float w) {
+  one(corner, depth, at - float2(across * 1.5, 0.0), how, sum, w);
+  one(corner, depth, at - float2(across * 0.5, 0.0), how, sum, w);
+  one(corner, depth, at + float2(across * 0.5, 0.0), how, sum, w);
+  one(corner, depth, at + float2(across * 1.5, 0.0), how, sum, w);
+}
+void main(float2 uv : TEXCOORD0, uniform sampler2D uCorner : TEXUNIT0, uniform sampler2D uDepth : TEXUNIT1,
+          uniform float4 uSize, out float4 o : COLOR) {
+  float d = nearness(uDepth, uv), w = 0.0;
+  float2 how = float2(d, 14.0 / max(d, 0.000001)), down = float2(0.0, uSize.w);
+  float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+  row(uCorner, uDepth, uv - down * 1.5, uSize.z, how, sum, w);
+  row(uCorner, uDepth, uv - down * 0.5, uSize.z, how, sum, w);
+  row(uCorner, uDepth, uv + down * 0.5, uSize.z, how, sum, w);
+  row(uCorner, uDepth, uv + down * 1.5, uSize.z, how, sum, w);
+  o = float4(sum.x / w, sum.y / 16.0, sqrt(sum.zw / w));
+}

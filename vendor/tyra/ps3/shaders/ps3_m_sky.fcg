@@ -1,0 +1,143 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): the sky: sun, moon, stars and
+// painted clouds. PAINTED (ps3_m_sky_day.fcg, ps3_m_sky_night.fcg) also draws what
+// Scene::heaps, streaks, rainbow and aurora ask for, after the PC's
+// modern_sky.frag; NORTH is the one for the night, with two moons.
+#include "ps3_modern.cgh"
+#ifdef PAINTED
+uniform float4 uPaint;  // heaps, streaks, rainbow, northern lights
+uniform float4 uWay;    // xy: where the wind blows, z: 1 - what clouds hide
+uniform float4 uLight;  // clouds, for all of these
+float fbm(sampler2D p, float2 v) { return tex2D(p, v * 0.015625).x; }
+float noise(sampler2D p, float2 v) { return tex2D(p, v * 0.015625).y; }
+// Tall clouds on the wall that stands round the horizon: 48 steps round, 5 up.
+// makeHeaps() (ps3_modern_sky.hpp) has worked out their puffs (x) and how tall
+// they stand there (y, z).
+float heap(sampler2D sheet, float2 v) {
+  float3 k = tex2Dlod(sheet, float4(v.x / 48.0, v.y * 0.2, 0.0, 0.0)).xyz;
+  float top = lerp(-0.45, 1.75, smoothstep(0.66 - 0.45 * uPaint.x, 1.02 - 0.25 * uPaint.x, k.y)) * (0.70 + 0.6 * k.z);
+  return top - v.y * 0.42 + (k.x - 0.45) * 1.05;
+}
+float4 heaps(sampler2D sheet, float3 d, float warm) {
+  float2 v = float2((atan2(d.x, d.z) * 0.15915494 + 0.5) * 48.0 + uTop.w * 0.004, d.y * 11.0);
+  float in_ = heap(sheet, v);
+  float across = uSun.x * d.z - uSun.z * d.x;
+  // Towards the sun, on the wall: what is lower there lets the light through.
+  float2 to = normalize(float2(across, 0.35 + uSun.y));
+  float tone = saturate(0.33 + (in_ - heap(sheet, v + to * 0.24)) * 3.6 + 0.10 * v.y);
+  tone = lerp(tone, 0.30 * smoothstep(0.30, 0.34, tone) + 0.42 * smoothstep(0.56, 0.60, tone) + 0.28 * smoothstep(0.80, 0.83, tone), uFlat.w * 0.8);
+  float3 c = lerp(lerp(uHorizon.xyz * 0.80, uLight.xyz * float3(0.46, 0.55, 0.78), 0.62), uLight.xyz * (0.94 + float3(0.42, 0.18, -0.08) * warm), tone);
+  c += uSunColor.xyz * 0.22 * smoothstep(0.16, 0.0, in_) * warm;
+  c = lerp(c, uHorizon.xyz, 0.80 * exp2(-max(d.y, 0.0) * 26.0));
+  return float4(c, smoothstep(lerp(-0.05, -0.012, uFlat.w), lerp(0.10, 0.012, uFlat.w), in_) * smoothstep(0.0, 0.03, d.y) * step(d.y, 0.42) * saturate(uPaint.x * 100.0));
+}
+float4 streaks(sampler2D p, float3 d, float warm) {
+  float2 u = d.xz / (max(d.y, 0.0) + 0.16) * 0.8;
+  float2 v = float2(dot(u, uWay.xy), dot(u, float2(-uWay.y, uWay.x)));
+  v += 0.35 * float2(fbm(p, v * 0.7 + 3.0), fbm(p, v * 0.9 + 11.0));  // they sweep round
+  float where = smoothstep(0.62 - 0.30 * uPaint.y, 0.80 - 0.22 * uPaint.y, fbm(p, v * 0.55 + 31.0) * 1.12);
+  float hair = fbm(p, float2(v.x * 0.8 - uTop.w * 0.003, v.y * 6.5)) * 0.65 + fbm(p, float2(v.x * 2.2, v.y * 19.0) + 5.0) * 0.35;
+  float a = where * smoothstep(0.36, 0.72, hair);
+  a = lerp(a, 0.75 * smoothstep(0.16, 0.26, a), uFlat.w * 0.5);
+  return float4(uLight.xyz * (1.06 + float3(0.36, 0.06, 0.02) * warm), 0.75 * a * smoothstep(0.03, 0.22, d.y) * uWay.z * saturate(uPaint.y * 100.0));
+}
+#ifdef NORTH
+uniform float4 uMoon, uMoonLook, uOther, uOtherLook;  // towards each, half its width; colour, how full
+float3 moonOver(sampler2D p, float3 c, float3 d, float4 moon, float4 look, float far) {
+  float3 side = normalize(float3(moon.z, 0.0, -moon.x));
+  float2 at = float2(dot(d, side), dot(d, cross(moon.xyz, side))) / moon.w;
+  float r = length(at), edge = 0.05 * 0.0346 / moon.w, front = step(0.0, dot(d, moon.xyz));
+  c += look.xyz * float3(0.10, 0.13, 0.20) * look.w * exp2(-max(r - 1.0, 0.0) * 2.3) * front;
+  float z = sqrt(max(1.0 - r * r, 0.0));
+  float2 turn = float2(sin(3.14159 * (1.0 - look.w)), cos(3.14159 * (1.0 - look.w)));
+  float lit = max(smoothstep(-0.05, 0.10, at.x * turn.x + z * turn.y), step(0.99, look.w));
+  float3 face = look.xyz * (0.51 + 0.42 * smoothstep(0.36, 0.60, fbm(p, at * 2.4 + far)) + 0.22 * fbm(p, at * 7.0 + 5.0)) * lerp(0.80, 1.0, z);
+  return lerp(c, lerp(uTop.xyz * 1.3, face, lit), smoothstep(1.0 + edge, 1.0 - edge, r) * uWay.z * front);
+}
+float3 curtain(sampler2D p, float round_, float high, float n) {
+  float t = uTop.w;
+  float x = round_ + 0.34 * (noise(p, float2(round_ * 3.1 + n * 9.0, t * 0.021)) - 0.5);
+  float foot = 0.13 + 0.15 * n + 0.30 * (noise(p, float2(x * 1.5 + n * 23.0, t * 0.013 + 3.0)) - 0.5) + 0.05 * (noise(p, float2(x * 7.0 + n * 5.0, t * 0.05)) - 0.5);
+  float up = high - foot, tall = 0.16 + 0.34 * noise(p, float2(x * 2.6 + n * 31.0, 7.0 + t * 0.02));
+  float rays = 0.40 + 0.60 * noise(p, float2(x * 26.0 + n * 13.0, t * 0.16)) * (0.55 + 0.9 * noise(p, float2(x * 71.0, n + t * 0.27)));
+  float there = smoothstep(0.30, 0.62, noise(p, float2(x * 1.3 + n * 41.0, 1.0 + t * 0.017)));
+  float fade = up / tall, light = smoothstep(-0.022, 0.012, up) * exp2(-max(fade, 0.0) * 3.03) * rays * there;
+  float3 hue = lerp(float3(0.16, 1.0, 0.50), float3(0.10, 0.62, 0.72), smoothstep(0.1, 0.8, fade));
+  hue = lerp(hue, float3(0.52, 0.22, 0.86), smoothstep(0.6, 2.0, fade));
+  return (hue + float3(0.30, 0.25, 0.18) * smoothstep(0.03, 0.0, abs(up - 0.004))) * light * (1.0 - 0.22 * n);
+}
+float3 aurora(sampler2D p, float3 d) {
+  float round_ = atan2(d.x, -d.z), high = asin(saturate(d.y));  // round_ 0 = north
+  return (curtain(p, round_, high, 0.0) + curtain(p, round_, high, 1.0) + curtain(p, round_, high, 2.0)) * 0.62 * smoothstep(2.1, 0.9, abs(round_));
+}
+#else
+float3 bow(float t) {  // 0 = violet inside, 1 = red outside
+  float3 hue = saturate(float3(1.6, 1.35, 1.35) - abs(t - float3(0.98, 0.52, 0.16)) * float3(3.6, 3.4, 3.8) + float3(0.35 * smoothstep(0.20, 0.0, t), 0.0, 0.0));
+  return hue * smoothstep(-0.15, 0.10, t) * smoothstep(1.15, 0.92, t);
+}
+float3 rainbow(float near) {
+  float off = 57.29578 * acos(clamp(-near, -1.0, 1.0));
+  return (bow((off - 39.6) / 3.2) + 0.28 * bow((54.5 - off) / 4.6) + 0.05 * smoothstep(39.8, 36.0, off)) * uHorizon.xyz * 0.55;
+}
+#endif
+#endif
+void main(float3 way : TEXCOORD0, uniform sampler2D uPatches : TEXUNIT2,
+          uniform sampler2D uHash : TEXUNIT6, uniform float4 uCloud,  // w: how clouded
+          uniform float4 uDisc,  // w: 1 = the moon
+          uniform float4 uStars,  // x: how bright, y: a sky full of them, z: fog
+#ifdef PAINTED
+          uniform sampler2D uHeaps : TEXUNIT3,
+#endif
+          out float4 o : COLOR) {
+  float3 d = normalize(way);
+  float3 c = skyAt(d);
+#ifdef NORTH
+  // A river of light across the sky, with dark banks in it.
+  float3 pole = float3(0.62136, 0.28061, -0.73161), beside = float3(0.76221, 0.0, 0.64733);  // and square to it
+  float across = dot(d, pole), river = exp2(-across * across * 23.0);
+  float2 along = float2(atan2(dot(d, beside), dot(d, cross(beside, pole))) * 3.0 + 20.0, across * 4.0);
+  float milk = river * (0.35 + 0.9 * fbm(uPatches, along * 2.3)) * lerp(0.25, 1.0, smoothstep(0.30, 0.62, fbm(uPatches, along * 4.1 + 7.0)));
+  c += lerp(float3(0.10, 0.13, 0.26), float3(0.30, 0.25, 0.30), smoothstep(0.35, 0.9, milk)) * milk * uStars.y * uStars.x * smoothstep(0.0, 0.35, d.y);
+#endif
+  float2 q = d.xz / (1.0 + max(d.y, 0.0)) * 130.0, cell = floor(q);
+  float4 star = tex2Dlod(uHash, float4((cell + 0.5) / 256.0, 0.0, 0.0));
+  float full = uStars.y, twinkle = 0.75 + 0.25 * sin(uTop.w * (1.0 + 3.0 * star.x) + star.x * 40.0);
+  c += float3(0.85, 0.92, 1.1) * (step(0.86 - 0.25 * full, star.x) * smoothstep(0.16, 0.02, distance(q - cell, star.yz * 0.6 + 0.2)) *
+       twinkle * (max(star.x - 0.80, 0.0) * 5.0 * (1.0 + 1.6 * full) + 0.28 * full) * uStars.x * smoothstep(0.02, 0.3, d.y));
+  float near = dot(d, uDisc.xyz);
+#ifdef NORTH
+  c = moonOver(uPatches, c, d, uOther, uOtherLook, 13.0);
+  c = moonOver(uPatches, c, d, uMoon, uMoonLook, 0.0);
+#else
+  float sun = smoothstep(0.99955, 0.9998, near) * 14.0 * (1.0 - uCloud.w) * (1.0 - uDisc.w);
+  float3 moon = float3(1.0, 1.03, 1.07) * (0.62 + 0.42 * smoothstep(0.36, 0.60, tex2D(uPatches, (d.xz - uDisc.xz) * 1.2 + 0.3).x));
+  c += float3(2.25, 1.75, 1.25) * sun + float3(0.10, 0.13, 0.20) * pow(max(near, 0.0), 900.0) * uDisc.w;
+  c = lerp(c, moon, smoothstep(0.99938, 0.99943, near) * uDisc.w);
+#endif
+#ifdef PAINTED
+  // Low light colours the clouds on its side of the sky.
+  float warm = saturate(dot(normalize(d.xz + 0.00001), normalize(uDisc.xz + 0.00001)) * 0.5 + 0.5);
+  warm = warm * warm * warm * smoothstep(0.42, 0.06, uDisc.y) * (1.0 - uDisc.w) * (0.2 + 0.8 * uWay.z);
+#ifdef NORTH
+  c += aurora(uPatches, d) * uPaint.w * uWay.z;
+#endif
+  float4 far = streaks(uPatches, d, warm);
+  c = lerp(c, far.xyz, far.w);
+  far = heaps(uHeaps, d, warm);
+  c = lerp(c, far.xyz, far.w);
+#endif
+  float2 u = (d.xz / (max(d.y, 0.0) + 0.12) * 1.5 + uTop.w * float2(0.006, 0.003)) * 0.0156;
+  float bent = 0.0055 * tex2D(uPatches, u * 2.0).x;
+  float a = tex2D(uPatches, u + bent).x, b = tex2D(uPatches, u + bent + uSun.xz * 0.0025).x;
+  float cover = smoothstep(lerp(0.51, 0.05, uCloud.w), lerp(0.70, 0.40, uCloud.w), a) * smoothstep(0.01, 0.16, d.y);
+  float3 cloud = lerp(uCloud.xyz * float3(0.53, 0.61, 0.79), uCloud.xyz, saturate(0.55 + (a - b) * 5.0));
+#ifdef PAINTED
+  cover *= 1.0 - uPaint.x * smoothstep(0.42, 0.12, d.y) * uWay.z;  // room for the heaps
+#endif
+  cover = lerp(cover, smoothstep(0.30, 0.36, cover) * (0.72 + 0.28 * smoothstep(0.62, 0.68, cover)), uFlat.w);
+  c = lerp(c, cloud, cover * 0.9);
+#if defined(PAINTED) && !defined(NORTH)
+  c += rainbow(near) * uPaint.z * smoothstep(0.0, 0.06, d.y);
+#endif
+  c = lerp(c, lerp(uHorizon.xyz, uTop.xyz, 0.15), uStars.z * saturate(1.0 - d.y * 1.5));
+  o = float4(kept(c), 0.0);
+}

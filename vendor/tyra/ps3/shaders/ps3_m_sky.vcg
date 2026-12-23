@@ -1,0 +1,5 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): the sky, behind everything.
+void main(float4 aPos : POSITION, float4 aWay : TEXCOORD0, out float4 oPos : POSITION, out float3 oWay : TEXCOORD0) {
+  oPos = float4(aPos.xy, 1.0, 1.0);
+  oWay = aWay.xyz;
+}

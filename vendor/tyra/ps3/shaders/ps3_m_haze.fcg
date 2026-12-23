@@ -1,0 +1,12 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): one dot of a soft card,
+// after haze() and flatThing() in vendor/tyra/pc/shaders/modern_mesh.frag. Their
+// shapes are painted once (ps3_modern_haze.hpp): red: half the light, green: how
+// much it covers.
+#include "ps3_modern.cgh"
+void main(float2 uv : TEXCOORD0, float4 color : TEXCOORD1, float4 air : TEXCOORD2, uniform sampler2D uTex : TEXUNIT0,
+          out float4 o : COLOR) {
+  float2 t = tex2D(uTex, uv).xy;
+  float a = t.y * abs(color.w);
+  float3 c = kept(color.xyz * (t.x * 2.0) * air.w + air.xyz) * a;
+  o = float4(c, color.w < 0.0 ? 0.02 : a);
+}

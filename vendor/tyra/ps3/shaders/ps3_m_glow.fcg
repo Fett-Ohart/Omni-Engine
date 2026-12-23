@@ -1,0 +1,6 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): windows, lanterns, embers.
+#include "ps3_modern.cgh"
+void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, out float4 o : COLOR) {
+  float3 c = linear_(tex2D(uTex, uv).xyz * tint.xyz) * lerp(5.5, 3.2, uSun.w);
+  o = float4(kept(c * air.w + air.xyz), 0.0);
+}

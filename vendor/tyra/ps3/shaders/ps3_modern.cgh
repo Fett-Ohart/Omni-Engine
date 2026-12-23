@@ -1,0 +1,69 @@
+// TyraX PS3 target: light, shade and colour of the modern look for one dot,
+// after vendor/tyra/pc/shaders/modern_common.glsl and modern_style.glsl.
+// The numbers of the look are the PC's: change both. Every picture-wide value
+// is written into the programs once a frame (ps3_modern.cpp, tellPrograms).
+uniform float4 uSun;  // towards it; w: daylight 0..1
+uniform float4 uSunColor;    // w: a dot of the shadow picture
+uniform float4 uLow;         // shade from below; w: far edge of the shadows, metres
+uniform float4 uHigh;        // shade from above
+uniform float4 uFlat;        // the one colour of drawn shade; w: how drawn
+uniform float4 uHorizon;     // w: how cel shaded
+uniform float4 uTop;         // w: time
+uniform float4 uEye;         // w: height of the water
+
+float3 linear_(float3 c) { return c * c * (c * 0.32 + 0.68); }
+// The scene's picture has 256 steps a colour, so light is kept squeezed into
+// 0..1, finer in the dark; ps3_m_finish.fcg spreads it out again.
+float3 kept(float3 c) {
+  c = max(c, 0.0);
+  return sqrt(c / (1.0 + c));
+}
+float3 skyAt(float3 d) {
+  float h = max(d.y, 0.0), sun = max(dot(d, uSun.xyz), 0.0);
+  float p = pow(sun, 8.0);
+  return lerp(uHorizon.xyz, uTop.xyz, pow(h, 0.45)) + uSunColor.xyz * (0.10 * p + 0.25 * pow(p, 11.0));
+}
+// The sun's shadow picture holds three maps in squares: near, middle and far.
+// All look the same way, so a place in the first gives its place in the others.
+// tiles: x, y = where the first two end, metres; then see tellPrograms().
+uniform float4 uTiles, uSecond, uThird, uDeep;
+float sunlight(sampler2D map, sampler2D patches, float4 near, float4 drift, float dist) {
+  float2 past = step(uTiles.xy, dist.xx);
+  float3 at = near.xyz * float3(0.25, -0.25, 1.0) + float3(0.25, 0.25, -uTiles.w);
+  at = lerp(at, float3(near.xy * uSecond.xy + uSecond.zw, near.z * uDeep.x + uDeep.y), past.x);
+  at = lerp(at, float3(near.xy * uThird.xy + uThird.zw, near.z * uDeep.z + uDeep.w), past.y);
+  float e = uSunColor.w;
+  float lit = tex2Dproj(map, float4(at.xy + e * float2(-0.6, -1.3), at.z, 1.0)).x +
+              tex2Dproj(map, float4(at.xy + e * float2(1.3, -0.6), at.z, 1.0)).x +
+              tex2Dproj(map, float4(at.xy + e * float2(-1.3, 0.6), at.z, 1.0)).x +
+              tex2Dproj(map, float4(at.xy + e * float2(0.6, 1.3), at.z, 1.0)).x;
+  float cloud = tex2D(patches, drift.xy).y * 0.68 + tex2D(patches, drift.zw).y * 0.32;
+  cloud = lerp(1.0, lerp(0.34, 1.0, smoothstep(0.66, 0.52, cloud)), uTiles.z);
+  return lerp(lit * 0.25, 1.0, smoothstep(uLow.w * 0.85, uLow.w, dist)) * cloud;
+}
+// A soft two-tone sun, sky light from above, a warm bounce from below; with
+// cel shading the edges get drawn and the tones flat.
+// open: 1 under the sky, 0 where no daylight comes.
+float3 shade(float3 albedo, float3 n, float3 v, float shadow, float through, float sheen, float3 lamps, float open) {
+  float d = dot(n, uSun.xyz), cel = uHorizon.w, flat = uFlat.w;
+  shadow = lerp(shadow, smoothstep(0.30, 0.62, shadow), cel);
+  float2 edge = lerp(float2(-0.05, 0.35), float2(0.04, 0.12), cel);
+  float lit = lerp(max(d, 0.0), smoothstep(edge.x, edge.y, d) * lerp(1.0, 0.86 + 0.14 * smoothstep(0.55, 0.62, d), cel),
+                   lerp(0.55, 1.0, cel)) * shadow;
+  float tones = (0.58 * smoothstep(0.07, 0.10, d) + 0.42 * smoothstep(0.40, 0.43, d)) * smoothstep(0.42, 0.52, shadow);
+  lit = lerp(lit, tones, flat);
+  lit += through * max(-d, 0.0) * shadow * (1.0 - flat);
+  float up = n.y * 0.5 + 0.5;
+  float top = smoothstep(0.38, 0.50, up);
+  up = lerp(up, 0.30 + 0.55 * top, cel * 0.6);
+  float3 ambient = lerp(uLow.xyz, uHigh.xyz, up);
+  ambient = lerp(ambient, uFlat.xyz * (0.90 + 0.16 * top), flat) * open;
+  float away = 1.0 - saturate(dot(n, v));
+  float rim = lerp(pow(away, 4.0), smoothstep(0.62, 0.74, away) * 0.55, cel) * (0.22 + sheen) * (0.35 + 0.65 * shadow);
+  rim = lerp(rim, smoothstep(0.70, 0.73, away) * 0.5 * step(0.07, d) * shadow, flat);
+  return albedo * (uSunColor.xyz * lit + ambient + lamps + rim * uHorizon.xyz);
+}
+#define FROM_VERTEX                                                          \
+  float4 world : TEXCOORD0, float3 normal : TEXCOORD1, float2 uv : TEXCOORD2, \
+  float4 tint : TEXCOORD3, float4 near : TEXCOORD4, float4 drift : TEXCOORD5,   \
+  float4 air : TEXCOORD6, float3 lamps : TEXCOORD7
