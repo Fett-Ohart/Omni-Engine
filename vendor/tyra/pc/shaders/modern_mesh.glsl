@@ -304,16 +304,32 @@ vec3 lock(out vec2 at) {
 // The same for Surface::fine: many thin hairs, each ending in a point. How much
 // of the dot one covers comes back in `there`; from further off they melt
 // into a soft coat, since every layer covers about half of each dot then.
-vec3 thinHair(out vec2 at, out float there) {
-  vec2 q = vUV * vHair.y, cell = floor(q);
+// They gather in tufts, long ones more than short ones: the higher up, the
+// nearer to the tuft's middle, so that one looks down between them.
+vec3 thinHair(out vec2 at, out float there, out float along) {
+  const float kTuft = 8.0;  // hairs across
+  vec2 g = vUV * vHair.y / kTuft, own = floor(g), mid = g;
+  float nearest = 9.0, tall = 1.0;
+  for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++) {
+      vec2 c = own + vec2(x, y);
+      vec3 r = fract(c.xyx * vec3(0.1031, 0.1030, 0.0973));
+      r += dot(r, r.yxz + 33.33), r = fract((r.xxy + r.yzz) * r.zyx);
+      vec2 d = c + 0.5 + (r.xy - 0.5) * 0.9 - g;
+      if (dot(d, d) < nearest) nearest = dot(d, d), mid = g + d, tall = r.z;
+    }
+  float gather = smoothstep(0.03, 0.20, vHair.z);
+  vec2 out_ = (g - mid) / (1.0 - 0.62 * gather * vHair.x * sqrt(vHair.x));
+  float rim = min(length(out_) * 1.35, 1.0);
+  vec2 q = (mid + out_) * kTuft, cell = floor(q);
   vec3 h = fract(cell.xyx * vec3(0.1031, 0.1030, 0.0973));
   h += dot(h, h.yxz + 33.33), h = fract((h.xxy + h.yzz) * h.zyx);
-  float up = vHair.x, high = 0.45 + 0.55 * h.z, wide = fwidth(q.x) + fwidth(q.y);
+  float up = vHair.x, high = (0.45 + 0.55 * h.z) * mix(1.0, (0.62 + 0.38 * tall) * (1.0 - 0.5 * rim * rim), gather), wide = fwidth(q.x) + fwidth(q.y);
   float r = up > high ? -1.0 : 0.62 * (1.0 - pow(up / high, 1.4));
   there = smoothstep(-0.35 * wide - 0.02, 0.35 * wide + 0.02, r - length(q - cell - 0.5 - (h.xy - 0.5) * 0.5));
   if (vHair.z < 0.008 || up > high || there < 0.12) discard;
-  at = (cell + 0.5) / vHair.y;
-  return vec3(up, h.x, hash(floor(cell / 7.0)));
+  at = (cell + 0.5) / vHair.y, along = up / high;
+  return vec3(up * (1.0 - 0.45 * gather * rim * rim), h.x, tall);
 }
 #ifdef HAIR
 // Covers so much of the dot: as many of its samples, and each hair others.
@@ -453,13 +469,13 @@ void main() {
   vec4 base;
   vec3 hair = vec3(0.0);
 #ifdef HAIR
-  float there = 1.0;
+  float there = 1.0, strand = 0.0;
   gl_SampleMask[0] = -1;
 #endif
 #ifdef HAIR
   if (FINE(p.tint)) {
     vec2 root;
-    hair = thinHair(root, there);
+    hair = thinHair(root, there, strand);
     cover(there, fract(hair.y * 7.0 + hair.x * 3.0));
     base = texture(uTex, vUV);
   } else
@@ -479,7 +495,15 @@ void main() {
   vec3 albedo = linear(base.rgb * (MATERIAL == 10 && dirty ? vec3(1.0) : min(vColor.rgb, 1.0)) * p.tint.rgb);
   // Its roots are dark and its tips as painted. That is all the shade it has of
   // its own: a second one would turn a grey coat black.
-  if (MATERIAL == 10 && FINE(p.tint)) albedo *= mix(0.36, 1.0, pow(hair.x, 0.8)) * (0.86 + 0.28 * hair.y) * (0.95 + 0.10 * hair.z);
+  if (MATERIAL == 10 && FINE(p.tint)) albedo *= mix(0.36, 1.0, pow(hair.x, 0.8)) * (0.86 + 0.28 * hair.y) * (0.88 + 0.24 * hair.z);
+#ifdef HAIR
+  // Grey and brown hairs are banded: a pale ring under a dark tip. White and black ones aren't.
+  if (FINE(p.tint)) {
+    float light = dot(albedo, vec3(0.30, 0.59, 0.11)) / max(mix(0.36, 1.0, pow(hair.x, 0.8)), 0.1), much = smoothstep(0.012, 0.05, light) * (1.0 - smoothstep(0.30, 0.55, light)) * smoothstep(0.05, 0.16, vHair.z);
+    float ring = smoothstep(0.35, 0.55, strand) * (1.0 - smoothstep(0.70, 0.84, strand)), tip = smoothstep(0.74, 0.92, strand) * step(0.35, fract(hair.y * 5.0 + 0.3));
+    albedo *= mix(vec3(1.0), mix(mix(vec3(0.92), vec3(1.62, 1.50, 1.30), ring), vec3(0.38, 0.36, 0.36), tip), much);
+  }
+#endif
   Stuff m = Stuff(1.0, 0.0, 0.0, 0.0);
   vec3 glow = vec3(0.0);
   if (MATERIAL == 1) {

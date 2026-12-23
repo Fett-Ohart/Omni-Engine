@@ -13,6 +13,7 @@ under it as that release's notes, and the release's own page carries the date.
 - **Open land as in nature.** A Modern game on PC can ask for photographed ground, rock, bark and leaves, rivers one sees the bed through, and grass that thins out blade by blade instead of along a line that runs ahead of the player (`Scene::natural`, `Surface::photographed`, `Surface::leaf`). Off unless a game asks for it.
 - **Air one sees.** Ridges step back behind one another, mist lies on low ground while the sun is low, and it glows towards the sun (`Scene::airy`, 0 to 5; a lot of it fills the low and the far land first and leaves what is near clear). Off unless a game asks for it.
 - **No more line where shadows get coarser** in Modern games on PC: the shadow maps blend into one another.
+- **Fur that gathers in tufts.** Fine hair (`Surface::fine`) in a Modern game on PC now clumps the longer it is, grey and brown hairs have a pale ring under a dark tip, and close by it is drawn in more layers, so its edge no longer looks dotted.
 
 ## 2.33.0
 

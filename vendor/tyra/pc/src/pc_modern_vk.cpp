@@ -1760,8 +1760,8 @@ void chooseAll() {
 }
 
 // Hair: the nearer, the more layers.
-constexpr int kFurLayers = 18;
-int furLayers(float far) { return std::clamp(static_cast<int>(std::lround(static_cast<float>(kFurLayers) - 1.6F * far)), 5, kFurLayers); }
+constexpr int kFurLayers = 40;
+int furLayers(float far) { return std::clamp(static_cast<int>(std::lround(std::max(46 - 14 * far, 30 - 3.2F * far))), 5, kFurLayers); }
 
 // `grass` is called where it costs the least: once the depth of everything else
 // is known (Scene::depthFirst), and before the ground it covers is coloured.
