@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.33.0
+
+- **No stop after the start animation.** A Modern game can build its shaders while the animation plays (`warmUp`), so the first picture no longer stands still.
+
 ## 2.31.0
 
 - **Shiny things show the world.** Armour, shields, kettles, wet stone and window panes in a Modern game can show the houses, trees and lights round the player instead of only the sky (`Scene::around`). Off unless a game asks for it.

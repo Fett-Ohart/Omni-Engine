@@ -12,6 +12,12 @@
 #include "pc_modern.hpp"
 #include "pc_modern_pace.hpp"
 
+#ifdef __linux__
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
@@ -745,8 +751,9 @@ Img makeHashes() {
 // fbm() in modern_common.glsl made up beforehand: kPatchCells of its cells a
 // side, repeating. Each finer layer is turned and scaled so that whole cells
 // stay whole and the picture's edges meet.
-Img makePatches() {
-  constexpr int kSide = 2048, kPatchCells = 64;
+constexpr int kPatchSide = 2048;
+std::vector<unsigned char> paintPatches() {
+  constexpr int kSide = kPatchSide, kPatchCells = 64;
   static const int turn[4][2] = {{1, 0}, {2, 1}, {4, 2}, {8, 4}};
   std::vector<float> hash(kPatchCells * kPatchCells * 4);
   uint32_t roll = 0x9E3779B9;
@@ -772,7 +779,7 @@ Img makePatches() {
   std::vector<std::thread> hands;
   for (int k = 0; k < 4; k++) hands.emplace_back(rows, kSide / 4 * k, kSide / 4 * (k + 1));
   for (std::thread& t : hands) t.join();
-  return uploadImage(kSide, kSide, 12, VK_FORMAT_R8_UNORM, at.data(), at.size());
+  return at;
 }
 
 VkDescriptorPool makePool() {
@@ -1023,7 +1030,37 @@ VkSampler makeSampler(VkFilter filter, VkSamplerAddressMode mode, float aniso,
   return s;
 }
 
+constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kPatchesAt = kHashAt + 1, kSceneBindings = kAroundAt + 1;
+static_assert(kLampShadeAt == kPatchesAt + 1 && kAroundAt == kLampShadeAt + 1);
+// The shaders being built on the other cores, from begin() until settle().
+std::vector<std::future<void>> making;
+// And what is painted there meanwhile: patches, turf, rock, earth.
+std::future<std::vector<unsigned char>> patchDots, landDots[3];
+VkSampler rolling, nearest;
+void finishBegin();
+
+void settle() {
+  if (making.empty()) return;
+  for (auto& m : making) m.get();
+  making.clear();
+  shaderCache.keep();
+  finishBegin();
+}
+void begin(bool quietly);
 void prepare() {
+  if (!ready) begin(false);
+  settle();
+}
+// Lets everybody else go first, from one of the threads that begin() starts.
+void stepBack(bool quietly) {
+#ifdef __linux__
+  if (quietly) setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 10);  // this thread alone
+#else
+  (void)quietly;
+#endif
+}
+// quietly: something moves on the screen meanwhile, and goes first.
+void begin(bool quietly) {
   if (ready) return;
   ready = true;
   VkPhysicalDeviceProperties props;
@@ -1037,8 +1074,6 @@ void prepare() {
   standardCorners = props.limits.standardSampleLocations;
 
   pool = makePool();
-  constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kPatchesAt = kHashAt + 1, kSceneBindings = kAroundAt + 1;
-  static_assert(kLampShadeAt == kPatchesAt + 1 && kAroundAt == kLampShadeAt + 1);
   VkDescriptorSetLayoutBinding b[kSceneBindings]{};
   for (uint32_t i = 0; i < kSceneBindings; i++) {
     b[i].binding = i;
@@ -1114,9 +1149,11 @@ void prepare() {
     vi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, i, 1};
     check(vkCreateImageView(device(), &vi, nullptr, &shadowLayer[i]), "view");
   }
-  hashes = makeHashes(), patches = makePatches();
-  const VkSampler rolling = makeSampler(VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, 1, false, true);
-  const VkSampler nearest = makeSampler(VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT, 1, false, false);
+  hashes = makeHashes();
+  const auto aside = [quietly](std::vector<unsigned char> (*paint)()) { return std::async(std::launch::async, [paint, quietly] { return stepBack(quietly), paint(); }); };
+  patchDots = aside(paintPatches), landDots[0] = aside(Painted::turf), landDots[1] = aside(Painted::rock), landDots[2] = aside(Painted::earth);
+  rolling = makeSampler(VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, 1, false, true);
+  nearest = makeSampler(VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT, 1, false, false);
   for (int i = 0; i < kFrameSlots; i++) {
     sceneBuf[i] = hostBuf(sizeof(SceneBlock), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     sceneSet[i] = newSet(sceneLayout);
@@ -1124,7 +1161,6 @@ void prepare() {
     bindImage(sceneSet[i], 1, shadowSampler, shadowMap.view,
               VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     bindImage(sceneSet[i], kHashAt, nearest, hashes.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    bindImage(sceneSet[i], kPatchesAt, rolling, patches.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     give(jointBuf[i], sceneSet[i], 3, nullptr, 0), give(lampBuf[i], sceneSet[i], 4, nullptr, 0), give(lampMap[i], sceneSet[i], 5, nullptr, 0), give(rippleBuf[i], sceneSet[i], 6, nullptr, 0);
   }
   toneSet = newSet(texLayout);
@@ -1164,10 +1200,12 @@ void prepare() {
   Tyra::Platform::Pc::doing("building the shaders: ground, houses, people");
   shaderCache.open(props);
   // On every core at once: this is most of the start.
-  std::vector<std::future<void>> making;
   const auto make = [&](VkPipeline& to, Recipe r) {
     r.layout = layout;
-    making.push_back(std::async(std::launch::async, [&to, r] { to = build(r); }));
+    making.push_back(std::async(std::launch::async, [&to, r, quietly] {
+      stepBack(quietly);
+      to = build(r);
+    }));
   };
   Recipe door{meshV, meshF, true};
   door.close = true, door.material = static_cast<int>(Material::Mirror);
@@ -1244,10 +1282,14 @@ void prepare() {
        VK_CULL_MODE_NONE, Recipe::FrameTarget});
   make(pScreen, {shader(modern_screen_vert), shader(modern_screen_frag), false,
        false, true, VK_CULL_MODE_NONE, Recipe::FrameTarget, true});
-  for (auto& m : making) m.get();
   layout = keep;
-  shaderCache.keep();
+}
 
+// What needs the card and nothing of it before the first picture.
+void finishBegin() {
+  const std::vector<unsigned char> dots = patchDots.get();
+  patches = uploadImage(kPatchSide, kPatchSide, 12, VK_FORMAT_R8_UNORM, dots.data(), dots.size());
+  for (int i = 0; i < kFrameSlots; i++) bindImage(sceneSet[i], kPatchesAt, rolling, patches.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   const unsigned char white[4] = {255, 255, 255, 255};
   whiteTex = makeTexture(1, 1, white);
   noCube = makeImg(1, 1, 1, 6, VK_SAMPLE_COUNT_1_BIT, kHdr, VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, true);
@@ -1268,9 +1310,9 @@ void prepare() {
       }
     }
   // What the land is painted with: turf, rock and earth in one set.
-  const auto painted = [](const std::vector<unsigned char>& p) { return makeTexture(Painted::kSide, Painted::kSide, p.data()); };
+  const auto painted = [](int k) { return makeTexture(Painted::kSide, Painted::kSide, landDots[k].get().data()); };
   Surface land;
-  land.color = painted(Painted::turf()), land.normal = painted(Painted::rock()), land.rough = painted(Painted::earth());
+  land.color = painted(0), land.normal = painted(1), land.rough = painted(2);
   landPaint = paintSet(land);
   const unsigned char black[4] = {0, 0, 0, 255};
   blackTex = makeTexture(1, 1, black);
@@ -2584,6 +2626,8 @@ void drawEverythingOnce(const Scene& sc) {
     if (d.material != Material::Mirror) add(d);
   }
 }
+
+void warmUp() { begin(true); }
 
 void render(const Scene& sc) {
   prepare();
