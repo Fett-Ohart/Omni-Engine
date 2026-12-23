@@ -111,6 +111,12 @@ target_include_directories(omni-360-test-sound PRIVATE ${PC_DIR}/src)
 target_link_libraries(omni-360-test-sound PRIVATE tyra_xbox360)
 x360_program(omni-360-test-sound "")
 
+# --- the checks of src/x360_math.cpp, no picture ---
+add_executable(omni-360-test-math tests/math.cpp)
+set_source_files_properties(tests/math.cpp PROPERTIES COMPILE_OPTIONS -fno-builtin)
+target_link_libraries(omni-360-test-math PRIVATE tyra_xbox360)
+x360_program(omni-360-test-math "")
+
 # --- the PC target's walk through a small valley, unchanged, in the modern look.
 # What it asks of a PC is answered by the PS3's stand-ins. ---
 set(PS3_WANDER ${TYRA_DIR}/ps3/samples/wander)

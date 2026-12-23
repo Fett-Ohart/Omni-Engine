@@ -5621,7 +5621,9 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 40
-#define TYRAX_VERSION_PATCH 0
+#define TYRAX_VERSION_PATCH 1
+// 2.40.1 (Omni): quicker arithmetic on Xbox 360, and the sea of the Modern path shared
+// out there. No format change.
 // 2.40.0 (Omni): a project's own VU0 and VU1 programs run on PC, Xbox, Xbox 360
 // and PS3 (there on the SPUs), from the C++ the generator writes beside each
 // microprogram. No format change.

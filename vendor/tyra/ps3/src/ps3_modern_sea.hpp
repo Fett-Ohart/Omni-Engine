@@ -54,6 +54,30 @@ bool makeSeaSheet() {
   return true;
 }
 
+// Rings of the sheet from one to another, each on its own: on the Xbox 360 the
+// other processors take a share.
+template <class F>
+void seaShare(const F& rings) {
+#ifdef TYRA_XBOX360
+  constexpr int kShares = 8;
+  struct Share {
+    const F* rings;
+    int from, to;
+  } shares[kShares];
+  TyraPs3::Spu::Batch batch;
+  for (int k = 0; k < kShares; k++) {
+    shares[k] = {&rings, seaRings * k / kShares, seaRings * (k + 1) / kShares};
+    TyraPs3::Spu::call(batch, [](void* of) {
+      const Share& s = *static_cast<const Share*>(of);
+      (*s.rings)(s.from, s.to);
+    }, &shares[k]);
+  }
+  TyraPs3::Spu::wait(batch);
+#else
+  rings(0, seaRings);
+#endif
+}
+
 void drawSea(const Scene& sc, V3 forward, float tanY, float aspect) {
   const Scene::Sea& s = sc.sea;
   if (s.high <= 0) return;
@@ -107,8 +131,9 @@ void drawSea(const Scene& sc, V3 forward, float tanY, float aspect) {
 
   static std::vector<float> high;
   high.resize(static_cast<size_t>(seaRings) * kSeaColumns);
-  SeaCorner* to = first;
-  for (int r = 0; r < seaRings; r++) {
+  seaShare([&](int from, int end) {
+  SeaCorner* to = first + from * kSeaColumns;
+  for (int r = from; r < end; r++) {
     const float away = seaRing[r];
     float fades[4];
     for (int k = 0; k < 4; k++) fades[k] = waves[k].size * (1 - part(waves[k].nearer, waves[k].farther, away));
@@ -142,10 +167,12 @@ void drawSea(const Scene& sc, V3 forward, float tanY, float aspect) {
       to->uv[0] = up, to->uv[1] = breaks;
     }
   }
+  });
   // Which way each corner leans, from its neighbours' heights.
   const float apart = 2 * half / (kSeaColumns - 1);
-  to = first;
-  for (int r = 0; r < seaRings; r++) {
+  seaShare([&](int from, int end) {
+  SeaCorner* to = first + from * kSeaColumns;
+  for (int r = from; r < end; r++) {
     const int in = std::max(r - 1, 0), out = std::min(r + 1, seaRings - 1);
     const float overOut = 1 / (seaRing[out] - seaRing[in]), overSide = 1 / (2 * apart * seaRing[r]);
     const float* const row = &high[static_cast<size_t>(r) * kSeaColumns];
@@ -160,6 +187,7 @@ void drawSea(const Scene& sc, V3 forward, float tanY, float aspect) {
       to->normal[0] = -gx, to->normal[1] = 1, to->normal[2] = -gz;
     }
   }
+  });
 
   gcmContextData* g = gpu();
   for (int at : kAll) TyraPs3::unbind(at);
