@@ -394,6 +394,9 @@ struct Scene {
     bool falls = true;
   };
   std::vector<Stir> stirs;
+  /** For measuring what each costs: 1 = no land, 2 = nothing solid but the land
+   * and whoever has a skin, 4 = no sun shadows beyond a doorway. */
+  int without = 0;
   /** How much hair (Material::Fur) a picture may have, in millions of its dots
    * times layers, the `dear` ones not counted; when more are near, they get
    * fewer layers, and then the furthest lose their hair. 0 = any amount. */
