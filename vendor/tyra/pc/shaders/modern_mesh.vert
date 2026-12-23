@@ -55,13 +55,13 @@ void main() {
     vec2 own = vec2(-iRow2.x, iRow0.x) / max(size, 1e-4);  // sine and cosine of its turn
     turned = vec3(fract((atan(d.x, d.y) - atan(own.x, own.y)) / 6.2831853 + 1.0) * 8.0, own);
   }
-  if (p.wind > 0.0) {
-    float t = s.eye.w;
+  if (p.wind > 1e-4) {  // below that it only says: too thin for an outline
+    float t = s.eye.w, hard = length(s.wind.xy), gusts = gustHigh(w.xz);
     float amount = p.wind * aPos.y * 0.012;
     w.xz += amount * vec2(sin(t * 1.3 + w.x * 0.15) + 0.5 * sin(t * 3.1 + w.z),
-                          cos(t * 1.1 + w.z * 0.17) + 0.5 * sin(t * 2.7 + w.x)) * (0.5 + 0.5 * length(s.wind.xy));
-    // Hard wind holds it over to one side.
-    w.xz += amount * 2.0 * s.wind.xy * max(length(s.wind.xy) - 1.0, 0.0);
+                          cos(t * 1.1 + w.z * 0.17) + 0.5 * sin(t * 2.7 + w.x)) * (0.10 + hard * (0.45 + 0.75 * gusts));
+    // The wind holds it over to one side, more with every gust.
+    w.xz += amount * s.wind.xy * hard * (0.35 + 1.5 * gusts);
   }
   if (p.material == 3 && seaHere() && seaOut(w.xz) > 0.0) {
     float deep = seaDeep(w.xz);
@@ -73,7 +73,7 @@ void main() {
   if (p.material == 10) {
     // The outermost first: what it covers needn't be coloured.
     float h = 1.0 - float(gl_InstanceIndex) / p.more.y, len = p.more.w * aColor.a;
-    w = furAt(w, normalize(vNormal), normalize(vec3(dot(iRow0.xyz, comb), dot(iRow1.xyz, comb), dot(iRow2.xyz, comb))), h, len, p.skin < 0 ? 0.0 : p.more.z, fine);
+    w = furAt(w, normalize(vNormal), normalize(vec3(dot(iRow0.xyz, comb), dot(iRow1.xyz, comb), dot(iRow2.xyz, comb))), h, len, p.skin < 0 ? 0.0 : p.more.z, fine, vec3(iRow0.w, iRow1.w, iRow2.w), p.air);
     vHair = vec3(h, max(aColor.r * 4.0, 0.02) / (fine ? kHairThin : kHairWide), aColor.a);
   }
   vWorld = w;

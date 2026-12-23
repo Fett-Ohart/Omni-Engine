@@ -57,6 +57,7 @@
 #include "modern_upscale_frag.h"
 #include "pc_vk_internal.hpp"
 #include "pc_modern_crew.hpp"
+#include "pc_modern_gust.hpp"
 #include "pc_modern_hide.hpp"
 #include "pc_modern_holes.hpp"
 #include "pc_modern_lamps.hpp"
@@ -217,6 +218,7 @@ struct Push {
   float look[4];  // roughness, metal, sheen, light through
   float more[4];  // bumps, brush, moss, glowing
   float tint[4];  // w: 1 = has a normal picture
+  float air[4] = {};  // hair: Draw::air and airWaves
 };
 struct Went {  // modern_ways.vert
   int skin, was;
@@ -314,6 +316,9 @@ struct Mover {
   size_t at;  // in this picture's stream
 };
 std::vector<Mover> movers;
+struct {
+  float wind[2], blown[2], time;
+} airNow;  // of the picture being made, for hair nobody gave a wind of its own
 struct Stood {
   int skin;
   Instance at;
@@ -742,14 +747,7 @@ Img uploadImage(int w, int h, int mips, VkFormat format, const void* data,
 Img makeHashes() {
   constexpr int kSide = 256;
   std::vector<float> at(kSide * kSide);
-  const auto part = [](float v) { return v - std::floor(v); };
-  for (int k = 0; k < kSide * kSide; k++) {
-    const auto place = [](int i) { return static_cast<float>(i < kSide / 2 ? i : i - kSide); };
-    float x = part(place(k % kSide) * 0.1031F), y = part(place(k / kSide) * 0.1031F), z = x;
-    const float more = x * (y + 33.33F) + y * (z + 33.33F) + z * (x + 33.33F);
-    x += more, y += more, z += more;
-    at[static_cast<size_t>(k)] = part((x + y) * z);
-  }
+  for (int k = 0; k < kSide * kSide; k++) at[static_cast<size_t>(k)] = hashAt(k % kSide, k / kSide);
   return uploadImage(kSide, kSide, 1, VK_FORMAT_R32_SFLOAT, at.data(), at.size() * sizeof(float));
 }
 
@@ -1550,7 +1548,7 @@ bool inside(const Sides& s, const Mesh& m, const Instance& at) {
   float grow = 0;
   for (int k = 0; k < 3; k++)
     grow = std::max(grow, r[k] * r[k] + r[k + 4] * r[k + 4] + r[k + 8] * r[k + 8]);
-  const float radius = m.radius * std::sqrt(grow) + 0.5F;  // room for wind
+  const float radius = m.radius * std::sqrt(grow) + 0.9F;  // room for wind
   for (const auto& p : s.p)
     if (p[0] * x + p[1] * y + p[2] * z + p[3] < -radius) return false;
   return true;
@@ -1820,13 +1818,22 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
           const int layers = furLayers(k.far);
           Push q = j.push;
           q.more[0] = static_cast<float>(msaa), q.more[1] = static_cast<float>(layers), q.more[3] = length;
+          std::copy(d.air, d.air + 3, q.air), q.air[3] = d.airWaves;
+          if (!d.aired) {  // whatever the scene has there
+            const float* r = k.at->rows;
+            float g = 0.45F + 1.1F * gust(r[3], r[11], airNow.blown);
+            q.air[0] = airNow.wind[0] * g, q.air[1] = 0, q.air[2] = airNow.wind[1] * g;
+            q.air[3] = std::fmod(airNow.time * 6.0F, 6.2831853F);
+          }
+          for (int e = 0; e < 3; e++) q.air[e] = std::clamp(q.air[e], -5.0F, 5.0F);
           vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(q), &q);
           const size_t begin = streamUsed;
           for (int i = 0; i <= layers; i++) out[streamUsed] = *k.at, out[streamUsed++].tint[3] = k.shown;
           draw({&m, begin, static_cast<size_t>(layers)});
           counted.triangles += m.count / 3 * static_cast<size_t>(layers);
           // One more, for modern_ways.vert: it sets out the tips' layer alone.
-          out[streamUsed - 1].tint[0] = -length, out[streamUsed - 1].tint[1] = d.surface >= 0 && paints[d.surface].s.fine ? 1.0F : 0.0F;
+          out[streamUsed - 1].tint[0] = -length, out[streamUsed - 1].tint[1] = (10 + q.air[1]) * (d.surface >= 0 && paints[d.surface].s.fine ? 1.0F : -1.0F);
+          out[streamUsed - 1].tint[2] = q.air[0], out[streamUsed - 1].tint[3] = q.air[2];
           if (!water && d.skin >= 0 && groups[d.instances].list.size() == 1) movers.push_back({j.from, mesh, streamUsed - 1});
         }
       }
@@ -2902,6 +2909,7 @@ void render(const Scene& sc) {
   }
   if (sc.wind[0] == 0 && sc.wind[1] == 0) set4(b.wind, 0.87F, 0.49F, 6.6F * sc.time, 3.6F * sc.time);
   else set4(b.wind, sc.wind[0], sc.wind[1], sc.blown[0], sc.blown[1]);
+  airNow = {{b.wind[0], b.wind[1]}, {b.wind[2], b.wind[3]}, sc.time};
   set4(b.sea, sc.sea.x, sc.sea.z, sc.sea.out[0], sc.sea.out[1]);
   float runs[2];
   seaWays(sc.sea, runs);

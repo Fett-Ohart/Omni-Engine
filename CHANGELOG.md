@@ -11,6 +11,7 @@ under it as that release's notes, and the release's own page carries the date.
 ## 2.34.0
 
 - **Fur that gathers in tufts.** Fine hair (`Surface::fine`) in a Modern game on PC now clumps the longer it is, grey and brown hairs have a pale ring under a dark tip, and close by it is drawn in more layers, so its edge no longer looks dotted.
+- **One wind for everything.** In a Modern game on PC fur lies over the way the wind blows, waves with the gusts one sees run over the grass, stays flat when it is wet, and streams when somebody runs (`Draw::air`; without it hair follows `Scene::wind`). Trees and plants bend with the same gusts, and a game can ask for them too (`pc_modern_gust.hpp`), for capes and flags of its own.
 - **Land from photographs.** A Modern game on PC can use photographed ground, rock and leaves with a snow line on top (`Surface::photographed`, `Scene::natural`). Off unless a game asks for it.
 - Shadows no longer change sharpness along a visible line in a Modern game on PC.
 

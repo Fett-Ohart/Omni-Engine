@@ -97,6 +97,7 @@ layout(push_constant) uniform P {
   vec4 look;  // roughness, metal, sheen, light through
   vec4 more;  // bumps, brush, moss, glowing
   vec4 tint;  // w: 1 = has a normal picture, + 2 = makes way for the player (Draw::aside)
+  vec4 air;   // Material::Fur: Draw::air, w = how far through its waves
 } p;
 #define MATERIAL (kMaterial >= 0 ? kMaterial : p.material)
 #endif
@@ -151,6 +152,8 @@ float gust(vec2 xz) {
   float wide = noise(at * 0.045), fine = noise(at * vec2(0.16, 0.13));
   return smoothstep(0.35, 0.85, wide * 0.65 + fine * 0.35);
 }
+// The same without its fine half, for what stands high over the ground.
+float gustHigh(vec2 xz) { return smoothstep(0.30, 0.80, noise((xz - s.wind.zw) * 0.045)); }
 // How far the cel shading is past soft: flat colour, tones with an edge.
 float celNow = s.cel.z;  // land and plants, unless a shader says otherwise
 float drawn() { return smoothstep(0.55, 1.0, celNow); }
