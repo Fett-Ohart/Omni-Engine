@@ -109,3 +109,9 @@ that is still there.
 Between pictures the viewer waits for the editor, for hours if need be, so the
 PC build's watchdog (`TYRA_PC_PATIENCE`) is off in it; the walking window keeps
 it.
+
+## Many people at once
+
+`M::Crowd::add` (`pc_modern_crowd.hpp`) moves many bodies of one skeleton through
+two mixed moves and gives their joints to the next picture. On PS3 the SPUs work
+them out ([ps3-target.md](ps3-target.md#the-spus)).

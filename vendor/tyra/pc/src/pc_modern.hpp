@@ -47,7 +47,10 @@ enum class Material : int {
   Plain,
   Terrain,  // land that reads path and rock from the ground picture
   Leaves,
-  Water,  // vertex red = depth / 8 m, used beyond the ground picture
+  /** Vertex red = depth / 8 m, used beyond the ground picture. Red 0 and green 1
+   * is something dark just under the surface, such as a fish: blue 1 in its
+   * middle to 0 at its soft rim. */
+  Water,
   /** Gives light, in its corners' colours. With Surface::room it is a window:
    * see there. */
   Glow,

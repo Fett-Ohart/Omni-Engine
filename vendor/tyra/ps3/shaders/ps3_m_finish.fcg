@@ -1,0 +1,39 @@
+// TyraX PS3 target, the modern look: vendor/tyra/pc/shaders/modern_tone.frag: outlines, glow,
+// sun rays, tone mapping and the mood, over the finished 3D.
+#include "ps3_modern_finish.cgh"
+uniform float4 uHow;  // shade in corners, brightness, outlines, sun rays
+uniform float4 uSun;  // the colour of the rays
+uniform float4 uGrade0, uGrade1, uGrade2;
+uniform float4 uDot;  // one dot across and down
+void main(float2 uv : TEXCOORD0, uniform sampler2D uPicture : TEXUNIT0, uniform sampler2D uCorner : TEXUNIT1,
+          uniform sampler2D uGlowA : TEXUNIT2, uniform sampler2D uGlowB : TEXUNIT3, uniform sampler2D uGlowC : TEXUNIT4,
+          uniform sampler2D uGlowD : TEXUNIT5, uniform sampler2D uDepth : TEXUNIT6, out float4 o : COLOR) {
+  float4 seen = tex2D(uPicture, uv);
+  float3 c = spread(seen.xyz);
+  float4 corner = tex2D(uCorner, uv);
+  // Shade in corners is blue, like the sky that still reaches them.
+  c *= lerp(float3(1.0, 1.0, 1.0), lerp(float3(0.26, 0.31, 0.44), float3(1.0, 1.0, 1.0), corner.x), uHow.x * (1.0 - 0.5 * uHow.z));
+#ifdef INK
+  // Nearness runs straight over any flat thing: a bend in it is an edge.
+  float d = nearness(uDepth, uv);
+  float2 px = float2(uDot.x, 0.0), py = float2(0.0, uDot.y);
+  float bend = abs(nearness(uDepth, uv - px) + nearness(uDepth, uv + px) - 2.0 * d) +
+               abs(nearness(uDepth, uv - py) + nearness(uDepth, uv + py) - 2.0 * d);
+  float line = smoothstep(0.025, 0.09, bend / max(d, 0.000001)) * smoothstep(0.0011, 0.0035, d) * uHow.z * seen.w;
+  c *= lerp(float3(1.0, 1.0, 1.0), float3(0.12, 0.09, 0.10), line);
+#endif
+  float3 glow = tex2D(uGlowA, uv).xyz + tex2D(uGlowB, uv).xyz + tex2D(uGlowC, uv).xyz + tex2D(uGlowD, uv).xyz;
+  c = lerp(c, glow * 0.25, 0.10);
+  c += uSun.xyz * (corner.y * uHow.w + corner.z * corner.z * 16.0) + float3(1.0, 0.60, 0.26) * (corner.w * corner.w * 4.0);
+  c *= uHow.y;
+  c = saturate((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14));
+  c = pow(c, float3(0.4545, 0.4545, 0.4545));
+  // The darkest places keep a little blue: never black.
+  float3 k = 1.0 - c;
+  c += float3(0.030, 0.036, 0.055) * (k * k * k);
+  c = saturate(lerp(dot(c, float3(0.299, 0.587, 0.114)).xxx, c, 1.06));
+  float4 one = float4(c, 1.0);
+  c = saturate(float3(dot(uGrade0, one), dot(uGrade1, one), dot(uGrade2, one)));
+  float2 q = uv - 0.5;
+  o = float4(c * (1.0 - dot(q, q) * 0.28), 1.0);
+}

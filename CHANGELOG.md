@@ -8,6 +8,14 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.32.0
+
+- **The Modern look on PS3 (experiment).** Programs made for the Modern look can be built for PlayStation 3: sun with shadows, day and night, grass, water, a moving sea, mirrors, painted skies, weather, lamps, fog, glow and outlines. It has only been run in an emulator, never on a real PS3; what is still missing is listed in [docs/ps3-target.md](docs/ps3-target.md#the-modern-look).
+- **The PS3's small processors help.** Grass and people's joints are worked out by the SPUs, and a program can hand them jobs of its own ([docs/ps3-target.md](docs/ps3-target.md#the-spus)).
+- **Many people at once.** A Modern game can move a crowd of bodies through two mixed moves with one call (`Crowd::add`), on PC and PS3.
+- Water without colours of its own shows again in a Modern game on PC: it was taken for the shade of a fish.
+- PS3 programs can use C++ threads, locks, futures and folders.
+
 ## 2.31.0
 
 - **Shiny things show the world.** Armour, shields, kettles, wet stone and window panes in a Modern game can show the houses, trees and lights round the player instead of only the sky (`Scene::around`). Off unless a game asks for it.

@@ -1,0 +1,19 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): a blade is lit as the ground is.
+#include "ps3_modern.cgh"
+#ifdef SPECIAL
+#include "ps3_modern_special.cgh"
+#endif
+void main(float4 world : TEXCOORD0, float3 normal : TEXCOORD1, float4 tint : TEXCOORD3, float4 near : TEXCOORD4,
+          float4 drift : TEXCOORD5, float4 air : TEXCOORD6, uniform sampler2D uShadow : TEXUNIT1,
+          uniform sampler2D uPatches : TEXUNIT2, out float4 o : COLOR) {
+  float3 v = (uEye.xyz - world.xyz) / world.w;
+  float open = 1.0;
+#ifdef SPECIAL
+  float day = daylight(world.xyz);
+  open = 0.03 + 0.97 * day;
+#endif
+  float shadow = sunlight(uShadow, uPatches, near, drift, world.w) * open;
+  float3 c = shade(linear_(tint.xyz), normalize(normal), v, shadow, 0.3, 0.0, float3(0.0, 0.0, 0.0), open);
+  if (air.w < -1.0) discard;
+  o = float4(kept(c * (0.84 + 0.22 * tint.w) * air.w + air.xyz), 0.0);
+}

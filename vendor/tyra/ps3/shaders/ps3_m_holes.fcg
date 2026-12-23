@@ -1,0 +1,6 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): only depth, with a picture's holes.
+void main(float2 uv : TEXCOORD2, uniform sampler2D uTex : TEXUNIT0,
+          uniform float4 uScale, out float4 o : COLOR) {
+  if (tex2D(uTex, uv * uScale.xy).w < 0.45) discard;
+  o = float4(1.0, 1.0, 1.0, 1.0);
+}

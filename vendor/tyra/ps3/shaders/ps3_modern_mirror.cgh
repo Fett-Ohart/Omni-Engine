@@ -1,0 +1,15 @@
+// TyraX PS3 target, the modern look: the world as a mirror or the water shows
+// it (src/ps3_modern_mirror.hpp). Its picture lies on the screen as the surface
+// does, so where a spot of the surface lands there is where to look in it.
+uniform float4 uLook0, uLook1, uLook2;  // from the world to across, up and ahead
+float2 onScreen(float3 w) {
+  float4 q = float4(w, 1.0);
+  return 0.5 + float2(0.5, -0.5) * float2(dot(uLook0, q), dot(uLook1, q)) / max(dot(uLook2, q), 0.001);
+}
+/** How far a lean of the surface moves what is seen in it. */
+float2 mirrorShift(float3 lean) { return float2(dot(uLook0.xyz, lean), -dot(uLook1.xyz, lean)); }
+float3 mirrored(sampler2D from, float2 at) {
+  float3 c = tex2D(from, clamp(at, 0.002, 0.998)).xyz;
+  c *= c;
+  return c / max(1.0 - c, 0.004);  // what kept() did
+}

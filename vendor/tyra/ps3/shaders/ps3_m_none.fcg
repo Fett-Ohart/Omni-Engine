@@ -1,0 +1,2 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): only depth is wanted.
+void main(out float4 o : COLOR) { o = float4(1.0, 1.0, 1.0, 1.0); }
