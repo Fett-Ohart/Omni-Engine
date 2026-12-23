@@ -8,6 +8,12 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.34.0
+
+- **Open land as in nature.** A Modern game on PC can ask for photographed ground, rock, bark and leaves, rivers one sees the bed through, and grass that thins out blade by blade instead of along a line that runs ahead of the player (`Scene::natural`, `Surface::photographed`, `Surface::leaf`). Off unless a game asks for it.
+- **Air one sees.** Ridges step back behind one another, mist lies on low ground while the sun is low, and it glows towards the sun (`Scene::airy`). Off unless a game asks for it.
+- **No more line where shadows get coarser** in Modern games on PC: the shadow maps blend into one another.
+
 ## 2.33.0
 
 - **Fur as fine as an animal's.** A Modern game on PC can give somebody thin, soft hair in place of painted locks (`Surface::fine`): it ends in points, keeps the coat's markings readable in the shade and gets no ink outline. Off unless a game asks for it.

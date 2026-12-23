@@ -397,15 +397,17 @@ float layer(float from, float rise, float dist, float high) {
 }
 // The air one sees (Scene::airy): not one even veil but depth, thicker low down.
 vec3 aired(vec3 c, vec3 w, vec3 dir, float dist, vec3 low) {
-  float from = s.eye.y - s.sunDir.w, clear = max(1.0 - 22.0 / max(dist, 22.0), 0.0);
+  if (dist < 22.0) return c;
+  float from = s.eye.y - s.sunDir.w, clear = 1.0 - 22.0 / dist;
   float early = mix(0.35, 1.0, smoothstep(0.62, 0.22, s.sunDir.y));  // dawn and evening
   float wide = layer(from, w.y - s.eye.y, dist, 70.0) * 0.00075 * (0.8 + 0.3 * early);
   // Mist on the water and in the hollows, in drifting banks.
-  float banks = smoothstep(0.25, 0.75, fbm(w.xz * 0.011 + vec2(s.eye.w * 0.012, 0.0)));
-  float mist = layer(from, w.y - s.eye.y, dist, 3.2) * 0.016 * early * (0.35 + 0.95 * banks);
+  float mist = layer(from, w.y - s.eye.y, dist, 3.2) * 0.016 * early;
+  if (mist > 0.01) mist *= 0.35 + 0.95 * smoothstep(0.30, 0.70, noise(w.xz * 0.013 + vec2(s.eye.w * 0.012, 0.0)));
   float sunward = max(dot(dir, s.sunDir.xyz), 0.0);
   vec3 lightIn = s.sunColor.rgb * s.world.z * (1.0 - 0.8 * s.sunColor.w);
-  vec3 glow = lightIn * (0.05 * pow(sunward, 2.0) + 0.13 * pow(sunward, 10.0));
+  float s2 = sunward * sunward, s8 = s2 * s2 * s2 * s2;
+  vec3 glow = lightIn * (0.05 * s2 + 0.13 * s8 * s2);
   float a = (1.0 - exp(-s.airy.x * clear * wide)) * 0.66, b = (1.0 - exp(-s.airy.x * clear * mist)) * 0.68;
   c = mix(c, low * vec3(0.86, 0.86, 0.96) + glow, a);
   return mix(c, low * 1.02 + glow * 1.3, b);
