@@ -59,6 +59,7 @@ layout(set = SCENE_SET, binding = 0, std140) uniform SceneBlock {
   vec4 leaves[3];  // colours of leaves; w of the first = how many trees have them
   vec4 mid;        // what the sky has half way up beside a plain mix; w = how wide the ring is
   vec4 sand;       // its colour, w = how far it has it
+  vec4 natural;    // Scene::natural, and what grass is multiplied by
 } s;
 // Drawing what a mirror shows, not what the eye sees.
 layout(constant_id = 0) const bool kMirrored = false;
@@ -161,7 +162,12 @@ vec3 grassTint(vec2 xz) {
   vec3 c = mix(kGrassDeep, kGrassBright, k);
   c *= mix(vec3(1.0), kSpringGrass, s.season.x);
   c = mix(c, kStraw * (0.75 + 0.55 * k), max(max(s.season.y * 0.70, s.season.z * 0.62), s.hulls.z * 0.42 * smoothstep(0.25, 0.75, mid + big * 0.4)));
-  return c;
+  // A real meadow: green where it stays damp, golden on the dry rises, in between everything.
+  if (s.natural.x > 0.0) {
+    float dry = clamp(patchyLod(xz * 0.0135 + 7.0) * 1.5 - 0.02 + (big - 0.5) * 0.7 + (mid - 0.5) * 0.4, 0.0, 1.0);
+    c *= mix(vec3(1.0), mix(vec3(0.96, 1.00, 0.96), vec3(1.34, 1.16, 1.02), dry), s.natural.x);
+  }
+  return c * s.natural.yzw;
 }
 // Where a soaked field gives way under whoever walks there, 0..1: beside paths
 // first, and in patches. Only to be asked while there is mud.
@@ -190,6 +196,19 @@ float snowOn(vec3 w, vec3 n) {
   return lies * (1.0 - darkness(w));
 }
 
+// How much of the sun arrives here, 0..1, by the shadow map `c`.
+float arrives(int c, vec3 w, vec3 n) {
+  vec4 q = s.shadow[c] * vec4(w + n * (0.04 + 0.12 * float(c)), 1.0);
+  vec2 uv = q.xy * 0.5 + 0.5;
+  float z = q.z - 0.0006 * float(c + 1), step_ = 1.2 / 2048.0, sum = 0.0;
+  for (int k = 0; k < 4; k++) sum += texture(uShadow, vec4(uv + vec2((k & 1) * 2 - 1, (k & 2) - 1) * step_, float(c), z));
+  // Where the four corners agree there is no edge of a shadow, and most of a
+  // picture is that. Beside one, the five between them too.
+  if (sum < 0.001 || sum > 3.999) return sum * 0.25;
+  sum += texture(uShadow, vec4(uv, float(c), z));
+  for (int k = -1; k <= 1; k += 2) sum += texture(uShadow, vec4(uv + vec2(k, 0) * step_, float(c), z)) + texture(uShadow, vec4(uv + vec2(0, k) * step_, float(c), z));
+  return sum / 9.0;
+}
 float sunlight(vec3 w, vec3 n) {
   float dist = distance(w, s.eye.xyz);
   int c = dist < s.cascade.x ? 0 : dist < s.cascade.y ? 1 : 2;
@@ -201,20 +220,13 @@ float sunlight(vec3 w, vec3 n) {
       if (max(at.x, at.y) < 0.97) break;
     }
   if (dist > s.cascade.z || c > 2) return clouded(w);
-  vec4 q = s.shadow[c] * vec4(w + n * (0.04 + 0.12 * float(c)), 1.0);
-  vec2 uv = q.xy * 0.5 + 0.5;
-  float z = q.z - 0.0006 * float(c + 1), step_ = 1.2 / 2048.0, sum = 0.0;
-  for (int k = 0; k < 4; k++) sum += texture(uShadow, vec4(uv + vec2((k & 1) * 2 - 1, (k & 2) - 1) * step_, float(c), z));
-  // Where the four corners agree there is no edge of a shadow, and most of a
-  // picture is that. Beside one, the five between them too.
-  if (sum > 0.001 && sum < 3.999) {
-    sum += texture(uShadow, vec4(uv, float(c), z));
-    for (int k = -1; k <= 1; k += 2) sum += texture(uShadow, vec4(uv + vec2(k, 0) * step_, float(c), z)) + texture(uShadow, vec4(uv + vec2(0, k) * step_, float(c), z));
-    sum /= 9.0;
-  } else {
-    sum *= 0.25;
+  float lit = arrives(c, w, n);
+  // From one map to the next without a line, which would run ahead of whoever
+  // walks: the coarser one begins well before the finer one ends.
+  if (!kMirrored && c < 2) {
+    float end = c == 0 ? s.cascade.x : s.cascade.y, over = smoothstep(0.84, 0.99, dist / end);
+    if (over > 0.0) lit = mix(lit, arrives(c + 1, w, n), over);
   }
-  float lit = sum;
   if (lit <= 0.0 && dist < s.cascade.z * 0.85) return 0.0;
   return mix(lit, 1.0, smoothstep(s.cascade.z * 0.85, s.cascade.z, dist)) * clouded(w);
 }
@@ -378,11 +390,11 @@ vec3 air(vec3 c, vec3 w) {
   vec3 d = w - s.eye.xyz;
   float dist = length(d), clouds = s.sunColor.w;
   vec3 dir = d / max(dist, 0.001);
-  vec3 left = exp(-dist * vec3(0.00062, 0.00078, 0.00100) * (1.0 + 1.6 * clouds));
+  vec3 left = exp(-dist * vec3(0.00062, 0.00078, 0.00100) * (1.0 + 1.6 * clouds) * (1.0 - 0.68 * s.natural.x));
   vec3 low = sky(normalize(vec3(dir.x, 0.04, dir.z)));
   vec3 blue = mix(low, s.skyTop.rgb * 0.95 + low * 0.16, 0.80 * (1.0 - clouds) * s.world.z);
   c = c * left + blue * (1.0 - left);
-  float thick = 0.0011 * exp(-max(min(w.y, s.eye.y) - s.sunDir.w, 0.0) / 14.0);
+  float thick = 0.0011 * (1.0 - 0.45 * s.natural.x) * exp(-max(min(w.y, s.eye.y) - s.sunDir.w, 0.0) / 14.0);
   float mist = 1.0 - exp(-max(dist - 25.0, 0.0) * thick);
   c = mix(c, low, mist * 0.6);
   return s.skyHorizon.w > 0.0 ? mix(c, fogColour(dir), fog(dist, d.y)) : c;

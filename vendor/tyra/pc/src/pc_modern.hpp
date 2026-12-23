@@ -109,6 +109,17 @@ struct Surface {
    * seen through; one with u 0 just glows, like a lantern in the same mesh. */
   float room = 0.0F;
   float fur = 0.0F;  // Material::Fur only: metres from the skin to the tips
+  /** Material::Leaves only: a photograph of twigs with clear dots round them,
+   * in place of the painted leaves. A card's uv lies within one whole step, and
+   * the rest behind the point says which part of the picture it shows. The
+   * other pictures stay those of the far stand-in. */
+  int leaf = -1;
+  /** Material::Land only: `color`, `normal`, `rough` and `glow` are photographs
+   * of grass, rock, earth and gravel that repeat, their alpha how high each dot
+   * stands. Vertex red = earth, green = rock, blue = fallen leaves and needles
+   * instead of grass; gravel lies along the water. */
+  bool photographed = false;
+  float snowLine = 0.0F;  // with it: metres up where snow begins to lie, 0 = none
   /** Material::Fur, and the skin below it: thin hairs, 2.3 mm apart, as an animal seen close up
    * has them, instead of broad painted locks. The corners' red must then be the
    * same all over each patch of the picture, or the hairs are pulled out of
@@ -373,6 +384,11 @@ struct Scene {
     bool falls = true;
   };
   std::vector<Stir> stirs;
+  /** Water and grass as in nature, 0..1: lakes and rivers one sees the ground
+   * through, with finer waves and much of OtherSky::deep in it, blades without bright tips, and air so
+   * clear that mountains some kilometres off still stand out.
+   * `grassTone` multiplies the green of all grass. */
+  float natural = 0.0F, grassTone[3] = {1, 1, 1};
   /** Says whether land or a wall stands in the water at x, z: rings turn back
    * there instead of running through. Asked once for every spot that comes
    * near the player while the water moves, so what moves by itself doesn't
