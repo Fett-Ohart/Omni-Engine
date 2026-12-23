@@ -209,6 +209,7 @@ struct SceneBlock {
       moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4], around[4], paint[4], waterAt[4],
       hulls[4], hull[32][4];  // eight to a boat: M::Hull
   float other[4], veins[4], odd[4], ring[4], deep[4], glow[4], charge[4], leaves[3][4], mid[4], sand[4];  // Scene::other
+  float natural[4];
 };
 struct Push {
   int skin, cascade, material;
@@ -1759,8 +1760,8 @@ void chooseAll() {
 }
 
 // Hair: the nearer, the more layers.
-constexpr int kFurLayers = 18;
-int furLayers(float far) { return std::clamp(static_cast<int>(std::lround(static_cast<float>(kFurLayers) - 1.6F * far)), 5, kFurLayers); }
+constexpr int kFurLayers = 40;
+int furLayers(float far) { return std::clamp(static_cast<int>(std::lround(std::max(46 - 14 * far, 30 - 3.2F * far))), 5, kFurLayers); }
 
 // `grass` is called where it costs the least: once the depth of everything else
 // is known (Scene::depthFirst), and before the ground it covers is coloured.
@@ -1890,7 +1891,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     const float worn = d.skin >= 0 && d.dirty > 0 ? -(1000.0F + static_cast<float>(d.dirty) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F) : d.skin >= 0 && (d.mud > 0.005F || d.wet > 0.005F) ? -(std::floor(std::clamp(d.mud, 0.0F, 1.0F) * 100) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F) : 0;
     const Push p{d.skin, cascade, static_cast<int>(d.material), d.wind,
                  {look.roughness, look.metal, look.sheen, d.material == Material::Glow ? look.room : look.through},
-                 {look.bumps, look.brush, worn < 0 ? worn : look.moss, look.glowing},
+                 {look.bumps, look.brush, worn < 0 ? worn : d.material == Material::Land ? look.snowLine : look.moss, d.material == Material::Leaves ? (look.leaf >= 0 ? 1.0F : 0.0F) : d.material == Material::Land ? (look.photographed ? 1.0F : 0.0F) : look.glowing},
                  {look.tint[0], look.tint[1], look.tint[2], (look.normal >= 0 ? 1.0F : 0.0F) + (d.aside ? 2.0F : 0.0F) + (look.fine && d.skin >= 0 ? 4.0F : 0.0F)}};
     if (d.material == Material::Fur) {
       furs.push_back({want, {sets[0], sets[1]}, p, n, 0});
@@ -2028,7 +2029,7 @@ void drawGrass(VkCommandBuffer cmd, const Scene& sc, const Ring& ring, const Eye
                -(patch * 0.75F + 1.0F + std::fabs(p[1]) * 20.0F);
       }
       if (!seen) continue;
-      if (ring.inner <= 0) simple = away > ring.radius * 0.45F * eye.detail;
+      if (ring.inner <= 0) simple = away > ring.radius * (sc.natural > 0 ? 0.62F : 0.45F) * eye.detail;
     }
     if (ring.inner > 0) simple = 2;
     if (simple != bound) {
@@ -2230,7 +2231,7 @@ VkDescriptorSet paintSet(const Surface& p) {
   if (freeSets.empty()) set = newSet(paintLayout);
   else set = freeSets.back(), freeSets.pop_back();
   const int pictures[4] = {p.color < 0 ? whiteTex : p.color, p.normal < 0 ? whiteTex : p.normal,
-                           p.rough < 0 ? whiteTex : p.rough, p.glow < 0 ? whiteTex : p.glow};
+                           p.rough < 0 ? whiteTex : p.rough, p.leaf >= 0 ? p.leaf : p.glow < 0 ? whiteTex : p.glow};
   for (uint32_t k = 0; k < 4; k++)
     bindImage(set, k, texSampler, texs[static_cast<size_t>(pictures[k])].img.view,
               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -2375,7 +2376,7 @@ void inItsPlace(int texture, const Tex& now) {
   own.color = texture;
   was.paint = paintSet(own);
   for (Paint& p : paints) {
-    if (!p.set || (p.s.color != texture && p.s.normal != texture && p.s.rough != texture && p.s.glow != texture)) continue;
+    if (!p.set || (p.s.color != texture && p.s.normal != texture && p.s.rough != texture && p.s.glow != texture && p.s.leaf != texture)) continue;
     going.push_back({pictureNo + kFrameSlots, {}, p.set});
     p.set = paintSet(p.s);
   }
@@ -2952,6 +2953,7 @@ void render(const Scene& sc) {
     for (const Hull& h : sc.hulls) near.push_back({std::hypot(h.at.rows[3] - eye.x, h.at.rows[7] - eye.y, h.at.rows[11] - eye.z), &h});
     std::sort(near.begin(), near.end());
     const size_t many = std::min<size_t>(near.size(), 4);
+    set4(b.natural, std::clamp(sc.natural, 0.0F, 1.0F), sc.grassTone[0], sc.grassTone[1], sc.grassTone[2]);
     set4(b.hulls, static_cast<float>(many), std::clamp(sc.mud, 0.0F, 1.0F), std::clamp(sc.parched, 0.0F, 1.0F), 0);
     for (size_t k = 0; k < many; k++) {
       const Hull& h = *near[k].second;

@@ -122,6 +122,8 @@ vec3 terrain(vec3 w, inout vec3 n, float path, float bare) {
   return mix(c, dirt, way);
 }
 
+#include "modern_photo.glsl"
+
 // The normal picture's bumps, without tangents in the mesh: the directions the
 // picture runs in are worked out from how it changes across the screen.
 vec3 bumped(vec3 n, vec3 w, vec2 uv) {
@@ -302,16 +304,32 @@ vec3 lock(out vec2 at) {
 // The same for Surface::fine: many thin hairs, each ending in a point. How much
 // of the dot one covers comes back in `there`; from further off they melt
 // into a soft coat, since every layer covers about half of each dot then.
-vec3 thinHair(out vec2 at, out float there) {
-  vec2 q = vUV * vHair.y, cell = floor(q);
+// They gather in tufts, long ones more than short ones: the higher up, the
+// nearer to the tuft's middle, so that one looks down between them.
+vec3 thinHair(out vec2 at, out float there, out float along) {
+  const float kTuft = 8.0;  // hairs across
+  vec2 g = vUV * vHair.y / kTuft, own = floor(g), mid = g;
+  float nearest = 9.0, tall = 1.0;
+  for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++) {
+      vec2 c = own + vec2(x, y);
+      vec3 r = fract(c.xyx * vec3(0.1031, 0.1030, 0.0973));
+      r += dot(r, r.yxz + 33.33), r = fract((r.xxy + r.yzz) * r.zyx);
+      vec2 d = c + 0.5 + (r.xy - 0.5) * 0.9 - g;
+      if (dot(d, d) < nearest) nearest = dot(d, d), mid = g + d, tall = r.z;
+    }
+  float gather = smoothstep(0.03, 0.20, vHair.z);
+  vec2 out_ = (g - mid) / (1.0 - 0.62 * gather * vHair.x * sqrt(vHair.x));
+  float rim = min(length(out_) * 1.35, 1.0);
+  vec2 q = (mid + out_) * kTuft, cell = floor(q);
   vec3 h = fract(cell.xyx * vec3(0.1031, 0.1030, 0.0973));
   h += dot(h, h.yxz + 33.33), h = fract((h.xxy + h.yzz) * h.zyx);
-  float up = vHair.x, high = 0.45 + 0.55 * h.z, wide = fwidth(q.x) + fwidth(q.y);
+  float up = vHair.x, high = (0.45 + 0.55 * h.z) * mix(1.0, (0.62 + 0.38 * tall) * (1.0 - 0.5 * rim * rim), gather), wide = fwidth(q.x) + fwidth(q.y);
   float r = up > high ? -1.0 : 0.62 * (1.0 - pow(up / high, 1.4));
   there = smoothstep(-0.35 * wide - 0.02, 0.35 * wide + 0.02, r - length(q - cell - 0.5 - (h.xy - 0.5) * 0.5));
   if (vHair.z < 0.008 || up > high || there < 0.12) discard;
-  at = (cell + 0.5) / vHair.y;
-  return vec3(up, h.x, hash(floor(cell / 7.0)));
+  at = (cell + 0.5) / vHair.y, along = up / high;
+  return vec3(up * (1.0 - 0.45 * gather * rim * rim), h.x, tall);
 }
 #ifdef HAIR
 // Covers so much of the dot: as many of its samples, and each hair others.
@@ -357,7 +375,7 @@ void main() {
     float fade = 1.0 / (1.0 + distance(vWorld, s.eye.xyz) * 0.02);
     // Gusts run over it in patches: rough where one is, smoother beside it.
     float rough = s.mirrorMore.y * mix(1.0, 0.45 + 1.7 * gust(q), s.mirrorMore.w);
-    fade *= 0.16 * rough;
+    fade *= 0.16 * rough * mix(1.0, 0.42, s.natural.x);
     vec2 ring = rings(q);
     float away = distance(q, s.eye.xz), open = 0.0;
     vec2 high = vec2(0.0);
@@ -385,6 +403,8 @@ void main() {
     }
     // Water of another world: its own blue, clearer near the shore.
     if (s.deep.w > 0.0) body = mix(body, mix(s.deep.rgb * 2.6, s.deep.rgb, smoothstep(0.2, 2.6, depth)), s.deep.w);
+    // As in nature: dark and clear, with only a breath of that blue.
+    if (s.natural.x > 0.0) body = mix(body, mix(mix(vec3(0.045, 0.125, 0.115), vec3(0.008, 0.045, 0.055), smoothstep(0.2, 3.0, depth)), s.deep.rgb * mix(1.3, 0.7, smoothstep(0.3, 3.0, depth)), s.deep.w * 0.8), s.natural.x);
     body *= mix(0.05, 0.45, s.world.z) + 0.75 * shadow * min(s.sunColor.g * 0.5, 1.0);
     vec3 r = reflect(-view, n);
     r.y = abs(r.y);
@@ -404,7 +424,8 @@ void main() {
       // Clearer than real water, which shows little from above.
       f = 0.06 + 0.94 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 3.2);
     }
-    f *= 1.0 - 0.55 * s.deep.w;  // its own colour shows, whatever stands in the sky
+    f *= 1.0 - 0.55 * s.deep.w * (1.0 - s.natural.x);  // its own colour shows, whatever stands in the sky
+    f *= 1.0 - 0.60 * s.natural.x;
     if (s.glow.w > 0.0) {
       // What shines drifts below in threads and clouds, seen shifted by the
       // waves over it, and flares where rings and swimmers stir it.
@@ -432,6 +453,15 @@ void main() {
     else foam *= mix(0.30, 1.0, s.world.z);
     c = mix(c, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), foam * 0.75);
     float thick = clamp(0.35 + depth * 0.8 + foam, 0.0, 0.97);
+    if (s.natural.x > 0.0 && open <= 0.0) {
+      // One sees the ground through it, the less the longer the look goes
+      // through water; what the sky throws back lies over that.
+      float hides = 1.0 - exp(-depth * 0.62 / clamp(view.y, 0.22, 1.0)), wash = smoothstep(0.10, 0.01, depth + (patchy(q * 2.6 + flow * 0.5) - 0.5) * 0.10) * 0.30;
+      float all_ = 1.0 - (1.0 - hides) * (1.0 - f) * (1.0 - wash);
+      vec3 lit = body * hides * (1.0 - f) + seen * f + s.sunColor.rgb * pow(max(dot(r, s.sunDir.xyz), 0.0), 350.0) * 3.0 * shadow;
+      lit = mix(lit, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), wash) / max(all_, 0.02);
+      c = mix(c, lit, s.natural.x), thick = mix(thick, all_, s.natural.x);
+    }
     outColor = vec4(air(c, vWorld) * thick, thick);
     return;
   }
@@ -439,13 +469,13 @@ void main() {
   vec4 base;
   vec3 hair = vec3(0.0);
 #ifdef HAIR
-  float there = 1.0;
+  float there = 1.0, strand = 0.0;
   gl_SampleMask[0] = -1;
 #endif
 #ifdef HAIR
   if (FINE(p.tint)) {
     vec2 root;
-    hair = thinHair(root, there);
+    hair = thinHair(root, there, strand);
     cover(there, fract(hair.y * 7.0 + hair.x * 3.0));
     base = texture(uTex, vUV);
   } else
@@ -465,13 +495,22 @@ void main() {
   vec3 albedo = linear(base.rgb * (MATERIAL == 10 && dirty ? vec3(1.0) : min(vColor.rgb, 1.0)) * p.tint.rgb);
   // Its roots are dark and its tips as painted. That is all the shade it has of
   // its own: a second one would turn a grey coat black.
-  if (MATERIAL == 10 && FINE(p.tint)) albedo *= mix(0.36, 1.0, pow(hair.x, 0.8)) * (0.86 + 0.28 * hair.y) * (0.95 + 0.10 * hair.z);
+  if (MATERIAL == 10 && FINE(p.tint)) albedo *= mix(0.36, 1.0, pow(hair.x, 0.8)) * (0.86 + 0.28 * hair.y) * (0.88 + 0.24 * hair.z);
+#ifdef HAIR
+  // Grey and brown hairs are banded: a pale ring under a dark tip. White and black ones aren't.
+  if (FINE(p.tint)) {
+    float light = dot(albedo, vec3(0.30, 0.59, 0.11)) / max(mix(0.36, 1.0, pow(hair.x, 0.8)), 0.1), much = smoothstep(0.012, 0.05, light) * (1.0 - smoothstep(0.30, 0.55, light)) * smoothstep(0.05, 0.16, vHair.z);
+    float ring = smoothstep(0.35, 0.55, strand) * (1.0 - smoothstep(0.70, 0.84, strand)), tip = smoothstep(0.74, 0.92, strand) * step(0.35, fract(hair.y * 5.0 + 0.3));
+    albedo *= mix(vec3(1.0), mix(mix(vec3(0.92), vec3(1.62, 1.50, 1.30), ring), vec3(0.38, 0.36, 0.36), tip), much);
+  }
+#endif
   Stuff m = Stuff(1.0, 0.0, 0.0, 0.0);
   vec3 glow = vec3(0.0);
   if (MATERIAL == 1) {
     albedo = linear(terrain(vWorld, n, ground(vWorld.xz).z, ground(vWorld.xz).w));
   } else if (MATERIAL == 5) {
-    albedo = linear(terrain(vWorld, n, vColor.r, vColor.g));
+    if (p.more.w > 0.5) albedo = photoLand(vWorld, n, vColor.rgb, m);
+    else albedo = linear(terrain(vWorld, n, vColor.r, vColor.g));
   } else if (MATERIAL == 2) {
     vec2 card = floor(vUV);  // each has its own shade
     float leafy = 1.0;
@@ -482,7 +521,8 @@ void main() {
     } else {
       if (leafHole(vUV)) discard;
       // A surface with a normal picture is the far stand-in's, not the leaves'.
-      if (mod(p.tint.w, 2.0) > 0.5) albedo = linear(min(vColor.rgb, 1.0));
+      if (photographed()) albedo = linear(leafPhoto(vUV).rgb) * linear(min(vColor.rgb, 1.0));
+      else if (mod(p.tint.w, 2.0) > 0.5) albedo = linear(min(vColor.rgb, 1.0));
     }
     m.through = 0.45 * leafy;
     albedo *= mix(1.0, mix(0.85 + 0.3 * hash(card), 1.0, flat_ * 0.8), leafy);

@@ -313,7 +313,7 @@ validation layers.
   hide anything behind them and throw no shadow. What stands opposite isn't seen
   in them: that takes `Material::Mirror`.
 - **Fur.** `Material::Fur` draws a body's furry parts once more over the body, with
-  the same skin, in 5 to 18 thin layers with holes in them, the more the nearer
+  the same skin, in 5 to 40 thin layers with holes in them, the more the nearer
   it is: together they look like single hairs. `Surface::fur` is their length in
   metres. The corners' colour says how much of it grows there (alpha) and how
   large the picture is there (red, metres to one width / 4). Give it a simpler
@@ -322,7 +322,8 @@ validation layers.
   in software drawing only, not timed on a card.
   With `Surface::fine`, on this surface and on the skin's, the hairs are thin
   and close together (2.3 mm apart) and end in points, for bodies whose coat
-  should look real and not painted. The corners then say how it lies (green and
+  should look real and not painted. Long ones gather in tufts, and those that
+  are neither pale nor black are banded, a light ring under a dark tip. The corners then say how it lies (green and
   blue) and hold one size for each patch of the picture (red). Such a coat gets
   some of the sky's light from every side (`kCoat` in `modern_style.glsl`), so a
   grey one isn't black in the shade, and no ink outline or shade in corners.
