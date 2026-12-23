@@ -24,9 +24,10 @@ inline float widestBlade(bool tufts, float radius) { return tufts ? 0.035F + rad
 
 struct GrassLook {
   float flat, spring, autumn, bare, snow;  // the scene's, for the colours
+  float mud, dust;                         // Scene::mud and parched
 };
 inline bool operator==(const GrassLook& a, const GrassLook& b) {
-  return a.flat == b.flat && a.spring == b.spring && a.autumn == b.autumn && a.bare == b.bare && a.snow == b.snow;
+  return a.flat == b.flat && a.spring == b.spring && a.autumn == b.autumn && a.bare == b.bare && a.snow == b.snow && a.mud == b.mud && a.dust == b.dust;
 }
 
 enum GrassHow : uint32_t { kTufts = 1, kFull = 2, kRolls = 4 };
@@ -37,7 +38,7 @@ struct GrassAsk {
   int32_t texels, x, z, cells;  // of the land's picture; the patch's place; blades a side
   float size, shift, step, radius;
   GrassLook look;
-  uint32_t pad[9];
+  uint32_t pad[7];
 };
 static_assert(sizeof(GrassAsk) == 28 * 4);
 /** What came of it. */
@@ -129,6 +130,9 @@ Grown growGrass(const GrassAsk& ask, Land& land, Out&& out) {
       green = mixed(green, 0.30F + 0.28F * step01(0.40F, 0.42F, green) + 0.28F * step01(0.56F, 0.58F, green), k.flat);
       constexpr float kDeep[3] = {0.225F, 0.345F, 0.150F}, kBright[3] = {0.410F, 0.480F, 0.225F}, kSpring[3] = {0.95F, 1.05F, 0.90F}, kStraw[3] = {0.560F, 0.450F, 0.230F};
       constexpr float kTip[3] = {1.32F, 1.26F, 1.10F}, kMore[3] = {0.035F, 0.03F, 0}, kHigh[3] = {0.05F, 0.03F, 0};
+      const float straw = larger(larger(k.autumn * 0.70F, k.bare * 0.62F), k.dust > 0 ? k.dust * 0.42F * step01(0.25F, 0.75F, mid + big * 0.4F) : 0);
+      // Trodden into the mud, beside paths first: where they are shows in how much grows.
+      const float mire = k.mud > 0 ? k.mud * step01(0.66F - 0.10F * k.mud, 0.74F, fbm(land, x * 0.085F + 41, z * 0.085F + 41) + 0.30F * step01(0.02F, 0.45F, 1 - grown)) : 0;
       const float under = k.snow > 0 ? step01(1.05F - 0.63F * k.snow, 1.20F - 0.67F * k.snow, ny) : 0;
       for (int blade = 0; blade < (tufts ? 3 : 1); blade++) {
         const float b = static_cast<float>(blade);
@@ -138,7 +142,7 @@ Grown growGrass(const GrassAsk& ask, Land& land, Out&& out) {
         if (tufts) bx += (r1 - 0.5F) * ask.step * 0.9F, bz += (r2 - 0.5F) * ask.step * 0.9F;
         const float foot = tufts ? land.high(bx, bz) : h;
         float tall = (0.09F + 0.12F * r3) * (0.7F + 0.6F * patches) + meadow * (0.20F + 0.32F * r3);
-        tall *= grown * mixed(1, 0.55F, under) * (1 - 0.25F * k.bare) * (tufts ? 1.25F : 1);
+        tall *= grown * (1 - 0.75F * mire) * mixed(1, 0.55F, under) * (1 - 0.25F * k.bare) * (tufts ? 1.25F : 1);
         const float away = tufts ? ask.radius * 0.5F : ask.radius * 0.4F;
         const float wide = tufts ? 0.035F + away * 0.0011F : 0.0075F + 0.005F * r1 + meadow * 0.006F + away * 0.0006F;
         const float angle = r2 * 6.283F, dx = sine(angle + 1.570796F), dz = sine(angle), curl = 0.25F + 0.45F * r3;
@@ -149,7 +153,7 @@ Grown growGrass(const GrassAsk& ask, Land& land, Out&& out) {
         const float shade = mixed(0.90F + 0.22F * r3, 1, k.flat * 0.85F);
         for (int c = 0; c < 3; c++) {
           float t = mixed(kDeep[c], kBright[c], green) * mixed(1, kSpring[c], k.spring);
-          t = mixed(t, kStraw[c] * (0.75F + 0.55F * green), larger(k.autumn * 0.70F, k.bare * 0.62F)) * shade;
+          t = mixed(t, kStraw[c] * (0.75F + 0.55F * green), straw) * shade;
           low[c] = t * mixed(0.80F, 0.96F, k.flat);
           tip[c] = mixed(t * kTip[c] + kMore[c] + meadow * kHigh[c], t * 1.10F, k.flat * 0.7F);
         }

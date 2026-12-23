@@ -20,7 +20,11 @@ namespace {
 
 class Ripples {
  public:
+#ifdef TYRA_PS3
+  static constexpr int kSide = 128;  // its one processor has less time
+#else
   static constexpr int kSide = 256;
+#endif
   static constexpr float kCell = 0.14F;  // metres
   // x and z of its first corner, a cell's size, 1 while anything moves; then
   // the heights in metres, row by row.

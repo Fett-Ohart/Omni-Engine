@@ -11,6 +11,7 @@
 */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/dirent.h>
@@ -52,7 +53,11 @@ static const char* here;
 static struct __syscalls_t asIs;
 typedef char Whole[1024];
 
-static const char* whole(Whole to, const char* path) {
+/* A game on a disc: what it writes goes to the hard drive, and so does what it
+ * reads when it is installed there (ps3_install.cpp). */
+extern const char* tyraPs3Elsewhere(const char* path, int writes, char* to);
+
+static const char* beside(Whole to, const char* path) {
   if (!path || path[0] == '/' || strchr(path, ':')) return path;
   while (path[0] == '.' && (path[1] == '/' || !path[1])) path += path[1] ? 2 : 1;
   const size_t n = strlen(here);
@@ -62,40 +67,48 @@ static const char* whole(Whole to, const char* path) {
   return to;
 }
 
+static const char* whole(Whole to, const char* path, int writes) {
+  Whole at;
+  const char* p = beside(at, path);
+  const char* q = p ? tyraPs3Elsewhere(p, writes, to) : p;
+  if (q != at) return q;
+  return strcpy(to, at);
+}
+
 static int openHere(struct _reent* r, const char* path, int flags, int mode) {
   Whole w;
-  return asIs.open_r(r, whole(w, path), flags, mode);
+  return asIs.open_r(r, whole(w, path, (flags & O_ACCMODE) != O_RDONLY), flags, mode);
 }
 static int statHere(struct _reent* r, const char* path, struct stat* s) {
   Whole w;
-  return asIs.stat_r(r, whole(w, path), s);
+  return asIs.stat_r(r, whole(w, path, 0), s);
 }
 static int stat64Here(struct _reent* r, const char* path, struct stat* s) {
   Whole w;
-  return asIs.stat64_r(r, whole(w, path), s);
+  return asIs.stat64_r(r, whole(w, path, 0), s);
 }
 static DIR* opendirHere(struct _reent* r, const char* path) {
   Whole w;
-  return asIs.opendir_r(r, whole(w, path));
+  return asIs.opendir_r(r, whole(w, path, 0));
 }
 static int mkdirHere(struct _reent* r, const char* path, mode_t mode) {
   Whole w;
-  return asIs.mkdir_r(r, whole(w, path), mode);
+  return asIs.mkdir_r(r, whole(w, path, 1), mode);
 }
 static int rmdirHere(struct _reent* r, const char* path) {
   Whole w;
-  return asIs.rmdir_r(r, whole(w, path));
+  return asIs.rmdir_r(r, whole(w, path, 1));
 }
 /* C's remove() comes here with a folder too. */
 static int unlinkHere(struct _reent* r, const char* path) {
   Whole w;
-  const char* at = whole(w, path);
+  const char* at = whole(w, path, 1);
   const int no = asIs.unlink_r(r, at);
   return no && r->_errno == EISDIR ? asIs.rmdir_r(r, at) : no;
 }
 static int renameHere(struct _reent* r, const char* from, const char* to) {
   Whole a, b;
-  return asIs.rename_r(r, whole(a, from), whole(b, to));
+  return asIs.rename_r(r, whole(a, from, 1), whole(b, to, 1));
 }
 
 void tyraPs3OpenHere(const char* folder) {

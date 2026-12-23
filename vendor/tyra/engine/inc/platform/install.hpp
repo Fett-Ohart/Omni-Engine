@@ -10,6 +10,8 @@
 #   Xbox: copies D:\ to E:\TDATA\54595258\<game title>\ (xbox_install.cpp).
 #   PS2:  with TYRA_PS2_HDD_INSTALL (engine and game built with it): copies
 #         the disc to the hard disk's __common partition (ps2_install.cpp).
+#   PS3:  a game on a disc copies itself to /dev_hdd0/game/<title id>INSTALL
+#         (ps3_install.cpp).
 #   PC:   not offered (the game already runs from its own folder).
 #
 # Where it is not offered, every call below is an inline no-op, so the PS2
@@ -30,7 +32,7 @@ enum class State {
   Failed,       // the copy stopped (disk error, disc read error)
 };
 
-#if defined(TYRA_XBOX) || (defined(TYRA_PS2_HDD_INSTALL) && !defined(TYRA_PC))
+#if defined(TYRA_XBOX) || defined(TYRA_PS3) || (defined(TYRA_PS2_HDD_INSTALL) && !defined(TYRA_PC))
 
 /** Current state. Cheap: call every frame from a menu. */
 State state();

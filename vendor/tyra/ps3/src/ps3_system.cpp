@@ -33,6 +33,8 @@ alignas(16) unsigned char tyraPs3Registers[4][0x10000];
 int tyraPcHardwareShadow = 1;
 
 extern "C" void tyraPs3OpenHere(const char* folder);  // ps3_early.c
+extern "C" void tyraPs3InstallBegin(const char* folder);  // ps3_install.cpp
+extern "C" void tyraPs3InstallTest();
 extern "C" int tyraPs3EarlyLibrary;  // ps3_early.c: keeps it in the program
 int* tyraPs3KeepEarly = &tyraPs3EarlyLibrary;
 
@@ -87,7 +89,9 @@ int __wrap_main(int argc, char** argv) {
   }
   std::printf("TyraX PS3: files in %s\n", folder);
   tyraPs3OpenHere(folder);
+  tyraPs3InstallBegin(folder);
   readEnvironment();
+  tyraPs3InstallTest();
   return __real_main(argc, argv);
 }
 
@@ -167,6 +171,13 @@ int clock_gettime(int clock, struct timespec* now) {
   return 0;
 }
 
+int gethostname(char* name, size_t size) {
+  if (size) *name = 0;
+  return 0;
+}
+/* Files here have no owners and no links; std::filesystem asks all the same. */
+int fchmod(int, mode_t) { return 0; }
+int symlink(const char*, const char*) { return -1; }
 int nanosleep(const struct timespec* want, struct timespec* left) {
   if (!want) return -1;
   const u64 us = static_cast<u64>(want->tv_sec) * 1000000 + static_cast<u64>(want->tv_nsec + 999) / 1000;

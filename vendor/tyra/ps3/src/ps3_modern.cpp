@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <map>
 #include <vector>
 
 #include "pc_internal.hpp"
@@ -31,13 +32,19 @@
 #include "pc_style.hpp"
 #include "../spu/grass.h"
 #include "pc_modern_crowd.hpp"
+#include "pc_modern_hide.hpp"
+#include "pc_modern_lamp_shade.hpp"
+#include "pc_modern_ripples.hpp"
 #include "pc_modern_simpler.hpp"
 #include "pc_modern_pace.hpp"
 #include "ps3_gpu.hpp"
+#include "ps3_large.hpp"
 #include "ps3_orders.hpp"
 #include "ps3_spu.hpp"
 #ifdef TYRA_PS3_ADDON
 #include "addon_first.hpp"
+#else
+static void addonBegin() {}  // when a game first uses the modern look
 #endif
 
 extern "C" size_t tyraPs3FreeRamBytes(void);
@@ -54,7 +61,13 @@ TYRA_PS3_PROGRAM(ps3_m_grass_vpo)
 TYRA_PS3_PROGRAM(ps3_m_sky_vpo)
 TYRA_PS3_PROGRAM(ps3_m_haze_vpo)
 TYRA_PS3_PROGRAM(ps3_m_screen_vpo)
+TYRA_PS3_PROGRAM(ps3_m_fur_vpo)
+TYRA_PS3_PROGRAM(ps3_m_fur_fpo)
+TYRA_PS3_PROGRAM(ps3_m_fur_fine_fpo)
+TYRA_PS3_PROGRAM(ps3_m_coat_fpo)
 TYRA_PS3_PROGRAM(ps3_m_things_fpo)
+TYRA_PS3_PROGRAM(ps3_m_aside_fpo)
+TYRA_PS3_PROGRAM(ps3_m_worn_fpo)
 TYRA_PS3_PROGRAM(ps3_m_shiny_fpo)
 TYRA_PS3_PROGRAM(ps3_m_detail_fpo)
 TYRA_PS3_PROGRAM(ps3_m_special_fpo)
@@ -74,6 +87,13 @@ TYRA_PS3_PROGRAM(ps3_m_mirror_fpo)
 TYRA_PS3_PROGRAM(ps3_m_sky_fpo)
 TYRA_PS3_PROGRAM(ps3_m_sky_day_fpo)
 TYRA_PS3_PROGRAM(ps3_m_sky_night_fpo)
+TYRA_PS3_PROGRAM(ps3_m_strange_vpo)
+TYRA_PS3_PROGRAM(ps3_m_veins_fpo)
+TYRA_PS3_PROGRAM(ps3_m_ring_fpo)
+TYRA_PS3_PROGRAM(ps3_m_planet_fpo)
+TYRA_PS3_PROGRAM(ps3_m_whirl_fpo)
+TYRA_PS3_PROGRAM(ps3_m_pillar_fpo)
+TYRA_PS3_PROGRAM(ps3_m_plates_fpo)
 TYRA_PS3_PROGRAM(ps3_m_grass_fpo)
 TYRA_PS3_PROGRAM(ps3_m_none_fpo)
 TYRA_PS3_PROGRAM(ps3_m_haze_fpo)
@@ -87,6 +107,21 @@ TYRA_PS3_PROGRAM(ps3_m_soften_fpo)
 TYRA_PS3_PROGRAM(ps3_m_small_fpo)
 TYRA_PS3_PROGRAM(ps3_m_finish_fpo)
 TYRA_PS3_PROGRAM(ps3_m_finish_ink_fpo)
+TYRA_PS3_PROGRAM(ps3_m_blur_fpo)
+TYRA_PS3_PROGRAM(ps3_m_smear_fpo)
+TYRA_PS3_PROGRAM(ps3_m_flare_fpo)
+TYRA_PS3_PROGRAM(ps3_m_heat_fpo)
+TYRA_PS3_PROGRAM(ps3_m_window_fpo)
+TYRA_PS3_PROGRAM(ps3_m_bounce_fpo)
+TYRA_PS3_PROGRAM(ps3_m_eyes_fpo)
+TYRA_PS3_PROGRAM(ps3_m_light_fpo)
+TYRA_PS3_PROGRAM(ps3_m_lamp_shade_fpo)
+TYRA_PS3_PROGRAM(ps3_m_lamp_air_fpo)
+TYRA_PS3_PROGRAM(ps3_m_sharp_fpo)
+TYRA_PS3_PROGRAM(ps3_m_eighth_fpo)
+TYRA_PS3_PROGRAM(ps3_m_shiny_round_fpo)
+TYRA_PS3_PROGRAM(ps3_m_detail_round_fpo)
+TYRA_PS3_PROGRAM(ps3_m_special_round_fpo)
 
 // Dots a side of each of the sun's three shadow maps. 2048 as on the PC: 32 MB
 // of graphics memory with the fourth square of the picture they share.
@@ -154,6 +189,26 @@ void* cardMemory(u32 bytes, u32* offset, bool main = false) {
 void letGo(void* memory) {
   if (memory) gone.push_back({memory, pictureNumber});
 }
+// For what is drawn into, which has to be graphics memory. A game that fills all
+// of it with pictures and shapes may only light its first lamp afterwards, so
+// some is held back for that from the start (keepSheets).
+constexpr u32 kSheets = 18 << 20;  // the lens, two mirrors with their depth, lamps
+void* sheetsKept = nullptr;
+u32 sheetsLeft = 0;
+void keepSheets() {
+  u32 offset = 0;
+  if (sheetsLeft && (sheetsKept = TyraPs3::room(sheetsLeft, &offset)) && TyraPs3::locationOf(offset) != GCM_LOCATION_RSX) TyraPs3::freeRoom(sheetsKept), sheetsKept = nullptr;
+}
+void* sheetMemory(u32 bytes, u32* offset) {
+  if (sheetsKept) TyraPs3::freeRoom(sheetsKept), sheetsKept = nullptr;
+  void* m = TyraPs3::room(bytes, offset);
+  if (m && TyraPs3::locationOf(*offset) != GCM_LOCATION_RSX) TyraPs3::freeRoom(m), m = nullptr;
+  static bool said = false;
+  if (!m && !said) std::printf("TyraX PS3: no graphics memory left to draw into (%u bytes wanted); something is not shown\n", bytes), said = true;
+  sheetsLeft -= std::min(sheetsLeft, bytes);
+  keepSheets();
+  return m;
+}
 void sweep() {
   for (size_t k = 0; k < gone.size();)
     if (pictureNumber - gone[k].when > 3) TyraPs3::freeRoom(gone[k].memory), gone[k] = gone.back(), gone.pop_back();
@@ -165,7 +220,7 @@ void sweep() {
 struct VertexSide {
   const rsxVertexProgram* vp = nullptr;
   void* code = nullptr;
-  int row, view, wind, kind, tint, eye, near, drift, sun, sunColor, top, horizon, joint, lamp, lampColor, at, player, blade, year;
+  int fur, mud, row, view, wind, kind, tint, eye, near, drift, sun, sunColor, top, horizon, joint, lamp, lampColor, at, player, blade, year;
   void load(const u8* vpo) {
     vp = reinterpret_cast<const rsxVertexProgram*>(vpo);
     u32 size = 0;
@@ -174,7 +229,7 @@ struct VertexSide {
       const rsxProgramConst* c = rsxVertexProgramGetConst(vp, name);
       return c && c->res == RSX_SHADER_RES_CONST ? static_cast<int>(c->index) : -1;
     };
-    row = find("uRow[0]"), view = find("uView[0]"), wind = find("uWind"), kind = find("uKind"), tint = find("uTint");
+    fur = find("uFur"), mud = find("uMud"), row = find("uRow[0]"), view = find("uView[0]"), wind = find("uWind"), kind = find("uKind"), tint = find("uTint");
     eye = find("uEye"), near = find("uNear[0]"), drift = find("uDrift"), sun = find("uSun"), sunColor = find("uSunColor");
     top = find("uTop"), horizon = find("uHorizon"), joint = find("uJoint[0]"), lamp = find("uLamp[0]"), lampColor = find("uLampColor[0]");
     at = find("uAt"), player = find("uPlayer"), blade = find("uBlade"), year = find("uYear");
@@ -206,12 +261,12 @@ struct FragmentSide {
   void use() const { rsxLoadFragmentProgramLocation(gpu(), fp, offset, GCM_LOCATION_RSX); }
 };
 
-enum VertexKind { kMesh, kMeshNight, kSkin, kSkinNight, kShadow, kShadowSkin, kStandV, kShadowStand, kGrassV, kSkyV, kHazeV, kScreenV, kVertexKinds };
+enum VertexKind { kMesh, kMeshNight, kSkin, kSkinNight, kFurV, kShadow, kShadowSkin, kStandV, kShadowStand, kGrassV, kSkyV, kStrangeV, kHazeV, kScreenV, kVertexKinds };
 // Things, people and plants have programs of their own, because each kind is
 // cel shaded in its own measure (Scene::cel).
 enum FragmentKind {
-  kThings, kPeople, kWood, kShiny, kShinyPeople, kShinyWood, kDetail, kDetailPeople, kDetailWood, kSpecial, kSpecialPeople, kSpecialWood, kLeaves, kSpecialLeaves, kStand, kSpecialStand, kLand, kSpecialLand, kGlow, kWater, kSea, kStream, kClear, kMirror, kSky, kSkyDay, kSkyNight, kGrassF, kSpecialGrass, kLit,
-  kHazeF = kLit, kNone, kHoles, kLeafHoles, kScreenF, kCopy, kCorner, kRays, kBeams, kSoften, kSmall, kFinish, kFinishInk, kFragmentKinds
+  kThings, kPeople, kWood, kAside, kShiny, kShinyPeople, kShinyWood, kDetail, kDetailPeople, kDetailWood, kSpecial, kSpecialPeople, kSpecialWood, kShinyRound, kShinyPeopleRound, kDetailRound, kDetailPeopleRound, kSpecialRound, kSpecialPeopleRound, kCoat, kWorn, kFurF, kFurFine, kLeaves, kSpecialLeaves, kStand, kSpecialStand, kLand, kSpecialLand, kGlow, kWindow, kWater, kSea, kStream, kClear, kMirror, kSky, kSkyDay, kSkyNight, kVeins, kRing, kPlanet, kWhirl, kPillar, kPlates, kGrassF, kSpecialGrass, kLit,
+  kHazeF = kLit, kNone, kHoles, kLeafHoles, kScreenF, kCopy, kCorner, kRays, kBeams, kSoften, kSmall, kFinish, kFinishInk, kBlur, kSmear, kFlare, kHeat, kBounce, kEyes, kLight, kLampShade, kLampAir, kSharp, kEighth, kFragmentKinds
 };
 VertexSide vertexSide[kVertexKinds];
 FragmentSide fragmentSide[kFragmentKinds];
@@ -224,7 +279,9 @@ struct Picture {
 };
 std::vector<Picture> pictures;
 int white = -1, even = -1;  // no picture, and no bumps
-TyraPs3::TextureImage turfSheet, rockSheet, earthSheet, patchSheet, waveSheet, leafSheet, hashSheet, slabSheet, groundSheet, shadowSheet;
+TyraPs3::TextureImage turfSheet, rockSheet, earthSheet, patchSheet, waveSheet, leafSheet, hashSheet, slabSheet, hairSheet, thinSheet, groundSheet, shadowSheet;
+TyraPs3::TextureImage ringSheet[3];  // rings on the water; the chip may still read the last two
+int ringNow = 0;
 std::vector<Surface> surfaces;
 std::vector<int> freeSurfaces;
 
@@ -367,7 +424,7 @@ struct OnLines {
 };
 struct Group {
   std::vector<Instance, OnLines<Instance>> list;
-  V3 centre{0, 0, 0};
+  V3 centre{0, 0, 0}, half{0, 0, 0};
   float radius = -1, biggest = 1;  // radius < 0: ask each one
   u32 edition = 0;                 // another number whenever the list changes
 };
@@ -377,6 +434,17 @@ u32 newEdition() {
 }
 std::vector<Group> groups;
 std::vector<int> freeGroups;
+// Simple shapes inside hills and houses (ps3_modern_hide.hpp).
+struct Hider {
+  std::vector<float, OnLines<float>> points;
+  std::vector<uint32_t, OnLines<uint32_t>> triangles;
+  V3 centre{0, 0, 0};
+  float radius = 0;
+};
+std::vector<Hider> hiders;
+std::vector<int> freeHiders;
+std::vector<std::pair<int, int>> hiding;  // this picture's, and where they stand
+HidePicture hidden;
 float sizeOf(const Instance& at) {
   const float* r = at.rows;
   float grow = 0;
@@ -397,19 +465,61 @@ Group grouped(const std::vector<Instance>& list) {
     g.biggest = std::max(g.biggest, sizeOf(at));
   }
   g.centre = {(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2};
-  const V3 half = sub(hi, g.centre);
-  g.radius = std::sqrt(dot(half, half));
+  g.half = sub(hi, g.centre), g.radius = std::sqrt(dot(g.half, g.half));
   return g;
 }
 
 std::vector<Draw> draws;
 std::vector<float> joints;  // this picture's, three rows a joint
+std::map<int, float> muddyJoints;  // how high up mud reaches, by a skin's first joint (addSkin)
 #ifdef TYRA_PS3_ADDON
 #include "addon_crowd.hpp"
 #else
 #include "ps3_modern_crowd.hpp"
 #endif
 Stats counted, shown;
+int ordersSent = 0;  // one for each thing in each view
+
+// Which part of the picture is being drawn, and what each has sent to the chip:
+// one line every five seconds, beside the speed (countFrame in ps3_platform.cpp).
+constexpr int kStages = 24;
+struct Stage {
+  const char* name;
+  size_t triangles;
+  int things;
+  u64 took;
+} stages[kStages] = {};
+int stageNow = -1, stagePictures = 0;
+size_t stageTriangles = 0;
+int stageThings = 0;
+u64 stageFrom = 0;
+void stage(const char* name) {
+  const u64 now = sysGetSystemTime();
+  if (stageNow >= 0) {
+    Stage& s = stages[stageNow];
+    s.triangles += counted.triangles - stageTriangles, s.things += ordersSent - stageThings, s.took += now - stageFrom;
+  }
+  stageFrom = now, stageTriangles = counted.triangles, stageThings = ordersSent, stageNow = -1;
+  if (!name) return;
+  TyraPs3::doingNow = name;
+  for (int k = 0; k < kStages && stageNow < 0; k++)
+    if (!stages[k].name || stages[k].name == name) stages[k].name = name, stageNow = k;
+}
+void tellStages() {
+  static u64 since = sysGetSystemTime();
+  stagePictures++;
+  if (sysGetSystemTime() - since < 5000000) return;
+  const double each = 1.0 / stagePictures;
+  char line[1200];
+  size_t n = 0;
+  for (Stage& s : stages) {
+    if (s.name && (s.took * each > 100 || s.triangles) && n < sizeof(line) - 90)
+      n += static_cast<size_t>(std::snprintf(line + n, sizeof(line) - n, "%s%s %.1f ms, %.0f orders, %.0f thousand triangles", n ? "; " : "", s.name, s.took * each / 1000, s.things * each, static_cast<double>(s.triangles) * each / 1000));
+    s.triangles = 0, s.things = 0, s.took = 0;
+  }
+  if (n) std::printf("TyraX PS3: each picture: %s\n", line);
+  since = sysGetSystemTime(), stagePictures = 0;
+}
 #include "ps3_modern_pace.hpp"
 
 // ----------------------------------------------- pictures made at the start
@@ -545,11 +655,13 @@ void prepare() {
   static bool done = false;
   if (done) return;
   done = true;
-  const u8* v[] = {ps3_m_mesh_vpo, ps3_m_mesh_night_vpo, ps3_m_skin_vpo, ps3_m_skin_night_vpo, ps3_m_shadow_vpo, ps3_m_shadow_skin_vpo, ps3_m_stand_vpo, ps3_m_shadow_stand_vpo, ps3_m_grass_vpo, ps3_m_sky_vpo, ps3_m_haze_vpo, ps3_m_screen_vpo};
+  addonBegin();
+  const u8* v[] = {ps3_m_mesh_vpo, ps3_m_mesh_night_vpo, ps3_m_skin_vpo, ps3_m_skin_night_vpo, ps3_m_fur_vpo, ps3_m_shadow_vpo, ps3_m_shadow_skin_vpo, ps3_m_stand_vpo, ps3_m_shadow_stand_vpo, ps3_m_grass_vpo, ps3_m_sky_vpo, ps3_m_strange_vpo, ps3_m_haze_vpo, ps3_m_screen_vpo};
   for (int k = 0; k < kVertexKinds; k++) vertexSide[k].load(v[k]);
-  const u8* f[] = {ps3_m_things_fpo, ps3_m_things_fpo, ps3_m_things_fpo, ps3_m_shiny_fpo, ps3_m_shiny_fpo, ps3_m_shiny_fpo, ps3_m_detail_fpo, ps3_m_detail_fpo, ps3_m_detail_fpo, ps3_m_special_fpo, ps3_m_special_fpo, ps3_m_special_fpo, ps3_m_leaves_fpo, ps3_m_special_leaves_fpo, ps3_m_stand_fpo, ps3_m_special_stand_fpo, ps3_m_land_fpo, ps3_m_special_land_fpo, ps3_m_glow_fpo,
-                   ps3_m_water_fpo, ps3_m_sea_fpo, ps3_m_stream_fpo, ps3_m_clear_fpo, ps3_m_mirror_fpo, ps3_m_sky_fpo, ps3_m_sky_day_fpo, ps3_m_sky_night_fpo, ps3_m_grass_fpo, ps3_m_special_grass_fpo, ps3_m_haze_fpo, ps3_m_none_fpo, ps3_m_holes_fpo, ps3_m_holes_fpo, ps3_m_screen_fpo,
-                   ps3_m_copy_fpo, ps3_m_corner_fpo, ps3_m_rays_fpo, ps3_m_beams_fpo, ps3_m_soften_fpo, ps3_m_small_fpo, ps3_m_finish_fpo, ps3_m_finish_ink_fpo};
+  const u8* f[] = {ps3_m_things_fpo, ps3_m_things_fpo, ps3_m_things_fpo, ps3_m_aside_fpo, ps3_m_shiny_fpo, ps3_m_shiny_fpo, ps3_m_shiny_fpo, ps3_m_detail_fpo, ps3_m_detail_fpo, ps3_m_detail_fpo, ps3_m_special_fpo, ps3_m_special_fpo, ps3_m_special_fpo, ps3_m_shiny_round_fpo, ps3_m_shiny_round_fpo, ps3_m_detail_round_fpo, ps3_m_detail_round_fpo, ps3_m_special_round_fpo, ps3_m_special_round_fpo, ps3_m_coat_fpo, ps3_m_worn_fpo, ps3_m_fur_fpo, ps3_m_fur_fine_fpo, ps3_m_leaves_fpo, ps3_m_special_leaves_fpo, ps3_m_stand_fpo, ps3_m_special_stand_fpo, ps3_m_land_fpo, ps3_m_special_land_fpo, ps3_m_glow_fpo, ps3_m_window_fpo,
+                   ps3_m_water_fpo, ps3_m_sea_fpo, ps3_m_stream_fpo, ps3_m_clear_fpo, ps3_m_mirror_fpo, ps3_m_sky_fpo, ps3_m_sky_day_fpo, ps3_m_sky_night_fpo, ps3_m_veins_fpo, ps3_m_ring_fpo, ps3_m_planet_fpo, ps3_m_whirl_fpo, ps3_m_pillar_fpo, ps3_m_plates_fpo, ps3_m_grass_fpo, ps3_m_special_grass_fpo, ps3_m_haze_fpo, ps3_m_none_fpo, ps3_m_holes_fpo, ps3_m_holes_fpo, ps3_m_screen_fpo,
+                   ps3_m_copy_fpo, ps3_m_corner_fpo, ps3_m_rays_fpo, ps3_m_beams_fpo, ps3_m_soften_fpo, ps3_m_small_fpo, ps3_m_finish_fpo, ps3_m_finish_ink_fpo,
+                   ps3_m_blur_fpo, ps3_m_smear_fpo, ps3_m_flare_fpo, ps3_m_heat_fpo, ps3_m_bounce_fpo, ps3_m_eyes_fpo, ps3_m_light_fpo, ps3_m_lamp_shade_fpo, ps3_m_lamp_air_fpo, ps3_m_sharp_fpo, ps3_m_eighth_fpo};
   for (int k = 0; k < kFragmentKinds; k++) fragmentSide[k].load(f[k]);
 
   sheetsFor(TyraPs3::backBuffer().width, TyraPs3::backBuffer().height);
@@ -559,6 +671,7 @@ void prepare() {
   shadowSheet.pitch = side * 2;
   shadowSheet.linear = true, shadowSheet.compare = true;
   shadowSheet.format = GCM_TEXTURE_FORMAT_DEPTH16;
+  sheetsLeft = kSheets, keepSheets();
 
   u8 dot[4 * 4] = {255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255};
   white = makeTexture(2, 2, dot);
@@ -867,8 +980,15 @@ void updateGround(int x, int z, int w, int h, const std::vector<float>& rgba) {
   grassWave++;
 }
 
-int addSkin(const float* m, int count) {
+int addSkin(const float* m, int count, const float* dirt) {
   const int first = static_cast<int>(joints.size() / 12);
+  // The PC shows dirt joint by joint. Here a body is muddy up to a height: the
+  // more of its joints are, the higher.
+  if (dirt) {
+    float all = 0;
+    for (int j = 0; j < count; j++) all += std::clamp(dirt[j * 4], 0.0F, 1.0F);
+    muddyJoints[first] = 1.2F * all / static_cast<float>(std::max(count, 1));
+  }
   for (int j = 0; j < count; j++, m += 16)
     for (int r = 0; r < 3; r++)
       for (int c = 0; c < 4; c++) joints.push_back(m[c * 4 + r]);
@@ -880,6 +1000,7 @@ int Crowd::add(const Bones& bones, const Move& one, const Move& two, Doing* bodi
 #ifdef TYRA_PS3_ADDON
 #include "addon_last.hpp"
 #endif
+void warmUp() { prepare(); }
 void add(const Draw& draw) {
   for (int k = 0; k < 4 && draw.skin >= 0; k++) {
     const int mesh = k ? draw.lod[k - 1].mesh : draw.mesh;
@@ -890,14 +1011,33 @@ void add(const Draw& draw) {
     m.stiff = 0;
   }
   draws.push_back(draw);
+  if (const auto m = muddyJoints.find(draw.skin); draw.dirty && m != muddyJoints.end()) draws.back().mud = std::max(draw.mud, m->second);
   for (Draw d = draw; d.mesh >= 0 && d.skin >= 0 && meshes[d.mesh].rest >= 0;) d.skin += meshes[d.mesh].restFrom, d.mesh = meshes[d.mesh].rest, draws.push_back(d);
 }
 const Stats& stats() { return shown; }
 
-// Not on PS3 yet: these ask for speed, or for things that aren't drawn here.
-int makeHider(const std::vector<float>&, const std::vector<uint32_t>&) { return -1; }
-void freeHider(int) {}
-void hide(int, int) {}
+int makeHider(const std::vector<float>& points, const std::vector<uint32_t>& triangles) {
+  Hider h{{points.begin(), points.end()}, {triangles.begin(), triangles.end()}};
+  if (!points.empty()) {
+    float lo[3] = {points[0], points[1], points[2]}, hi[3] = {points[0], points[1], points[2]};
+    for (size_t k = 0; k < points.size(); k++) lo[k % 3] = std::min(lo[k % 3], points[k]), hi[k % 3] = std::max(hi[k % 3], points[k]);
+    h.centre = {(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2};
+    const V3 half = sub({hi[0], hi[1], hi[2]}, h.centre);
+    h.radius = std::sqrt(dot(half, half));
+  }
+  if (freeHiders.empty()) return hiders.push_back(std::move(h)), static_cast<int>(hiders.size()) - 1;
+  const int id = freeHiders.back();
+  freeHiders.pop_back();
+  hiders[static_cast<size_t>(id)] = std::move(h);
+  return id;
+}
+void freeHider(int hider) {
+  if (hider >= 0) hiders[static_cast<size_t>(hider)] = Hider(), freeHiders.push_back(hider);
+}
+void hide(int hider, int instances) {
+  if (hider >= 0 && instances >= 0) hiding.push_back({hider, instances});
+}
+// Not needed on PS3: its programs come with the game.
 void keepShaders(const std::string&) {}
 int brace(const std::string& reason, float most, float forSeconds) { return braceAll(reason, most, forSeconds); }
 void release(int token) { pace.release(token); }
@@ -1018,18 +1158,21 @@ V3 placed(const Instance& at, V3 c) {
   return {r[0] * c.x + r[1] * c.y + r[2] * c.z + r[3], r[4] * c.x + r[5] * c.y + r[6] * c.z + r[7], r[8] * c.x + r[9] * c.y + r[10] * c.z + r[11]};
 }
 
-struct HidePicture;  // the PC's: what stands behind something large. Not here yet
 struct Eye {
   Sides sides;
   V3 at;
   float detail;
   bool cull;
   const HidePicture* hidden = nullptr;
+  float fade = 0;  // Scene::fade; 0: shapes change at once
+  float small = 0;  // what looks smaller than this isn't there: radius by distance
 };
 struct Kept {
   const Instance* at;
   float far;
+  int way = 0;  // Ps3Orders::Ways
 };
+#include "ps3_modern_hide.hpp"
 float goneAt(const Draw& d, const Mesh& whole) { return d.gone > 0 ? d.gone : d.skin >= 0 ? 0 : 1400 * whole.radius; }
 // False: not one of a group can be seen, or is as big as `least`.
 bool anySeen(const Draw& d, const Mesh& whole, float least, const Eye& eye) {
@@ -1044,7 +1187,7 @@ bool anySeen(const Draw& d, const Mesh& whole, float least, const Eye& eye) {
   return within(eye.sides, group.centre, r);
 }
 // What one view shows of one draw, by how simple a shape: choose() of
-// pc_modern_vk.cpp without the slow change from one shape to the next.
+// pc_modern_vk.cpp. Only the picture itself changes slowly from one to the next.
 void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, std::vector<Kept> (&kept)[4]) {
   for (auto& k : kept) k.clear();
   const Group& group = groups[d.instances];
@@ -1052,6 +1195,14 @@ void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, std::
   const float least = cascade < 0 ? 0 : kDot[cascade], gone = goneAt(d, whole);
   if (!anySeen(d, whole, least, eye)) return;
   const bool skinned = d.skin >= 0;
+  const V3 box = eye.hidden ? boxOf(d, whole) : V3{0, 0, 0};
+  if (eye.hidden && eye.cull && group.radius >= 0 && behind(*eye.hidden, group, whole, box)) {
+    counted.hidden += static_cast<int>(group.list.size()), counted.skipped += static_cast<int>(group.list.size());
+    return;
+  }
+  // Bodies have by far the most triangles. With 720 lines, half of what a PC
+  // has, one looks the same with a simpler shape at half the distance.
+  const float nearer = skinned ? 0.5F : 1.0F;
   for (const Instance& at : group.list) {
     if (!eye.cull) {
       kept[0].push_back({&at, 0});
@@ -1067,12 +1218,27 @@ void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, std::
     const V3 to = sub(c, eye.at);
     const float far = std::max(std::sqrt(dot(to, to)) - radius, 0.0F) / eye.detail;
     if (gone > 0 && far > gone * size) continue;
+    if (eye.small > 0 && radius * radius < eye.small * eye.small * dot(to, to)) continue;
+    if (eye.hidden && behind(*eye.hidden, at, size, whole, box, d.wind)) {
+      counted.hidden++, counted.skipped++;
+      continue;
+    }
     int level = 0;
     for (int k = 0; k < 3; k++)
-      if (d.lod[k].mesh >= 0 && far > d.lod[k].from * size) level = k + 1;
-    // Nobody sees a shadow's fine detail beyond the first few metres.
-    if (cascade > 0 && level < 3 && d.lod[level].mesh >= 0) level++;
-    kept[level].push_back({&at, far});
+      if (d.lod[k].mesh >= 0 && far > d.lod[k].from * size * nearer) level = k + 1;
+    // Nobody sees a shadow's fine detail beyond the first few metres; a body's
+    // shadow in the last map is a few dots wide.
+    for (int less = cascade < 1 ? 0 : skinned ? cascade : 1; less > 0 && level < 3 && d.lod[level].mesh >= 0; less--) level++;
+    if (eye.fade <= 0) {
+      kept[level].push_back({&at, far});
+      continue;
+    }
+    float shown = 1, next = 0;
+    if (gone > 0) shown = (1 - far / (gone * size)) / eye.fade;
+    if (shown >= 1 && level < 3 && d.lod[level].mesh >= 0) next = 1 - (1 - far / (d.lod[level].from * size * nearer)) / eye.fade;
+    const Ps3Orders::Ways w = Ps3Orders::waysOf(next, shown);
+    if (w.mine >= 0) kept[level].push_back({&at, far, w.mine});
+    if (w.next >= 0) kept[level + 1].push_back({&at, far, w.next});
   }
   if (cascade < 0)
     for (auto& k : kept)
@@ -1130,13 +1296,35 @@ void bindMesh(const Mesh& m, bool skinned, bool shadow) {
   }
 }
 void drawMesh(const Mesh& m) {
-  counted.triangles += m.count / 3;
+  counted.triangles += m.count / 3, ordersSent++;
   if (m.orders) return rsxSetCallCommand(gpu(), m.ordersAt);
   rsxDrawIndexArray(gpu(), GCM_TYPE_TRIANGLES, TyraPs3::placeOf(m.indexOffset), m.count, m.wide ? GCM_INDEX_TYPE_32B : GCM_INDEX_TYPE_16B, TyraPs3::locationOf(m.indexOffset));
 }
 #include "ps3_modern_finish.hpp"
 
 #include "ps3_modern_orders.hpp"
+// The orders for each way to leave out dots, where the chip can be sent to.
+u32 waysAt = 0;
+int wayNow = 0;
+bool haveWays() {
+  static const bool have = [] {
+    u32 at = 0;
+    void* to = cardMemory(sizeof(Ps3Orders::WayOrder[Ps3Orders::kWays]), &at, true);
+    if (!to || TyraPs3::locationOf(at) == GCM_LOCATION_RSX) return letGo(to), false;
+    Ps3Orders::wayOrders(*static_cast<Ps3Orders::WayOrder(*)[Ps3Orders::kWays]>(to));
+    return waysAt = TyraPs3::placeOf(at), true;
+  }();
+  return have;
+}
+void giveWay(int way) {
+  if (way != wayNow) rsxSetCallCommand(gpu(), waysAt + static_cast<u32>(way) * sizeof(Ps3Orders::WayOrder)), wayNow = way;
+}
+void leaveOut(bool on) {
+  gcmContextData* g = gpu();
+  if (g->current + 2 > g->end) rsxSetNopCommand(g, 2);
+  g->current[0] = Ps3Orders::kPatternOn, g->current[1] = on, g->current += 2;
+  if (on) wayNow = -1, giveWay(0);
+}
 #ifdef TYRA_PS3_ADDON
 #include "addon_draws.hpp"
 #else
@@ -1182,12 +1370,18 @@ const Surface& bare(bool plain) {
 const TyraPs3::TextureImage& pictureOf(int texture) { return pictures[static_cast<size_t>(texture >= 0 ? texture : white)].image; }
 
 bool inMirror = false;  // the add-on's lists are for the picture itself
+bool inRound = false;   // one of the pictures of all that lies round (Scene::around)
+bool roundCounts();
+u32 roundAsked = 0;  // the last picture with something in it that shows what lies round
+bool besideRound(const Draw& d);  // near enough to show them
 void drawThings(const Scene& sc, const Eye& eye, bool water) {
   gcmContextData* g = gpu();
   static std::vector<Kept> kept[4];
   int boundPicture = -2, boundFrom = -1;
   float said[kLit][8];
   std::memset(said, 0xFF, sizeof(said));
+  const bool slowly = eye.fade > 0;
+  if (slowly) leaveOut(true);
   // What is seen through comes after the water, the furthest first.
   static std::vector<std::pair<float, size_t>> order;
   order.clear();
@@ -1207,7 +1401,7 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
   if (water) std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   for (const auto& [place, n] : order) {
     const Draw& d = draws[n];
-    if ((d.material == Material::Water || sheer(d.material)) != water || d.material == Material::Haze || d.mesh < 0 || d.instances < 0) continue;
+    if ((d.material == Material::Water || sheer(d.material)) != water || d.material == Material::Fur || d.material == Material::Haze || d.mesh < 0 || d.instances < 0 || (inRound && !d.around)) continue;
     const Mesh& whole = meshes[d.mesh];
     if (!whole.count) continue;
     const bool night = lampsReach(n), ready = !inMirror && addonHas(n, 0);
@@ -1222,17 +1416,24 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
       return s;
     }();
     const bool detail = own.normal >= 0 || own.rough >= 0 || own.glow >= 0, land = d.material == Material::Terrain || d.material == Material::Land;
-    const bool weather = !skinned && (sc.wet > 0 || (sc.snow > 0 && !land)), special = inTheDark[n] || weather || (own.moss > 0 && groundSheet.memory && !skinned && !land);
-    const bool shines = special || detail || own.roughness < 0.97F || own.metal > 0;
-    const FragmentKind which = d.material == Material::Leaves  ? (inTheDark[n] || weather ? kSpecialLeaves : kLeaves)
+    const bool weather = !skinned && (sc.wet > 0 || (sc.snow > 0 && !land) || (land && (sc.mud > 0 || sc.parched > 0))), special = inTheDark[n] || weather || (own.moss > 0 && groundSheet.memory && !skinned && !land);
+    // As on the PC: mud in hundredths, and how wet.
+    const float worn = skinned && (d.mud > 0.005F || d.wet > 0.005F) ? std::floor(std::clamp(d.mud, 0.0F, 1.0F) * 100) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F : 0;
+    const bool shines = worn > 0 || special || detail || own.roughness < 0.97F || own.metal > 0;
+    FragmentKind which = d.material == Material::Leaves  ? (inTheDark[n] || weather ? kSpecialLeaves : kLeaves)
                                : d.material == Material::Water ? kWater
                                : d.material == Material::Stream ? kStream
                                : d.material == Material::Clear ? kClear
-                               : d.material == Material::Glow  ? kGlow
+                               : d.material == Material::Glow  ? (own.room > 0 && told.sun[3] > 0.25F ? kWindow : kGlow)
                                : land ? (special ? kSpecialLand : kLand)
-                               : skinned    ? (special ? kSpecialPeople : detail ? kDetailPeople : shines ? kShinyPeople : kPeople)
+                               : skinned    ? (worn > 0 ? kWorn : special ? kSpecialPeople : detail ? kDetailPeople : shines && !own.fine ? kShinyPeople : own.fine ? kCoat : kPeople)
+                               : d.aside && sc.clearView > 0 && !special && !inMirror ? kAside
                                : d.wind > 0 ? (special ? kSpecialWood : detail ? kDetailWood : shines ? kShinyWood : kWood)
                                             : (special ? kSpecial : detail ? kDetail : shines ? kShiny : kThings);
+    const bool round = !inMirror && which >= kShiny && which <= kSpecialPeople && (own.metal > 0 || own.roughness < 0.6F) && besideRound(d);
+    if (round || (!inMirror && (which == kWindow || which == kClear))) roundAsked = pictureNumber;
+    if (round && roundCounts())
+      which = which == kShiny ? kShinyRound : which == kShinyPeople ? kShinyPeopleRound : which == kDetail ? kDetailRound : which == kDetailPeople ? kDetailPeopleRound : which == kSpecial ? kSpecialRound : which == kSpecialPeople ? kSpecialPeopleRound : which;
     const VertexKind side = skinned ? (night ? kSkinNight : kSkin) : night ? kMeshNight : kMesh;
     useVertex(side);
     const VertexSide& v = vertexSide[side];
@@ -1240,14 +1441,14 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
     v.set(v.kind, kind);
     if (skinned) giveSkin(v, d.skin);
     // What the surface is made of is part of the program too.
-    if (which <= kSpecialWood || land || which == kClear) {
-      const float surface[8] = {land ? 1 / groundSize : own.brush, land ? groundShift : own.through,
-                                land ? (d.material == Material::Land ? 1.0F : 0.0F) : own.sheen, land ? std::max(sc.sea.high, 0.0F) : groundSheet.memory ? own.moss : 0.0F,
+    if (which <= kWorn || land || which == kClear || which == kWindow) {
+      const float surface[8] = {land ? 1 / groundSize : which == kWindow ? std::clamp(own.room, 0.0F, 1.0F) : own.brush, land ? groundShift : own.through,
+                                land ? (d.material == Material::Land ? 1.0F : 0.0F) : own.sheen, land ? std::max(sc.sea.high, 0.0F) : worn > 0 ? worn : groundSheet.memory ? own.moss : 0.0F,
                                 std::clamp(own.roughness, 0.05F, 1.0F), own.metal, own.glowing, own.bumps};
       if (std::memcmp(said[which], surface, sizeof(surface))) {
         std::memcpy(said[which], surface, sizeof(surface));
         fragmentSide[which].set(land ? "uWorld" : "uSurface", surface);
-        if ((shines || which == kClear) && !land) fragmentSide[which].set("uShine", surface + 4);
+        if ((shines || which == kClear) && !land && which != kAside) fragmentSide[which].set("uShine", surface + 4);
         fragmentNow = nullptr;
       }
     }
@@ -1259,12 +1460,13 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
       TyraPs3::bindTexture(0, leafSheet, false, false);
       boundPicture = -2;
     } else if (which == kWater) {
-      TyraPs3::bindTexture(3, waveSheet, false, false);
+      TyraPs3::bindTexture(3, waveSheet, false, false), TyraPs3::bindTexture(0, ringSheet[ringNow].memory ? ringSheet[ringNow] : waveSheet, true, true);
+      boundPicture = -2;
     } else if (!land && d.material != Material::Leaves && boundPicture != own.color) {
       TyraPs3::bindTexture(0, pictureOf(own.color), false, false);
       boundPicture = own.color;
     }
-    if (which >= kDetail && which <= kSpecialWood) {
+    if (which >= kDetail && which <= kWorn) {
       TyraPs3::bindTexture(3, pictureOf(own.normal >= 0 ? own.normal : even), false, false), TyraPs3::bindTexture(4, pictureOf(own.rough), false, false);
       TyraPs3::bindTexture(7, pictureOf(own.glow), false, false);
     }
@@ -1289,7 +1491,7 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
       bindMesh(m, skinned, false);
       counted.drawn += many[level];
       if (ready) {
-        counted.triangles += static_cast<u32>(many[level]) * (m.count / 3);
+        counted.triangles += static_cast<u32>(many[level]) * (m.count / 3), ordersSent += many[level];
         addonDraw(n, 0, level);
         continue;
       }
@@ -1298,10 +1500,48 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
         const float tint[4] = {k.at->tint[0] * own.tint[0], k.at->tint[1] * own.tint[1], k.at->tint[2] * own.tint[2], 1};
         v.set(v.tint, tint);
         if (night && !m.stand) giveLamps(v, placed(*k.at, m.centre), m.radius * sizeOf(*k.at), special);
+        if (slowly) giveWay(k.way);
         drawMesh(m);
       }
+      if (slowly) giveWay(0);
     }
   }
+  if (slowly) leaveOut(false);
+}
+
+/** Boats stay dry (Scene::hulls): a lid nobody sees over the opening of each,
+ * before the water is drawn, so that what lies behind it is hidden. The PC asks
+ * the same of every dot of water. */
+void drawLids(const Scene& sc, V3 eye) {
+  gcmContextData* g = gpu();
+  bool begun = false;
+  for (const Hull& h : sc.hulls) {
+    const float* r = h.at.rows;
+    const V3 to{eye.x - r[3], eye.y - r[7], eye.z - r[11]};
+    const float high = r[1] * to.x + r[5] * to.y + r[9] * to.z;  // the eye, seen from the boat
+    if (dot(to, to) > 120.0F * 120.0F || high < *std::max_element(h.rim, h.rim + 8)) continue;
+    u32 offset = 0;
+    auto* v = static_cast<float*>(TyraPs3::stream(16 * 12, &offset));
+    if (!v) return;
+    for (int k = 0; k < 16; k++) {
+      const float x = k % 2 ? h.wide[k / 2] : -h.wide[k / 2], y = h.rim[k / 2], z = h.stern + (h.bow - h.stern) * static_cast<float>(k / 2) / 7;
+      for (int i = 0; i < 3; i++) *v++ = r[i * 4] * x + r[i * 4 + 1] * y + r[i * 4 + 2] * z + r[i * 4 + 3];
+    }
+    if (!begun) {
+      begun = true;
+      const float still[4] = {}, own[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+      for (int a : kAll) TyraPs3::unbind(a);
+      useVertex(kShadow), useFragment(kNone);
+      vertexSide[kShadow].set(vertexSide[kShadow].kind, still), vertexSide[kShadow].set(vertexSide[kShadow].row, own, 3);
+      rsxSetColorMask(g, 0);
+      rsxSetDepthWriteEnable(g, GCM_TRUE);
+      meshNow = nullptr;
+    }
+    rsxBindVertexArrayAttrib(g, GCM_VERTEX_ATTRIB_POS, 0, offset, 12, 3, kFloats, GCM_LOCATION_CELL);
+    rsxInvalidateVertexCache(g);
+    rsxDrawVertexArray(g, GCM_TYPE_TRIANGLE_STRIP, 0, 16);
+  }
+  if (begun) rsxSetColorMask(g, GCM_COLOR_MASK_R | GCM_COLOR_MASK_G | GCM_COLOR_MASK_B | GCM_COLOR_MASK_A);
 }
 
 void drawShadow(const Scene& sc, int cascade, const Cascade& s, V3 eye) {
@@ -1354,7 +1594,7 @@ void drawShadow(const Scene& sc, int cascade, const Cascade& s, V3 eye) {
       }
       bindMesh(m, skinned, true);
       if (ready) {
-        counted.triangles += static_cast<u32>(many) * (m.count / 3);
+        counted.triangles += static_cast<u32>(many) * (m.count / 3), ordersSent += many;
         addonDraw(n, cascade + 1, level);
         continue;
       }
@@ -1363,9 +1603,12 @@ void drawShadow(const Scene& sc, int cascade, const Cascade& s, V3 eye) {
   }
 }
 
+#include "ps3_modern_fur.hpp"
 #include "ps3_modern_haze.hpp"
+#include "ps3_modern_rings.hpp"
 #include "ps3_modern_sea.hpp"
 #include "ps3_modern_sky.hpp"
+#include "ps3_modern_strange.hpp"
 
 // What the PC's choice of mirrors asks for.
 bool inside(const Sides& s, const Mesh& m, const Instance& at) { return within(s, placed(at, m.centre), m.radius * sizeOf(at) + 0.5F); }
@@ -1381,8 +1624,10 @@ namespace Platform {
 namespace Modern {
 namespace {
 #include "ps3_modern_mirror.hpp"
+#include "ps3_modern_around.hpp"
 
-void beginShadows() {
+// Only depth from here on, into this picture.
+void drawInto(const TyraPs3::TextureImage& sheet) {
   gcmContextData* g = gpu();
   gcmSurface sf;
   std::memset(&sf, 0, sizeof(sf));
@@ -1391,11 +1636,11 @@ void beginShadows() {
   for (int i = 0; i < 4; i++) sf.colorLocation[i] = GCM_LOCATION_RSX, sf.colorPitch[i] = 64;
   sf.depthFormat = GCM_SURFACE_ZETA_Z16;
   sf.depthLocation = GCM_LOCATION_RSX;
-  sf.depthOffset = shadowSheet.offset;
-  sf.depthPitch = shadowSheet.pitch;
+  sf.depthOffset = sheet.offset;
+  sf.depthPitch = sheet.pitch;
   sf.type = GCM_SURFACE_TYPE_LINEAR;
   sf.antiAlias = GCM_SURFACE_CENTER_1;
-  sf.width = shadowSheet.width, sf.height = shadowSheet.height;
+  sf.width = static_cast<u16>(sheet.width), sf.height = static_cast<u16>(sheet.height);
   rsxSetSurface(g, &sf);
   rsxSetAntialiasingControl(g, GCM_FALSE, GCM_FALSE, GCM_FALSE, 0xFFFF);
   for (int i = 0; i < 8; i++) rsxSetViewportClip(g, i, sf.width, sf.height);
@@ -1403,17 +1648,22 @@ void beginShadows() {
   rsxSetPolygonOffsetFillEnable(g, GCM_TRUE);
   rsxSetPolygonOffset(g, 2.0F, 1.5F);
 }
+#include "ps3_modern_lamps.hpp"
 
 void drawGrass(const Scene& sc, const Eye& eye) {
   const int side = static_cast<int>(std::sqrt(static_cast<float>(std::max(sc.grassBlades, 0)))) / kGrassAcross * kGrassAcross;
   const auto part = [](float v) { return std::clamp(v, 0.0F, 1.0F); };
   const float cel = part(sc.celLand < 0 ? sc.cel : sc.celLand);
-  const GrassLook look{step01(0.55F, 1.0F, cel), part(sc.spring), part(sc.autumn), part(sc.bare), part(sc.snow)};
+  const GrassLook look{step01(0.55F, 1.0F, cel), part(sc.spring), part(sc.autumn), part(sc.bare), part(sc.snow), part(sc.mud), part(sc.parched)};
   static int wave = -1, sideWas = -1;
   static float radiusWas = -1;
-  const bool anew = wave != grassWave || side != sideWas || radiusWas != sc.grassRadius || !(look == grassLook);
+  const bool anew = wave != grassWave || side != sideWas || radiusWas != sc.grassRadius;
+  // Seasons and weather change slowly: the patches follow in steps, a few with
+  // each picture (tendRing).
+  const auto moved = [&](float GrassLook::*v) { return std::fabs(look.*v - grassLook.*v) > 0.04F || (look.*v != grassLook.*v && (look.*v == 0 || look.*v == 1)); };
+  if (anew || moved(&GrassLook::flat) || moved(&GrassLook::spring) || moved(&GrassLook::autumn) || moved(&GrassLook::bare) || moved(&GrassLook::snow) || moved(&GrassLook::mud) || moved(&GrassLook::dust)) grassLook = look;
   if (anew) {
-    wave = grassWave, sideWas = side, radiusWas = sc.grassRadius, grassLook = look;
+    wave = grassWave, sideWas = side, radiusWas = sc.grassRadius;
     for (GrassRing& r : grassRings) {
       for (GrassPatch& p : r.patches) dropPatch(p);
       r.patches.clear();
@@ -1524,6 +1774,11 @@ void drawFlat(float width, float height) {
 namespace Pc {
 GLFWwindow* window() { return nullptr; }
 void keepEscape() {}
+void padKeys(bool) {}
+const Card& card() {
+  static const Card c{Card::Kind::Own, "RSX", "", 0.25F};
+  return c;
+}
 void frameRate(float, Screen) {}
 float frameRate() { return 60; }
 float waited() { return static_cast<float>(TyraPs3::waitedLast() * 1000); }
@@ -1532,7 +1787,7 @@ void doing(const char* what) {
   float card = 0, most = 0;
   graphicsMemory(&card, &most);
   std::printf("TyraX PS3: %.1f s, %s (memory: %.1f MB of the program's, %.0f MB left; %.1f MB of pictures and shapes)\n",
-              static_cast<double>(sysGetSystemTime()) / 1e6, what, static_cast<double>(mallinfo().uordblks) / 1048576,
+              static_cast<double>(sysGetSystemTime()) / 1e6, what, static_cast<double>(mallinfo().uordblks + TyraPs3::largeBytes()) / 1048576,
               static_cast<double>(tyraPs3FreeRamBytes()) / 1048576, static_cast<double>(card));
 }
 void graphicsMemory(float* used, float* most) {
@@ -1549,9 +1804,9 @@ void render(const Scene& sc) {
   if (!groundTexels) setGround(1, 1.0F, {0, 0, 0, 0});
   gcmContextData* g = gpu();
   pictureNumber++;
-  TyraPs3::doingNow = "starting a picture";
+  stage("starting a picture");
   sweep();
-  counted = Stats{};
+  counted = Stats{}, stageTriangles = 0;
   // The 3D is drawn into the upper left part of the picture when it is to be
   // smaller (Sharp Enough); finish() spreads it out.
   TyraPs3::Surface to = TyraPs3::backBuffer();
@@ -1561,7 +1816,7 @@ void render(const Scene& sc) {
   if (lastAt) counted.frameMs = static_cast<float>(at - lastAt) / 1000.0F;
   counted.processorMs = std::max(0.0F, counted.frameMs - static_cast<float>(TyraPs3::waitedLast() * 1000));
   lastAt = at;
-  counted.scale = sizeFor(sc);
+  counted.scale = sizeFor(sc), counted.edges = TyraPs3::smoothEdges() ? 2 : 1;
   // Even sizes: some of what comes after works at the half.
   to.width = std::max(static_cast<int>(static_cast<float>(to.width) * counted.scale + 0.5F) & ~1, 64);
   to.height = std::max(static_cast<int>(static_cast<float>(to.height) * counted.scale + 0.5F) & ~1, 64);
@@ -1577,6 +1832,7 @@ void render(const Scene& sc) {
     const float blue = part01(sc.vivid) * now.day * (1 - 0.7F * part01(sc.clouds));
     for (int c = 0; c < 3; c++) now.top[c] *= 1 + (kTop[c] - 1) * blue, now.horizon[c] *= 1 + (kLow[c] - 1) * blue, now.cloud[c] *= 1 + (kPuffs[c] - 1) * blue, now.light[c] *= 1 + 0.18F * blue;
   }
+  strangeSky(sc, now);
   const float h24 = std::fmod(std::fmod(sc.hour, 24.0F) + 24.0F, 24.0F);
   const bool isDay = h24 >= kSunrise && h24 <= kSunset;
   const float part = isDay ? (h24 - kSunrise) / (kSunset - kSunrise) : std::fmod(h24 - kSunset + 24.0F, 24.0F) / (24.0F - kSunset + kSunrise);
@@ -1632,8 +1888,8 @@ void render(const Scene& sc) {
                     kStrawy[3] = {1.16F, 1.06F, 0.72F}, kWhite[3] = {1.45F, 1.55F, 1.85F};
     const float own = mixed(1, mixed(mixed(kGreen[c], kStrawy[c], part01(sc.autumn)), kWhite[c], part01(sc.snow)), part01(sc.meadow));
     low[c] = mixed(kNightGround[c] * bright, kDayGround[c] * own, now.day);
-    high[c] = now.top[c] * 0.62F + mixed(kNightSky[c] * bright, kDaySky[c], now.day);
-    flat[c] = mixed(kNightSky[c] * bright, kShade[c], now.day);
+    high[c] = now.top[c] * 0.62F + mixed(kNightSky[c] * bright, kDaySky[c], now.day) * strange.shade[c];
+    flat[c] = mixed(kNightSky[c] * bright, kShade[c], now.day) * strange.shade[c];
   }
   low[3] = ends[3], high[3] = 0;
   const Cascade &a = cascades[0], &b = cascades[1], &d = cascades[2];
@@ -1648,7 +1904,7 @@ void render(const Scene& sc) {
   const float cels[4] = {part01(sc.cel), part01(sc.celPeople < 0 ? sc.cel : sc.celPeople), part01(sc.celLand < 0 ? sc.cel : sc.celLand), part01(sc.celSky < 0 ? sc.cel : sc.celSky)};
   for (int k = 0; k < kLit; k++) {
     const FragmentSide& f = fragmentSide[k];
-    const int whose = k == kThings || k == kShiny || k == kDetail || k == kSpecial || k == kGlow || k == kClear || k == kMirror ? 0 : k == kPeople || k == kShinyPeople || k == kDetailPeople || k == kSpecialPeople ? 1 : k >= kSky && k <= kSkyNight ? 3 : 2;
+    const int whose = k == kThings || k == kShiny || k == kDetail || k == kSpecial || k == kShinyRound || k == kDetailRound || k == kSpecialRound || k == kGlow || k == kWindow || k == kClear || k == kMirror ? 0 : k == kPeople || k == kShinyPeople || k == kDetailPeople || k == kSpecialPeople || k == kShinyPeopleRound || k == kDetailPeopleRound || k == kSpecialPeopleRound || k == kWorn || k == kCoat || k == kFurF || k == kFurFine ? 1 : k >= kSky && k <= kPlates ? 3 : 2;
     told.horizon[3] = cels[whose], flat[3] = step01(0.55F, 1.0F, cels[whose]);
     f.set("uSun", told.sun), f.set("uSunColor", told.sunColor), f.set("uLow", low), f.set("uHigh", high), f.set("uFlat", flat);
     f.set("uHorizon", told.horizon);
@@ -1668,6 +1924,9 @@ void render(const Scene& sc) {
   skyKind = skyFor(sc, isDay, starry);
   const FragmentSide& above = fragmentSide[skyKind];
   above.set("uCloud", cloud), above.set("uDisc", face), above.set("uStars", stars);
+  strange.disc = disc;
+  if (strange.any)
+    for (int k = kVeins; k <= kPlates; k++) fragmentSide[k].set("uCloud", cloud), fragmentSide[k].set("uDisc", face);
   if (skyKind != kSky) tellPainted(above, sc, isDay, turn, now.cloud, clouds);
   fragmentSide[kHoles].set("uScale", whole), fragmentSide[kLeafHoles].set("uScale", quarter);
 
@@ -1676,7 +1935,7 @@ void render(const Scene& sc) {
   lampDusk = dusk;
   markDark(sc, eye);
   static bool toldBefore = true;  // the first time, and once more when it ends
-  const bool tell = !shut.empty() || sc.wet > 0 || sc.snow > 0;
+  const bool tell = !shut.empty() || sc.wet > 0 || sc.snow > 0 || sc.mud > 0 || sc.parched > 0;
   if (tell || toldBefore) {
     toldBefore = tell;
     float ball[8][4] = {}, how[8] = {1, 1, 1, 1, 1, 1, 1, 1}, roof[4][4] = {}, more[4][4] = {};
@@ -1690,18 +1949,23 @@ void render(const Scene& sc) {
       set4(roof[k], r[0], r[1], r[2], r[3]), set4(more[k], std::cos(r[4]), std::sin(r[4]), r[5], 1);
     }
     const float weather[4] = {part01(sc.snow), part01(sc.wet), dusk, 0}, none[4] = {0, 0, dusk, 0};
-    for (int k : {kSpecial, kSpecialPeople, kSpecialWood, kSpecialLand, kSpecialLeaves, kSpecialStand, kSpecialGrass}) {
+    for (int k : {kSpecial, kSpecialPeople, kSpecialWood, kSpecialRound, kSpecialPeopleRound, kWorn, kSpecialLand, kSpecialLeaves, kSpecialStand, kSpecialGrass}) {
       const FragmentSide& f = fragmentSide[k];
       char name[16];
       for (int i = 0; i < 8; i++) std::snprintf(name, sizeof(name), "uDark[%d]", i), f.set(name, ball[i]);
-      f.set("uDarkHow[0]", how), f.set("uDarkHow[1]", how + 4), f.set("uWeather", k == kSpecialPeople ? none : weather);
+      f.set("uDarkHow[0]", how), f.set("uDarkHow[1]", how + 4), f.set("uWeather", k == kSpecialPeople || k == kSpecialPeopleRound || k == kWorn ? none : weather);
       for (int i = 0; i < 4; i++) {
         std::snprintf(name, sizeof(name), "uRoof[%d]", i), f.set(name, roof[i]);
         std::snprintf(name, sizeof(name), "uRoofMore[%d]", i), f.set(name, more[i]);
       }
     }
   }
-  for (int k : {kSpecial, kSpecialPeople, kSpecialWood}) {
+  if (tell) {
+    // The land's program asks how open a place is even when it doesn't rain.
+    const float soil[4] = {part01(sc.mud), part01(sc.parched), 0, 0}, wet[4] = {part01(sc.snow), std::max(part01(sc.wet), 0.001F), dusk, 0};
+    fragmentSide[kSpecialLand].set("uSoil", soil), fragmentSide[kSpecialLand].set("uWeather", wet);
+  }
+  for (int k : {kSpecial, kSpecialPeople, kSpecialWood, kSpecialRound, kSpecialPeopleRound}) {
     const float ground[4] = {1 / groundSize, groundShift, 0, 0};
     fragmentSide[k].set("uWorld", ground);
   }
@@ -1719,14 +1983,20 @@ void render(const Scene& sc) {
     }
   counted.lamps = static_cast<int>(lampsNow.size());
 
-  const Eye seen{sidesOf(viewProj), eye, sc.detail, sc.cull};
+  Eye seen{sidesOf(viewProj), eye, sc.detail, sc.cull};
+  // Half as long as on a PC: meanwhile two shapes are drawn instead of one.
+  if (sc.fade > 0 && haveWays()) seen.fade = std::max(sc.fade * 0.5F, 1e-3F);
+  if (sc.hide && sc.cull && !hiding.empty()) {
+    stage("finding what is hidden");
+    startHiders(seen, viewProj);
+  }
   const Eye suns[3] = {{sidesOf(cascades[0].matrix), eye, sc.detail, sc.cull}, {sidesOf(cascades[1].matrix), eye, sc.detail, sc.cull}, {sidesOf(cascades[2].matrix), eye, sc.detail, sc.cull}};
   const auto now3 = [&](int k) { return shadowSheet.memory && redraw[k] ? &suns[k] : nullptr; };
   const Eye* const eyes[4] = {&seen, now3(0), now3(1), now3(2)};
-  TyraPs3::doingNow = "gathering things alike";
+  stage("gathering things alike");
   addonStart(eyes);
 
-  TyraPs3::doingNow = "waiting for the joints";
+  stage("waiting for the joints");
   // --- the sun's shadows
   rsxSetAlphaTestEnable(g, GCM_FALSE);
   rsxSetBlendEnable(g, GCM_FALSE);
@@ -1739,12 +2009,14 @@ void render(const Scene& sc) {
   vertexNow = nullptr, fragmentNow = nullptr, meshNow = nullptr;
   TyraPs3::Spu::wait(crowdBatch());  // the joints of all crowds are there from here on
   if (shadowSheet.memory) {
-  TyraPs3::doingNow = "drawing shadows";
-    beginShadows();
+  stage("drawing shadows");
+    drawInto(shadowSheet);
     for (int k = 0; k < 3; k++)
       if (redraw[k]) drawShadow(sc, k, cascades[k], eye);
-    rsxSetPolygonOffsetFillEnable(g, GCM_FALSE);
   }
+  stage("drawing the shadows of lamps");
+  lampPass.draw(sc, seen);
+  rsxSetPolygonOffsetFillEnable(g, GCM_FALSE);
   // --- the picture
   rsxInvalidateTextureCache(g, GCM_INVALIDATE_TEXTURE);
   rsxSetColorMask(g, GCM_COLOR_MASK_R | GCM_COLOR_MASK_G | GCM_COLOR_MASK_B | GCM_COLOR_MASK_A);
@@ -1753,38 +2025,50 @@ void render(const Scene& sc) {
   TyraPs3::bindTexture(5, groundSheet, !groundRolls, !groundRolls);
   TyraPs3::bindTexture(6, hashSheet, false, false, true);
   const V3 right = unit(cross(forward, {0, 1, 0})), up = cross(right, forward);
-  TyraPs3::doingNow = "drawing mirrors";
+  stage("drawing what lies round");
   const float all[4] = {0, 0, 1, 0};
   for (int k : {kLeaves, kSpecialLeaves}) fragmentSide[k].set("uClear", all);  // mirrors keep every leaf
+  drawRound(sc, face, tiles);
+  stage("drawing mirrors");
   drawReflections(sc, seen, viewProj, to, forward, right, up, tanY * aspect, tanY, tiles);
-  for (int k : {kLeaves, kSpecialLeaves}) fragmentSide[k].set("uClear", free_);
+  for (int k : {kLeaves, kSpecialLeaves, kAside}) fragmentSide[k].set("uClear", free_);
   TyraPs3::setSurface(to);
   rowsOf(viewProj, told.view, 4);
   vertexNow = nullptr, fragmentNow = nullptr, meshNow = nullptr;
-  TyraPs3::doingNow = "drawing things";
+  stage("drawing things");
+  if (sc.hide && sc.cull && !hiding.empty() && hidersDrawn()) seen.hidden = &hidden;
   drawThings(sc, seen, false);
-  TyraPs3::doingNow = "drawing grass";
+  drawFur(sc, seen);
+  stage("drawing grass");
   drawGrass(sc, seen);
 
   drawMirrors(seen);
   drawSky(forward, right, up, tanY * aspect, tanY);
-  TyraPs3::doingNow = "drawing water";
+  stage("drawing water");
+  drawLids(sc, eye);
+  passRings(sc);
   drawSea(sc, forward, tanY, aspect);
   drawThings(sc, seen, true);
   drawHaze(sc, seen, low, high);
+  float open = 1;  // less light from elsewhere where no daylight comes
+  for (const Shut& s : shut)
+    if (const V3 away = sub(s.at, eye); dot(away, away) < s.reach * s.reach) open = std::min(open, 1 - s.how);
+  const auto others = [&](const float* c) { return (0.30F * c[0] + 0.59F * c[1] + 0.11F * c[2]) * open; };
   Finish f{eye, forward, right, up, disc, sun, tanY * aspect, tanY, nearAt, farAt, {now.light[0], now.light[1], now.light[2]}, isDay,
-           &viewProj, told.near, tiles, second, third, deep};
+           {others(low), others(high), others(told.sunColor) * 0.35F}, lampsShown(eye, forward, seen), &viewProj, told.near, tiles, second, third, deep};
   if (!finish(sc, f, to)) TyraPs3::setSurface(TyraPs3::backBuffer());
   drawFlat(static_cast<float>(TyraPs3::backBuffer().width), static_cast<float>(TyraPs3::backBuffer().height));
 
   // The engine's own drawing goes on from here, with one picture and two lists.
   for (int at : kAll) TyraPs3::unbind(at);
-  for (int unit : {1, 2, 3, 4, 5, 6, 7}) rsxTextureControl(g, unit, GCM_FALSE, 0, 0, GCM_TEXTURE_MAX_ANISO_1);
+  for (int unit : {1, 2, 3, 4, 5, 6, 7, 8, 9}) rsxTextureControl(g, unit, GCM_FALSE, 0, 0, GCM_TEXTURE_MAX_ANISO_1);
   rsxSetBlendEnable(g, GCM_FALSE);
   rsxSetDepthTestEnable(g, GCM_TRUE);
   rsxSetDepthWriteEnable(g, GCM_TRUE);
-  screenList.clear(), screenBatches.clear(), draws.clear(), joints.clear(), jointOrdersAt.clear(), crowdParts.clear();
+  screenList.clear(), screenBatches.clear(), draws.clear(), hiding.clear(), joints.clear(), muddyJoints.clear(), jointOrdersAt.clear(), crowdParts.clear();
+  stage(nullptr);
   TyraPs3::doingNow = "done drawing";
+  tellStages();
   shown = counted;
   if (pictureNumber == 1) {
     float card = 0, main = 0;

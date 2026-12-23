@@ -64,6 +64,7 @@ int main(uint64_t a, uint64_t b, uint64_t c) {
     }
     const uint32_t began = spu_readch(SPU_RdDec);
     if (job.work < kRunMany) kRuns[job.work](job);
+    else if (job.work == kOwn) own(job);
     settle(~0U);
     mfc_sync(0);
     signOff(job.count);

@@ -1,12 +1,29 @@
 // TyraX PS3 target, the modern look (ps3_modern.cgh): every solid thing in the dark, in
 // snow or rain, or with moss on it; with or without pictures of its surface.
+//   WORN  somebody muddy or wet (Draw::mud, wet), in daylight or not
 #include "ps3_modern.cgh"
+#ifdef WORN
+#undef FROM_VERTEX
+#define FROM_VERTEX                                                          \
+  float4 world : TEXCOORD0, float3 normal : TEXCOORD1, float3 body : TEXCOORD2, \
+  float4 tint : TEXCOORD3, float4 near : TEXCOORD4, float4 drift : TEXCOORD5,   \
+  float4 air : TEXCOORD6, float3 lamps : TEXCOORD7
+#endif
 #include "ps3_modern_special.cgh"
+#ifdef ROUND
+#include "ps3_modern_around.cgh"
+#endif
 #include "ps3_modern_detail.cgh"
 void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1,
           uniform sampler2D uPatches : TEXUNIT2, uniform sampler2D uNormal : TEXUNIT3,
           uniform sampler2D uRough : TEXUNIT4, uniform sampler2D uGround : TEXUNIT5, uniform sampler2D uGlow : TEXUNIT7,
+#ifdef ROUND
+          uniform sampler2D uRoundSharp : TEXUNIT8, uniform sampler2D uRoundSoft : TEXUNIT9,
+#endif
           uniform float4 uSurface, uniform float4 uShine, uniform float4 uWorld, out float4 o : COLOR) {
+#ifdef WORN
+  float2 uv = body.xy;
+#endif
   float4 base = tex2D(uTex, uv);
   if (base.a < 0.4) discard;
   float3 orm = tex2D(uRough, uv).xyz, v = (uEye.xyz - world.xyz) / world.w;
@@ -21,6 +38,18 @@ void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uSha
   float3 albedo = linear_(base.xyz * tint.xyz) * lerp(0.55, 1.0, orm.x) * lerp(1.0, uneven, uSurface.x);
   float rough = clamp(orm.y * uShine.x, 0.05, 1.0), metal = orm.z * uShine.y;
   float day = daylight(world.xyz), open = 0.03 + 0.97 * day;
+#ifdef WORN
+  // Thick up to a ragged line, and flecks for some way above it. It stays with
+  // the fur when they move. uSurface.w: mud in hundredths, and how wet.
+  float mud = floor(uSurface.w) * 0.01, wet = frac(uSurface.w), fine = tex2D(uPatches, uv * 1.71875 + 0.1406).x;
+  float up = body.z + (tex2D(uPatches, uv * 0.53125 + 0.047).x - 0.5) * 0.9 + (fine - 0.5) * 0.35;
+  float lies = smoothstep(mud + 0.03, mud - 0.05, up) * smoothstep(0.0, 0.12, mud) * 0.88;
+  lies = max(lies, smoothstep(0.60, 0.64, fine) * smoothstep(mud * 1.9 + 0.1, mud, body.z) * smoothstep(0.1, 0.4, mud) * 0.8);
+  albedo = lerp(albedo, linear_(float3(0.40, 0.30, 0.19)) * (0.75 + 0.5 * fine), lies) * (1.0 - 0.48 * wet);
+  rough = lerp(lerp(rough, 0.95, lies), 0.34, wet * 0.8);
+  metal *= 1.0 - lies;
+  float2 weather = float2(max(wet, lies) / 0.7, 0.0);  // takes the sheen of dry fur away
+#else
   // Moss and damp creep up from the ground.
   float up = world.y - tex2D(uGround, (world.xz + uWorld.y) * uWorld.x).x;
   float damp = step(-0.5, up) * smoothstep(0.9, 0.0, up + (tex2D(uPatches, q * 0.0328).x - 0.5) * 1.6) * (1.0 - a.y * 0.5);
@@ -29,11 +58,12 @@ void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uSha
   albedo = lerp(albedo, snowColor(uPatches, world.xyz), weather.x) * (1.0 - 0.45 * weather.y);
   rough = lerp(lerp(rough, 1.0, weather.x), min(rough, 0.38), weather.y);
   metal *= 1.0 - weather.x;
+#endif
   float shadow = sunlight(uShadow, uPatches, near, drift, world.w) * open;
   float3 seenLamps = lamps * lerp(1.0, uWeather.z, day);
   float3 c = shade(albedo * (1.0 - metal), n, v, shadow, uSurface.y * (1.0 - 0.7 * weather.x), uSurface.z, seenLamps, open);
-  c += shine(albedo, n, v, shadow, rough, metal, seenLamps, open);
-  c += linear_(tex2D(uGlow, uv).xyz * tint.xyz) * uShine.z * lerp(1.8, 1.0, uSun.w) * (1.0 - weather.x);
+  c += shine(albedo, n, v, shadow, rough, metal, seenLamps, open ROUND_TOO);
+  c += linear_(tex2D(uGlow, uv).xyz * tint.xyz) * uShine.z * lerp(1.8, 1.0, uSun.w) * saturate(1.0 - weather.x);
   // Alpha: outlines, for what is strongly cel shaded, and less in fog.
   o = float4(kept(c * air.w + air.xyz), air.w * step(0.6, uHorizon.w));
 }

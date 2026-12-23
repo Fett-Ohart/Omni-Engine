@@ -5620,8 +5620,13 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 33
+#define TYRAX_VERSION_MINOR 34
 #define TYRAX_VERSION_PATCH 0
+// 2.34.0 (Omni): the Modern path on PS3 has nearly all that the PC's has: lamp
+// shadows, lens effects, mud, fur and thin hair, rings on water, skies of
+// another world, and things that stand behind others are left out. Games from a
+// disc can install themselves, pictures are packed for the chip, and large
+// pieces of memory get pages of their own. No format change.
 // 2.33.0 (Omni): the Modern path on PC - skies of another world, mud and dust,
 // fine hair, edges that can change while playing, shaders built during a start
 // animation; off unless a game asks. Classic games on PC and Xbox: sounds

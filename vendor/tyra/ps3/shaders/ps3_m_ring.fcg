@@ -1,0 +1,34 @@
+// TyraX PS3 target, the modern look (ps3_modern_strange.cgh): a planet's ring from one end of
+// the sky to the other. It stands still, as the stars do. PLANET (ps3_m_planet.fcg) is a
+// small world far off, with a ring of its own.
+#include "ps3_modern_strange.cgh"
+#include "ps3_modern_cover.cgh"
+uniform float4 uRing;  // its colour, w: how plain
+uniform float4 uMid;   // w: how much is left of the usual clouds
+void main(FROM_SKY, out float4 o : COLOR) {
+  float3 d = normalize(way);
+  float lit, behind = 1.0 - 0.9 * uMid.w * drawnCover(usualClouds(uPatches, d, uCloud.w, lit), uFlat.w);
+#ifdef PLANET  // first.xy: where the light comes from, seen from there
+  const float3 kAt = float3(-0.75593, 0.40861, -0.51076), kSide = float3(-0.56069, 0.0, 0.82803);
+  float2 v = float2(dot(d, kSide), dot(d, cross(kAt, kSide))) / 0.050;
+  v = float2(0.94 * v.x - 0.34 * v.y, 0.34 * v.x + 0.94 * v.y);  // it leans
+  float r = length(v), soft = max(abs(ddx(r)) + abs(ddy(r)), 0.004) * 1.2, ball = smoothstep(1.0 + soft, 1.0 - soft, r);
+  float3 n = float3(v, sqrt(max(1.0 - r * r, 0.0)));
+  float light = 0.35 + 0.65 * smoothstep(-0.35, 0.65, dot(n, normalize(float3(first.xy, 0.45))));
+  float3 c = uRing.xyz * light * (0.86 + 0.14 * sin(v.y * 9.0 + 1.5 * noise(uPatches, v * float2(1.5, 5.0))));
+  // Its ring, seen from a little above: before the ball below, behind it above.
+  float q = length(v * float2(1.0, 4.2));
+  float a = smoothstep(1.32, 1.32 + soft * 3.0, q) * smoothstep(2.25, 2.25 - soft * 3.0, q) * (1.0 - 0.8 * smoothstep(0.07, 0.03, abs(q - 1.88))) * 0.9;
+  a *= 1.0 - ball * step(0.0, v.y);
+  o = float4(kept(lerp(c, uRing.xyz * 1.1, a)), max(ball * (0.35 + 0.65 * light), a) * uRing.w * behind * smoothstep(0.02, 0.2, d.y));
+#else  // first.x: 1 / how wide it is
+  float t = (dot(d, float3(0.63879, 0.74711, -0.18323)) + 0.10) * first.x + 0.5;
+  float fine = max(abs(ddx(t)) + abs(ddy(t)), 0.0005);
+  float bands = 0.25 + 0.75 * noise(uPatches, float2(t * 17.0, 3.5)) * lerp(0.6 + 0.8 * noise(uPatches, float2(t * 61.0, 9.5)), 1.0, smoothstep(0.004, 0.02, fine));
+  bands *= 1.0 - 0.9 * smoothstep(0.022, 0.012, abs(t - 0.63)) * smoothstep(0.012, 0.005, fine);  // the gap, unless it is finer than a dot
+  float a = smoothstep(0.0, 0.03 + fine, t) * smoothstep(1.0, 0.97 - fine, t) * bands * smoothstep(0.02, 0.35, d.y) * uRing.w;
+  // Part of the sky is seen through it.
+  float3 c = uRing.xyz * lerp(float3(1.12, 0.92, 0.80), float3(0.86, 1.0, 1.16), t);
+  o = float4(kept(c + skyAt(d) * 0.35), a * behind);
+#endif
+}

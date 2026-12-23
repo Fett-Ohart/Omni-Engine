@@ -40,6 +40,11 @@ Mood screenColours;
 
 // The letters of one font at one size, drawn at just that size to be sharp.
 // Those over kExact, as titles are on a 4K screen, share one big page each.
+#ifdef TYRA_PS3
+constexpr bool kWholeDots = true;  // 720 lines: letters start on a dot, or small ones look smeared
+#else
+constexpr bool kWholeDots = false;
+#endif
 struct FontPage {
   static constexpr int kExact = 90, kBig = 180;
   int side = 1024;
@@ -66,7 +71,7 @@ int fontPage(int px, bool bold) {
   p.side = side;
   stbtt_pack_context pack;
   stbtt_PackBegin(&pack, gray.data(), side, side, 0, 2, nullptr);
-  if (px < 28) stbtt_PackSetOversampling(&pack, 2, 1);
+  if (px < 28 && !kWholeDots) stbtt_PackSetOversampling(&pack, 2, 1);
   for (const auto& l : kLetters) {
     std::vector<stbtt_packedchar> got(static_cast<size_t>(l.count));
     stbtt_PackFontRange(&pack, file, 0, static_cast<float>(px), l.from, l.count, got.data());
@@ -183,7 +188,7 @@ void text(const std::string& words, float x, float y, float px, const float rgba
     if (l == p.letters.end()) l = p.letters.find('?');
     stbtt_aligned_quad q;
     float down = 0;
-    stbtt_GetPackedQuad(&l->second, p.side, p.side, 0, &ax, &down, &q, 0);
+    stbtt_GetPackedQuad(&l->second, p.side, p.side, 0, &ax, &down, &q, kWholeDots && px < 28);
     for (float* e : {&q.x0, &q.x1}) *e = left + *e * grows;
     for (float* e : {&q.y0, &q.y1}) *e = ay + *e * grows;
     const ScreenVertex a = inked(q.x0, q.y0, q.s0, q.t0, rgba), b = inked(q.x1, q.y0, q.s1, q.t0, rgba),

@@ -1,0 +1,48 @@
+// TyraX PS3 target, the modern look: the shadows of lamps, for the finished picture
+// (ps3_modern_lamps.hpp). Red: the part of all light on a spot that comes from lamps that
+// can't see it; green: how much light that is, a square root of an eighth, so that things
+// which glow by themselves keep their glow. After lamps() and lampShade() of modern_common.glsl.
+#include "ps3_modern_finish.cgh"
+uniform float4 uSize;
+uniform float4 uLens;  // tan of half the view across and up, near edge, near / far edge
+uniform float4 uFrom, uAhead, uRight, uUp;  // the eye and its directions, already spread by the lens
+uniform float4 uLamp0, uLamp1, uLamp2, uLamp3, uLamp4, uLamp5, uLamp6, uLamp7;          // w: 1 / reach squared
+uniform float4 uColor0, uColor1, uColor2, uColor3, uColor4, uColor5, uColor6, uColor7;  // w: how strong its shadows are
+uniform float4 uRest;  // the other light: from below, from above, and from the sun or moon
+uniform float4 uDot;   // one tile and one dot of the shadow picture, across and down
+float3 place(float2 uv, float d) {
+  return uFrom.xyz + (uAhead.xyz + uRight.xyz * (uv.x * 2.0 - 1.0) + uUp.xyz * (1.0 - uv.y * 2.0)) * (uLens.z / (d + uLens.w));
+}
+float much(float4 lamp, float4 color, float3 n, float3 w) {
+  float3 to = lamp.xyz - w;
+  float d2 = dot(to, to), fade = saturate(1.0 - d2 * lamp.w);
+  return dot(color.xyz, float3(0.30, 0.59, 0.11)) * fade * fade * max(dot(n, to) * rsqrt(d2 + 0.0001) * 0.7 + 0.3, 0.0) / (0.6 + d2 * 0.35);
+}
+float sees(sampler2D map, float4 lamp, float across, float3 n, float3 w) {
+  float3 d = w - lamp.xyz, far = abs(d);
+  d += n * (0.018 + 0.026 * max(far.x, max(far.y, far.z)));
+  far = abs(d);
+  float isX = step(far.y, far.x) * step(far.z, far.x), isY = (1.0 - isX) * step(far.z, far.y);
+  float3 q = isX > 0.5 ? d.xyz : isY > 0.5 ? d.yzx : d.zxy;
+  float z = abs(q.x), side = (isX > 0.5 ? 0.0 : isY > 0.5 ? 2.0 : 4.0) + step(q.x, 0.0);
+  float2 at = clamp(q.yz / (z * 1.03) * 0.5 + 0.5, 0.006, 0.994);
+  at = (at + float2(across, side)) * uDot.xy;
+  float deep = 1.0 - 0.08 / max(z * 0.996, 0.08);
+  return (tex2Dproj(map, float4(at + uDot.zw * float2(-0.8, -1.7), deep, 1.0)).x + tex2Dproj(map, float4(at + uDot.zw * float2(1.7, -0.8), deep, 1.0)).x +
+          tex2Dproj(map, float4(at + uDot.zw * float2(-1.7, 0.8), deep, 1.0)).x + tex2Dproj(map, float4(at + uDot.zw * float2(0.8, 1.7), deep, 1.0)).x) * 0.25;
+}
+void main(float2 uv : TEXCOORD0, uniform sampler2D uDepth : TEXUNIT0, uniform sampler2D uMap : TEXUNIT1, out float4 o : COLOR) {
+  float d = nearness(uDepth, uv);
+  float3 w = place(uv, d);
+  float2 px = float2(uSize.z, 0.0), py = float2(0.0, uSize.w);
+  float dl = nearness(uDepth, uv - px), dr = nearness(uDepth, uv + px), du = nearness(uDepth, uv - py), dd = nearness(uDepth, uv + py);
+  float3 a = abs(dl - d) < abs(dr - d) ? w - place(uv - px, dl) : place(uv + px, dr) - w;
+  float3 b = abs(du - d) < abs(dd - d) ? place(uv - py, du) - w : w - place(uv + py, dd);
+  float3 n = normalize(cross(a, b));
+  float4 one = float4(much(uLamp0, uColor0, n, w), much(uLamp1, uColor1, n, w), much(uLamp2, uColor2, n, w), much(uLamp3, uColor3, n, w));
+  float4 more = float4(much(uLamp4, uColor4, n, w), much(uLamp5, uColor5, n, w), much(uLamp6, uColor6, n, w), much(uLamp7, uColor7, n, w));
+  float4 lost = float4(sees(uMap, uLamp0, 0.0, n, w), sees(uMap, uLamp1, 1.0, n, w), sees(uMap, uLamp2, 2.0, n, w), sees(uMap, uLamp3, 3.0, n, w));
+  lost = one * (1.0 - lost) * float4(uColor0.w, uColor1.w, uColor2.w, uColor3.w);
+  float all = dot(one, float4(1.0, 1.0, 1.0, 1.0)) + dot(more, float4(1.0, 1.0, 1.0, 1.0)) + lerp(uRest.x, uRest.y, n.y * 0.5 + 0.5) + uRest.z;
+  o = float4(dot(lost, float4(1.0, 1.0, 1.0, 1.0)) / all * step(0.00001, d), sqrt(saturate(all * 0.125)), 0.0, 1.0);
+}

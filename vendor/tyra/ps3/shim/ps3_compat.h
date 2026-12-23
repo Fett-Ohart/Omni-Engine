@@ -24,6 +24,7 @@ extern "C" {
 void* aligned_alloc(size_t alignment, size_t size);
 int posix_memalign(void** at, size_t alignment, size_t size);
 char* getcwd(char* buffer, size_t size);
+int gethostname(char* name, size_t size); /* always "" */
 int nanosleep(const struct timespec* want, struct timespec* left);
 #ifndef CLOCK_THREAD_CPUTIME_ID
 #define CLOCK_THREAD_CPUTIME_ID 3 /* the time since the start, without the waits for the GPU */
@@ -46,6 +47,8 @@ using ::hypot;
 using ::hypotf;
 using ::lround;
 using ::lroundf;
+using ::llround;
+using ::llroundf;
 using ::remainder;
 using ::round;
 using ::roundf;
@@ -117,6 +120,7 @@ using ::log2f;
 inline float log2(float v) { return ::log2f(v); }
 inline double log2(int v) { return ::log2(static_cast<double>(v)); }
 inline long lround(float v) { return ::lroundf(v); }
+inline long long llround(float v) { return ::llroundf(v); }
 }  // namespace std
 #endif
 namespace std {

@@ -169,7 +169,7 @@ void drawSea(const Scene& sc, V3 forward, float tanY, float aspect) {
   const float still[4] = {0, told.kind[1], told.kind[2], told.kind[3]}, rows[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, plain[4] = {1, 1, 1, 1};
   v.set(v.kind, still), v.set(v.row, rows, 3), v.set(v.tint, plain);
   useFragment(kSea);
-  TyraPs3::bindTexture(3, waveSheet, false, false);
+  TyraPs3::bindTexture(3, waveSheet, false, false), TyraPs3::bindTexture(0, ringSheet[ringNow].memory ? ringSheet[ringNow] : waveSheet, true, true);
   const auto give = [&](int attribute, u32 from, u32 size) { rsxBindVertexArrayAttrib(g, attribute, 0, offset + from, sizeof(SeaCorner), size, kFloats, GCM_LOCATION_CELL); };
   give(GCM_VERTEX_ATTRIB_POS, 0, 3), give(GCM_VERTEX_ATTRIB_NORMAL, 12, 3), give(GCM_VERTEX_ATTRIB_TEX0, 24, 2);
   rsxInvalidateVertexCache(g);
