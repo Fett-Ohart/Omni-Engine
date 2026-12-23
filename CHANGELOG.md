@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.40.1
+
+- **Xbox 360: a rough sea costs a third less.** Its surface is worked out on several processors at once, and sines, powers and what is left over a division come from quicker functions of our own, as exact as the C library's. That helps every game that uses many of them.
+
 ## 2.40.0
 
 - **A project's own VU programs work on every system.** What a project writes for the PS2's vector units (`src/vu/`, `src/vu0/`, *Tools > VU Programs*) now runs on PC, Xbox, Xbox 360 and PS3 too, from the same C++. Before, such a project could be built for the PS2 only. On a PS3 the SPUs do the work.

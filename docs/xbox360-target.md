@@ -133,6 +133,10 @@ calls the same seam (`platform/pc.hpp`).
   compiles with `-mpowerpc-gpopt -fno-math-errno`, and `x360_math.cpp` has
   `sqrt`, `floor`, `ceil` and `hypot` again for this one. `hypot` is meant for
   the lengths of a world: it does not guard against squares too large to hold.
+  `sinf`, `cosf`, `powf`, `expf`, `logf`, `fmodf` and `remainderf` are there too:
+  the kit's take several single numbers for each step where one double does, and a
+  sine of a number over 200 took hundreds of steps. `omni-360-test-math` checks
+  them against the C library's double ones.
 
 ## The Modern look
 
@@ -185,6 +189,8 @@ What is different from the PS3:
   a number twice, or send four of them as one constant (`ps3_modern_banks.cgh`).
 - **Rings on water move there too**, while the main one draws. The picture shows
   the rings of the one before it (`ps3_modern_rings.hpp`).
+- **The open sea's corners are lifted there too**, in eight shares, while the main
+  one takes shares as well (`seaShare()` in `ps3_modern_sea.hpp`).
 - **A game can hand over work of its own**: `TyraPs3::Spu::call(batch, what, with)`
   from `ps3_spu.hpp`, then `wait(batch)`, which helps while it waits. The work
   must not draw, and asking for memory in it makes the processors wait for each
