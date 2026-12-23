@@ -43,7 +43,7 @@ void main() {
   size *= smoothstep(0.8, 2.0, distance(s.eye.xyz, vec3(xz.x, g.x + 0.2, xz.y)));
   // Blades stick out of the snow, fewer and shorter the deeper it lies.
   float under = SEASON.w > 0.0 ? snowOn(vec3(xz.x, g.x + 0.02, xz.y), vec3(0.0, 1.0, 0.0)) : 0.0;
-  if (size < 0.10 || hash(cell + 41.7) > g.y * 1.2 || r1 < under * 0.55) {
+  if (size < 0.10 || hash(cell + 41.7) > g.y * 1.2 || r1 < under * mix(0.55, 0.50, NATURAL.x)) {
     gl_Position = vec4(0, 0, -1, 1);
     vWorld = vNormal = vec3(0);
     vColor = vec4(0);
@@ -51,7 +51,7 @@ void main() {
   }
   float tall = (0.09 + 0.12 * r3) * (0.7 + 0.6 * patches) + meadow * (0.20 + 0.32 * r3);
   tall *= size;
-  tall *= mix(1.0, 0.55, under);
+  tall *= mix(1.0, mix(0.55, 0.92, NATURAL.x), under);
   tall *= 1.0 - 0.25 * SEASON.z;
   float wide = 0.0075 + 0.005 * r1 + meadow * 0.006 + off_ * 0.0006;
   if (inner > 0.0) {
@@ -104,7 +104,9 @@ void main() {
   vec3 tip = tint * mix(vec3(1.32, 1.26, 1.10), vec3(1.12, 1.08, 1.0), NATURAL.x) + (vec3(0.035, 0.03, 0.0) + meadow * vec3(0.05, 0.03, 0.0)) * (1.0 - NATURAL.x);
   tip = mix(tip, tint * 1.10, flat_ * 0.7);
   vColor = vec4(mix(tint * mix(0.80, 0.96, flat_), tip * (1.0 + 0.14 * mix(wind, smoothstep(0.45, 0.55, wind), flat_)), up), mix(up, 0.7, flat_));
-  vColor.rgb = mix(vColor.rgb, kSnow, under * mix(0.75, 0.25, up));
+  vColor.rgb = mix(vColor.rgb, kSnow, under * mix(vec2(0.75, 0.25), vec2(0.70, 0.35), NATURAL.x)[up > 0.5 ? 1 : 0]);
+  // Dry stalks look out of it.
+  if (NATURAL.x > 0.0) vColor.rgb = mix(vColor.rgb, vec3(0.62, 0.52, 0.34) * (0.75 + 0.4 * r3), under * up * 0.45 * NATURAL.x);
   if (flower && c >= 4) {
     float kind = noise(xz * 0.05 + 3.0);
     vColor.rgb = kind > 0.6 ? vec3(0.95, 0.93, 0.88) : kind > 0.4 ? vec3(0.96, 0.76, 0.22) : vec3(0.56, 0.52, 0.92);
