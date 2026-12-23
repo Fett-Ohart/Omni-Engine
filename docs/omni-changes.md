@@ -144,6 +144,7 @@ that only touch the PS2 side are offered back upstream.
 | - | Modern path: photographed land told corner by corner of its water, snow and green (`Surface::zoned`; `modern_mesh.vert`, `modern_photo.glsl`), off unless a game asks; the PS3 and Xbox 360 leave it out | PC target |
 | - | Modern path: year-round snow on photographed land has drifts and ripples, the snow colour of `modern_style.glsl` and covers the bumps below (`snowed` in `modern_photo.glsl`) | PC target |
 | - | Modern path: clear water fades out over its last few centimetres, and trusts a rolling ground picture only as far as it surely reaches (`modern_mesh.glsl`, water) | PC target |
+| - | Modern path: water in tubs and pools, still, running, bubbling or glowing, of any colour (`Surface::basin`; `basin` in `modern_mesh.glsl`), off unless a game asks; the PS3 and Xbox 360 draw plain water | PC target |
 
 ## Platform rule
 

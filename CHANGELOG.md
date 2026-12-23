@@ -15,6 +15,7 @@ under it as that release's notes, and the release's own page carries the date.
 - **Water that ends softly.** In a Modern game on PC the last few centimetres of clear water run out in a ragged, see-through line instead of a hard edge along the triangles of the land. Over a ground picture that rolls along (`setGroundRolling`) no straight line crosses the sea far out any more.
 - **Snow that looks like snow.** In a Modern game on PC the snow that lies on photographed land all year (`Surface::zoned`, `snowLine`) has soft drifts and wind ripples, no longer turns pure white in the sun, and covers the stones below it instead of letting dark dots through.
 - **Land with many climates.** In a Modern game on PC photographed land can be told corner by corner how high the water near it stands, how much snow lies there and how green its grass is (`Surface::zoned`), for worlds with lakes high in the mountains and warm and cold regions side by side. Off unless a game asks for it.
+- **Water in tubs and pools.** In a Modern game on PC, `Surface::basin` makes a sheet of `Material::Water` into still, running, bubbling or glowing water of any colour, lit by the lamps round it. How fast it runs, how high its waves go and how much one sees through it can be set. Rivers and the sea are as they were.
 
 ## 2.38.0
 
