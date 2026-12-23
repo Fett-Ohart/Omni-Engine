@@ -11,6 +11,7 @@ under it as that release's notes, and the release's own page carries the date.
 ## 2.39.0
 
 - **PS3: shapes take less room.** In a Modern game a corner of a shape takes 20 bytes instead of 28, so more fits into the graphics chip's memory. The picture is the same: no corner moves by more than half a millimetre, and very large shapes stay as they were.
+- **PS3: memory lent to the graphics chip comes back.** What finds the chip's own memory full while a game loads is kept in main memory. It now moves over once there is room, a little with each picture, and the program gets its main memory back.
 - **PS3 and Xbox 360: large trees take up to half the room.** A shape that brings the same corner many times keeps it once.
 
 ## 2.38.2

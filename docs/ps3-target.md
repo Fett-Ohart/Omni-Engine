@@ -280,6 +280,12 @@ What is done another way than on the PC, because the graphics chip is of 2005:
   too). The normal is one number of three parts (11, 11 and 10 bits). Which joints it hangs on is kept only for shapes that
   are drawn on joints. A shape with more than 60 joints, such as a large flag,
   is drawn in parts (`takeApart`): the chip has room for no more at once.
+- A shape that finds the chip's own memory full stays in main memory, in blocks
+  of 8 MB lent to the chip (`room()`). `moveHome` in `ps3_modern.cpp` looks at
+  some shapes with each picture and moves a megabyte or more of them over while
+  8 MB in a row stay free there. What finds no room yet, and the orders, which the main
+  processor writes, move to earlier blocks, so that the last ones empty and go
+  back to the program.
 - `Material::Haze`: the PC thinks up every dot of a soft card in every picture.
   Here the kinds are painted once into one sheet, puffs in eight versions,
   flames in eight steps and veils (`Card::Wisp`) in four, and the main processor

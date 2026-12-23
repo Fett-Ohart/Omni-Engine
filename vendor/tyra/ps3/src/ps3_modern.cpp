@@ -431,6 +431,19 @@ std::vector<Mesh> meshes;
 std::vector<int> freeMeshes;
 
 std::vector<std::pair<V3, V3>> partsOf(const Mesh& m, const std::vector<Vertex>& v, const std::vector<uint32_t>& corners);  // pc_modern_mirror.hpp
+void writeOrders(Mesh& m) {
+  // Its orders, written with the kit's own calls into a place that stays.
+  const u32 words = 32 + m.count / 256 + m.count / 256 / 2047;
+  if ((m.orders = cardMemory(words * 4, &m.ordersAt, true)) && TyraPs3::locationOf(m.ordersAt) != GCM_LOCATION_RSX) {
+    gcmContextData own = *gpu();
+    own.begin = own.current = static_cast<u32*>(m.orders), own.end = own.begin + words;
+    m.ordersAt = TyraPs3::placeOf(m.ordersAt);
+    rsxDrawIndexArray(&own, GCM_TYPE_TRIANGLES, TyraPs3::placeOf(m.indexOffset), m.count, m.wide ? GCM_INDEX_TYPE_32B : GCM_INDEX_TYPE_16B, TyraPs3::locationOf(m.indexOffset));
+    rsxSetReturnCommand(&own);
+  } else {
+    letGo(m.orders), m.orders = nullptr;
+  }
+}
 // A large shape may bring the same corner many times, as trees made of leaves
 // do. `first`: each different one, as its place in v; `now`: which of those each
 // corner is. False, and both empty: hardly any.
@@ -521,17 +534,7 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
     std::memcpy(n.color, q.color, 4);
     std::memcpy(to, &n, sizeof n), to += sizeof n;
   }
-  // Its orders, written with the kit's own calls into a place that stays.
-  const u32 words = 32 + m.count / 256 + m.count / 256 / 2047;
-  if ((m.orders = cardMemory(words * 4, &m.ordersAt, true)) && TyraPs3::locationOf(m.ordersAt) != GCM_LOCATION_RSX) {
-    gcmContextData own = *gpu();
-    own.begin = own.current = static_cast<u32*>(m.orders), own.end = own.begin + words;
-    m.ordersAt = TyraPs3::placeOf(m.ordersAt);
-    rsxDrawIndexArray(&own, GCM_TYPE_TRIANGLES, TyraPs3::placeOf(m.indexOffset), m.count, m.wide ? GCM_INDEX_TYPE_32B : GCM_INDEX_TYPE_16B, TyraPs3::locationOf(m.indexOffset));
-    rsxSetReturnCommand(&own);
-  } else {
-    letGo(m.orders), m.orders = nullptr;
-  }
+  writeOrders(m);
   if (m.wide)
     for (size_t k = 0; k < i.size(); k++) static_cast<u32*>(ix)[k] = index(k);
   else
@@ -552,6 +555,40 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   return m;
 }
 void dropMesh(Mesh& m) { letGo(m.vertices), letGo(m.indices), letGo(m.skin), letGo(m.orders), m = {}; }
+#ifndef TYRA_XBOX360
+/** While a game loads, shapes often find the chip's memory full and stay in main
+ * memory. Once there is room again they move over, some with each picture. What
+ * can't yet moves up to earlier blocks of main memory, so that the last ones empty
+ * and the program gets them back. */
+void moveHome(float frameMs) {
+  constexpr u32 kLooks = 256;
+  // A megabyte for each sixtieth of a second that a picture takes.
+  const u32 most = static_cast<u32>(std::clamp(frameMs / 16.7F, 1.0F, 6.0F) * 1048576);
+  static size_t next = 0;
+  u32 moved = 0;
+  const auto move = [&](void*& memory, u32& offset) {
+    if (!memory || TyraPs3::locationOf(offset) == GCM_LOCATION_RSX) return false;
+    u32 at = 0;
+    void* to = TyraPs3::betterRoom(memory, &at);
+    if (!to) to = TyraPs3::betterRoom(memory, &at, true);
+    if (!to) return false;
+    moved += TyraPs3::roomBytes(to), letGo(memory), memory = to, offset = at;
+    return true;
+  };
+  for (u32 k = 0; k < kLooks && k < meshes.size() && moved < most; k++) {
+    next = (next + 1) % meshes.size();
+    Mesh& m = meshes[next];
+    move(m.vertices, m.vertexOffset), move(m.skin, m.skinOffset);
+    if (move(m.indices, m.indexOffset)) letGo(m.orders), m.orders = nullptr, writeOrders(m);
+    else if (m.orders) {
+      u32 at = m.ordersAt | 0x80000000U;
+      if (void* to = TyraPs3::betterRoom(m.orders, &at, true)) letGo(m.orders), m.orders = to, m.ordersAt = TyraPs3::placeOf(at);
+    }
+  }
+}
+#else
+void moveHome(float) {}
+#endif
 
 // Lists that an SPU may fetch start on a line of theirs.
 template <class T>
@@ -2241,7 +2278,7 @@ void render(const Scene& sc) {
   gcmContextData* g = gpu();
   pictureNumber++;
   stage("starting a picture");
-  sweep();
+  sweep(), moveHome(counted.frameMs);
   counted = Stats{}, stageTriangles = 0;
   // The 3D is drawn into the upper left part of the picture when it is to be
   // smaller (Sharp Enough); finish() spreads it out.

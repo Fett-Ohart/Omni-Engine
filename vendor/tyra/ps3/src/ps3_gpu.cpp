@@ -547,7 +547,7 @@ static void giveBack() {
     for (const Block& c : blocks)
       if (&c != &b)
         for (const auto& [at, bytes] : c.open) other += bytes;
-    if (other < kBlock || gcmUnmapEaIoAddress(b.base) != 0) continue;
+    if (other < kBlock / 4 || gcmUnmapEaIoAddress(b.base) != 0) continue;
     std::free(b.base), blockBytes -= b.size;
     blocks.erase(blocks.begin() + static_cast<std::ptrdiff_t>(k));
     return;
@@ -576,6 +576,39 @@ void freeRoom(void* p) {
     giveBack();
     return;
   }
+}
+void* betterRoom(const void* p, u32* offset, bool stays) {
+  const auto it = given.find(const_cast<void*>(p));
+  if (it == given.end() || !inMain(p)) return nullptr;
+  const u32 bytes = it->second;
+  void* to = nullptr;
+  if (!stays) {
+    // Some stays free there for what comes next: a jump brings a lot at once.
+    constexpr u32 kSpare = 8 * kMegabyte;
+    void* spare = rsxMemalign(128, kSpare);
+    if (!spare) return nullptr;
+    to = rsxMemalign(128, bytes);
+    rsxFree(spare);
+    if (!to) return nullptr;
+    rsxAddressToOffset(to, offset), usedCard += bytes;
+  } else {
+    for (Block& b : blocks) {
+      if (p >= b.base && p < b.base + b.size) return nullptr;
+      for (auto open = b.open.begin(); open != b.open.end() && !to; ++open) {
+        if (open->second < bytes) continue;
+        const u32 at = open->first, left = open->second - bytes;
+        b.open.erase(open);
+        if (left) b.open[at + bytes] = left;
+        to = b.base + at, *offset = (b.offset + at) | 0x80000000U, usedMain += bytes;
+        break;
+      }
+      if (to) break;
+    }
+    if (!to) return nullptr;
+  }
+  std::memcpy(to, p, bytes);
+  given[to] = bytes;
+  return to;
 }
 u32 roomBytes(const void* p) {
   const auto it = given.find(const_cast<void*>(p));
