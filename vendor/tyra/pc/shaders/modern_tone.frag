@@ -19,6 +19,10 @@ layout(set = 2, binding = 0, std140) uniform F {
 layout(set = 2, binding = 1) uniform sampler2D uBounce;
 layout(set = 2, binding = 4) uniform sampler2D uGlow;
 float depth(vec2 uv) { return textureLod(uDepth, uv, 0.0).r; }
+// The smaller pictures are only drawn in their top left part, whole dots of it,
+// and what lies beyond may be anything at all: the last spot to read "by"
+// times smaller, in a picture so large.
+vec2 lastOf(float by, ivec2 full) { return (max(floor(p.size.xy / by), vec2(1.0)) - 0.5) / vec2(full); }
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 // How far out of focus a depth is, 0..1.
@@ -31,7 +35,7 @@ vec3 blurred(vec2 uv, vec2 part, float mine) {
   float all = 1.0, turn = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
   for (int i = 0; i < kTaps; i++) {
     float r = sqrt((float(i) + 0.5) / float(kTaps)), a = float(i) * 2.39996 + turn;
-    vec2 at = clamp(uv + vec2(cos(a), sin(a)) * r * wide / p.size.zw, vec2(0.0), part - 1.0 / p.size.zw);
+    vec2 at = clamp(uv + vec2(cos(a), sin(a)) * r * wide / p.size.zw, vec2(0.0), lastOf(2.0, textureSize(uScene, 1)));
     float q = depth(at), other = vague(q);
     // What is behind doesn't spill over what is sharp in front of it.
     if (q < d) other = min(other, mine);
@@ -116,11 +120,11 @@ void main() {
   if (f.more.x > 0.0) {
     // It takes on the colour of what it falls on, which is guessed from the
     // picture: that colour without its light.
-    vec3 comes = textureLod(uBounce, uv, 0.0).rgb * f.more.x;
+    vec3 comes = textureLod(uBounce, min(uv, lastOf(4.0, textureSize(uBounce, 0))), 0.0).rgb * f.more.x;
     float most = max(c.r, max(c.g, c.b));
     c += comes * (c / (most + 0.05)) * 1.6 * smoothstep(1.1, 0.25, most);
   }
-  vec4 corner = textureLod(uCorner, uv, 0.0);
+  vec4 corner = textureLod(uCorner, min(uv, lastOf(2.0, textureSize(uCorner, 0))), 0.0);
   // Shade in corners is blue, like the sky that still reaches them.
   // Thin hair (kHairy in modern_mesh.glsl) is all corners, and has its own shade.
   float hairy = smoothstep(0.20, 0.30, seen.a) * step(seen.a, 0.5);
@@ -130,22 +134,22 @@ void main() {
     // bend in it is an edge.
     float d = depth(uv);
     vec2 px = max(p.size.y / 720.0, 1.0) / p.size.zw;
-    float bend = abs(depth(uv - vec2(px.x, 0)) + depth(uv + vec2(px.x, 0)) - 2.0 * d) +
-                 abs(depth(uv - vec2(0, px.y)) + depth(uv + vec2(0, px.y)) - 2.0 * d);
+    vec2 end = lastOf(1.0, textureSize(uScene, 0));
+    float bend = abs(depth(uv - vec2(px.x, 0)) + depth(vec2(min(uv.x + px.x, end.x), uv.y)) - 2.0 * d) +
+                 abs(depth(uv - vec2(0, px.y)) + depth(vec2(uv.x, min(uv.y + px.y, end.y))) - 2.0 * d);
     float line = smoothstep(0.025, 0.09, bend / max(d, 1e-6));
     line *= smoothstep(0.0011, 0.0035, d) * p.how.z;  // gone by 90 m
     // None along somebody's hair.
     for (int i = 0; i < 4; i++) {
-      float other = textureLod(uScene, uv + vec2(i < 2 ? px.x : 0.0, i < 2 ? 0.0 : px.y) * (i % 2 == 0 ? 1.0 : -1.0), 0.0).a;
+      float other = textureLod(uScene, min(uv + vec2(i < 2 ? px.x : 0.0, i < 2 ? 0.0 : px.y) * (i % 2 == 0 ? 1.0 : -1.0), end), 0.0).a;
       if (other > 0.2 && other < 0.5) line = 0.0;
     }
     line *= clamp(seen.a * 2.0 - 1.0, 0.0, 1.0);  // and in fog
     line *= (1.0 - min(soft * 3.0, 1.0)) * (1.0 - smear);
     c *= mix(vec3(1.0), vec3(0.12, 0.09, 0.10), line);
   }
-  // modern_glow.frag; never from beyond the part that is drawn.
-  vec2 last = part - 0.5 / vec2(textureSize(uGlow, 0));
-  c = mix(c, textureLod(uGlow, min(uv, last), 0.0).rgb, 0.10);
+  // modern_glow.frag
+  c = mix(c, textureLod(uGlow, min(uv, lastOf(4.0, textureSize(uGlow, 0))), 0.0).rgb, 0.10);
   c += p.sun.rgb * corner.g * p.how.y;
   // What the air caught: modern_air.frag.
   c += p.sun.rgb * corner.b * corner.b * 16.0 + vec3(1.0, 0.60, 0.26) * corner.a * corner.a * 4.0;

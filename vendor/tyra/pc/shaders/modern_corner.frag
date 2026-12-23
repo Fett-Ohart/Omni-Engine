@@ -10,7 +10,7 @@ layout(push_constant) uniform P {
 } p;
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
-float depth(vec2 uv) { return textureLod(uDepth, clamp(uv, vec2(0.0), vec2(1.0)) * p.size.xy / p.size.zw, 0.0).r; }
+float depth(vec2 uv) { return textureLod(uDepth, clamp(uv * p.size.xy, vec2(0.5), p.size.xy - 0.5) / p.size.zw, 0.0).r; }
 vec3 place(vec2 uv, float d) {
   float z = p.lens.z / max(d, 1e-7);
   return vec3((uv.x * 2.0 - 1.0) * p.lens.x * z, (1.0 - uv.y * 2.0) * p.lens.y * z, -z);

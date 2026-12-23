@@ -55,7 +55,7 @@ vec2 caught(vec2 uv, float d, float turn) {
   return sqrt(clamp(vec2(sun * on, warm * 0.5) * p.sun.w * 0.25, 0.0, 1.0));
 }
 void main() {
-  float d = textureLod(uDepth, clamp(vUV, vec2(0.0), vec2(1.0)) * p.size.xy / p.size.zw, 0.0).r;
+  float d = textureLod(uDepth, clamp(vUV * p.size.xy, vec2(0.5), p.size.xy - 0.5) / p.size.zw, 0.0).r;
   // One of sixteen turns, the same in every 4x4 square.
   vec2 cell = mod(floor(gl_FragCoord.xy), 4.0);
   float turn = fract((cell.x * 4.0 + cell.y) * 0.4375 + cell.y * 0.1875);
