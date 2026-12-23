@@ -196,6 +196,13 @@ validation layers.
   deeper blue sky, stronger sun and darker shade; clouds take it back, nights
   stay the same. `Scene::paleNight` lightens the shade of a night, for a fight
   under storm clouds where one has to see what is coming.
+- **Water in a tub.** `Material::Water` with `Surface::basin` set (`Still`,
+  `River`, `Bubbling`, `Glowing`) is water in a tub, a basin or a pool: in the
+  colour of `tint` (linear), lit by the lamps round it, and knowing nothing of
+  the land's rivers. `flow` and `waves` are 1 as is usual for the kind, `clear`
+  is how much one sees through it. The mesh: u, v in metres, v the way it runs;
+  white vertex colours, alpha lets it fade. It casts no good shadow, so leave
+  that off. The consoles' Modern renderers draw it as plain water for now.
 - **Running water.** `Material::Stream` is a sheet of water that goes somewhere:
   a brook, rapids, a waterfall. The game makes the mesh; u = metres across, v =
   seconds since the water set out, so where it runs faster its pattern is drawn

@@ -1730,6 +1730,11 @@ void drawHidden(const Scene& sc, const M4& viewProj) {
 
 // Things without a surface of their own: painted if they are plain-coloured,
 // just their picture if they have one.
+/** What the shader finds in `look`, which means something else for some materials. */
+std::array<float, 4> stuffOf(Material m, const Surface& s) {
+  if (m == Material::Water) return {s.waves, s.flow, s.clear, static_cast<float>(s.basin)};
+  return {s.roughness, s.metal, s.sheen, m == Material::Glow ? s.room : s.through};
+}
 const Surface& bare(bool plain) {
   static const Surface painted = surfaceType("painted"), pictured;
   return plain ? painted : pictured;
@@ -2084,8 +2089,9 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     // For whoever has a skin, moss has no meaning: below 0 it is mud (hundredths) and wetness.
     // With dirt joint by joint it is 1000 and how many joints there are.
     const float worn = d.skin >= 0 && d.dirty > 0 ? -(1000.0F + static_cast<float>(d.dirty) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F) : d.skin >= 0 && (d.mud > 0.005F || d.wet > 0.005F) ? -(std::floor(std::clamp(d.mud, 0.0F, 1.0F) * 100) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F) : 0;
+    const auto stuff = stuffOf(d.material, look);
     const Push p{d.skin, cascade, static_cast<int>(d.material), d.wind,
-                 {look.roughness, look.metal, look.sheen, d.material == Material::Glow ? look.room : look.through},
+                 {stuff[0], stuff[1], stuff[2], stuff[3]},
                  {look.bumps, look.brush, worn < 0 ? worn : d.material == Material::Land ? (look.zoned ? -1.0F : look.snowLine) : look.moss, d.material == Material::Leaves ? (look.leaf >= 0 ? 1.0F : 0.0F) : d.material == Material::Land ? (look.photographed ? 1.0F : 0.0F) : look.glowing},
                  {look.tint[0], look.tint[1], look.tint[2], (look.normal >= 0 ? 1.0F : 0.0F) + (d.aside ? 2.0F : 0.0F) + (look.fine && d.skin >= 0 ? 4.0F : 0.0F)}};
     const bool fine = look.fine && d.skin >= 0;

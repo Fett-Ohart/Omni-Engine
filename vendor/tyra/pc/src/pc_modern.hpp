@@ -109,6 +109,12 @@ struct Surface {
    * up from its middle. A number below 0 is coloured glass, which nothing is
    * seen through; one with u 0 just glows, like a lantern in the same mesh. */
   float room = 0.0F;
+  /** Material::Water only: water in a tub, a basin or a pool, in the colour of
+   * `tint` and lit by the lamps round it. It knows nothing of the land's rivers
+   * and works anywhere. The picture's place goes in metres, v the way it runs. */
+  enum class Basin { None, Still, River, Bubbling, Glowing } basin = Basin::None;
+  float flow = 1.0F, waves = 1.0F;  // 1 = as is usual for that kind, 0..3
+  float clear = 0.35F;              // how much one sees through it, 0..1
   float fur = 0.0F;  // Material::Fur only: metres from the skin to the tips
   /** Material::Leaves only: a photograph of twigs with clear dots round them,
    * in place of the painted leaves. A card's uv lies within one whole step, and
