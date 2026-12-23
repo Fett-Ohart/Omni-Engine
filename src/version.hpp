@@ -5621,7 +5621,11 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 41
-#define TYRAX_VERSION_PATCH 1
+#define TYRAX_VERSION_PATCH 2
+// 2.41.2 (Omni): the PS3 target shares out the graphics chip's memory by itself, with
+// the list of what is free in main memory (room(), cardRoom() in ps3_gpu.cpp), and a
+// render target that changes its size gives its memory back; the Modern path finds its
+// mirrors before it draws the shadows. Engine only, PATCH.
 // 2.41.1 (Omni): less work for the processor in the Modern path, on Xbox 360 most of
 // all. No format change.
 // 2.41.0 (Omni): the Modern path on PS3 draws simpler shapes with the corners of the

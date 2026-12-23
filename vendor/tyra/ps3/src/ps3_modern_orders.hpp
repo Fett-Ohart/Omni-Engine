@@ -74,6 +74,10 @@ class InTheDark {
     if (known[n] == 2) known[n] = reachesDark(draws[n]);
     return known[n];
   }
+  // For whoever changes the list of draws after this: what is known goes along.
+  void move(size_t to, size_t from) { known[to] = known[from]; }
+  void resize(size_t many) { known.resize(many); }
+  void add(bool dark) { known.push_back(dark); }
 };
 InTheDark inTheDark;  // for each draw
 void markDark(const Scene& sc, V3 eye) {

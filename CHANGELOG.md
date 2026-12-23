@@ -8,6 +8,12 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.41.2
+
+- **PS3: finding room in graphics memory no longer reads graphics memory.** The console's kit keeps its list of free places inside the graphics chip's memory, where the main processor reads very slowly. The engine keeps that list in main memory now, and knows at once when nothing fits.
+- **PS3: less waiting in a Modern picture.** What mirrors and water will show is known before the shadows are drawn, so an add-on can work it out meanwhile.
+- **PS3: a render target that changes its size gives its old memory back.** It was lost until the program ended.
+
 ## 2.41.1
 
 - **Xbox 360, PS3 and PC: less work for the processor in water and mirrors.** How much of the picture a river takes up is found without looking twice at what is known to be seen.

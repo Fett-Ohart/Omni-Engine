@@ -1897,6 +1897,9 @@ void addonView(int, const Eye&) {}
 constexpr bool addonKept(int, size_t, std::vector<Kept> (&)[4]) { return false; }
 constexpr bool addonMirrors() { return false; }
 #endif
+#ifndef TYRA_ADDON_TOLD  // once an add-on has been told of every view, mirrors included
+void addonTold() {}
+#endif
 
 #ifdef TYRA_XBOX360
 #include "x360_modern_many.hpp"
@@ -2404,8 +2407,9 @@ void render(const Scene& sc) {
   if (!groundTexels) setGround(1, 1.0F, {0, 0, 0, 0});
   gcmContextData* g = gpu();
   pictureNumber++;
-  stage("starting a picture");
+  stage("looking after memory");
   sweep(), moveHome(counted.frameMs);
+  stage("starting a picture");
   counted = Stats{}, stageTriangles = 0;
   // The 3D is drawn into the upper left part of the picture when it is to be
   // smaller (Sharp Enough); finish() spreads it out.
@@ -2545,7 +2549,9 @@ void render(const Scene& sc) {
   // --- where daylight doesn't come, and the weather
   const float dusk = std::max(0.0F, 1.0F - now.day / 0.7F);
   lampDusk = dusk;
+  stage("finding what stands in the dark");
   markDark(sc, eye);
+  stage("starting a picture");
   static bool toldBefore = true;  // the first time, and once more when it ends
   const bool tell = rainTurned || banksTurned || !shut.empty() || sc.wet > 0 || sc.snow > 0 || sc.mud > 0 || sc.parched > 0;
   if (tell || toldBefore) {
@@ -2612,6 +2618,11 @@ void render(const Scene& sc) {
   stage("gathering things alike");
   addonScene(sc, viewProj);
   addonStart(sc, eyes);
+#ifndef TYRA_XBOX360
+  stage("finding mirrors");
+  findReflections(sc, seen, viewProj, to, tanY);
+#endif
+  addonTold();
 
   stage("waiting for the joints");
   // --- the sun's shadows
@@ -2649,8 +2660,9 @@ void render(const Scene& sc) {
   stage("drawing mirrors");
 #ifdef TYRA_XBOX360  // known already, and it tells how much of the water shows
   if (sc.hide && sc.cull && !hiding.empty() && hidersDrawn()) seen.hidden = &hidden;
+  findReflections(sc, seen, viewProj, to, tanY);
 #endif
-  drawReflections(sc, seen, viewProj, to, forward, right, up, tanY * aspect, tanY, tiles);
+  drawReflections(sc, viewProj, forward, right, up, tanY * aspect, tanY, tiles);
   for (int k : {kLeaves, kSpecialLeaves, kAside}) fragmentSide[k].set("uClear", free_);
   TyraPs3::setSurface(to);
   rowsOf(viewProj, told.view, 4);
