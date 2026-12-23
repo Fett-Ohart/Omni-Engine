@@ -80,6 +80,7 @@ void main() {
   vUV = aUV;
   vRest = vec3(aPos.y, p.skin >= 0 ? 1.0 - aColor.a : 0.0, 0.0);
   vColor = vec4((p.material == 10 ? vec3(1.0) : aColor.rgb) * iTint.rgb, iTint.a);  // a: see modern_fade.glsl
+  if (p.material == 5 && p.more.z < 0.0) vHair = aWeights.rgb * (255.0 / 128.0);  // Surface::zoned
   if (p.skin >= 0 && p.more.z <= -1000.0) {
     // Dirt, joint by joint: four to a matrix, behind those of the skin.
     int from = p.skin + int(-p.more.z) - 1000;
