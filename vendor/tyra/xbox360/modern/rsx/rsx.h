@@ -37,6 +37,7 @@ enum : u32 {
   GCM_VERTEX_DATA_TYPE_F32 = 2,
 
   GCM_TYPE_TRIANGLES = 4,
+  GCM_TYPE_TRIANGLE_STRIP = 6,
   GCM_TYPE_QUADS = 13,
   GCM_INDEX_TYPE_32B = 0,
   GCM_INDEX_TYPE_16B = 1,
@@ -96,6 +97,7 @@ void rsxDrawIndexArray(gcmContextData*, u32 type, u32 offset, u32 count,
                        u32 width, u32 location);
 inline void rsxSetCallCommand(gcmContextData*, u32) {}  // never: see giveSkin()
 inline void rsxSetReturnCommand(gcmContextData*) {}
+inline void rsxSetNopCommand(gcmContextData*, u32) {}
 
 void rsxSetDepthTestEnable(gcmContextData*, u32);
 void rsxSetDepthWriteEnable(gcmContextData*, u32);
@@ -108,6 +110,11 @@ void rsxSetColorMask(gcmContextData*, u32);
 void rsxSetPolygonOffsetFillEnable(gcmContextData*, u32);
 void rsxSetPolygonOffset(gcmContextData*, float slope, float units);
 void rsxSetScissor(gcmContextData*, u16 x, u16 y, u16 w, u16 h);
+// Drawing into a part of a sheet: only what is off on the 360 asks for it
+// (ps3_modern_around.hpp).
+inline void rsxSetViewport(gcmContextData*, u16, u16, u16, u16, float, float,
+                           const float*, const float*) {}
+inline void rsxSetViewportClip(gcmContextData*, u32, u16, u16) {}
 void rsxInvalidateVertexCache(gcmContextData*);
 void rsxInvalidateTextureCache(gcmContextData*, u32);
 // What the modern look never turns on, or the 360 always does.

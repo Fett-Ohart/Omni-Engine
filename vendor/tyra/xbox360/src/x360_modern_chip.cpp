@@ -31,6 +31,7 @@
 
 #include "omni_spu.h"
 #include "ps3_gpu.hpp"
+#include "ps3_large.hpp"
 #include "ps3_spu.hpp"
 #include "x360_gpu.hpp"
 #include "x360_modern_programs.hpp"
@@ -183,6 +184,7 @@ struct Bound {
   int sampler = 0;
   bool there = false, sent = false;
 };
+constexpr u32 kUnits = 16;
 struct State {
   Vertex* vertex = nullptr;
   Pixel* pixel = nullptr;
@@ -197,7 +199,7 @@ struct State {
   u32 depthFunc = GCM_LEQUAL, mine = 1, theirs = 0, mineAlpha = 1, theirsAlpha = 0, writes = 15;
   float slope = 0, units = 0;
   bool sent = false;  // depth, blending and the like
-  Bound bound[8];
+  Bound bound[kUnits];
 } now;
 
 enum class Place { Frame, Sheet, Shadow };
@@ -389,7 +391,7 @@ bool ready(u32 from) {
     }
     now.streams = !from;
   }
-  for (u32 k = 0; k < 8; k++) {
+  for (u32 k = 0; k < kUnits; k++) {
     Bound& b = now.bound[k];
     if (!b.there || b.sent) continue;
     b.sent = true;
@@ -597,7 +599,12 @@ void freeRoom(void* memory) {
   blocks.erase(std::find_if(blocks.begin(), blocks.end(), [&b](const auto& o) { return o.get() == &b; }));
 }
 void trimRoom(void*, u32) {}  // nothing is asked for before its size is known
-void roomUsed(float* card, float* main) { *card = static_cast<float>(usedRoom) / kMegabyte, *main = 0; }
+void roomUsed(float* card, float* main, float* held) {
+  *card = static_cast<float>(usedRoom) / kMegabyte, *main = 0;
+  if (held) *held = 0;
+}
+size_t largeBytes() { return 0; }     // the kit has no such pieces
+bool smoothEdges() { return false; }  // one sample a pixel
 
 void bindVec4(int attribute, u32 offset, u32 stride) {
   rsxBindVertexArrayAttrib(gpu(), static_cast<u32>(attribute), 0, offset, stride, 4, GCM_VERTEX_DATA_TYPE_F32, 0);
@@ -774,6 +781,10 @@ void rsxDrawVertexArray(gcmContextData*, u32 type, u32 first, u32 count) {
   if (type == GCM_TYPE_TRIANGLES) {
     for (; count; first += std::min<u32>(count, 65535), count -= std::min<u32>(count, 65535))
       if (ready(first)) xsdk_gpu_draw(XSDK_PRIMITIVE_TRIANGLE_LIST, std::min<u32>(count, 65535));
+    return;
+  }
+  if (type == GCM_TYPE_TRIANGLE_STRIP) {
+    if (ready(first)) xsdk_gpu_draw(XSDK_PRIMITIVE_TRIANGLE_STRIP, count);
     return;
   }
   // Four corners each: two triangles.

@@ -135,7 +135,7 @@ What is different from the PS3:
   number of the piece, or the shader compiler draws the first only.
 - **Memory for pictures takes whole 32-bit words only**, so pairs of 16-bit
   numbers are written together (`putShorts`).
-- **At most 56 joints** for each piece of a body (the PS3: 60).
+- **At most 53 joints** for each piece of a body (the PS3: 60).
 
 `omni-360-wander` is the PC's `wander` sample. The console has no environment
 variables, so a file `environment.txt` beside `default.xex` holds them, a line

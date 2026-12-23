@@ -356,7 +356,7 @@ struct Mesh {
 };
 // The chip's room for them, three numbers of four each.
 #ifdef TYRA_XBOX360
-constexpr int kJointsMost = 56;
+constexpr int kJointsMost = 53;
 #else
 constexpr int kJointsMost = 60;
 #endif

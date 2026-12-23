@@ -49,18 +49,24 @@ def arguments(text):
 
 def unrolled(text):
     """Every counted loop written out: not every glslang makes a loop of them that xost takes."""
-    while found := re.search(r"for \(int (\w+) = 0; \1 < (\d+); \1\+\+\) \{", text):
-        depth, end = 1, found.end()
-        while depth:
-            depth += {"{": 1, "}": -1}.get(text[end], 0)
-            end += 1
-        body = text[found.end() - 1:end]
-        text = text[:found.start()] + "\n".join(re.sub(rf"\b{found[1]}\b", str(k), body) for k in range(int(found[2]))) + text[end:]
+    # The last one first, so that a loop in a loop is written out before the one around it.
+    while found := list(re.finditer(r"for \(int (\w+) = 0; \1 < (\d+); \1\+\+\)\s*", text)):
+        loop = found[-1]
+        start = end = loop.end()
+        if text[start] == "{":
+            depth, end = 1, start + 1
+            while depth:
+                depth += {"{": 1, "}": -1}.get(text[end], 0)
+                end += 1
+        else:
+            end = text.index(";", start) + 1
+        body = text[start:end]
+        text = text[:loop.start()] + "{" + "\n".join(re.sub(rf"\b{loop[1]}\b", str(k), body) for k in range(int(loop[2]))) + "}" + text[end:]
     return text
 
 
 def turned(source):
-    text = subprocess.run(["cpp", "-P", "-undef", "-nostdinc", "-DXBOX360", "-DJOINT_ROWS=168", str(source)], check=True, capture_output=True,
+    text = subprocess.run(["cpp", "-P", "-undef", "-nostdinc", "-DXBOX360", "-DJOINT_ROWS=159", str(source)], check=True, capture_output=True,
                           text=True).stdout
     text = re.sub(r"\s*:\s*TEXUNIT(\d+)", r" : register(s\1)", text)
     text = re.sub(r":\s*WPOS\b", ": VPOS", text)
