@@ -8,6 +8,12 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.36.3
+
+- **Xbox 360: less work for the main processor.** Rings on water are worked out on another processor, one picture late, on a grid of 128 by 128 as on PS3. Square roots use the console's own instruction instead of a long way round.
+- **Xbox 360 and PS3: copies too far away or too small to see are passed over sooner.** The picture stays the same.
+- **Xbox 360: a game can hand work of its own to the other processors** (`TyraPs3::Spu::call`), and an add-on folder can take over drawing steps (`-DTYRA_360_ADDON=<folder>`), as on PS3. Nothing in the engine needs one.
+
 ## 2.36.2
 
 - **PS3: far trees in one go.** All flat stand-ins of far trees that look alike are drawn with one order instead of one each; the mirrors of a village by day went from 6,000 orders to 900 with the same picture.

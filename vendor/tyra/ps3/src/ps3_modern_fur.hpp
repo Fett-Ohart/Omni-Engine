@@ -66,7 +66,7 @@ void drawFur(const Scene& sc, const Eye& eye) {
   for (size_t n = 0; n < draws.size(); n++) {
     const Draw& d = draws[n];
     if (d.material != Material::Fur || d.mesh < 0 || d.instances < 0 || d.skin < 0 || !meshes[d.mesh].skin) continue;
-    choose(d, meshes[d.mesh], -1, eye, kept);
+    choose(d, meshes[d.mesh], -1, eye, kept, counted);
     if (!kept[0].size() && !kept[1].size() && !kept[2].size() && !kept[3].size()) continue;
     Surface own = surfaceType("fur");
     if (d.surface >= 0) own = surfaces[d.surface];

@@ -79,7 +79,7 @@ void drawGrass(const Scene& sc, const Eye& eye);
 /** Draws the pictures, before the scene itself. */
 void drawReflections(const Scene& sc, const Eye& seen, const M4& viewProj, const TyraPs3::Surface& to, V3 forward, V3 right, V3 up, float tanX, float tanY, const float* tiles) {
   gcmContextData* g = gpu();
-  chooseMirrors(sc, viewProj, seen);
+  if (!addonMirrors()) chooseMirrors(sc, viewProj, seen);
   // One water a picture; the first of the others gets the large sheet.
   bool water = false, taken[kMirrorPictures] = {};
   size_t kept = 0;
@@ -96,6 +96,10 @@ void drawReflections(const Scene& sc, const Eye& seen, const M4& viewProj, const
   mirrorViews.resize(kept);
   counted.mirrors = static_cast<int>(kept);
   if (!kept) return tellMirrors(sc, viewProj);
+
+  // What would be two or three dots of it stays away: a far tree's leaves, a cup.
+  const auto eyeOf = [&](size_t k) { return Eye{sidesOf(mirrorViews[k]), mirrorViews[k].eye, sc.detail * 0.6F, sc.cull, nullptr, 0, 2.5F * tanY / static_cast<float>(mirrorSheet[mirrorPlace[k]].surface.height)}; };
+  for (size_t k = 0; k < kept; k++) addonView(4 + static_cast<int>(k), eyeOf(k));
 
   float eyeWas[4];
   std::memcpy(eyeWas, told.eye, sizeof(eyeWas));
@@ -139,8 +143,8 @@ void drawReflections(const Scene& sc, const Eye& seen, const M4& viewProj, const
     // Behind the player only the widest of the three shadow maps knows anything.
     const float wide[4] = {0, 0, tiles[2], tiles[3]};
     tellAll("uTiles", v.water ? tiles : wide);
-    // What would be two or three dots of it stays away: a far tree's leaves, a cup.
-    const Eye there{sidesOf(v), v.eye, sc.detail * 0.6F, sc.cull, nullptr, 0, 2.5F * tanY / static_cast<float>(s.height)};
+    const Eye there = eyeOf(k);
+    viewNow = 4 + static_cast<int>(k);
     drawThings(sc, there, false);
     if (sc.mirrorGrass && !v.door) drawGrass(sc, there);
     drawSky(ahead, side, high, tanX, tanY);
@@ -148,7 +152,7 @@ void drawReflections(const Scene& sc, const Eye& seen, const M4& viewProj, const
     rsxSetBlendEnable(g, GCM_FALSE);
     rsxSetDepthWriteEnable(g, GCM_TRUE);
   }
-  inMirror = false;
+  inMirror = false, viewNow = 0;
   rsxSetZMinMaxControl(g, GCM_FALSE, GCM_TRUE, GCM_FALSE);
   std::memcpy(told.eye, eyeWas, sizeof(eyeWas));
   vertexNow = nullptr, fragmentNow = nullptr, meshNow = nullptr;
