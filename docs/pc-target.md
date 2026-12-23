@@ -214,6 +214,12 @@ validation layers.
   has no fine lines, so in pictures more than 720 dots high it is drawn on
   fewer, down to half as many each way, and laid over the sky;
   `TYRA_PC_CLOUDS_FULL=1` draws it dot by dot, to compare.
+- Soft shade in corners (`Scene::corners`) looks at twelve spots round every
+  dot. Those further off than 12 dots are read from a small copy of the depth,
+  one dot in every four by four (`modern_fewer.frag`), which fits the card's fast
+  memory. `TYRA_PC_CORNERS_FULL=1`, or `Scene::without` with 8 in it, reads all of
+  them from the whole picture, to compare. The shade is the same but for about
+  half a step in 255.
 - **Skies of another world.** `Scene::other` (`OtherSky`), off at `part` 0 and
   the picture is then as it was. Its colours are those of a fine afternoon;
   night, dusk, rain and moonlight follow by themselves, and so do light, shade,

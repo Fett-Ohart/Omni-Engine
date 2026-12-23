@@ -53,6 +53,7 @@
 #include "modern_ways_frag.h"
 #include "modern_ways_vert.h"
 #include "modern_corner_frag.h"
+#include "modern_fewer_frag.h"
 #include "modern_sky_frag.h"
 #include "modern_soften_frag.h"
 #include "modern_tone_frag.h"
@@ -335,8 +336,9 @@ std::vector<float> stoodJoints;
 VkDescriptorSet smallSet, bigSet;
 // For the shade in corners: its sources, and what the last pass reads.
 VkDescriptorSetLayout pairLayout;
-VkDescriptorSet depthSet, cornerSet, pairSet;
-VkPipeline pCorner, pSoften;
+VkDescriptorSet depthSet, fewerSet, cornerSet, pairSet;
+Img fewer;  // the depth of one dot in sixteen: modern_fewer.frag
+VkPipeline pFewer, pCorner, pSoften;
 VkQueryPool clock_;
 // The start, then the end of each of Stats::steps.
 constexpr uint32_t kMarks = Stats::kSteps + 3;  // the sky's work is in two places, and so is that of things
@@ -1230,6 +1232,7 @@ void begin(bool quietly) {
   bigSet = newSet(texLayout);
   depthSet = newSet(texLayout);
   cornerSet = newSet(texLayout);
+  fewerSet = newSet(texLayout);
   pairSet = newSet(pairLayout);
   for (int k = 0; k < 2; k++) keptSet[k] = newSet(texLayout), pastSet[k] = newSet(pairLayout);
   for (int i = 0; i < kFrameSlots; i++) {
@@ -1320,8 +1323,8 @@ void begin(bool quietly) {
   const VkPushConstantRange moves{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Went)};
   pl.setLayoutCount = 1, pl.pSetLayouts = &sceneLayout, pl.pPushConstantRanges = &moves;
   check(vkCreatePipelineLayout(device(), &pl, nullptr, &wayLayout), "layout");
-  const VkDescriptorSetLayout airSets[2] = {texLayout, sceneLayout};
-  pl.setLayoutCount = 2, pl.pSetLayouts = airSets, pl.pPushConstantRanges = &small32;
+  const VkDescriptorSetLayout airSets[3] = {texLayout, sceneLayout, texLayout};
+  pl.setLayoutCount = 3, pl.pSetLayouts = airSets, pl.pPushConstantRanges = &small32;
   check(vkCreatePipelineLayout(device(), &pl, nullptr, &airLayout), "layout");
   layout = wayLayout;
   Recipe went{shader(modern_ways_vert), shader(modern_ways_frag), true, false};
@@ -1334,6 +1337,8 @@ void begin(bool quietly) {
        Recipe::PictureTarget});
   layout = airLayout;
   make(pCorner, {fullV, shader(modern_corner_frag), false, false, false,
+       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
+  make(pFewer, {fullV, shader(modern_fewer_frag), false, false, false,
        VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
   make(pAir, {fullV, shader(modern_air_frag), false, false, false,
        VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
@@ -1468,7 +1473,7 @@ void sizeTargets() {
   drop(flatDepth);
   drop(corner);
   drop(soft);
-  for (Img* im : {&bounced, &glowed, &airy, &drifting}) drop(*im);
+  for (Img* im : {&bounced, &glowed, &airy, &fewer, &drifting}) drop(*im);
   if (hdrTop) vkDestroyImageView(device(), hdrTop, nullptr);
   drop(hdr);
   drop(small);
@@ -1495,12 +1500,13 @@ void sizeTargets() {
     *im = makeImg(static_cast<uint32_t>(std::max(w / 2, 1)), static_cast<uint32_t>(std::max(h / 2, 1)), 1, 1, VK_SAMPLE_COUNT_1_BIT, im == &corner ? kHdr : kPicture,
                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                   VK_IMAGE_ASPECT_COLOR_BIT);
-  for (Img* im : {&bounced, &glowed, &airy})
+  for (Img* im : {&bounced, &glowed, &airy, &fewer})
     *im = makeImg(static_cast<uint32_t>(std::max(w / 4, 1)), static_cast<uint32_t>(std::max(h / 4, 1)), 1, 1, VK_SAMPLE_COUNT_1_BIT, kHdr,
                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
   const auto kReadDepth = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
   const auto kReadColor = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   bindImage(depthSet, 0, pointSampler, flatDepth.view, kReadDepth);
+  bindImage(fewerSet, 0, pointSampler, fewer.view, kReadColor);
   bindImage(cornerSet, 0, pointSampler, corner.view, kReadColor);
   bindImage(pairSet, 0, groundSampler, soft.view, kReadColor);
   for (const VkDescriptorSet s : finishSet) bindImage(s, 1, groundSampler, bounced.view, kReadColor), bindImage(s, 3, pointSampler, airy.view, kReadColor), bindImage(s, 4, groundSampler, glowed.view, kReadColor);
@@ -3695,13 +3701,17 @@ void render(const Scene& sc) {
     }
     sunU = u, sunV = v;
     sunThere = at[3] > 0.05F && isDay && std::max({-u, u - 1, -v, v - 1}) < 0 ? 1 - std::min(sc.clouds, 1.0F) : 0.0F;
-    const float lens[8] = {tanY * aspect, tanY, nearAt, std::clamp(sc.corners, 0.0F, 1.0F), u, v, rays, std::clamp(sc.beams, 0.0F, 4.0F)};
+    const int fourthW = std::clamp(drawW / 4, 1, std::max(width / 4, 1)), fourthH = std::clamp(drawH / 4, 1, std::max(height / 4, 1));
+    static const bool full = std::getenv("TYRA_PC_CORNERS_FULL") != nullptr;  // to compare
+    const float lens[12] = {tanY * aspect, tanY, nearAt, std::clamp(sc.corners, 0.0F, 1.0F), u, v, rays, std::clamp(sc.beams, 0.0F, 4.0F),
+                            full || sc.without & 8 ? 1e9F : 12.0F, static_cast<float>(fourthW), static_cast<float>(fourthH), 0};
     const int halfW = std::max(width / 2, 1), halfH = std::max(height / 2, 1);
     const int partW = std::clamp(drawW / 2, 1, halfW), partH = std::clamp(drawH / 2, 1, halfH);
-    extra = lens;
+    into(fewer, fourthW, fourthH, pFewer, depthSet, sizes);
+    extra = lens, extraSize = sizeof lens;
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, airLayout, 1, 1, &sceneSet[slot], 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, airLayout, 2, 1, &fewerSet, 0, nullptr);
     into(corner, partW, partH, pCorner, depthSet, sizes);
-    const int fourthW = std::clamp(drawW / 4, 1, std::max(width / 4, 1)), fourthH = std::clamp(drawH / 4, 1, std::max(height / 4, 1));
     const auto unread = [&](Img& im, VkImage& was) {  // read by nobody, but it must be readable
       if (was != im.image) barrier(cmd, im.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     };

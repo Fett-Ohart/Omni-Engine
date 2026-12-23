@@ -415,7 +415,9 @@ struct Scene {
   };
   std::vector<Stir> stirs;
   /** For measuring what each costs: 1 = no land, 2 = nothing solid but the land
-   * and whoever has a skin, 4 = no sun shadows beyond a doorway. */
+   * and whoever has a skin, 4 = no sun shadows beyond a doorway,
+   * 8 = shade in corners read from the whole picture of depths, as before 2.39.0
+   * (same as TYRA_PC_CORNERS_FULL=1): not less, but dearer. */
   int without = 0;
   /** How much hair (Material::Fur) a picture may have, in millions of its dots
    * times layers, the `dear` ones not counted; when more are near, they get

@@ -11,6 +11,7 @@ under it as that release's notes, and the release's own page carries the date.
 ## 2.39.0
 
 - **Simpler shapes for what is made of boards and boxes.** `simplerShape()` for Modern games takes `across`: seams and hard edges may then be crossed. A house built board by board is nothing but such edges and hardly got simpler before.
+- **Soft shade in corners reads less.** In a Modern game on PC it takes the depth of far spots from a small copy instead of the whole picture. It looks the same; how much time that saves is still to be measured on a real card.
 
 ## 2.38.0
 

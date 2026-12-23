@@ -3,10 +3,12 @@
 // lies between it and the sun on the picture (green), and how near it is (blue).
 // Speckled, to be smoothed by modern_soften.frag.
 layout(set = 0, binding = 0) uniform sampler2D uDepth;
+layout(set = 2, binding = 0) uniform sampler2D uFew;  // modern_fewer.frag
 layout(push_constant) uniform P {
   vec4 size;  // drawn w h, image w h
   vec4 lens;  // tan of half the view, across and up; near edge; shade in corners 0..1
   vec4 sun;   // where it is on the picture, 0..1; its strength; how much air catches light
+  vec4 few;   // further off than so many dots, look in uFew; its w h
 } p;
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
@@ -52,7 +54,16 @@ void main() {
   for (int i = 0; i < kTaps; i++) {
     float r = (float(i) + 0.5) / float(kTaps), w = float(i) * 2.3999632 + turn * 6.2832;
     vec2 uv = vUV + vec2(cos(w) * p.size.y / p.size.x, sin(w)) * r * wide;
-    float q = depth(uv);
+    float q;
+    if (r * wide * p.size.y > p.few.x) {
+      // Its place is that of the dot it was taken from, or flat ground seen
+      // from the side would shade itself.
+      ivec2 cell = ivec2(clamp(floor(uv * p.size.xy / 4.0), vec2(0.0), p.few.yz - 1.0));
+      q = texelFetch(uFew, cell, 0).r;
+      uv = (min(vec2(cell) * 4.0 + 2.0, p.size.xy - 1.0) + 0.5) / p.size.xy;
+    } else {
+      q = depth(uv);
+    }
     if (q < 1e-5) continue;
     vec3 v = place(uv, q) - at;
     float far = dot(v, v), up = dot(v, n);
