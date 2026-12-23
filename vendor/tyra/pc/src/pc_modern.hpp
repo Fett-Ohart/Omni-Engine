@@ -121,6 +121,12 @@ struct Surface {
    * instead of grass; gravel lies along the water. */
   bool photographed = false;
   float snowLine = 0.0F;  // with it: metres up where snow begins to lie, 0 = none
+  /** With `photographed`, for land with many climates and with water at many
+   * heights: each corner says for itself, in place of snowLine and Scene::water,
+   * u = metres over the water near it (much, if there is none) and v = how much
+   * snow lies there, 0..1. Its first three weights, 128 = 1, multiply the green
+   * of grass and moss there; Scene::grassTone is then for the blades alone. */
+  bool zoned = false;
   /** Material::Fur, and the skin below it: thin hairs, 2.3 mm apart, as an animal seen close up
    * has them, instead of broad painted locks. The corners' red must then be the
    * same all over each patch of the picture, or the hairs are pulled out of

@@ -11,6 +11,7 @@ under it as that release's notes, and the release's own page carries the date.
 ## 2.39.0
 
 - **Simpler shapes for what is made of boards and boxes.** `simplerShape()` for Modern games takes `across`: seams and hard edges may then be crossed. A house built board by board is nothing but such edges and hardly got simpler before.
+- **Land with many climates.** In a Modern game on PC photographed land can be told corner by corner how high the water near it stands, how much snow lies there and how green its grass is (`Surface::zoned`), for worlds with lakes high in the mountains and warm and cold regions side by side. Off unless a game asks for it.
 
 ## 2.38.0
 

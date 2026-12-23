@@ -141,6 +141,7 @@ that only touch the PS2 side are offered back upstream.
 | 135 | 2.37.0: what 125, 133 and 134 brought, and on PC: `Scene::storm`, `gap`, `rain`, `banks`, `flash`, `under`; sun shadows beyond a doorway (`shadeDoor()`); hair layers by size on the screen, with one limit for all; `terrain()` looks up only what shows; `kLeft` knows dust, and land that is fully drawn or not at all, by themselves | PC target, PS3 target |
 | 136 | 2.37.1: Modern path on Xbox 360: what shines (`Card::Sheet`, `Card::Beam`, sparks) hides a little more of what is behind it, so that light stored squeezed adds up right (`hidesMore()` in `ps3_modern.cgh`) | Xbox 360 target |
 | 137 | 2.38.0: Modern path on PS3: `Scene::storm`, `gap`, `flash` (`ps3_m_storm.fcg`), rings of rain on water, sea and wet land in programs of their own that are only in use while it rains (`ps3_m_rain_*.fcg`, `ps3_modern_rain.hpp`); the six pictures of `Scene::around` reach half a soft dot past their edges; `Card::Wisp` from plain noise as on PC | PS3 and Xbox 360 targets, wander sample |
+| - | Modern path: photographed land told corner by corner of its water, snow and green (`Surface::zoned`; `modern_mesh.vert`, `modern_photo.glsl`), off unless a game asks; the PS3 and Xbox 360 leave it out | PC target |
 
 ## Platform rule
 
