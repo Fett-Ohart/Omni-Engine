@@ -1801,7 +1801,8 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
                         : d.surface >= 0 ? paints[d.surface].set
                                        : texs[d.texture < 0 ? whiteTex : d.texture].paint};
     // For whoever has a skin, moss has no meaning: below 0 it is mud (hundredths) and wetness.
-    const float worn = d.skin >= 0 && (d.mud > 0.005F || d.wet > 0.005F) ? -(std::floor(std::clamp(d.mud, 0.0F, 1.0F) * 100) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F) : 0;
+    // With dirt joint by joint it is 1000 and how many joints there are.
+    const float worn = d.skin >= 0 && d.dirty > 0 ? -(1000.0F + static_cast<float>(d.dirty) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F) : d.skin >= 0 && (d.mud > 0.005F || d.wet > 0.005F) ? -(std::floor(std::clamp(d.mud, 0.0F, 1.0F) * 100) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F) : 0;
     const Push p{d.skin, cascade, static_cast<int>(d.material), d.wind,
                  {look.roughness, look.metal, look.sheen, d.material == Material::Glow ? look.room : look.through},
                  {look.bumps, look.brush, worn < 0 ? worn : look.moss, look.glowing},
@@ -2449,9 +2450,13 @@ void updateGround(int x, int z, int w, int h, const std::vector<float>& rgba) {
   sendIfMuch();
 }
 
-int addSkin(const float* matrices, int count) {
+int addSkin(const float* matrices, int count, const float* dirt) {
   const int first = static_cast<int>(joints.size() / 16);
   joints.insert(joints.end(), matrices, matrices + count * 16);
+  if (dirt) {  // four joints to a matrix, behind the skin's own
+    joints.insert(joints.end(), dirt, dirt + count * 4);
+    joints.resize((joints.size() + 15) / 16 * 16);
+  }
   return first;
 }
 
@@ -2763,7 +2768,7 @@ void render(const Scene& sc) {
   set4(b.cel, cel(sc.cel), cel(sc.celPeople), cel(sc.celLand), cel(sc.celSky));
   const auto part01 = [](float v) { return std::clamp(v, 0.0F, 1.0F); };
   set4(b.season, part01(sc.spring), part01(sc.autumn), part01(sc.bare), part01(sc.snow));
-  if (sc.snow > 0 || sc.wet > 0) {
+  if (sc.snow > 0 || sc.wet > 0 || sc.mud > 0) {
     std::vector<std::pair<float, size_t>> near;
     for (size_t k = 0; k + 5 < sc.roofs.size(); k += 6)
       near.push_back({std::hypot(sc.roofs[k] - sc.player[0], sc.roofs[k + 1] - sc.player[2]), k});
@@ -2827,7 +2832,7 @@ void render(const Scene& sc) {
     for (const Hull& h : sc.hulls) near.push_back({std::hypot(h.at.rows[3] - eye.x, h.at.rows[7] - eye.y, h.at.rows[11] - eye.z), &h});
     std::sort(near.begin(), near.end());
     const size_t many = std::min<size_t>(near.size(), 4);
-    set4(b.hulls, static_cast<float>(many), 0, 0, 0);
+    set4(b.hulls, static_cast<float>(many), std::clamp(sc.mud, 0.0F, 1.0F), std::clamp(sc.parched, 0.0F, 1.0F), 0);
     for (size_t k = 0; k < many; k++) {
       const Hull& h = *near[k].second;
       float(*to)[4] = b.hull + k * 8;

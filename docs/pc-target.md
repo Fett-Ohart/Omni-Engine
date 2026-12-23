@@ -263,6 +263,17 @@ validation layers.
   and polishes what faces up and leaves puddles on paths; under `Scene::roofs`
   and in dark places it stays dry. `Scene::wind` and `Scene::blown` turn and
   strengthen the wind in grass and trees. All 0 looks as before.
+- **What weather leaves behind.** `Scene::mud` (0..1) soaks the land: paths turn
+  to dark, lumpy mud, patches beside them give way in the grass, and puddles
+  stay when `Scene::wet` is 0 again. `Scene::parched` does the opposite: pale
+  dust on paths and straw in the green. How they come and go is the game's to
+  say. Both 0 look and cost as before; roofs keep their ground out of it.
+- **Dirt on people.** `addSkin()` takes mud, soot and blood for every joint
+  (four numbers, 0..1 each, the last one free), and shows them on every `Draw`
+  with that skin whose `dirty` is the number of its joints, clothes and hair
+  layers as well. It lies in patches that stay with the fur and flows from one
+  joint to the next; mud is dark while `Draw::wet`, and pale once dry.
+  `Draw::mud`, one height for the whole body, still works without it.
 - **`tyra-pc-wander`** is its sample: walk a character round a village. Put
   `hero_walk.glb` and `hero_idle.glb` in the working directory for a rigged
   character. `WANDER_AT="x,z,yaw,pitch"`, `WANDER_DEMO=1`, `WANDER_STEP`

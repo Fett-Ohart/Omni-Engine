@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## Unreleased
+
+- **Mud, dust and dirt.** In a Modern game long rain can turn paths to mud with puddles that stay, and a dry spell can leave pale dust (`Scene::mud`, `Scene::parched`). People can carry mud, soot and blood on each part of the body (`addSkin`, `Draw::dirty`). Off unless a game asks for it.
+
 ## 2.31.0
 
 - **Shiny things show the world.** Armour, shields, kettles, wet stone and window panes in a Modern game can show the houses, trees and lights round the player instead of only the sky (`Scene::around`). Off unless a game asks for it.
