@@ -147,6 +147,9 @@ struct Draw {
   /** Somebody with a skin: mud from the feet up (1 = as high as one metre of
    * the standing body), and how wet the fur or cloth is, 0..1 each. */
   float mud = 0.0F, wet = 0.0F;
+  /** Or, in place of `mud`, dirt part by part: how many joints the skin has,
+   * when addSkin() was told what is on each of them. */
+  int dirty = 0;
   bool shadow = true;
   float wind = 0.0F;
   // Simpler stand-ins from these distances on (metres, 0 = none), and the
@@ -203,6 +206,11 @@ struct Scene {
    * going up, so from a mountain one looks over it. */
   float mist = 0.0F;
   float wet = 0.0F;     // 1 = rained on: darker, shining, puddles on level ground
+  /** What weather leaves behind on the land, 0..1 each: earth soaked by hours of
+   * rain (dark paths, puddles that stay when the sun is out again, trampled
+   * patches in the grass), and parched by weeks without any (pale dust, straw in
+   * the green). Both 0 cost nothing. */
+  float mud = 0.0F, parched = 0.0F;
   /** Which way the wind blows, x and z, 1 long for a fresh breeze and up to 2
    * for a storm. `blown` = metres it has gone since the start, x and z: add
    * wind * 7 * seconds to it with every picture. Both 0 = the wind of old. */
@@ -446,8 +454,11 @@ void setGround(int size, float worldSize, const std::vector<float>& rgba);
 void setGroundRolling(int size, float spacing);
 void updateGround(int x, int z, int w, int h, const std::vector<float>& rgba);
 
-/** Joint matrices (column-major 4x4) for one character this frame. */
-int addSkin(const float* matrices, int joints);
+/** Joint matrices (column-major 4x4) for one character this frame. dirt: what is
+ * on each joint, 4 numbers of 0..1: mud, soot, blood, and one left free. It
+ * shows on every Draw with this skin that has `dirty` set to the same number of
+ * joints, and flows from one joint to the next as the skin does. */
+int addSkin(const float* matrices, int joints, const float* dirt = nullptr);
 void add(const Draw& draw);
 /** A simple shape that hides what is behind it: a hill as a few large
  * triangles, a house as a box. It is never seen itself and must stay inside

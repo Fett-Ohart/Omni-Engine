@@ -79,5 +79,14 @@ void main() {
   vUV = aUV;
   vRest = vec2(aPos.y, p.skin >= 0 ? 1.0 - aColor.a : 0.0);
   vColor = vec4((p.material == 10 ? vec3(1.0) : aColor.rgb) * iTint.rgb, iTint.a);  // a: see modern_fade.glsl
+  if (p.skin >= 0 && p.more.z <= -1000.0) {
+    // Dirt, joint by joint: four to a matrix, behind those of the skin.
+    int from = p.skin + int(-p.more.z) - 1000;
+    vec3 dirt = vec3(0.0);
+    for (int k = 0; k < 4; k++) dirt += skins.joint[from + int(aJoints[k] >> 2)][aJoints[k] & 3u].xyz * aWeights[k];
+    // A layer of hair needs vHair for itself, and has no colour of its own.
+    if (p.material == 10) vColor.rgb = dirt;
+    else vHair = dirt;
+  }
   gl_Position = p.cascade >= 3 ? lampSide(p.cascade - 3, w) : (p.cascade >= 0 ? s.shadow[p.cascade] : s.viewProj) * vec4(w, 1.0);
 }

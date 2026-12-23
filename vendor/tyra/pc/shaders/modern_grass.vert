@@ -27,6 +27,7 @@ void main() {
   float meadow = smoothstep(0.56, 0.70, fbm(xz * 0.075 + 19.0));
   float grow = smoothstep(1.0, 0.72, away) * (inner > 0.0 ? smoothstep(inner * 0.72, inner * 0.98, off_) : 1.0);
   float size = g.y * grow;
+  if (s.hulls.y > 0.0) size *= 1.0 - 0.75 * mired(xz, g.z);  // trodden into the mud
   // None right against the camera, where one blade would fill the view.
   size *= smoothstep(0.8, 2.0, distance(s.eye.xyz, vec3(xz.x, g.x + 0.2, xz.y)));
   // Blades stick out of the snow, fewer and shorter the deeper it lies.

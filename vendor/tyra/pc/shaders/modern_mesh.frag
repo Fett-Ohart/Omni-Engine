@@ -86,6 +86,17 @@ vec3 terrain(vec3 w, inout vec3 n, float path, float bare) {
   float soft = mix(0.15, 0.03, drawn());
   float way = smoothstep(0.5 - soft, 0.5 + soft, path + (small - 0.5) * 0.35 + (earth.g - 1.0) * 0.12);
   // Old flagstones along the busier stretches, sunk in and grown over.
+  if (s.hulls.z > 0.0) dirt = mix(dirt, vec3(0.70, 0.61, 0.46) * (0.80 + 0.35 * small) * earth, s.hulls.z * 0.6);  // pale dust
+  // Rain that has lain long enough: earth turns to mud, and the grass beside it gives way.
+  float mud = s.hulls.y > 0.0 ? mired(w.xz, path) * (1.0 - steep) * smoothstep(0.1, 0.4, over) : 0.0;
+  if (s.hulls.y > 0.0) {
+    // Lumps and hollows that feet and wheels have left.
+    vec2 lump = vec2(noise(w.xz * 5.3 + 1.0), noise(w.xz * 5.3 + 19.0)) - 0.5;
+    float wheel = noise(w.xz * vec2(2.1, 1.9) + 3.0), deep = mix(0.70, 1.32, wheel * 0.6 + small * 0.4) * mix(earth.g, 1.0, 0.3) * (1.0 + 0.5 * (lump.x + lump.y));
+    n = normalize(n + vec3(lump.x, 0.0, lump.y) * 0.42 * max(mud, way * s.hulls.y));
+    dirt = mix(dirt, vec3(0.375, 0.285, 0.185) * deep, s.hulls.y * 0.85);
+    if (mud > 0.0) c = mix(c, vec3(0.375, 0.290, 0.180) * deep, smoothstep(0.25, 0.80, mud + (small - 0.5) * 0.9) * 0.85);
+  }
   float laid = way > 0.0 && away < 140.0 ? smoothstep(0.46, 0.56, noise(w.xz * 0.045 + 5.0)) * smoothstep(0.45, 0.8, path) : 0.0;
   if (laid > 0.0) {
     vec2 q = w.xz * vec2(1.25, 1.6) + 0.35 * vec2(noise(w.xz * 1.3), noise(w.xz * 1.3 + 9.0)), cell = floor(q);
@@ -399,7 +410,8 @@ void main() {
     base = texture(uTex, vUV);
   }
   if (flat_ > 0.0 && MATERIAL == 0) base.rgb = mix(base.rgb, texture(uTex, vUV, 3.0).rgb, p.skin < 0 ? flat_ * 0.7 : 0.0);
-  vec3 albedo = linear(base.rgb * min(vColor.rgb, 1.0) * p.tint.rgb);
+  bool dirty = p.skin >= 0 && p.more.z <= -1000.0;
+  vec3 albedo = linear(base.rgb * (MATERIAL == 10 && dirty ? vec3(1.0) : min(vColor.rgb, 1.0)) * p.tint.rgb);
   Stuff m = Stuff(1.0, 0.0, 0.0, 0.0);
   vec3 glow = vec3(0.0);
   if (MATERIAL == 1) {
@@ -455,7 +467,27 @@ void main() {
       albedo *= mix(1.0, uneven, p.more.y);
     }
     // Mud and water on somebody: it stays with the fur when they move.
-    if (p.skin >= 0 && p.more.z < 0.0) {
+    if (dirty) {
+      vec3 on = MATERIAL == 10 ? vColor.rgb : vHair;
+      float wet = fract(-p.more.z), most = max(on.x, max(on.y, on.z));
+      if (most > 0.004) {
+        float spot = patchy(vUV * 34.0 + 3.0), fine = patchy(vUV * 110.0 + 9.0);
+        float uneven = spot * 0.62 + fine * 0.38;  // about 0.2 to 0.8
+        // Soot: a grey breath all over, black where it is thick.
+        float soot = on.y * (0.35 + 0.65 * smoothstep(0.75, 0.35, uneven)) * 0.86;
+        albedo = mix(albedo, vec3(0.012, 0.011, 0.010), soot);
+        // Blood: drops and smears, not a coat of it.
+        float drops = patchy(vUV * 62.0 + 27.0) * 0.6 + patchy(vUV * 17.0 + 13.0) * 0.4, blood = smoothstep(0.03, -0.03, drops - on.z * 0.62 - 0.10) * step(0.02, on.z) * 0.86;
+        albedo = mix(albedo, mix(vec3(0.085, 0.014, 0.010), vec3(0.150, 0.010, 0.010), fine), blood);
+        // Mud: thick up to a ragged line, flecks beyond it, pale once it has dried.
+        float lies = max(smoothstep(-0.05, 0.05, on.x * 1.15 - uneven) * 0.92, smoothstep(0.60, 0.64, fine) * smoothstep(0.03, 0.22, on.x) * 0.8) * step(0.004, on.x);
+        vec3 earth = linear(mix(vec3(0.47, 0.375, 0.26), vec3(0.34, 0.25, 0.16), smoothstep(0.0, 0.35, wet))) * (0.75 + 0.5 * fine);
+        albedo = mix(albedo, earth, lies);
+        m = Stuff(mix(mix(m.rough, 0.95, max(lies, soot)), 0.42, blood * (1.0 - lies)), m.metal * (1.0 - max(lies, max(soot, blood))), m.sheen * (1.0 - max(lies, max(soot, blood))), m.through);
+      }
+      albedo *= 1.0 - 0.48 * wet;
+      m = Stuff(mix(m.rough, 0.34, wet * 0.8), m.metal, m.sheen * (1.0 - wet), m.through);
+    } else if (p.skin >= 0 && p.more.z < 0.0) {
       float mud = floor(-p.more.z) * 0.01, wet = fract(-p.more.z), spot = patchy(vUV * 34.0 + 3.0), fine = patchy(vUV * 110.0 + 9.0);
       float up = vRest.x + (spot - 0.5) * 0.9 + (fine - 0.5) * 0.35;
       // Thick up to a ragged line, and flecks for some way above it.
@@ -484,12 +516,18 @@ void main() {
     glow *= 1.0 - lies;
   }
   // Rain makes everything darker and smoother, and lies in the hollows.
-  if (s.darkMore.z > 0.0 && p.skin < 0 && MATERIAL != 2 && outside(vWorld)) {
-    float open = s.darkMore.z * (1.0 - darkness(vWorld)) * smoothstep(-0.3, 0.6, n.y) * (1.0 - snowOn(vWorld, n));
+  // Where the earth is soaked, water stands on after it.
+  float soaked = MATERIAL == 1 || MATERIAL == 5 ? max(s.darkMore.z, min(s.hulls.y * 1.6, 1.0)) : s.darkMore.z;
+  if (soaked > 0.0 && p.skin < 0 && MATERIAL != 2 && outside(vWorld)) {
+    float bare = (1.0 - darkness(vWorld)) * smoothstep(-0.3, 0.6, n.y) * (1.0 - snowOn(vWorld, n)), open = s.darkMore.z * bare;
     float soaks = MATERIAL == 1 || MATERIAL == 5 ? 0.30 : 0.45;
     if ((MATERIAL == 1 || MATERIAL == 5) && n.y > 0.97) {
       float path = MATERIAL == 5 ? vColor.r : ground(vWorld.xz).z, low = patchy(vWorld.xz * 0.45 + 17.0);
-      float pool = smoothstep(0.56, 0.60, low + 0.10 * path) * smoothstep(0.25, 0.7, path) * smoothstep(0.3, 0.9, open) * smoothstep(0.97, 0.99, n.y);
+      float mire = s.hulls.y > 0.0 ? mired(vWorld.xz, path) : 0.0, lies = max(smoothstep(0.25, 0.7, path), smoothstep(0.45, 0.85, mire) * 0.95);
+      float pool = smoothstep(0.56, 0.60, low + 0.10 * path + 0.075 * s.hulls.y) * lies * smoothstep(0.3, 0.9, soaked * bare) * smoothstep(0.97, 0.99, n.y);
+      // Mud itself shines a little, dully.
+      float film = max(smoothstep(0.3, 0.8, path), mire) * s.hulls.y * bare;
+      m.rough = mix(m.rough, 0.46, film * 0.8);
       if (pool > 0.0) n = normalize(mix(n, vec3(0.0, 1.0, 0.0), pool)), albedo *= 1.0 - 0.45 * pool, m.rough = mix(m.rough, 0.06, pool);
     }
     albedo *= 1.0 - soaks * open;
