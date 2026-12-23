@@ -157,6 +157,11 @@ if(TYRA_PS3_GAME)
     list(FILTER GAME_SOURCES EXCLUDE REGEX "/txiop\\.gen\\.cpp$")
     list(APPEND GAME_SOURCES ${CMAKE_CURRENT_BINARY_DIR}/ps3_own_jobs.cpp)
   endif()
+  # And its kernels for the PS2's VU0 (docs/vu-authoring.md): a large number of
+  # elements is shared among the SPUs.
+  if(VU0_NAMES)
+    list(APPEND GAME_SOURCES ${CMAKE_CURRENT_BINARY_DIR}/ps3_vu0_jobs.cpp)
+  endif()
   add_executable(omni-ps3-game ${GAME_SOURCES})
   target_include_directories(omni-ps3-game PRIVATE ${TYRA_PS3_GAME}/inc ${TYRA_PS3_GAME}/src)
   target_link_libraries(omni-ps3-game PRIVATE tyra_ps3)

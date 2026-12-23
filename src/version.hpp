@@ -5620,8 +5620,11 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 39
+#define TYRAX_VERSION_MINOR 40
 #define TYRAX_VERSION_PATCH 0
+// 2.40.0 (Omni): a project's own VU0 and VU1 programs run on PC, Xbox, Xbox 360
+// and PS3 (there on the SPUs), from the C++ the generator writes beside each
+// microprogram. No format change.
 // 2.39.0 (Omni): the Modern path on PS3 keeps a corner of a shape in 20 bytes
 // instead of 28; there and on Xbox 360 large shapes keep equal corners once.
 // No format change.

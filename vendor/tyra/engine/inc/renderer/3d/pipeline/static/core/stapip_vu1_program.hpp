@@ -18,6 +18,12 @@
 
 namespace Tyra {
 
+#if defined(TYRA_PC)
+namespace Vu0 {
+struct Look;
+}
+#endif
+
 class StaPipVU1Program : public VU1Program {
  public:
   StaPipVU1Program(const StaPipProgramName& name, u32* start, u32* end,
@@ -37,6 +43,12 @@ class StaPipVU1Program : public VU1Program {
   // input/output qword budget (6 GS verts per input center).
   virtual u16 getMaxVertCount(const bool& singleColorEnabled,
                               const u16& vu1DBufferSize) const;
+
+#if defined(TYRA_PC)
+  /** Added by TyraX: what a project's own program does to a corner, for systems
+   * without a VU1 (stapip_look.hpp). Null: nothing of its own. */
+  virtual const Vu0::Look* elsewhere() const { return nullptr; }
+#endif
 
   static VU1Program& quantizedDecoder();
   /** Added by TyraX: the VU1 skin step (docs/vu1-skinning.md). */

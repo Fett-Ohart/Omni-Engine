@@ -29,6 +29,11 @@ Open `vu-lab.tyra` in the editor and Build & Run (`F5`), or headless:
 `tyrax-editor --build <this folder> --run`. The first build with a script
 installs a host compiler into the container once (~1 min).
 
+It is not only for the PS2: the same programs run in the PC build and in *Build
+for PS3*, where the SPUs work on the corners and the kernels
+([docs/vu-authoring.md](../../docs/vu-authoring.md#on-other-systems)). The texts
+below are about the PS2.
+
 **TRIANGLE takes the script off VU1 and puts it back** - the scene falls back to
 the engine's own shading and returns to cell shading, which is how a game frees
 micro memory for something else at a trigger or a cutscene beat.
@@ -245,6 +250,9 @@ The second line is the point. The script computes the same distances with
 `sqrtf` on the EE and prints the worst disagreement — **1e-6 units**, which is
 single-precision float and not an approximation anyone chose. "The kernel ran"
 and "the kernel is right" are different claims.
+
+A third line comes from `runAll()`: 2,048 elements, more than VU0's memory holds,
+one batch after the other. On a PS3 that is the call the SPUs share.
 
 Two things it makes concrete that the stage-composed one cannot:
 
