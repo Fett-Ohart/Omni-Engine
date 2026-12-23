@@ -40,7 +40,8 @@ vec2 rings(vec2 xz) {
 }
 // A repeating picture at two sizes, so that the eye finds no pattern.
 vec3 paint(sampler2D from, vec2 at, float mixed) {
-  vec3 a = texture(from, at).rgb, b = texture(from, mat2(0.80, 0.60, -0.60, 0.80) * at * 0.37 + 0.31).rgb;
+  vec3 a = texture(from, at).rgb, b = a;
+  if (mixed > 0.0) b = texture(from, mat2(0.80, 0.60, -0.60, 0.80) * at * 0.37 + 0.31).rgb;
   // Drawn things have plain colour, with little more than a hint of the picture.
   return mix(mix(a, b, mixed) * 2.0, vec3(1.0), drawn() * 0.80);
 }
@@ -51,42 +52,54 @@ vec3 terrain(vec3 w, inout vec3 n, float path, float bare) {
   float flat_ = drawn(), small = flat_ < 1.0 ? patchy(w.xz * 0.9) : 0.0;
   if (flat_ > 0.0) small = mix(small, 0.5 + 0.5 * (patchy(w.xz * 0.35) - 0.5), flat_);
   float blend = smoothstep(0.35, 0.65, noise(w.xz * 0.11));
-  vec3 grass = grassTint(w.xz) * mix(paint(uTex, w.xz * 0.5, blend * 0.6), vec3(1.0), smoothstep(60.0, 260.0, away) * 0.6);
-  if (away > 8.0) grass *= 1.0 + 0.16 * gust(w.xz) * smoothstep(8.0, 40.0, away);
   float steep = smoothstep(0.82, 0.68, n.y + (small - 0.5) * 0.14);
   steep = max(steep, smoothstep(0.35, 0.65, bare + (small - 0.5) * 0.35));
-  vec3 rock = vec3(0.0);
+  // Every look at a picture costs, most of all at land that lies flat before
+  // the eye. So each kind of ground is only made where some of it shows.
+  vec3 grass = vec3(0.0), rock = vec3(0.0);
+  if (steep < 1.0 || path > 0.0) {
+    grass = grassTint(w.xz) * mix(paint(uTex, w.xz * 0.5, blend * 0.6), vec3(1.0), smoothstep(60.0, 260.0, away) * 0.6);
+    if (away > 8.0) grass *= 1.0 + 0.16 * gust(w.xz) * smoothstep(8.0, 40.0, away);
+  }
   if (steep > 0.0) {
+    // What a side has less than a fiftieth of isn't missed.
     vec3 k = pow(abs(n), vec3(5.0));
+    k = max(k / (k.x + k.y + k.z) - 0.02, 0.0);
     k /= k.x + k.y + k.z;
     // Bigger blocks far away, or a mountain turns to gravel.
     float size = away > 220.0 ? 0.035 : 0.16;
     float near = smoothstep(160.0, 220.0, away) * (away > 220.0 ? 0.0 : 1.0);
     vec3 p = vec3(w.x, -w.y, w.z);
-    vec3 face = (paint(uNormal, p.zy * size, 0.25) * k.x + paint(uNormal, p.xy * size, 0.25) * k.z + paint(uNormal, p.xz * size, 0.25) * k.y);
+    vec3 face = vec3(0.0);
+    if (k.x > 0.0) face += paint(uNormal, p.zy * size, 0.25) * k.x;
+    if (k.z > 0.0) face += paint(uNormal, p.xy * size, 0.25) * k.z;
+    if (k.y > 0.0) face += paint(uNormal, p.xz * size, 0.25) * k.y;
     if (near > 0.0) face = mix(face, paint(uNormal, (k.x > k.z ? p.zy : p.xy) * 0.035, 0.25), near);
     vec3 layer = mix(vec3(0.44, 0.41, 0.36), vec3(0.60, 0.55, 0.46), noise(vec2(w.y * 0.30 + small * 1.4, big * 3.0)));
     rock = layer * face;
     // Moss and turf on whatever lies flat enough.
     rock = mix(rock, grassTint(w.xz) * 0.92, smoothstep(0.62, 0.80, n.y + (face.g - 1.0) * 0.18) * 0.65);
   }
-  vec3 earth = paint(uRough, w.xz * 0.5, blend * 0.5);
-  vec3 dirt = mix(vec3(0.47, 0.37, 0.24), vec3(0.60, 0.50, 0.35), small) * earth;
-  vec3 sand = mix(vec3(0.64, 0.57, 0.41), vec3(0.74, 0.67, 0.50), small) * mix(earth, vec3(1.0), 0.5);
-  if (s.sand.w > 0.0) sand = mix(sand, s.sand.rgb * dot(sand, vec3(0.45, 0.50, 0.33)) / 0.80 * mix(1.0, 0.90 + 0.22 * big, 0.8), s.sand.w * (seaHere() && seaOut(w.xz) > 0.0 ? 1.0 : 0.25));  // the banks of rivers take little of it
   vec3 c = mix(grass, rock, steep);
   c = mix(c, vec3(0.86, 0.89, 0.93),
           smoothstep(88.0, 104.0, w.y + small * 14.0) * smoothstep(0.55, 0.75, n.y));
-  float over = w.y - s.sunDir.w;
-  if (seaHere() && seaOut(w.xz) > 0.0) {  // a beach reaches higher, and stays wet as far as the waves come
+  float over = w.y - s.sunDir.w, out_ = seaHere() ? seaOut(w.xz) : 0.0, reach = out_ > 0.0 ? 0.9 * smoothstep(0.0, 60.0, out_) : 0.0;
+  float sandy = smoothstep(0.60, 0.0, over - reach + (small - 0.5) * 0.5), soft = mix(0.15, 0.03, drawn());
+  // Most land is far from both: neither a path nor a shore. The picture of
+  // earth moves a path's rim by 0.12 at most.
+  if (MUDDY <= 0.0 && sandy <= 0.0 && path + (small - 0.5) * 0.35 + 0.12 <= 0.5 - soft) return c;
+  vec3 earth = paint(uRough, w.xz * 0.5, blend * 0.5);
+  vec3 dirt = mix(vec3(0.47, 0.37, 0.24), vec3(0.60, 0.50, 0.35), small) * earth;
+  vec3 sand = mix(vec3(0.64, 0.57, 0.41), vec3(0.74, 0.67, 0.50), small) * mix(earth, vec3(1.0), 0.5);
+  if (s.sand.w > 0.0) sand = mix(sand, s.sand.rgb * dot(sand, vec3(0.45, 0.50, 0.33)) / 0.80 * mix(1.0, 0.90 + 0.22 * big, 0.8), s.sand.w * (out_ > 0.0 ? 1.0 : 0.25));  // the banks of rivers take little of it
+  if (out_ > 0.0) {  // a beach reaches higher, and stays wet as far as the waves come
     sand *= mix(vec3(0.74, 0.72, 0.71), vec3(1.10, 1.08, 1.02), smoothstep(0.08, 0.32, over / max(s.seaMore.x, 0.5) + (small - 0.5) * 0.12));
-    over -= 0.9 * smoothstep(0.0, 60.0, seaOut(w.xz));
+    over -= reach;
   }
   // A river's bank is dark where the water keeps it wet, in patches, or by
   // moonlight all of it would shine like a road.
   else sand *= mix(vec3(0.58, 0.56, 0.53), vec3(1.0), smoothstep(0.05, 0.55, over + (small - 0.5) * 0.45));
-  c = mix(c, sand, smoothstep(0.60, 0.0, over + (small - 0.5) * 0.5));
-  float soft = mix(0.15, 0.03, drawn());
+  c = mix(c, sand, sandy);
   float way = smoothstep(0.5 - soft, 0.5 + soft, path + (small - 0.5) * 0.35 + (earth.g - 1.0) * 0.12);
   // Old flagstones along the busier stretches, sunk in and grown over.
   if (PARCHED > 0.0) dirt = mix(dirt, vec3(0.70, 0.61, 0.46) * (0.80 + 0.35 * small) * earth, PARCHED * 0.6);  // pale dust

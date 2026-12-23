@@ -1095,6 +1095,7 @@ struct Trimmed {
 float some(float v) { return v < 0.004F ? 0.0F : std::min(v, 1.0F); }
 std::map<int, Trimmed> trims;  // by what is left out, material and which eye
 int leftNow = 0;               // the scene's part of kLeft
+int flatNow[3] = {};           // and how cel shaded things, people and land are
 // Everything whose edges are smoothed, and the same again for another number
 // of samples: built on the other cores while the game goes on with the old.
 struct Smoothed {
@@ -1378,6 +1379,11 @@ void trimsDone() {
   for (auto& [key, t] : trims)
     if (t.waits && busy < most) t.waits = false, busy++, t.next = std::async(std::launch::async, [r = t.recipe] { return stepBack(true), build(r); });
   if (done && !trimming()) shaderCache.keep();
+}
+// Whose cel shading it takes: as celNow in modern_mesh.glsl.
+int flatness(const Draw& d) {
+  const bool built = (d.material == Material::Plain && d.wind == 0) || d.material == Material::Glow || d.material == Material::Mirror;
+  return flatNow[d.skin >= 0 ? 1 : built ? 0 : 2];
 }
 VkPipeline meshPipe(int material, bool seen, int left) {
   const VkPipeline whole = (seen ? pMeshSeen : pMesh)[material];
@@ -2049,7 +2055,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     // Dust lies on land alone, and nearly always in dry weather.
     const bool grows = d.material == Material::Land || d.material == Material::Terrain;
     const bool spotless = worn >= 0 && !(d.material == Material::Leaves && look.leaf >= 0) && !(d.material == Material::Land && look.photographed);
-    const VkPipeline want = cascade >= 0 ? pShadow : meshPipe(static_cast<int>(d.material), eye.set != VK_NULL_HANDLE, leftNow | (grows ? 0 : 64) | (spotless ? 8 : 0) | (d.material == Material::Fur && fine ? 32 : fine ? 0 : 16));
+    const VkPipeline want = cascade >= 0 ? pShadow : meshPipe(static_cast<int>(d.material), eye.set != VK_NULL_HANDLE, leftNow | (grows ? 0 : 64) | (spotless ? 8 : 0) | (d.material == Material::Fur && fine ? 32 : fine ? 0 : 16) | flatness(d));
     if (d.material == Material::Fur) {
       furs.push_back({want, {sets[0], sets[1]}, p, n, 0});
       continue;
@@ -3093,6 +3099,8 @@ void render(const Scene& sc) {
   set4(b.darkMore, static_cast<float>(shut), dusk, some(sc.wet), 0.32F * blue * bold);
   const auto cel = [&](float own) { return std::clamp(own < 0 ? sc.cel : own, 0.0F, 1.0F); };
   set4(b.cel, cel(sc.cel), cel(sc.celPeople), cel(sc.celLand), cel(sc.celSky));
+  // Where drawn() begins and ends.
+  for (int k = 0; k < 3; k++) flatNow[k] = b.cel[k] <= 0.55F ? 128 : b.cel[k] >= 1 ? 256 : 0;
   set4(b.season, some(sc.spring), some(sc.autumn), some(sc.bare), some(sc.snow));
   if (sc.snow > 0 || sc.wet > 0 || sc.mud > 0) {
     std::vector<std::pair<float, size_t>> near;

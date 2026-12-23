@@ -11,10 +11,12 @@ under it as that release's notes, and the release's own page carries the date.
 ## 2.37.0
 
 - **A wind one can see.** In a Modern game on PC thin veils of mist or loose snow can drift along with the wind (`Card::Wisp`), and in a storm the grass bends right over and stays down between the gusts, instead of being drawn out sideways. In a light wind the grass moves as before, and no veil shows unless a game puts one there.
+- **Land costs less to draw.** In a Modern game on PC the ground looks up paths, sand and bare earth only where some of it shows, and a rock face only the sides one sees. What is fully cel shaded, or not at all, no longer works out the other way too. The picture is the same.
 - **The shorter shaders stay in use.** Dust on the land no longer counts as wet weather, so an ordinary dry day has them too; weather that has all but faded counts as gone; and when the weather turns, only a few are built at a time (a quarter of the processor's threads, four at most).
 - **Sun shadows beyond a doorway.** What one sees through a doorway to another place (`Draw::through`) in a Modern game on PC has shadows of its own there; before, everything stood in full sun until one walked through. That is for the doorway that fills most of the screen.
 - **Weather with weight.** In a Modern game on PC heavy rain brings a dark, torn ceiling of clouds with light breaking through (`Scene::storm`, `Scene::gap`), rings on water and puddles (`Scene::rain`), fog in banks that things glow through (`Scene::banks`) and lightning that lights the clouds from inside (`Scene::flash`). In natural land stones get wet in patches and snow lies in caps. Off unless a game asks for it.
 - **No more white patch over far water.** In a Modern game on PC with smoothed edges, a single dot at the far rim of a river could shine without limit and white out a part of the picture.
+
 ## 2.36.5
 
 - **PS3: games can save again and again.** The console refuses to rename a file onto one that is already there, so a game that keeps its last save as `.old` could save twice and then never again. `rename()` now replaces the old file, as on every other system.

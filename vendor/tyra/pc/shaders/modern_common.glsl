@@ -73,7 +73,7 @@ layout(constant_id = 1) const int kMaterial = -1;
 // What is known to be missing, so that no dot has to ask (trimmed() in
 // pc_modern_vk.cpp): 1 = mud and wet, 64 = dust, 2 = seasons, 4 = Scene::natural
 // and airy, 8 = dirt on this body, photographs on this thing, 16 = thin hair;
-// 32 = there is thin hair, for certain.
+// 32 = there is thin hair, for certain; 128 = drawn() is 0 for it, 256 = it is 1.
 layout(constant_id = 2) const int kLeft = 0;
 #define MUDDY ((kLeft & 1) != 0 ? 0.0 : s.hulls.y)
 #define PARCHED ((kLeft & 64) != 0 ? 0.0 : s.hulls.z)
@@ -202,7 +202,7 @@ float gust(vec2 xz) {
 float gustHigh(vec2 xz) { return smoothstep(0.30, 0.80, noise((xz - s.wind.zw) * 0.045)); }
 // How far the cel shading is past soft: flat colour, tones with an edge.
 float celNow = s.cel.z;  // land and plants, unless a shader says otherwise
-float drawn() { return smoothstep(0.55, 1.0, celNow); }
+float drawn() { return (kLeft & 128) != 0 ? 0.0 : (kLeft & 256) != 0 ? 1.0 : smoothstep(0.55, 1.0, celNow); }
 vec3 grassTint(vec2 xz) {
   float big = patchyLod(xz * 0.021), mid = noise(xz * 0.27);
   float k = clamp(big * 1.15 - 0.08 + (mid - 0.5) * 0.35, 0.0, 1.0);
