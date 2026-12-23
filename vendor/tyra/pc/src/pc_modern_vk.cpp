@@ -2029,7 +2029,7 @@ void drawGrass(VkCommandBuffer cmd, const Scene& sc, const Ring& ring, const Eye
                -(patch * 0.75F + 1.0F + std::fabs(p[1]) * 20.0F);
       }
       if (!seen) continue;
-      if (ring.inner <= 0) simple = away > ring.radius * 0.45F * eye.detail;
+      if (ring.inner <= 0) simple = away > ring.radius * (sc.natural > 0 ? 0.62F : 0.45F) * eye.detail;
     }
     if (ring.inner > 0) simple = 2;
     if (simple != bound) {

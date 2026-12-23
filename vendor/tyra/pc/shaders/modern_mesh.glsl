@@ -409,7 +409,7 @@ void main() {
       f = 0.06 + 0.94 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 3.2);
     }
     f *= 1.0 - 0.55 * s.deep.w * (1.0 - s.natural.x);  // its own colour shows, whatever stands in the sky
-    f *= 1.0 - 0.42 * s.natural.x;
+    f *= 1.0 - 0.60 * s.natural.x;
     if (s.glow.w > 0.0) {
       // What shines drifts below in threads and clouds, seen shifted by the
       // waves over it, and flares where rings and swimmers stir it.

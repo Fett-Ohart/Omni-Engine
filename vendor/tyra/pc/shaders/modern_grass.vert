@@ -26,6 +26,17 @@ void main() {
   // Meadow grass stands knee high here and there; the rest is short turf.
   float meadow = smoothstep(0.56, 0.70, fbm(xz * 0.075 + 19.0));
   float grow = smoothstep(1.0, 0.72, away) * (inner > 0.0 ? smoothstep(inner * 0.72, inner * 0.98, off_) : 1.0);
+  // In a real meadow each blade begins somewhere else: grown all at the same
+  // distance they are a wave that runs ahead of whoever walks.
+  if (s.natural.x > 0.0) {
+    float r4 = hash(cell + 73.1), from = inner > 0.0 ? mix(0.30, 0.98, r4) : mix(0.42, 0.98, r4);
+    float own = 1.0 - smoothstep(from * 0.80, from, away);
+    if (inner > 0.0) {
+      float begins = inner * mix(0.40, 0.92, hash(cell + 88.3));
+      own *= smoothstep(begins, begins * 1.25, off_);
+    }
+    grow = mix(grow, own, s.natural.x);
+  }
   float size = g.y * grow;
   if (s.hulls.y > 0.0) size *= 1.0 - 0.75 * mired(xz, g.z);  // trodden into the mud
   // None right against the camera, where one blade would fill the view.
@@ -74,7 +85,11 @@ void main() {
     if (c == 2 || c == 3) up = 0.80;
     if (c == 4 || c == 5) up = 0.92;
   }
-  w.xz += dir * sideways * wide + bend * up * up * tall;
+  // By and by a straight blade with three corners, each at its own distance,
+  // before the whole patch has only those.
+  float plain = s.natural.x > 0.0 && inner <= 0.0 && !flower ? s.natural.x * smoothstep(0.8, 1.0, away / mix(0.24, 0.46, hash(cell + 61.9))) : 0.0;
+  if (c != 6) sideways *= mix(1.0, (1.0 - up) / (1.0 - up * 0.6), plain);
+  w.xz += dir * sideways * wide * (p.material >= 1 && inner <= 0.0 ? mix(1.0, 1.2, s.natural.x) : mix(1.0, 1.2, plain)) + bend * mix(up * up, up, plain) * tall;
   w.y += up * tall * (1.0 - 0.45 * push) * (1.0 - 0.22 * wind);
   float e = 0.8;
   vec3 gn = normalize(vec3(g.x - ground(xz + vec2(e, 0)).x, e,
