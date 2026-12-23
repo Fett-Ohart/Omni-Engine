@@ -176,6 +176,15 @@ float mired(vec2 xz, float path) {
   return s.hulls.y * smoothstep(0.66 - 0.10 * s.hulls.y, 0.74, low + 0.30 * smoothstep(0.02, 0.45, path));
 }
 // Out in the open, not under one of the roofs.
+bool outside(vec3 w);
+// What the one who walks here takes from the light that comes from all over:
+// darkest at the feet, gone an arm's length away or when jumping. Without it
+// a body in open land looks pasted on. Only for land and grass.
+float underfoot(vec3 w) {
+  vec3 d = w - s.player.xyz;
+  float away = dot(d.xz, d.xz), high = max(-d.y - 0.05, 0.0);
+  return 1.0 - s.natural.x * (0.52 * exp(-away * 7.0) + 0.24 * exp(-away * 1.6)) * exp(-high * high * 5.0);
+}
 bool outside(vec3 w) {
   for (int i = 0; i < 8 && s.roofMore[i].w > 0.0; i++) {
     vec2 d = w.xz - s.roof[i].xy, t = s.roofMore[i].xy;

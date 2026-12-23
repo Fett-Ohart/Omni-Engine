@@ -87,5 +87,5 @@ vec3 photoLand(vec3 w, inout vec3 n, vec3 paint_, inout Stuff m) {
   float wet = smoothstep(0.30, 0.02, over + (small - 0.5) * 0.20);
   c *= mix(1.0, 0.52, wet);
   m.rough = mix(1.0, 0.42, wet * step(0.0, over));
-  return linear(c);
+  return linear(c) * underfoot(w);
 }
