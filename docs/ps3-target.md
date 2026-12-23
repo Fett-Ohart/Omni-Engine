@@ -162,6 +162,11 @@ stand-in that touches no window, graphics card or thread library is reused.
   The Modern look has some eighty of them, and light and weather go to nearly
   all: `FragmentSide::set()` only keeps the numbers, and `use()` writes the ones
   that changed when a picture really draws with that program.
+- **The C library's sines, powers and roundings are slow here.** They take
+  numbers apart bit by bit, with a trip through memory each time.
+  `src/ps3_math.cpp` takes in the Xbox 360's own, whose processor is much the
+  same (`xbox360/src/x360_math.cpp`). The kit's sine of a double is only good to
+  about 1e-11 and runs wild from about 1e9 on, so check them against a PC's.
 - **There is no current folder.** `main` is wrapped at link time
   (`--wrap=main`) to read the program's own path; `FileUtils::fromCwd` builds
   on that. Do not open relative paths directly.

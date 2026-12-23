@@ -696,7 +696,11 @@ struct Group {
   V3 centre{0, 0, 0}, half{0, 0, 0};
   float radius = -1, biggest = 1;  // radius < 0: ask each one
   std::vector<Flock> flocks;       // of a large one; empty: ask each one
-  std::vector<std::array<float, 4>> spots;  // with them: where each stands, and its size
+  struct alignas(16) Spot {
+    float v[4];
+    float operator[](int k) const { return v[k]; }
+  };
+  std::vector<Spot> spots;  // with them: where each stands, and its size
   u32 edition = 0;                 // another number whenever the list changes
 };
 u32 newEdition() {
@@ -748,7 +752,7 @@ Group grouped(const std::vector<Instance>& list) {
     g.flocks.reserve((list.size() + kFlock - 1) / kFlock);
     for (size_t k = 0; k < list.size(); k += kFlock) g.flocks.push_back(flockOf(&list[k], std::min(kFlock, list.size() - k)));
     g.spots.reserve(list.size());
-    for (const Instance& at : list) g.spots.push_back({at.rows[3], at.rows[7], at.rows[11], sizeOf(at)});
+    for (const Instance& at : list) g.spots.push_back({{at.rows[3], at.rows[7], at.rows[11], sizeOf(at)}});
   }
   return g;
 }
@@ -1517,6 +1521,44 @@ bool within(const Sides& s, V3 c, float radius) {
     if (p[0] * c.x + p[1] * c.y + p[2] * c.z + p[3] < -radius) return false;
   return true;
 }
+#ifdef TYRA_XBOX360
+// The same for many places with one size each (Group::Spot), all sides at once
+// and without a number leaving the vector unit. `reach` is for a thing of size 1.
+class Beyond {
+  typedef float Four __attribute__((vector_size(16)));
+  typedef int Picks __attribute__((vector_size(16)));
+  Four x, y, z, w, last, reach, rest;
+  template <int k>
+  static Four all(Four v) { return __builtin_shuffle(v, Picks{k, k, k, k}); }
+
+ public:
+  Beyond(const Sides& s, float reach_, float rest_) {
+    const auto* p = s.p;
+    x = Four{p[0][0], p[1][0], p[2][0], p[3][0]}, y = Four{p[0][1], p[1][1], p[2][1], p[3][1]};
+    z = Four{p[0][2], p[1][2], p[2][2], p[3][2]}, w = Four{p[0][3], p[1][3], p[2][3], p[3][3]};
+    last = Four{p[4][0], p[4][1], p[4][2], p[4][3]};
+    reach = Four{reach_, reach_, reach_, reach_}, rest = Four{rest_, rest_, rest_, rest_};
+  }
+  bool operator()(const Group::Spot& spot) const {
+    const Four at = *reinterpret_cast<const Four*>(&spot);
+    const Four ax = all<0>(at), ay = all<1>(at), az = all<2>(at), size = all<3>(at);
+    const Four near = size * reach + rest;  // how far outside it may lie
+    const Four four = x * ax + y * ay + z * az + w + near;
+    const Four fifth = all<0>(last) * ax + all<1>(last) * ay + all<2>(last) * az + all<3>(last) + near;
+    const Four none = Four{0, 0, 0, 0};
+    return !__builtin_altivec_vcmpgefp_p(2, __builtin_altivec_vminfp(four, fifth), none);  // 2: all of them
+  }
+};
+#else
+class Beyond {
+  const Sides& sides;
+  float reach, rest;
+
+ public:
+  Beyond(const Sides& s, float reach_, float rest_) : sides(s), reach(reach_), rest(rest_) {}
+  bool operator()(const Group::Spot& s) const { return !within(sides, {s[0], s[1], s[2]}, reach * s[3] + rest); }
+};
+#endif
 V3 placed(const Instance& at, V3 c) {
   const float* r = at.rows;
   return {r[0] * c.x + r[1] * c.y + r[2] * c.z + r[3], r[4] * c.x + r[5] * c.y + r[6] * c.z + r[7], r[8] * c.x + r[9] * c.y + r[10] * c.z + r[11]};
@@ -1586,6 +1628,7 @@ void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, std::
     counted.hidden += static_cast<int>(kFlock);
     return true;
   };
+  const Beyond beyond(eye.sides, reach, 0.5F);
   for (size_t n = 0; n < group.list.size(); n++) {
     if (n % kFlock == 0 && eye.cull && !group.flocks.empty() && passed(group.flocks[n / kFlock])) {
       if (cascade < 0) counted.skipped += static_cast<int>(std::min(kFlock, group.list.size() - n));
@@ -1594,12 +1637,12 @@ void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, std::
     }
     if (eye.cull && !group.spots.empty()) {  // most are out of sight, which takes no more to know
       const auto& s = group.spots[n];
-      const float big = whole.radius * s[3] * (skinned ? 1.6F : 1.0F);
-      if (big < least) continue;
-      if (!within(eye.sides, {s[0], s[1], s[2]}, reach * s[3] + 0.5F)) {
+      if (beyond(s)) {
         if (cascade < 0) counted.skipped++;
         continue;
       }
+      const float big = whole.radius * s[3] * (skinned ? 1.6F : 1.0F);
+      if (big < least) continue;
       // Too far or too small: so it is with the nearest its middle can be.
       const V3 to = sub({s[0], s[1], s[2]}, eye.at);
       const float near = std::sqrt(dot(to, to)) - aside * s[3] - 0.01F;
@@ -2649,6 +2692,9 @@ void render(const Scene& sc) {
   rsxSetBlendEnable(g, GCM_FALSE);
   rsxSetDepthTestEnable(g, GCM_TRUE);
   rsxSetDepthWriteEnable(g, GCM_TRUE);
+#ifdef TYRA_360_ADDON
+  addonDone();  // nobody looks through the lists any more
+#endif
   screenList.clear(), screenBatches.clear(), draws.clear(), hiding.clear(), joints.clear(), muddyJoints.clear(), jointOrdersAt.clear(), crowdParts.clear();
   stage(nullptr);
   TyraPs3::doingNow = "done drawing";
