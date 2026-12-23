@@ -346,7 +346,7 @@ void main() {
   if (s.paint.z > 0.0 && d.y > 0.0) c += rainbow(d) * s.paint.z * smoothstep(0.0, 0.06, d.y);
   if (s.airy.x > 0.0 && s.discDir.w < 0.5) {  // the glow of the air round the sun
     float to = max(dot(d, s.sunDir.xyz), 0.0);
-    c += s.sunColor.rgb * s.airy.x * (1.0 - s.sunColor.w) * (0.035 * pow(to, 6.0) + 0.09 * pow(to, 40.0));
+    c += s.sunColor.rgb * min(s.airy.x, 1.6) * (1.0 - s.sunColor.w) * (0.035 * pow(to, 6.0) + 0.09 * pow(to, 40.0));
   }
   // Up through the fog; the ground's own is in air().
   if (s.skyHorizon.w > 0.0) c = mix(c, fogColour(d), fog(4000.0, d.y * 4000.0));

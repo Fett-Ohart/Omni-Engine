@@ -2954,7 +2954,7 @@ void render(const Scene& sc) {
     std::sort(near.begin(), near.end());
     const size_t many = std::min<size_t>(near.size(), 4);
     set4(b.natural, std::clamp(sc.natural, 0.0F, 1.0F), sc.grassTone[0], sc.grassTone[1], sc.grassTone[2]);
-    set4(b.airy, sc.natural > 0 ? std::clamp(sc.airy, 0.0F, 2.0F) : 0, 0, 0, 0);
+    set4(b.airy, sc.natural > 0 ? std::clamp(sc.airy, 0.0F, 5.0F) : 0, 0, 0, 0);
     set4(b.hulls, static_cast<float>(many), std::clamp(sc.mud, 0.0F, 1.0F), std::clamp(sc.parched, 0.0F, 1.0F), 0);
     for (size_t k = 0; k < many; k++) {
       const Hull& h = *near[k].second;
