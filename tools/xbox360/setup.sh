@@ -47,12 +47,16 @@ fetch https://github.com/madler/zlib.git "$ZLIB_COMMIT" "$ROOT/zlib"
 fetch https://github.com/xenosworks/xsdk.git "$XSDK_COMMIT" "$ROOT/xsdk"
 git -C "$ROOT/xsdk" submodule update --init --depth 1 xenos-toolchain
 
-# Xenia has no display controller, which xsdk asks for: without one, show the
-# frames through the system's swap alone. A console is not affected.
-PATCH="$HERE/xsdk-show-in-xenia.patch"
-if git -C "$ROOT/xsdk" apply --check "$PATCH" 2>/dev/null; then
-  git -C "$ROOT/xsdk" apply "$PATCH"
-fi
+# xsdk-show-in-xenia: Xenia has no display controller, which xsdk asks for;
+#   without one, show the frames through the system's swap alone. A console is
+#   not affected.
+# xsdk-scalar-pow: pow() of one number left its result in x alone, and
+#   lerp(a, b, pow(x, y)) read y and z beside it: a sky with the wrong colours.
+for p in xsdk-show-in-xenia xsdk-scalar-pow; do
+  if git -C "$ROOT/xsdk" apply --check "$HERE/$p.patch" 2>/dev/null; then
+    git -C "$ROOT/xsdk" apply "$HERE/$p.patch"
+  fi
+done
 
 if [ ! -x "$HOME/xsdk-gcc/bin/powerpc-xsdk-elf-g++" ]; then
   bash "$ROOT/xsdk/tools/toolchain/build.sh"
