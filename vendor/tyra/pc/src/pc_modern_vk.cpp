@@ -36,7 +36,9 @@
 #include "modern_glow_frag.h"
 #include "modern_grass_frag.h"
 #include "modern_grass_vert.h"
+#include "modern_hair_first_frag.h"
 #include "modern_hair_frag.h"
+#include "modern_hair_seen_frag.h"
 #include "modern_mesh_frag.h"
 #include "modern_mesh_vert.h"
 #include "modern_screen_frag.h"
@@ -357,9 +359,15 @@ Img aroundPic, aroundDepth, aroundCube, noCube;  // one side while it is drawn, 
 VkImageView aroundTop;
 int aroundSide = 0, aroundMips = 1;
 constexpr int kMaterials = static_cast<int>(Material::Fur) + 1;
-VkPipeline pMesh[kMaterials], pMeshSeen[kMaterials];  // one for each material
+constexpr int kFurSeen = kMaterials;  // in pMesh: hair once pFurFirst has left its depth
+VkPipeline pMesh[kMaterials + 1], pMeshSeen[kMaterials];  // one for each material
 VkPipeline pDrift, pSkyFrom;  // clouds apart, and the sky that takes them from there
 VkPipeline pGrassSeen, pSkySeen;  // the scene's, for a mirror's picture
+VkPipeline pFurFirst;
+bool hairTwice() {
+  static const bool asked = std::getenv("TYRA_PC_HAIR_TWICE") != nullptr;
+  return asked;
+}
 VkPipeline pFirst, pFirstHoled, pFirstSeen;  // the depth alone, see Scene::depthFirst
 VkPipeline pDoor;  // a doorway in the scene
 int width = 0, height = 0, hdrMips = 1;
@@ -898,6 +906,7 @@ struct Recipe {
   bool close = false;     // drawn however near the eye is
   bool ways = false;      // where things went, for what is seen of them
   bool unseen = false;    // only the depth is kept
+  bool same = false;      // only where just this depth is there already
   VkPipelineLayout layout = VK_NULL_HANDLE;
   int samples = 1;        // of a dot's edges; begin() fills it in
   bool smooth() const { return into == SceneTarget && !mirrored && !ways; }
@@ -981,7 +990,7 @@ VkPipeline build(const Recipe& r) {
   ds.depthWriteEnable = r.depthWrite && ds.depthTestEnable;
   ds.depthCompareOp = r.into == Recipe::ShadowTarget
                           ? VK_COMPARE_OP_LESS_OR_EQUAL
-                          : VK_COMPARE_OP_GREATER_OR_EQUAL;
+                          : r.same ? VK_COMPARE_OP_EQUAL : VK_COMPARE_OP_GREATER_OR_EQUAL;
   VkPipelineColorBlendAttachmentState ba{};
   ba.colorWriteMask = r.unseen ? 0 : 0xF;
   ba.blendEnable = r.blend;
@@ -1083,7 +1092,7 @@ int samplesFor(int asked) {
 // and so on, though the answer is the same all over a picture and mostly no.
 // So there are shorter ones for when it is no, built on the other cores the
 // first time they are wanted; until then the whole ones do.
-Recipe recipes[kMaterials];
+Recipe recipes[kMaterials + 1];
 struct Trimmed {
   VkPipeline used = VK_NULL_HANDLE;
   bool waits = false;  // for its turn to be built
@@ -1271,6 +1280,16 @@ void begin(bool quietly) {
     make(pMesh[i], r), make(pMeshSeen[i], seen(r));
     recipes[i] = r, recipes[i].layout = layout;
   }
+  // Hair in two goes: which layer is to be seen in each sample, then that one
+  // coloured. Not timed on a card yet, so only when asked for.
+  if (hairTwice()) {
+    Recipe coat = recipes[static_cast<int>(Material::Fur)];
+    coat.frag = shader(modern_hair_first_frag), coat.unseen = true;
+    make(pFurFirst, coat);
+    coat.frag = shader(modern_hair_seen_frag), coat.unseen = false, coat.depthWrite = false, coat.same = true;
+    make(pMesh[kFurSeen], coat);
+    recipes[kFurSeen] = coat;
+  }
   Tyra::Platform::Pc::doing("building the shaders: shadows, grass, sky");
   make(pShadow, {meshV, shadowF, true, true, false, VK_CULL_MODE_NONE,
        Recipe::ShadowTarget});
@@ -1380,7 +1399,7 @@ void trimsDone() {
   if (done && !trimming()) shaderCache.keep();
 }
 VkPipeline meshPipe(int material, bool seen, int left) {
-  const VkPipeline whole = (seen ? pMeshSeen : pMesh)[material];
+  const VkPipeline whole = seen ? pMeshSeen[material] : pMesh[material];
   static const bool never = std::getenv("TYRA_PC_WHOLE_SHADERS") != nullptr;
   if (!left || never) return whole;
   const int key = left * 64 + material * 2 + (seen ? 1 : 0);
@@ -1888,6 +1907,11 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
   // `from` is its draw here.
   static std::vector<Job> furs;
   furs.clear();
+  struct Tuft {
+    const Job* job;
+    Push push;
+    Run run;
+  };
   const auto hair = [&] {
     // How many layers each may have, by how big it is in the picture, and then
     // all of them together: when they would cost too much, everybody's layers
@@ -1948,11 +1972,14 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     }
     if (!eye.set && !water)
       for (const Coat& c : coats) counted.hairs += c.dots * c.layers * c.shown * 1e-6F;
+    const bool two = hairTwice() && !eye.set && !water;
+    static std::vector<Tuft> tufts;
+    tufts.clear();
     size_t coat = 0;
     for (const Job& j : furs) {
       const Draw& d = draws[j.from];
       const float length = d.surface >= 0 ? paints[d.surface].s.fur : 0.02F;
-      ready(j.want, j.sets, j.push);
+      if (!two) ready(j.want, j.sets, j.push);
       for (int level = 0; level < 4; level++) {
         const int mesh = level ? d.lod[level - 1].mesh : d.mesh;
         for (const Kept& k : look_.of[j.from].kept[level]) {
@@ -1972,11 +1999,13 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
             q.air[3] = std::fmod(airNow.time * 6.0F, 6.2831853F);
           }
           for (int e = 0; e < 3; e++) q.air[e] = std::clamp(q.air[e], -5.0F, 5.0F);
-          vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(q), &q);
+          if (!two) vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(q), &q);
           const size_t begin = streamUsed;
           for (int i = 0; i <= layers; i++) out[streamUsed] = *k.at, out[streamUsed++].tint[3] = k.shown * c.shown;
-          draw({&m, begin, static_cast<size_t>(layers)});
-          counted.triangles += m.count / 3 * static_cast<size_t>(layers);
+          const Run all_{&m, begin, static_cast<size_t>(layers)};
+          if (two) tufts.push_back({&j, q, all_});
+          else draw(all_);
+          counted.triangles += m.count / 3 * static_cast<size_t>(two ? 2 * layers : layers);
           // One more, for modern_ways.vert: it sets out the tips' layer alone.
           out[streamUsed - 1].tint[0] = -length, out[streamUsed - 1].tint[1] = (10 + q.air[1]) * (d.surface >= 0 && paints[d.surface].s.fine ? 1.0F : -1.0F);
           out[streamUsed - 1].tint[2] = q.air[0], out[streamUsed - 1].tint[3] = q.air[2];
@@ -1984,6 +2013,8 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
         }
       }
     }
+    for (const Tuft& t : tufts) ready(pFurFirst, t.job->sets, t.push), draw(t.run);
+    for (const Tuft& t : tufts) ready(t.job->want, t.job->sets, t.push), draw(t.run);
   };
   // The nearest first, so that the card needn't colour what gets covered; the
   // ground, which lies under everything, last.
@@ -2049,7 +2080,8 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     // Dust lies on land alone, and nearly always in dry weather.
     const bool grows = d.material == Material::Land || d.material == Material::Terrain;
     const bool spotless = worn >= 0 && !(d.material == Material::Leaves && look.leaf >= 0) && !(d.material == Material::Land && look.photographed);
-    const VkPipeline want = cascade >= 0 ? pShadow : meshPipe(static_cast<int>(d.material), eye.set != VK_NULL_HANDLE, leftNow | (grows ? 0 : 64) | (spotless ? 8 : 0) | (d.material == Material::Fur && fine ? 32 : fine ? 0 : 16));
+    const bool twoGoes = d.material == Material::Fur && hairTwice() && !eye.set && !water;
+    const VkPipeline want = cascade >= 0 ? pShadow : meshPipe(twoGoes ? kFurSeen : static_cast<int>(d.material), eye.set != VK_NULL_HANDLE, leftNow | (grows ? 0 : 64) | (spotless ? 8 : 0) | (d.material == Material::Fur && fine ? 32 : fine ? 0 : 16));
     if (d.material == Material::Fur) {
       furs.push_back({want, {sets[0], sets[1]}, p, n, 0});
       continue;

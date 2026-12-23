@@ -326,7 +326,9 @@ validation layers.
   mesh than the body and a `Draw::gone` of some 9 m, and `Draw::lod` for further
   off, since every layer has all its triangles. `Scene::hairs` limits what many
   furry folk close by may cost together; `Draw::dear` gives the one looked at a share of their own, so a crowd never thins them.
-  `TYRA_PC_WHOLE_HAIR=1` draws all layers, to compare. It throws no shadow, isn't
+  `TYRA_PC_WHOLE_HAIR=1` draws all layers, to compare. `TYRA_PC_HAIR_TWICE=1`
+  finds out first which layer is seen where and colours only that; the same
+  picture, but whether it is faster is not known yet. It throws no shadow, isn't
   shown in mirrors, lies flat when wet and is followed by `Scene::steady`. Seen
   in software drawing only, not timed on a card.
   With `Surface::fine`, on this surface and on the skin's, the hairs are thin

@@ -368,7 +368,7 @@ vec3 thinHair(out vec2 at, out float there, out float along, out float melt) {
   at = (cell + 0.5) / vHair.y, along = up / high, melt = smoothstep(0.35, 1.5, wide);
   return vec3(up * (1.0 - 0.45 * gather * rim * rim), h.x, tall);
 }
-#ifdef HAIR
+#if defined(HAIR) && !defined(HAIR_SEEN)
 // Covers so much of the dot: as many of its samples, and each hair others.
 // With one sample for each dot (p.more.x), some dots have it and others not.
 void cover(float there, float own) {
@@ -511,13 +511,20 @@ void main() {
   vec3 hair = vec3(0.0);
 #ifdef HAIR
   float there = 1.0, strand = 0.0, melt = 0.0;
+#ifndef HAIR_SEEN
   gl_SampleMask[0] = -1;
+#endif
 #endif
 #ifdef HAIR
   if (FINE(p.tint)) {
     vec2 root;
     hair = thinHair(root, there, strand, melt);
+#ifndef HAIR_SEEN
     cover(there, fract(hair.y * 7.0 + hair.x * 3.0));
+#endif
+#ifdef HAIR_FIRST
+    return;
+#endif
     // Hairs thinner than a dot: what sets one apart from the next would only flicker.
     hair.y = mix(hair.y, 0.5, melt * 0.85), hair.x = mix(hair.x, sqrt(hair.x), melt * 0.6);
     base = texture(uTex, vUV);
@@ -526,6 +533,9 @@ void main() {
   if (MATERIAL == 10) {
     vec2 root;
     hair = lock(root);
+#ifdef HAIR_FIRST
+    return;
+#endif
     base = mix(textureGrad(uTex, root, dFdx(vUV), dFdy(vUV)), texture(uTex, vUV), 0.35);
     // Dark down between them, light at the tips, no two quite alike.
     base.rgb *= mix(0.66, 1.08, vHair.x) * mix(0.93, 1.06, hair.y);
