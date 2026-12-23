@@ -15,7 +15,7 @@
 
 #pragma once
 
-#if defined(TYRA_PC) && !defined(TYRA_XBOX) && !defined(TYRA_PS3)
+#if defined(TYRA_PC) && !defined(TYRA_XBOX) && !defined(TYRA_PS3) && !defined(TYRA_XBOX360)
 
 namespace Tyra {
 namespace Soak {

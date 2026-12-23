@@ -34,6 +34,13 @@
 typedef u32 ma_uint32;
 struct ma_device {};
 static inline void ma_device_uninit(ma_device*) { TyraPs3::closeSound(); }
+#elif defined(TYRA_XBOX360)
+// So does the Xbox 360 (docs/xbox360-target.md).
+#include "x360_sound.hpp"
+#include <tamtypes.h>
+typedef u32 ma_uint32;
+struct ma_device {};
+static inline void ma_device_uninit(ma_device*) { TyraX360::closeSound(); }
 #else
 #define MA_IMPLEMENTATION
 #include "miniaudio.h"
@@ -263,6 +270,15 @@ bool startDevice() {
   if (!deviceUp) deviceUp = TyraPs3::openSound(ps3Callback);
   return deviceUp;
 }
+#elif defined(TYRA_XBOX360)
+void x360Callback(float* stereo, uint32_t frames) {
+  callback(nullptr, stereo, nullptr, frames);
+}
+
+bool startDevice() {
+  if (!deviceUp) deviceUp = TyraX360::openSound(x360Callback);
+  return deviceUp;
+}
 #else
 bool startDevice() {
   if (deviceUp) return true;
@@ -306,7 +322,7 @@ bool startDevice() {
 }
 #endif
 
-#if !defined(TYRA_XBOX) && !defined(TYRA_PS3)
+#if !defined(TYRA_XBOX) && !defined(TYRA_PS3) && !defined(TYRA_XBOX360)
 // A sound system that never answers must not keep the game from starting: after
 // a few seconds it goes on in silence, and the sound joins in if it still comes.
 void startSound() {
@@ -346,7 +362,7 @@ int audsrv_init() {
   // Xbox: SDL opens the sound chip at once, on this thread. From a thread of its
   // own (startSound) the console never got past its first black frame. The PS3's
   // sound port answers at once too.
-#if defined(TYRA_XBOX) || defined(TYRA_PS3)
+#if defined(TYRA_XBOX) || defined(TYRA_PS3) || defined(TYRA_XBOX360)
   startDevice();
 #else
   startSound();  // no sound card is not an error: the game keeps running
