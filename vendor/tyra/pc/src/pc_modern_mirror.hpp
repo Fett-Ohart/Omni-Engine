@@ -4,7 +4,7 @@
  * doorway to another place is the same with an eye that stands there. This
  * part works out which surfaces get a picture of their own and what each sees;
  * pc_modern_vk.cpp includes it, after its maths and its culling, and draws
- * them before the scene.
+ * them before the scene; so does the PS3's ps3_modern.cpp.
  */
 #pragma once
 
@@ -38,6 +38,7 @@ float over(const float* plane, V3 q) { return plane[0] * q.x + plane[1] * q.y + 
 // The way back of one that only turns and moves.
 M4 back(const float* r) {
   M4 o;
+  o.m[15] = 1;
   for (int c = 0; c < 3; c++)
     for (int k = 0; k < 3; k++) o.m[c * 4 + k] = r[c * 4 + k];
   for (int k = 0; k < 3; k++) o.m[12 + k] = -(r[k] * r[3] + r[4 + k] * r[7] + r[8 + k] * r[11]);
@@ -97,6 +98,7 @@ std::vector<std::pair<V3, V3>> partsOf(const Mesh& m, const std::vector<Vertex>&
 // Swaps the two sides of a plane.
 M4 reflection(const float* p) {
   M4 r;
+  r.m[0] = r.m[5] = r.m[10] = r.m[15] = 1;
   for (int c = 0; c < 4; c++)
     for (int k = 0; k < 3; k++) r.m[c * 4 + k] -= 2 * p[k] * p[c];
   return r;

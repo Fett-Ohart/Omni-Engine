@@ -1,0 +1,31 @@
+// TyraX PS3 target: air and the shade of clouds, worked out for each corner of
+// a mesh, for things and grass alike. After air() and clouded() in
+// vendor/tyra/pc/shaders/modern_common.glsl.
+// What is left of a colour (w) and what the air adds to it: blue hills, a thin
+// mist in low places, fog. kind: y = how thick the fog, z = height of the
+// water, w = clouds.
+float4 airTo(float3 w, float3 eye, float3 sun, float3 sunColor, float4 top, float3 horizon, float4 kind) {
+  float3 d = w - eye;
+  float dist = length(d);
+  float3 dir = d / max(dist, 0.001);
+  float left = exp2(-dist * 0.00115 * (1.0 + 1.6 * kind.w));
+  float3 flat = normalize(float3(dir.x, 0.04, dir.z));
+  float p8 = pow(max(dot(flat, sun), 0.0), 8.0);
+  float3 low = lerp(horizon, top.xyz, 0.235) + sunColor * (0.10 * p8 + 0.25 * pow(p8, 11.0));
+  float3 blue = lerp(low, top.xyz * 0.95 + low * 0.16, 0.80 * (1.0 - kind.w) * top.w);
+  float3 add = blue * (1.0 - left);
+  float high = max(min(w.y, eye.y) - kind.z, 0.0);
+  float mist = (1.0 - exp2(-max(dist - 25.0, 0.0) * 0.0016 * exp2(-high * 0.103))) * 0.6;
+  add = lerp(add, low, mist);
+  left *= 1.0 - mist;
+  float lies = 1.0 - exp2(-kind.y * kind.y * 0.17 * dist * exp2(-high * 0.04));
+  float3 veil = lerp(horizon, top.xyz, 0.15);
+  veil = lerp(veil, dot(veil, float3(0.30, 0.59, 0.11)).xxx, 0.55);
+  return float4(lerp(add, veil, lies), left * (1.0 - lies));
+}
+// Where the sun's light on this spot passed the clouds' height, twice, in the
+// noise of uPatches. drift: xy = how far the light leans, zw = time's way.
+float4 driftTo(float3 w, float4 drift) {
+  float2 at = w.xz + drift.xy * (420.0 - w.y);
+  return float4(at * 0.0000484 + drift.zw * float2(0.010, 0.006), at * 0.000145 + drift.zw * float2(0.014, 0.004));
+}

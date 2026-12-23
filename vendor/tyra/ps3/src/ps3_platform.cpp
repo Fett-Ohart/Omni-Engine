@@ -24,6 +24,7 @@
 
 #include "pc_postfx.hpp"
 #include "ps3_gpu.hpp"
+#include "ps3_spu.hpp"
 
 #include "renderer/core/renderer_core.hpp"
 #include "renderer/core/paths/path1/vif1_queue.hpp"
@@ -317,18 +318,20 @@ void beginFrame(RendererCore*, const Color& clear) {
 // console: there is no other way to read a game's speed from outside.
 void countFrame() {
   static u64 since = sysGetSystemTime(), last = since;
-  static u32 frames = 0, slowest = 0;
+  static u32 frames = 0, slowest = 0, late = 0, later = 0;  // later than 60 and 30 a second allow
   const u64 now = sysGetSystemTime();
   const u32 took = static_cast<u32>(now - last);
   last = now;
   if (took > slowest) slowest = took;
   frames++;
+  late += took > 17500, later += took > 34500;
   if (now - since < 5000000) return;
-  std::printf("TyraX PS3: %.1f frames a second, slowest %.1f ms\n",
+  TyraPs3::Spu::tellReport(frames);
+  std::printf("TyraX PS3: %.1f frames a second, slowest %.1f ms, %u over 1/60 and %u over 1/30 of %u\n",
               frames * 1000000.0 / static_cast<double>(now - since),
-              slowest / 1000.0);
+              slowest / 1000.0, late, later, frames);
   since = now;
-  frames = slowest = 0;
+  frames = slowest = late = later = 0;
 }
 
 void endFrame(RendererCore*) {

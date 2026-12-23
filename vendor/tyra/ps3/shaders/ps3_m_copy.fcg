@@ -1,0 +1,2 @@
+// TyraX PS3 target, the modern look: a picture as it is.
+void main(float2 uv : TEXCOORD0, uniform sampler2D uFrom : TEXUNIT0, out float4 o : COLOR) { o = tex2D(uFrom, uv); }

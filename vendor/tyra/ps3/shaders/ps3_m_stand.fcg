@@ -1,0 +1,44 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): a far tree's flat stand-in
+// (pc_modern_stand.hpp), after farTree() in vendor/tyra/pc/shaders/modern_leaf.glsl.
+// uv: across the card and down; normal: which of its sides is seen, as a number,
+// and the sine and cosine of its own turn.
+#include "ps3_modern.cgh"
+#ifdef SPECIAL
+#include "ps3_modern_special.cgh"
+#endif
+void main(FROM_VERTEX, float4 dot_ : WPOS, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1,
+          uniform sampler2D uPatches : TEXUNIT2, uniform sampler2D uNormal : TEXUNIT3, uniform sampler2D uHash : TEXUNIT6,
+          uniform float4 uYear, out float4 o : COLOR) {
+  float2 size = float2(0.125, 0.5), dx = ddx(uv) * size, dy = ddy(uv) * size;
+  // Between two sides each has its share of the dots.
+  float mixed = tex2Dlod(uHash, float4((floor(dot_.xy) + 0.5) / 256.0, 0.0, 0.0)).x;
+  float side = floor(normal.x + mixed);
+  side -= side > 7.5 ? 8.0 : 0.0;
+  float2 at = (float2(side, 0.0) + saturate(uv)) * size;
+  float4 own = tex2Dlod(uHash, float4((floor(uv * 26.0) + side * 31.0 + 0.5) / 256.0, 0.0, 0.0));
+  float4 k = tex2D(uNormal, at, dx, dy);
+  if (k.w > 0.5 && own.y < uYear.z) {  // fallen: the bare wood is painted below
+    at.y += 0.5;
+    k = tex2D(uNormal, at, dx, dy);
+  }
+  float4 base = tex2D(uTex, at, dx, dy);
+  if (base.w < 0.4) discard;
+  k.xyz = k.xyz * 2.0 - 1.0;
+  float3 n = normalize(float3(k.x * normal.z + k.z * normal.y, k.y + 0.0001, k.z * normal.z - k.x * normal.y)), v = (uEye.xyz - world.xyz) / world.w;
+  float3 albedo = linear_(base.xyz * tint.xyz) * lerp(1.0, lerp(0.85 + 0.3 * own.x, 1.0, uFlat.w * 0.8), k.w);
+  albedo *= lerp(float3(1.0, 1.0, 1.0), float3(1.02, 1.18, 0.80), uYear.x * k.w);
+  float4 place = tex2D(uPatches, world.xz * 0.0012);
+  float3 leaf = lerp(float3(0.78, 0.60, 0.16), float3(0.80, 0.33, 0.12), saturate(place.y * 1.5 - 0.35 + (own.z - 0.5) * 0.35));
+  float turn = saturate(uYear.y * 1.9 - place.x * 0.6 - own.w * 0.35) * k.w;
+  albedo = lerp(albedo, linear_(leaf) * clamp(albedo.y * 5.0, 0.6, 1.4), turn);
+  float open = 1.0;
+#ifdef SPECIAL
+  float day = daylight(world.xyz);
+  open = 0.03 + 0.97 * day;
+  float2 weather = weatherAt(uPatches, world.xyz, n, day);
+  albedo = lerp(albedo, snowColor(uPatches, world.xyz), weather.x) * (1.0 - 0.45 * weather.y);
+#endif
+  float shadow = sunlight(uShadow, uPatches, near, drift, world.w) * open;
+  float3 c = shade(albedo, n, v, shadow, 0.45 * k.w, 0.0, float3(0.0, 0.0, 0.0), open);
+  o = float4(kept(c * air.w + air.xyz), 0.0);
+}

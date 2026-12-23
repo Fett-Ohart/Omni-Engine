@@ -1,0 +1,9 @@
+// TyraX PS3 target, the modern look: a smaller copy of a picture, for the glow. uHow: half a
+// dot of the source across and down, z: 1 = the source is the scene itself.
+#include "ps3_modern_finish.cgh"
+void main(float2 uv : TEXCOORD0, uniform sampler2D uFrom : TEXUNIT0, uniform float4 uHow, out float4 o : COLOR) {
+  float3 a = tex2D(uFrom, uv + uHow.xy).xyz, b = tex2D(uFrom, uv - uHow.xy).xyz;
+  float3 c = tex2D(uFrom, uv + uHow.xy * float2(1.0, -1.0)).xyz, d = tex2D(uFrom, uv + uHow.xy * float2(-1.0, 1.0)).xyz;
+  float3 far = spread(a) + spread(b) + spread(c) + spread(d);
+  o = float4(lerp(a + b + c + d, far, uHow.z) * 0.25, 1.0);
+}

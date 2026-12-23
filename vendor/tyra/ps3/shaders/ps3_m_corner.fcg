@@ -1,0 +1,41 @@
+// TyraX PS3 target, the modern look: vendor/tyra/pc/shaders/modern_corner.frag at half size:
+// how shut in a place is (red). Speckled; ps3_m_soften.fcg smooths it.
+// ps3_m_rays.fcg and ps3_m_beams.fcg write beside it.
+#include "ps3_modern_finish.cgh"
+uniform float4 uSize;  // dots across and down, and one over them
+uniform float4 uLens;  // tan of half the view across and up, near edge, near / far edge
+float3 place(float2 uv, float d) {
+  float z = uLens.z / (d + uLens.w);
+  return float3((uv.x * 2.0 - 1.0) * uLens.x * z, (1.0 - uv.y * 2.0) * uLens.y * z, -z);
+}
+#define TAP(i, cx, sx)                                                           \
+  {                                                                              \
+    float2 way = float2(cx * turned.x - sx * turned.y, cx * turned.y + sx * turned.x); \
+    float2 at = uv + way * (((i) + 0.5) / 12.0) * wide;                          \
+    float q = nearness(uDepth, at);                                              \
+    float3 v = place(at, q) - here;                                              \
+    float far = dot(v, v), in_ = max(1.0 - far * most, 0.0);                     \
+    shut += step(0.00001, q) * in_ * in_ * max(dot(v, n) - low, 0.0) / (sqrt(far) + 0.02); \
+  }
+void main(float2 uv : TEXCOORD0, uniform sampler2D uDepth : TEXUNIT0, out float4 o : COLOR) {
+  float d = nearness(uDepth, uv);
+  // One of sixteen turns, the same in every 4x4 square.
+  float2 cell = floor(frac(uv * uSize.xy * 0.25) * 4.0);
+  float turn = frac(cell.x * 0.4375 * 4.0 + cell.y * 0.625);
+  float3 here = place(uv, d);
+  // The surface's way, from whichever neighbours lie on it too.
+  float2 px = float2(uSize.z, 0.0), py = float2(0.0, uSize.w);
+  float dl = nearness(uDepth, uv - px), dr = nearness(uDepth, uv + px), du = nearness(uDepth, uv - py), dd = nearness(uDepth, uv + py);
+  float3 a = abs(dl - d) < abs(dr - d) ? here - place(uv - px, dl) : place(uv + px, dr) - here;
+  float3 b = abs(du - d) < abs(dd - d) ? place(uv - py, du) - here : here - place(uv + py, dd);
+  float3 n = normalize(cross(a, b));
+  float z = -here.z, reach = clamp(0.40 + z * 0.018, 0.4, 3.5), most = 1.0 / (reach * reach), low = z * 0.003 + 0.012;
+  float2 wide = min(reach / (z * uLens.y) * 0.5, 0.16) * float2(uSize.y * uSize.z, 1.0);
+  float2 turned = float2(cos(turn * 6.2832), sin(turn * 6.2832));
+  float shut = 0.0;
+  TAP(0.0, 1.0, 0.0) TAP(1.0, -0.73737, 0.67549) TAP(2.0, 0.08743, -0.99617) TAP(3.0, 0.60844, 0.79360)
+  TAP(4.0, -0.98471, -0.17418) TAP(5.0, 0.84376, -0.53673) TAP(6.0, -0.25960, 0.96571) TAP(7.0, -0.46091, -0.88745)
+  TAP(8.0, 0.93932, 0.34304) TAP(9.0, -0.92435, 0.38155) TAP(10.0, 0.42385, -0.90573) TAP(11.0, 0.29928, 0.95416)
+  shut = d < 0.00001 ? 1.0 : saturate(1.0 - shut * 0.21667);
+  o = float4(shut, 0.0, 0.0, 0.0);
+}

@@ -316,8 +316,9 @@ a Mac) finds any command, object or window by name.
   install.
 - [The PS3 target (experiment)](ps3-target.md) — the same engine built for the
   PlayStation 3 with the open-source PSL1GHT kit (never Sony's SDK): what runs
-  in RPCS3 today, how to build a game for it, and what is different on that
-  console (byte order, hardware addresses, memory).
+  in RPCS3 today, how to build a game for it, the Modern look, work for the
+  SPUs, and what is different on that console (byte order, hardware addresses,
+  memory).
 - [The Xbox 360 target (experiment)](xbox360-target.md) — the same engine built
   for the Xbox 360 with the open-source xsdk kit (never Microsoft's SDK): what
   runs in Xenia today, how to build a game for it, and what is different there.

@@ -1,0 +1,12 @@
+// TyraX PS3 target, the modern look: what the passes over the finished picture
+// share (ps3_modern_finish.hpp).
+// The other way round from kept() in ps3_modern.cgh.
+float3 spread(float3 c) {
+  c = min(c * c, 0.994);
+  return c / (1.0 - c);
+}
+// near edge / distance, 0 for the sky. The depth picture is read as a colour
+// picture: its 24 bits are alpha, red and green.
+float nearness(sampler2D depth, float2 uv) {
+  return dot(1.0 - tex2D(depth, uv).wxy, float3(0.99609381, 0.0038909914, 0.000015199185));
+}
