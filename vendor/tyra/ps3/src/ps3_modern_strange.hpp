@@ -118,25 +118,25 @@ void drawStrange(V3 forward, V3 right, V3 up, float tanX, float tanY) {
     std::vector<Piece> pieces;
   };
   static std::vector<Piece>* making;
+  const V3 across{right.x / tanX, right.y / tanX, right.z / tanX}, upward{up.x / tanY, up.y / tanY, up.z / tanY};
+  const auto seenAt = [&](V3 w, float* at) { at[0] = dot(w, across), at[1] = dot(w, upward), at[3] = dot(w, forward); };
   const auto corner = [&](V3 w, const float* first, const float* second) {
     Corner c;
-    const float ahead = dot(w, forward);
-    c.at[0] = dot(w, right) / tanX, c.at[1] = dot(w, up) / tanY, c.at[2] = ahead * 0.99999F, c.at[3] = ahead;
+    seenAt(w, c.at), c.at[2] = c.at[3] * 0.99999F;
     c.way[0] = w.x, c.way[1] = w.y, c.way[2] = w.z, c.way[3] = 0;
     std::memcpy(c.first, first, 16), std::memcpy(c.second, second, 16);
     return c;
   };
   // A piece small enough to be flat, unless it lies outside of the picture.
   const auto piece = [&](const V3 (&w)[4], const float* first, const float* second) {
-    Corner c[4];
-    int out[5] = {};
-    for (int k = 0; k < 4; k++) {
-      c[k] = corner(w[k], first, second);
-      const float* a = c[k].at;
-      out[0] += a[0] > a[3], out[1] += a[0] < -a[3], out[2] += a[1] > a[3], out[3] += a[1] < -a[3], out[4] += a[3] < 0.02F;
+    float a[4][4];
+    for (int k = 0; k < 4; k++)
+      if (seenAt(w[k], a[k]); a[k][3] < 0.02F) return;
+    for (int side = 0; side < 2; side++) {
+      const auto past = [&](float way) { return a[0][side] * way > a[0][3] && a[1][side] * way > a[1][3] && a[2][side] * way > a[2][3] && a[3][side] * way > a[3][3]; };
+      if (past(1) || past(-1)) return;
     }
-    if (out[0] == 4 || out[1] == 4 || out[2] == 4 || out[3] == 4 || out[4]) return;
-    corners.insert(corners.end(), c, c + 4);
+    for (int k = 0; k < 4; k++) corners.push_back(corner(w[k], first, second));
   };
   const auto draw = [&](FragmentKind kind) {
     if (corners.empty()) return;

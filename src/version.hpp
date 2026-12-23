@@ -5621,7 +5621,9 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 41
-#define TYRAX_VERSION_PATCH 0
+#define TYRAX_VERSION_PATCH 1
+// 2.41.1 (Omni): less work for the processor in the Modern path, on Xbox 360 most of
+// all. No format change.
 // 2.41.0 (Omni): the Modern path on PS3 draws simpler shapes with the corners of the
 // shape they came from. No format change.
 // 2.40.1 (Omni): quicker arithmetic on Xbox 360, and the sea of the Modern path shared

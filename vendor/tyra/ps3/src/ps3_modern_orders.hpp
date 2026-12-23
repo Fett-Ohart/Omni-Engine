@@ -40,7 +40,6 @@ struct Shut {
   float reach, how;
 };
 std::vector<Shut> shut;
-std::vector<u8> inTheDark;  // for each draw
 float lampDusk = 0;  // how far lamps shine outside the dark, 0..1
 bool reachesDark(const Draw& d) {
   if (shut.empty() || d.mesh < 0 || d.instances < 0 || d.material == Material::Haze || d.material == Material::Water || d.material == Material::Stream) return false;
@@ -55,10 +54,28 @@ bool reachesDark(const Draw& d) {
     return false;
   };
   if (g.radius >= 0 && !touches(g.centre, g.radius + (m.radius + std::sqrt(dot(m.centre, m.centre))) * g.biggest * grow)) return false;
-  for (const Instance& at : g.list)
-    if (touches(placed(at, m.centre), m.radius * sizeOf(at) * grow)) return true;
+  const float reach = (m.radius + std::sqrt(dot(m.centre, m.centre))) * grow;
+  for (size_t n = 0; n < g.list.size(); n++) {
+    if (n % kFlock == 0 && !g.flocks.empty() && !touches(g.flocks[n / kFlock].centre, g.flocks[n / kFlock].radius + reach * g.flocks[n / kFlock].biggest)) {
+      n += kFlock - 1;
+      continue;
+    }
+    if (const Instance& at = g.list[n]; touches(placed(at, m.centre), m.radius * sizeOf(at) * grow)) return true;
+  }
   return false;
 }
+// Asked of a draw the first time it matters: most of them no view shows.
+class InTheDark {
+  mutable std::vector<u8> known;  // 0: no, 1: yes, 2: not asked yet
+
+ public:
+  void begin(size_t many) { known.assign(many, shut.empty() ? 0 : 2); }
+  bool operator[](size_t n) const {
+    if (known[n] == 2) known[n] = reachesDark(draws[n]);
+    return known[n];
+  }
+};
+InTheDark inTheDark;  // for each draw
 void markDark(const Scene& sc, V3 eye) {
   shut.clear();
   std::vector<std::pair<float, size_t>> near;
@@ -71,7 +88,6 @@ void markDark(const Scene& sc, V3 eye) {
     const float* d = &sc.dark[near[k].second];
     shut.push_back({{d[0], d[1], d[2]}, std::max(d[3], 0.01F), std::min(d[4], 1.0F)});
   }
-  inTheDark.assign(draws.size(), 0);
-  for (size_t k = 0; k < draws.size() && !shut.empty(); k++) inTheDark[k] = reachesDark(draws[k]);
+  inTheDark.begin(draws.size());
 }
 bool lampsReach(size_t draw);  // whether this draw asks for the lamps around it
