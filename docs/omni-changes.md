@@ -121,6 +121,7 @@ that only touch the PS2 side are offered back upstream.
 | 111 | 2.32.0: the Modern look on PS3 (experiment, RPCS3 only): `ps3_modern*`, shaders `ps3_m*`; the SPUs work out grass and joints (`ps3_spu.*`, `spu/`), C++ threads (`ps3_threads.cpp`), `tools/ps3/run-shader.py`. For PC too: `Crowd::add`, simpler shapes written to files (`TYRA_PC_SIMPLER`), and water without colours of its own is no longer taken for a fish's shade | PS3 target, PC target |
 | 109 | Editor: *Tools > Story Map* (`src/story*.cpp`, `src/boxmap.cpp`); the map of *Tools > Conversations* uses the same boxes | Editor |
 | 110 | Modern path: soaked and parched land (`Scene::mud`, `Scene::parched`), and mud, soot and blood joint by joint on people (`addSkin`, `Draw::dirty`); off unless a game asks | PC target |
+| 114 | Modern path: `Surface::fine`, hair as thin as an animal's (`modern_hair.frag`; what it shares with `modern_mesh.frag` is in `modern_mesh.glsl` now), off unless a game asks | PC target |
 
 ## Platform rule
 

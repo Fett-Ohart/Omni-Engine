@@ -109,6 +109,12 @@ struct Surface {
    * seen through; one with u 0 just glows, like a lantern in the same mesh. */
   float room = 0.0F;
   float fur = 0.0F;  // Material::Fur only: metres from the skin to the tips
+  /** Material::Fur, and the skin below it: thin hairs, 2.3 mm apart, as an animal seen close up
+   * has them, instead of broad painted locks. The corners' red must then be the
+   * same all over each patch of the picture, or the hairs are pulled out of
+   * shape; green and blue say which way they lie on the standing body: to the
+   * left and ahead, 0.5 = neither, and down is what is left of a length of 1. */
+  bool fine = false;
 };
 
 /** A flat card for one particle: smoke, a spark, a drop. Put it in instances
