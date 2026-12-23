@@ -1,0 +1,13 @@
+// TyraX PS3 target, the modern look: rings where rain falls on water and puddles,
+// after rainRings() in vendor/tyra/pc/shaders/modern_common.glsl. The PC works
+// them out for every dot; here 32 steps of a square of them lie in one picture
+// (src/ps3_modern_rain.hpp), looked at in three sizes that run at their own pace.
+uniform float4 uRainStep;   // where the first two are in the picture
+uniform float4 uRainStep3;  // xy: where the third is, z: how much it rains
+float2 rainRings(sampler2D sheet, float2 q, float away) {
+  const float2 part = float2(0.125, 0.25);
+  float2 a = tex2Dlod(sheet, float4((frac(q * 0.475) + uRainStep.xy) * part, 0.0, 0.0)).xy;
+  float2 b = tex2Dlod(sheet, float4((frac(q * 0.650 + 0.43) + uRainStep.zw) * part, 0.0, 0.0)).xy;
+  float2 c = tex2Dlod(sheet, float4((frac(q * 0.825 + 0.85) + uRainStep3.xy) * part, 0.0, 0.0)).xy;
+  return (a + b + c - 1.50588) * (1.1 * uRainStep3.z * smoothstep(34.0, 6.0, away));
+}

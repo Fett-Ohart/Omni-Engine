@@ -10,6 +10,7 @@ constexpr float kRingSteep = 1.2F;  // the picture holds slopes from minus half 
 void passRings(const Scene& sc) {
   static Ripples rings;
   static bool told_ = false;
+  if (rainTurned) told_ = false;
   rings.pass(sc.time, sc.player, sc.stirs, sc.shore);
   constexpr int side = Ripples::kSide;
   const bool moves = rings.out[3] > 0 && rings.out.size() > 4;

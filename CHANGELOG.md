@@ -18,6 +18,7 @@ under it as that release's notes, and the release's own page carries the date.
 - **No more white patch over far water.** In a Modern game on PC with smoothed edges, a single dot at the far rim of a river could shine without limit and white out a part of the picture.
 - **Snow melts to the last bit.** In a Modern game on PC the last patches of snow shrink away as `Scene::snow` goes to 0, and the first ones grow from nothing. Before, about a tenth of the ground stayed white until the very end and then changed at once.
 - **PS3: fire, lightning and mist.** Moving pictures on cards (`Card::Sheet`), bolts of light (`Card::Beam`) and veils that drift with the wind (`Card::Wisp`) show on PS3 too; before, they were left out. The walking sample shows all three with `WANDER_CARDS=1`.
+- **PS3: storms.** The dark, torn ceiling of clouds with the gap that light falls through (`Scene::storm`, `gap`), lightning inside it (`flash`), and rings where rain falls on water, the sea and puddles (`rain`) show on PS3 too. Dry days cost what they did. `WANDER_STORM=1,1,0,0.5` shows it.
 
 ## 2.36.2
 

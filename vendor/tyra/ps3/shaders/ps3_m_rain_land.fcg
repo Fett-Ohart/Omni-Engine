@@ -1,0 +1,4 @@
+// TyraX PS3 target, the modern look: land while it rains (Scene::rain).
+#define RAIN
+#define SPECIAL
+#include "ps3_m_land.fcg"
