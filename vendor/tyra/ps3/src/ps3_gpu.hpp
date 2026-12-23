@@ -75,16 +75,15 @@ void* streamAt(u32 offset);
  * apart. nullptr when both are full. */
 void* room(u32 bytes, u32* offset, bool main = false);
 void freeRoom(void* memory);
-/** Gives back all but the first `bytes`, where that is possible (main memory). */
-void trimRoom(void* memory, u32 bytes);
 inline u32 placeOf(u32 offset) { return offset & 0x7fffffffU; }
 inline u32 locationOf(u32 offset) {
   return offset >> 31 ? GCM_LOCATION_CELL : GCM_LOCATION_RSX;
 }
 /** What the main processor is at, for whoever looks for a hang. */
 inline const char* volatile doingNow = "";
-/** Megabytes given out by room() and makeTexture() from each. */
-void roomUsed(float* card, float* main);
+/** Megabytes given out by room() and makeTexture() from each, and how much main
+ * memory is held for it. */
+void roomUsed(float* card, float* main, float* held = nullptr);
 
 /** A vertex + fragment program pair (rsx-cgc's .vpo and .fpo, linked in). */
 struct Program {

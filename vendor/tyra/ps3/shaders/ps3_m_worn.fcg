@@ -1,0 +1,3 @@
+// TyraX PS3 target, the modern look: somebody muddy or wet.
+#define WORN
+#include "ps3_m_special.fcg"

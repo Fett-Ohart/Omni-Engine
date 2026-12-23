@@ -34,6 +34,21 @@ int main(){
   std::once_flag o; int c=0; for(int i=0;i<3;i++)std::call_once(o,[&]{c++;}); printf("T once %d\n",c);
   std::shared_mutex sm; {std::shared_lock a(sm);} {std::unique_lock b(sm);} std::recursive_mutex r; r.lock();r.lock();r.unlock();r.unlock();
   double a=T(); for(int i=0;i<100000;i++){m.lock();m.unlock();} printf("T lock %.0f ns\n",(T()-a)*1e4);
+  {  // memory: large pieces have pages of their own (src/ps3_large.cpp)
+    std::atomic<int> wrong{0}; std::vector<std::thread> users;
+    for(int i=0;i<4;i++) users.emplace_back([&,i]{ unsigned r=i+1; struct P{unsigned* p=nullptr; size_t n=0; unsigned v=0;}; P have[8];
+      for(int k=0;k<600;k++){ P& h=have[(r=r*1103515245U+12345U)>>16&7]; const size_t n=((r>>8)%5?(r>>4)%3000:(r>>4)%1500000)/4+1; const bool grow=h.p&&(r>>20&1);
+        for(size_t j=0;j<h.n;j+=97) if(h.p[j]!=h.v+j) wrong++;
+        if(grow){ h.p=static_cast<unsigned*>(std::realloc(h.p,n*4)); for(size_t j=0;j<std::min(n,h.n);j+=97) if(h.p[j]!=h.v+j) wrong++; }
+        else { std::free(h.p); h.p=static_cast<unsigned*>(k%3?std::malloc(n*4):std::calloc(n,4)); if(k%3==0) for(size_t j=0;j<n;j+=97) if(h.p[j]) wrong++; }
+        if(!h.p){ wrong++; h.n=0; continue; } h.n=n; h.v=r; for(size_t j=0;j<n;j++) h.p[j]=h.v+j; }
+      for(P& h:have) std::free(h.p); });
+    for(auto& u:users) u.join(); printf("T memory: %d wrong want 0\n",(int)wrong);
+    std::vector<void*> big, small; size_t mb=0;
+    while(void* p=std::malloc(3<<20)){ big.push_back(p), mb+=3; for(int k=0;k<4;k++) small.push_back(std::malloc(1000)); }
+    for(void* p:big) std::free(p); void* whole=std::malloc((mb-6)<<20); printf("T memory: %d MB in pieces of 3, then %d MB in one: %s\n",(int)mb,(int)mb-6,whole?"yes":"no");
+    std::free(whole); for(void* p:small) std::free(p);
+  }
   namespace fs=std::filesystem; std::error_code e;
   std::string at="/app_home/tree"; fs::create_directories(at+"/a/b",e); printf("T mkdirs %s\n",e.message().c_str());
   std::ofstream(at+"/a/x.txt")<<"hello"; printf("T size %d exists %d\n",(int)fs::file_size(at+"/a/x.txt",e),(int)fs::exists(at+"/a/x.txt",e));

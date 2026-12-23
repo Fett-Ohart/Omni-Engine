@@ -2,9 +2,11 @@
 // and with a picture of its own (uMirrorAt) what stands over it.
 #include "ps3_modern.cgh"
 #include "ps3_modern_mirror.cgh"
-void main(FROM_VERTEX, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D uPatches : TEXUNIT2,
+#include "ps3_modern_alive.cgh"
+void main(FROM_VERTEX, uniform sampler2D uRingSheet : TEXUNIT0, uniform float4 uRings, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D uPatches : TEXUNIT2,
           uniform sampler2D uGround : TEXUNIT5, uniform sampler2D uWaves : TEXUNIT3, uniform sampler2D uMirror : TEXUNIT4,
           uniform float4 uWorld, uniform float4 uAround,
+          uniform float4 uOwn, uniform float4 uGlows,  // Scene::other: the water's colour, and of the light that lives in it
           uniform float4 uMirrorAt,  // the height it is for, how near that, how rough the water is
           out float4 o : COLOR) {
   float2 q = world.xz;
@@ -12,6 +14,9 @@ void main(FROM_VERTEX, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D u
   float2 flow = float2(t * 0.15, t * 0.7);
   float2 a = tex2D(uWaves, (q * 0.55 + flow) * 0.0156).xy - 0.5, b = tex2D(uWaves, (q * 1.7 - flow * 0.8) * 0.0156).xy - 0.5;
   float2 lean = (a * 0.55 + b * 0.85) * uWorld.w / (1.0 + world.w * 0.02);
+  // Rings (ps3_modern_rings.hpp): their slopes.
+  float2 rings = (tex2D(uRingSheet, q * uRings.x + uRings.yz).xy - 0.50196) * uRings.w;
+  lean += rings;
   float3 n = normalize(float3(-lean.x, 1.0, -lean.y)), v = (uEye.xyz - world.xyz) / world.w;
   float depth = max(world.y - tex2D(uGround, (q + uWorld.y) * uWorld.x).x, 0.0);
   float2 off = abs(q - uAround.xy);  // past the ground picture the mesh says how deep it is
@@ -19,6 +24,7 @@ void main(FROM_VERTEX, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D u
   float shadow = sunlight(uShadow, uPatches, near, drift, world.w);
   float sunny = 0.75 * shadow * min(uSunColor.y * 0.5, 1.0);
   float3 body = lerp(float3(0.10, 0.42, 0.40), float3(0.02, 0.13, 0.19), smoothstep(0.2, 2.2, depth));
+  body = lerp(body, uOwn.xyz * lerp(2.6, 1.0, smoothstep(0.2, 2.6, depth)), uOwn.w);
   body *= lerp(0.05, 0.45, uSun.w) + sunny;
   float3 r = reflect(-v, n);
   r.y = abs(r.y);
@@ -28,7 +34,8 @@ void main(FROM_VERTEX, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D u
   float3 seen = (mirrored(uMirror, at) * 3.0 + (mirrored(uMirror, at - more) + mirrored(uMirror, at + more)) * 2.0 +
                  mirrored(uMirror, at - 2.0 * more) + mirrored(uMirror, at + 2.0 * more)) / 9.0;
   // Clearer than real water, which shows little from above.
-  float f = lerp(0.03 + 0.97 * pow(away, 5.0), 0.06 + 0.94 * pow(away, 3.2), has);
+  float f = lerp(0.03 + 0.97 * pow(away, 5.0), 0.06 + 0.94 * pow(away, 3.2), has) * (1.0 - 0.55 * uOwn.w);
+  body += uGlows.xyz * (uGlows.w * smoothstep(0.15, 1.6, depth) * lives(uPatches, q + n.xz * 2.2, flow, rings, world.w));
   float3 c = lerp(body, lerp(skyAt(r), seen, has), f);
   c += uSunColor.xyz * (pow(max(dot(r, uSun.xyz), 0.0), 350.0) * 3.0 * shadow) + lamps * 0.05;
   float foam = smoothstep(0.42, 0.05, depth + (tex2D(uPatches, (q * 2.2 + flow) * 0.0156).x - 0.5) * 0.45);

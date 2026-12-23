@@ -24,7 +24,14 @@ namespace Modern {
 
 class HidePicture {
  public:
+#ifdef TYRA_PS3
+  // Smaller there, and asked from the next level on: an SPU has room for that.
+  static constexpr int kW = 160, kH = 90;
+  static constexpr size_t kFirst = 1;
+#else
   static constexpr int kW = 256, kH = 144;
+  static constexpr size_t kFirst = 0;
+#endif
 
   // viewProj is column-major; w of a point is how far in front it lies.
   void begin(const float viewProj[16]) {
@@ -39,7 +46,8 @@ class HidePicture {
   }
 
   // rows: the top three rows of the model matrix, as in Instance.
-  void add(const std::vector<float>& points, const std::vector<uint32_t>& corners, const float rows[12]) {
+  template <class Points, class Corners>
+  void add(const Points& points, const Corners& corners, const float rows[12]) {
     moved.resize(points.size() / 3);
     for (size_t k = 0; k < moved.size(); k++) moved[k] = project(rows, &points[k * 3]);
     for (size_t k = 0; k + 2 < corners.size(); k += 3) triangle(moved[corners[k]], moved[corners[k + 1]], moved[corners[k + 2]]);
@@ -84,7 +92,7 @@ class HidePicture {
     int l = std::max(static_cast<int>(std::floor(x0 - 1)), 0), r = std::min(static_cast<int>(std::floor(std::min(x1, 1e6F) + 1)), kW - 1);
     int t = std::max(static_cast<int>(std::floor(y0 - 1)), 0), b = std::min(static_cast<int>(std::floor(std::min(y1, 1e6F) + 1)), kH - 1);
     size_t level = 0;
-    while (level + 1 < levels.size() && (r - l > 3 || b - t > 3)) l >>= 1, r >>= 1, t >>= 1, b >>= 1, level++;
+    while (level + 1 < levels.size() && (level < kFirst || r - l > 3 || b - t > 3)) l >>= 1, r >>= 1, t >>= 1, b >>= 1, level++;
     const float mine = 1.002F / close;
     const Level& a = levels[level];
     for (int y = t; y <= b; y++)
@@ -94,6 +102,7 @@ class HidePicture {
   }
 
   float at(int x, int y) const { return levels[0].near[static_cast<size_t>(y) * kW + x]; }  // 1 / distance, 0 = open
+  float* level(size_t l) { return levels[l].near.data(); }  // for whoever has drawn it elsewhere
   size_t triangles = 0;  // drawn into this picture
 
  private:

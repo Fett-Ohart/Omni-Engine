@@ -1,0 +1,37 @@
+// TyraX PS3 target, the modern look: vendor/tyra/pc/shaders/modern_tone.frag, blurred(): the
+// picture as through a wide open lens. Each spot is spread over a disc: 12 looks
+// here, 28 there.
+#include "ps3_modern.cgh"
+#include "ps3_modern_finish.cgh"
+uniform float4 uLens;  // what is sharp (as nearness), blur of the rest, the disc's half width and height
+float vague(float d) { return min(abs(1.0 - d / uLens.x), 1.0) * uLens.y; }
+void tap(sampler2D picture, sampler2D depth, float2 uv, float3 to, float4 turn, float d, float mine, inout float3 sum, inout float all) {
+  float2 at = saturate(uv + float2(dot(to.xy, turn.xy), dot(to.xy, turn.zw)) * uLens.zw);
+  float q = nearness(depth, at), other = vague(q);
+  // What is behind doesn't spill over what is sharp in front of it.
+  other = lerp(other, min(other, mine), step(q, d));
+  float w = smoothstep(to.z - 0.12, to.z + 0.12, other);
+  sum += min(spread(tex2D(picture, at).xyz), 12.0) * w;
+  all += w;
+}
+void main(float2 uv : TEXCOORD0, float4 dot_ : WPOS, uniform sampler2D uPicture : TEXUNIT0, uniform sampler2D uDepth : TEXUNIT1, out float4 o : COLOR) {
+  float4 seen = tex2D(uPicture, uv);
+  float d = nearness(uDepth, uv), mine = vague(d), all = 1.0;
+  float3 sum = spread(seen.xyz);
+  float a = frac(sin(dot(floor(dot_.xy), float2(12.9898, 78.233))) * 437.585453) * 6.2832;
+  float4 turn = float4(cos(a), -sin(a), sin(a), cos(a));
+  tap(uPicture, uDepth, uv, float3(0.2041, 0.0000, 0.2041), turn, d, mine, sum, all);
+  tap(uPicture, uDepth, uv, float3(-0.2607, 0.2388, 0.3536), turn, d, mine, sum, all);
+  tap(uPicture, uDepth, uv, float3(0.0399, -0.4547, 0.4564), turn, d, mine, sum, all);
+  tap(uPicture, uDepth, uv, float3(0.3286, 0.4286, 0.5401), turn, d, mine, sum, all);
+  tap(uPicture, uDepth, uv, float3(-0.6030, -0.1067, 0.6124), turn, d, mine, sum, all);
+  tap(uPicture, uDepth, uv, float3(0.5712, -0.3634, 0.6770), turn, d, mine, sum, all);
+  tap(uPicture, uDepth, uv, float3(-0.1910, 0.7108, 0.7360), turn, d, mine, sum, all);
+  tap(uPicture, uDepth, uv, float3(-0.3644, -0.7016, 0.7906), turn, d, mine, sum, all);
+  tap(uPicture, uDepth, uv, float3(0.7906, 0.2887, 0.8416), turn, d, mine, sum, all);
+  tap(uPicture, uDepth, uv, float3(-0.8224, 0.3395, 0.8898), turn, d, mine, sum, all);
+  tap(uPicture, uDepth, uv, float3(0.3964, -0.8472, 0.9354), turn, d, mine, sum, all);
+  tap(uPicture, uDepth, uv, float3(0.2930, 0.9341, 0.9789), turn, d, mine, sum, all);
+  // No outlines where it is soft.
+  o = float4(kept(sum / all), seen.w * (1.0 - min(mine * 3.0, 1.0)));
+}

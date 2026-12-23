@@ -14,12 +14,21 @@ float3 bumped(float3 n, float3 w, float2 uv, sampler2D bumps, float much) {
   k.xy *= much * rsqrt(big);
   return normalize(lerp(normalize(t * k.x - u * k.y + n * k.z), n, uFlat.w * 0.6));
 }
+#ifdef ROUND
+#define ROUND_TOO , uRoundSharp, uRoundSoft, world.xyz
+float3 shine(float3 albedo, float3 n, float3 v, float shadow, float rough, float metal, float3 lamps, float open, sampler2D sharp, sampler2D soft, float3 w) {
+#else
+#define ROUND_TOO
 float3 shine(float3 albedo, float3 n, float3 v, float shadow, float rough, float metal, float3 lamps, float open) {
+#endif
   float3 h = normalize(v + uSun.xyz);
   float k = max(rough * rough, 0.02), nh = saturate(dot(n, h)), q = nh * nh * (k * k - 1.0) + 1.0;
   float glint = min(k * k / (3.1416 * q * q), 40.0) * saturate(dot(n, uSun.xyz)) * shadow;
   float3 r = reflect(-v, n), f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metal);
   float3 f = f0 + (max(float3(1.0 - rough, 1.0 - rough, 1.0 - rough), f0) - f0) * pow(1.0 - saturate(dot(n, v)), 5.0);
   float3 seen = lerp(uLow.xyz * 1.4, skyAt(float3(r.x, abs(r.y), r.z)), smoothstep(-0.25 - rough, 0.15 + rough, r.y)) * open;
+#ifdef ROUND
+  seen = around(sharp, soft, w, r, rough, seen);
+#endif
   return f * (uSunColor.xyz * glint + seen * lerp(0.55, 1.0, metal) + lamps * (1.0 - rough)) * step(rough, 0.97);
 }

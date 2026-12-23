@@ -1,0 +1,10 @@
+// TyraX PS3 target, the modern look: light that lives in the water of another world
+// (Scene::other). It drifts below in threads and clouds, and flares where rings and
+// swimmers stir it.
+float lives(sampler2D p, float2 under, float2 flow, float2 rings, float away) {
+  float wide = tex2D(p, (under * 0.55 + flow * 0.15) * 0.0156).x;
+  float threads = 1.0 - abs(tex2D(p, (under * 1.7 - flow * 0.2 + wide * 2.0) * 0.0156).x * 2.0 - 1.0);
+  float much = smoothstep(0.40, 0.75, wide) * 0.55 + smoothstep(0.80, 0.98, threads) * smoothstep(0.30, 0.60, wide);
+  much = lerp(much, 0.30 * smoothstep(0.22, 0.26, much) + 0.70 * smoothstep(0.62, 0.68, much), uFlat.w);
+  return 0.10 + much + min(length(rings) * 2.5, 1.6) * smoothstep(24.0, 10.0, away);
+}

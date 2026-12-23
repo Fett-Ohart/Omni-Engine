@@ -1,0 +1,23 @@
+// TyraX PS3 target, the modern look: eyes that get used to the light, eyes() of
+// pc_modern_vk.cpp. Red: the light they are used to, green: the light there is, both in
+// doublings; blue: how much brighter to show the picture. Kept in a picture of its own, so
+// that the processor never waits for the chip.
+#include "ps3_modern_finish.cgh"
+uniform float4 uHow;  // part of the way to more light and to less; 1 = begin anew; how strongly
+#define LOOK(x, y)                                                                      \
+  {                                                                                     \
+    float2 off = float2(x, y);                                                          \
+    float k = 1.2 - 2.0 * dot(off, off);                                                \
+    float light = dot(tex2D(uSmall, off + 0.5).xyz, float3(0.30, 0.59, 0.11));          \
+    sum += k * log2(clamp(light, 0.004, 4.0));                                          \
+    all += k;                                                                           \
+  }
+#define ROW(y) LOOK(-0.4167, y) LOOK(-0.25, y) LOOK(-0.0833, y) LOOK(0.0833, y) LOOK(0.25, y) LOOK(0.4167, y)
+void main(uniform sampler2D uSmall : TEXUNIT0, uniform sampler2D uWas : TEXUNIT1, out float4 o : COLOR) {
+  float sum = 0.0, all = 0.0;
+  ROW(-0.375) ROW(-0.125) ROW(0.125) ROW(0.375)
+  float now = sum / all, used = tex2D(uWas, float2(0.5, 0.5)).x;
+  used = uHow.z > 0.5 ? now : used + (now - used) * (now > used ? uHow.x : uHow.y);  // whatever the picture held at first
+  float off = now - used, felt = off > 0.0 ? max(off - 0.35, 0.0) : min(off + 0.35, 0.0);
+  o = float4(used, now, exp2(clamp(felt * 0.55 * uHow.w, -1.1, 0.95)), 1.0);
+}

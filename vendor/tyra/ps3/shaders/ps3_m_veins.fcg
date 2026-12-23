@@ -1,0 +1,15 @@
+// TyraX PS3 target, the modern look (ps3_modern_strange.cgh): bands of another colour through
+// the sky, folded into each other like marble.
+#include "ps3_modern_strange.cgh"
+#include "ps3_modern_cover.cgh"
+uniform float4 uVeins;  // their colour, w: how many
+uniform float4 uMid;    // w: how much is left of the usual clouds
+void main(FROM_SKY, out float4 o : COLOR) {
+  float3 d = normalize(way);
+  float2 u = d.xz / (max(d.y, 0.0) + 0.55) * 1.7;
+  float2 bent = float2(fbm(uPatches, u * 0.8 + uTop.w * 0.0015), fbm(uPatches, u * 0.8 + 17.0));
+  float bands = 0.5 + 0.5 * sin(fbm(uPatches, u * float2(0.9, 1.5) + bent * 2.6) * 13.0 + u.x * 1.6);
+  bands = lerp(smoothstep(0.35, 0.95, bands), 0.55 * smoothstep(0.52, 0.56, bands) + 0.45 * smoothstep(0.82, 0.86, bands), uFlat.w * 0.7);
+  float lit, cover = usualClouds(uPatches, d, uCloud.w, lit);
+  o = float4(kept(uVeins.xyz), bands * uVeins.w * smoothstep(0.02, 0.30, d.y) * (1.0 - 0.9 * uMid.w * drawnCover(cover, uFlat.w)));
+}

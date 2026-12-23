@@ -7,6 +7,7 @@
 void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1,
           uniform sampler2D uPatches : TEXUNIT2, uniform sampler2D uHash : TEXUNIT6,
           uniform float4 uYear,
+          uniform float4 uGrove, uniform float4 uGrove2, uniform float4 uGrove3,  // Scene::other: colours of leaves; w of the first: how many trees
           uniform float4 uClear,  // from the eye to the player, and how wide a way to keep free (Scene::clearView)
           out float4 o : COLOR) {
   float2 card = floor(uv);
@@ -16,15 +17,14 @@ void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uSha
   float3 n = normalize(normal), v = (uEye.xyz - world.xyz) / world.w;
   // Leaves between the eye and the player, or right before the eye, go one by
   // one; the PC thins them out dot by dot.
-  float3 at = world.xyz - uEye.xyz;
-  float along = dot(at, uClear.xyz) / max(dot(uClear.xyz, uClear.xyz), 0.01);
-  float beside = length(at - uClear.xyz * along) / max(uClear.w * max(along, 0.05), 0.0001);
-  float hides = smoothstep(1.1, 0.8, beside) * smoothstep(0.95, 0.80, along) * step(0.0, along);
-  hides = max(hides, smoothstep(1.0, 0.5, world.w) * step(along, 1.0)) * step(0.001, uClear.w);
-  if (own.z > 1.0 - 0.94 * hides) discard;
+  if (own.z > 1.0 - 0.94 * inTheWay(world, uClear)) discard;
   float3 albedo = linear_(tint.xyz) * lerp(0.85 + 0.3 * one, 1.0, uFlat.w * 0.8);
   albedo *= lerp(float3(1.0, 1.0, 1.0), float3(1.02, 1.18, 0.80), uYear.x);
   float4 place = tex2D(uPatches, world.xz * 0.0012);
+  // Another world's: groves of one colour, a tree of another among them, and some stay green.
+  float tree = tex2D(uPatches, world.xz * 0.00133 + 0.484).y, pick = tex2D(uPatches, world.xz * 0.000328 + 0.078).y * 1.5 + (tree - 0.5) * 0.9 - 0.25;
+  float3 strange = lerp(lerp(uGrove.xyz, uGrove2.xyz, smoothstep(0.36, 0.42, pick)), uGrove3.xyz, smoothstep(0.62, 0.68, pick)) * (0.88 + 0.24 * own.z);
+  albedo = lerp(albedo, strange * clamp(dot(albedo, float3(0.25, 0.65, 0.10)) / 0.16, 0.55, 1.5), smoothstep(0.0, 0.04, tree - lerp(0.80, 0.14, uGrove.w)) * step(0.001, uGrove.w));
   float3 leaf = lerp(float3(0.78, 0.60, 0.16), float3(0.80, 0.33, 0.12), saturate(place.y * 1.5 - 0.35 + (own.z - 0.5) * 0.35));
   float turn = saturate(uYear.y * 1.9 - place.x * 0.6 - own.w * 0.35);
   albedo = lerp(albedo, linear_(leaf) * clamp(albedo.y * 5.0, 0.6, 1.4), turn);

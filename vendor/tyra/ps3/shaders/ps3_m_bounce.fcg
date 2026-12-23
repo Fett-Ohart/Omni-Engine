@@ -1,0 +1,35 @@
+// TyraX PS3 target, the modern look: vendor/tyra/pc/shaders/modern_bounce.frag at a quarter of
+// the size: how much of the light on things nearby comes back onto this one. 12 looks, not 20.
+#include "ps3_modern_finish.cgh"
+uniform float4 uSize;  // dots across and down, and one over them
+uniform float4 uLens;  // tan of half the view across and up, near edge, near / far edge
+float3 place(float2 uv, float d) {
+  float z = uLens.z / (d + uLens.w);
+  return float3((uv.x * 2.0 - 1.0) * uLens.x * z, (1.0 - uv.y * 2.0) * uLens.y * z, -z);
+}
+#define TAP(i, cx, sx)                                                                   \
+  {                                                                                      \
+    float2 to = uv + float2(cx, sx) * wide * i;                                          \
+    float q = nearness(uDepth, to);                                                      \
+    float3 v = place(to, q) - at;                                                        \
+    float far = dot(v, v);                                                               \
+    float3 c = min(tex2D(uScene, to).xyz, float3(4.0, 4.0, 4.0));                        \
+    float bright = smoothstep(0.10, 0.55, dot(c, float3(0.30, 0.59, 0.11)));             \
+    sum += c * (bright * step(0.00001, q) * max(1.0 - far * most, 0.0) * max(dot(v, n) / sqrt(far + 0.0001) - 0.08, 0.0)); \
+  }
+void main(float2 uv : TEXCOORD0, uniform sampler2D uDepth : TEXUNIT0, uniform sampler2D uScene : TEXUNIT1, out float4 o : COLOR) {
+  float d = nearness(uDepth, uv);
+  float3 at = place(uv, d);
+  float2 px = float2(uSize.z, 0.0), py = float2(0.0, uSize.w);
+  float dl = nearness(uDepth, uv - px), dr = nearness(uDepth, uv + px), du = nearness(uDepth, uv - py), dd = nearness(uDepth, uv + py);
+  float3 a = abs(dl - d) < abs(dr - d) ? at - place(uv - px, dl) : place(uv + px, dr) - at;
+  float3 b = abs(du - d) < abs(dd - d) ? place(uv - py, du) - at : at - place(uv + py, dd);
+  float3 n = normalize(cross(a, b)), sum = float3(0.0, 0.0, 0.0);
+  float z = -at.z, reach = 1.6 + z * 0.06, most = 1.0 / (reach * reach);
+  float2 wide = min(reach / (z * uLens.y) * 0.5, 0.22) * float2(uSize.y * uSize.z, 1.0);
+  TAP(0.20412, 1.0, 0.0) TAP(0.35355, -0.73737, 0.67549) TAP(0.45644, 0.08743, -0.99617) TAP(0.54006, 0.60844, 0.79360)
+  TAP(0.61237, -0.98471, -0.17418) TAP(0.67700, 0.84376, -0.53673) TAP(0.73598, -0.25960, 0.96571) TAP(0.79057, -0.46091, -0.88745)
+  TAP(0.84163, 0.93932, 0.34304) TAP(0.88976, -0.92435, 0.38155) TAP(0.93541, 0.42385, -0.90573) TAP(0.97895, 0.29928, 0.95416)
+  sum *= smoothstep(120.0, 70.0, z) / 12.0;
+  o = float4(sqrt(sum / (1.0 + sum)), 1.0);
+}
