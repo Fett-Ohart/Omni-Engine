@@ -57,7 +57,8 @@ the project. A sound is loaded while something that uses it is:
 
 - **Shared** sounds load once at boot and stay for the whole game. A sound is
   shared when every scene loads it with itself, when a prefab member plays it
-  (a prefab can be spawned into any scene), or when you tick **Always loaded**
+  (a prefab can be spawned into any scene), when a weapon plays it (firing,
+  reloading, empty, impact) and no bank has it, or when you tick **Always loaded**
   on it in **Project > Audio**.
 - **Scene** sounds load when their scene starts and are freed when it ends:
   the sounds of emitters and vehicles outside any streaming layer, and every

@@ -15391,6 +15391,10 @@ SoundResidency soundResidency(const Project& p) {
                     slot(s.target) >= 0 &&
                     !banked.count(slot(s.target)))
                     shared.insert(slot(s.target));
+    // A weapon is carried from scene to scene and can be given in any of them.
+    for (const WeaponDef& w : p.weapons)
+        for (const std::string* s : {&w.fireSound, &w.reloadSound, &w.emptySound, &w.impactSound})
+            if (slot(*s) >= 0 && !banked.count(slot(*s))) shared.insert(slot(*s));
     // A sound a script plays (tyrax::Sounds::X in src/scripts): scripts are
     // not tied to a scene the way a graph is, so it stays loaded for the whole
     // game - unless it is banked, the author's way of saying when.
