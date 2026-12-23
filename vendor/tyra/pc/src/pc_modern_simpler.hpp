@@ -33,16 +33,19 @@ namespace Platform {
 namespace Modern {
 
 // The file for one shape: what its corners are joined to, how simple it is to
-// get, and a few of its places to the next eighth of a metre.
-inline std::string simplerFile(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most) {
+// get, and a few of its places to the next eighth of a metre. The odd number: a PS3 works
+// places out a hair differently, and round ones must not lie on the edge of two.
+// Now and then one does all the same: each file is there a second time under a
+// name without the places, and that one is tried next.
+inline std::string simplerFile(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, bool places = true) {
   uint32_t h = 2166136261U;
   const auto add = [&h](uint32_t k) { h = (h ^ k) * 16777619U, h ^= h >> 15; };
   add(static_cast<uint32_t>(v.size())), add(static_cast<uint32_t>(part * 10000 + 0.5F)), add(static_cast<uint32_t>(most * 10000 + 0.5F));
   for (const uint32_t k : i) add(k);
-  for (size_t k = 0; k < 8 && !v.empty(); k++)
-    for (const float at : v[k * (v.size() - 1) / 7].pos) add(static_cast<uint32_t>(static_cast<int>(at * 8 + 4000.4F)));
+  for (size_t k = 0; k < 8 && places && !v.empty(); k++)
+    for (const float at : v[k * (v.size() - 1) / 7].pos) add(static_cast<uint32_t>(static_cast<int>(at * 8 + 4000.4137F)));
   char name[24];
-  std::snprintf(name, sizeof(name), "/%08x.few", static_cast<unsigned>(h));
+  std::snprintf(name, sizeof(name), places ? "/%08x.few" : "/%08x.any", static_cast<unsigned>(h));
   return name;
 }
 // The file: how many corners are left, then which, the high byte first.
@@ -74,7 +77,7 @@ inline bool simpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i
 #ifdef TYRA_PC_SIMPLER
   if (i.size() < 192) return false;
 #ifdef TYRA_PS3
-  if (!readSimpler("simpler" + simplerFile(v, i, part, most), v.size(), i.size(), outI))
+  if (!readSimpler("simpler" + simplerFile(v, i, part, most), v.size(), i.size(), outI) && !readSimpler("simpler" + simplerFile(v, i, part, most, false), v.size(), i.size(), outI))
 #endif
   {
 #ifdef TYRA_PS3
@@ -97,7 +100,7 @@ inline bool simpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i
                                                nullptr, want, most, how, nullptr));
 #ifndef TYRA_PS3
     static const char* const folder = std::getenv("TYRA_PC_SIMPLER");
-    if (folder) keepSimpler(folder + simplerFile(v, i, part, most), outI);
+    if (folder) keepSimpler(folder + simplerFile(v, i, part, most), outI), keepSimpler(folder + simplerFile(v, i, part, most, false), outI);
 #endif
   }
   if (outI.empty() || outI.size() * 4 > i.size() * 3) return false;

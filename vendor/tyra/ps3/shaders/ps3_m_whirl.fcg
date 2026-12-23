@@ -1,0 +1,18 @@
+// TyraX PS3 target, the modern look (ps3_modern_strange.cgh): a cloud that turns.
+#include "ps3_modern_strange.cgh"
+void main(FROM_SKY, out float4 o : COLOR) {  // first: its middle, how large, how much rounder; second: how it lies, its arms, how tightly wound, where it starts
+  float3 d = normalize(way);
+  float2 u = d.xz / (max(d.y, 0.0) + 0.20) * 0.95 + float2(0.3, 0.1);
+  u += 0.10 * (float2(noise(uPatches, u * 3.0), noise(uPatches, u * 3.0 + 40.0)) - 0.5);
+  float2 at = u - first.xy, lies = float2(sin(second.x), cos(second.x));
+  at = float2(at.x * lies.y - at.y * lies.x, at.x * lies.x + at.y * lies.y) * float2(1.0, first.w);
+  float r = length(at) / first.z;
+  float turn = second.y * atan2(at.y, at.x) + second.z * log(r + 0.07) - uTop.w * 0.018 + second.w;
+  float2 cell = floor(first.xy);
+  float rough = fbm(uPatches, at * 3.6 / first.z + cell * 3.0) - 0.5, fine = fbm(uPatches, at * 19.0 + cell) - 0.5, bent = turn + rough * 3.6;
+  float in_ = sin(bent) * 0.42 + 0.46 - r * 0.66 + rough * 1.5 + fine * 0.5 + 0.7 * smoothstep(0.20, 0.04, r);
+  float a = smoothstep(lerp(0.05, 0.205, uFlat.w), lerp(0.75, 0.235, uFlat.w), in_) * smoothstep(1.25, 0.70, r);
+  // Lit on the side of an arm that faces outwards.
+  float tone = 0.42 + 0.50 * cos(bent) + 0.5 * fine + 0.4 * smoothstep(0.4, 0.0, r);
+  o = float4(kept(puffed(tone, warmth(d))), a * 0.92 * smoothstep(0.05, 0.22, d.y));
+}

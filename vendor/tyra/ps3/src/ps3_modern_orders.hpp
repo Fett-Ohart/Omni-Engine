@@ -29,7 +29,7 @@ void giveSkin(const VertexSide& v, int first) {
 }
 
 bool castsShadow(const Draw& d) {
-  return d.shadow && d.material != Material::Water && d.material != Material::Haze && !sheer(d.material) && d.material != Material::Mirror;
+  return d.shadow && d.material != Material::Water && d.material != Material::Haze && d.material != Material::Fur && !sheer(d.material) && d.material != Material::Mirror;
 }
 
 // Where daylight doesn't come (Scene::dark), nearest first, and which draws

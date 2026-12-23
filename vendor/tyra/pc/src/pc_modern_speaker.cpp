@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#ifndef TYRA_PS3  // its sound card is ps3_modern_speaker.cpp
 #define MA_NO_DECODING  // all of these as pc_audio.cpp builds it
 #define MA_NO_ENCODING
 #define MA_NO_GENERATION
@@ -18,10 +19,11 @@
 #define MA_NO_NODE_GRAPH
 #define MA_NO_ENGINE
 #include "miniaudio.h"
+#endif
 
 #define STB_VORBIS_NO_PUSHDATA_API
 #define STB_VORBIS_NO_STDIO
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(TYRA_PS3)
 #include <malloc.h>
 #endif
 // A game may have a copy of its own, so this one goes by other names.
@@ -75,6 +77,84 @@ std::vector<float> decodeOgg(const std::string& bytes) {
   return s;
 }
 
+OggReader::OggReader(const std::string& bytes) {
+  int why = 0;
+  stb_vorbis* v = stb_vorbis_open_memory(reinterpret_cast<const unsigned char*>(bytes.data()), static_cast<int>(bytes.size()), &why, nullptr);
+  if (!v) return;
+  file = v, channels = stb_vorbis_get_info(v).channels;
+  step = static_cast<double>(stb_vorbis_get_info(v).sample_rate) / kRate;
+  if (channels > 0) frames = static_cast<size_t>(stb_vorbis_stream_length_in_samples(v) / step);
+}
+OggReader::~OggReader() {
+  if (file) stb_vorbis_close(static_cast<stb_vorbis*>(file));
+}
+void OggReader::from(size_t frame) {
+  auto* v = static_cast<stb_vorbis*>(file);
+  if (!v) return;
+  if (frame) stb_vorbis_seek(v, static_cast<unsigned>(static_cast<double>(frame) * step));
+  else stb_vorbis_seek_start(v);
+  given = frame, there = 0, at = 0, before = 0, fresh = true;
+}
+size_t OggReader::read(int16_t* to, size_t many) {
+  size_t n = 0;
+  many = std::min(many, frames - given);
+  const auto mixed = [&](int k) {
+    if (k < 0) return before;
+    float sum = 0;
+    for (int c = 0; c < channels; c++) sum += some[k * channels + c];
+    return sum / static_cast<float>(channels);
+  };
+  while (n < many) {
+    // `at` is where the next one lies, from the first of `some`: -1 to 0 is
+    // between the last of the piece before and this one.
+    if (at > there - 1) {
+      if (there) before = mixed(there - 1);
+      at -= there;
+      there = stb_vorbis_get_samples_short_interleaved(static_cast<stb_vorbis*>(file), channels, some, 2048);
+      if (there <= 0) {
+        there = 0, std::fill(to + n, to + many, int16_t{0}), n = many;
+        break;
+      }
+      if (fresh) before = mixed(0), fresh = false;
+      continue;
+    }
+    const int i = static_cast<int>(std::floor(at));
+    const float a = mixed(i), b = i + 1 < there ? mixed(i + 1) : a;
+    to[n++] = static_cast<int16_t>(a + (b - a) * static_cast<float>(at - i)), at += step;
+  }
+  return given += n, n;
+}
+
+std::vector<int16_t> unpackOgg(const std::string& bytes) {
+  std::vector<int16_t> s;
+  OggReader file(bytes);
+  // Asked for this way, too little memory is an answer and not the end.
+  if (void* room = file.size() ? std::malloc(file.size() * sizeof(int16_t)) : nullptr) {
+    std::free(room);
+    s.resize(file.size());
+    file.read(s.data(), s.size());
+  }
+  return s;
+}
+
+#ifdef TYRA_PS3
+Take takeOf(std::string bytes) {
+  Take t;
+  int why = 0;
+  stb_vorbis* v = stb_vorbis_open_memory(reinterpret_cast<const unsigned char*>(bytes.data()), static_cast<int>(bytes.size()), &why, nullptr);
+  if (!v) {
+    std::printf("sound: a file of %u bytes can't be opened, reason %d (3 is too little memory)\n", static_cast<unsigned>(bytes.size()), why);
+    return t;
+  }
+  const double frames = stb_vorbis_stream_length_in_samples(v), rate = stb_vorbis_get_info(v).sample_rate;
+  stb_vorbis_close(v);
+  t.in = std::make_shared<Take::Inside>();
+  t.in->frames = static_cast<size_t>(frames / (rate / kRate)), t.in->packed = std::move(bytes);
+  return t;
+}
+#else
+Take takeOf(std::string bytes) { return decodeOgg(bytes); }
+
 struct Speaker::Inside {
   ma_device device;
   bool up = false;
@@ -93,5 +173,6 @@ void Speaker::start(Mixer& from) {
   in->up = ma_device_start(&in->device) == MA_SUCCESS;
   if (!in->up) ma_device_uninit(&in->device);
 }
+#endif
 
 }  // namespace Tyra::Platform::Modern::Sound

@@ -1,0 +1,26 @@
+// TyraX PS3 target, the modern look (ps3_modern_strange.cgh): a pillar of cloud with a head
+// that spreads, far off over the land.
+#include "ps3_modern_strange.cgh"
+uniform float4 uCharge;  // light inside it, w: how much
+float pillar(sampler2D sheet, float2 v, float tall, float wide) {
+  float up = v.y / tall, w = wide * (0.48 + 0.40 * smoothstep(0.35, 0.0, up) + 1.75 * smoothstep(0.62, 0.86, up));
+  // The puffs of makeHeaps(), up and down again where they end.
+  float high = abs(frac(v.y * 0.16 + 0.5) * 2.0 - 1.0);
+  float round_ = 0.91 * tex2Dlod(sheet, float4(v.x / 30.0, high * 0.98 + 0.01, 0.0, 0.0)).x;
+  return min(1.0 - abs(v.x) / w, (1.0 - up) * tall * 1.6) + (round_ - 0.42) * 0.95;
+}
+void main(FROM_SKY, uniform sampler2D uHeaps : TEXUNIT3, out float4 o : COLOR) {  // first: its middle round the horizon in 40ths, how tall, how wide; second: two numbers of its own
+  float3 d = normalize(way);
+  float2 v = float2((atan2(d.x, d.z) * 0.15915494 + 0.5) * 40.0 - first.x, d.y * 11.0);
+  v.x -= 40.0 * floor(v.x / 40.0 + 0.5);
+  v.x += 0.30 * sin(v.y * 0.7 + second.y * 20.0);  // none stands quite straight
+  float in_ = pillar(uHeaps, v, first.y, first.z), side = uSun.x * d.z - uSun.z * d.x < 0.0 ? -0.8944 : 0.8944;
+  float lit = in_ - pillar(uHeaps, v + float2(side, 0.4472) * 0.26, first.y, first.z);
+  float a = smoothstep(lerp(-0.05, -0.012, uFlat.w), lerp(0.12, 0.015, uFlat.w), in_) * step(abs(v.x), first.z * 3.4);
+  float3 own = puffed(0.40 + lit * 2.4 + 0.05 * v.y, warmth(d));
+  // Light wanders about inside: brightest deep in, where the cloud is thick.
+  float where = fbm(uPatches, float2(v.x * 1.1 + second.x * 9.0, v.y * 0.9 - uTop.w * 0.12)), pulse = 0.72 + 0.28 * sin(uTop.w * 1.3 + second.y * 40.0 + v.y);
+  own = lerp(own * (1.0 - 0.45 * uCharge.w), uCharge.xyz * 1.5, uCharge.w * pulse * smoothstep(0.36, 0.66, where) * smoothstep(0.05, 0.75, in_));
+  own = lerp(own, uHorizon.xyz, 0.75 * exp2(-max(d.y, 0.0) * 18.8));
+  o = float4(kept(own), a * smoothstep(0.0, 0.03, d.y));
+}

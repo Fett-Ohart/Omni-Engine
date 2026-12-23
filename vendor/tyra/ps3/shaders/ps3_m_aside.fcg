@@ -1,0 +1,3 @@
+// TyraX PS3 target, the modern look: ferns and flowers that thin out before the player.
+#define ASIDE
+#include "ps3_m_things.fcg"

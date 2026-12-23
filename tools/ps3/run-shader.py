@@ -7,10 +7,26 @@ rsx-cgc, the free Cg compiler of PSL1GHT, can put one value over another in
 programs of a few hundred steps. Nothing complains: the ground is just black
 where the sun shines. So this compiles the programs for the dark, snow and rain
 (ps3_m_special*.fcg), and without any dark, snow or rain each has to come to the
-same colour as the ordinary program it is made from. Run it after every change
-to vendor/tyra/ps3/shaders. Exit code 1: one of them doesn't.
+same colour as the ordinary program it is made from. Another fault of its own: a
+choice, (a > b) ? a : b, straight into the finished colour loses its second
+half. So no program may write part of anything only under a condition before it
+was written at all. Run it after every change to vendor/tyra/ps3/shaders. Exit
+code 1: something is wrong. check-builtins.py tries the compiler's own functions.
 """
-import math, os, re, subprocess, sys, tempfile
+import glob, math, os, re, subprocess, sys, tempfile
+
+
+def lost(listing):
+    """The orders that write something under a condition which was never written before."""
+    done, bad = set(), []
+    for line in listing.splitlines():
+        m = re.match(r"[A-Z]\w*\s+(o\[\w+\]|R\d+)(?:\.([xyzw]+))?(\(\w+(?:\.\w+)?\))?,", line)
+        if m:
+            parts = {(m[1], k) for k in m[2] or "xyzw"}
+            if m[3] and not parts <= done:
+                bad.append(line.strip())
+            done |= parts
+    return bad
 
 
 def run(path,inp,uni,tex,trace=None):
@@ -47,7 +63,7 @@ def run(path,inp,uni,tex,trace=None):
         m=re.search(r'\((\w+)\.?(\w*)\)',d)
         if m: cond=(m[1],m[2] or 'xyzw');d=d[:m.start()].strip()
         cc=False
-        if b.endswith('C') and b[:-1] in('SLT','SGT','SGE','SEQ','SNE','SLE','MOV','ADD','MUL','MAD'):cc=True;b=b[:-1]
+        if b.endswith('C') and b[:-1] in('SLT','SGT','SGE','SEQ','SNE','SLE','MOV','ADD','MUL','MAD','MAX','MIN'):cc=True;b=b[:-1]
         if b=='KIL':continue
         s=[src(x) for x in a[1:] if not x.startswith(('texture','2D'))] if b not in('TEX','TXP','TXD') else [src(a[1])]
         f=lambda g:[g(*t) for t in zip(*s)]
@@ -76,6 +92,8 @@ def run(path,inp,uni,tex,trace=None):
         elif b in('TEX','TXP','TXL','TXB','TXD'):v=tex(a[2] if len(a)>2 else '',s[0])
         elif b in('DDX','DDY'):v=[.003,.002,.004,0] if b=='DDX' else [.001,-.003,.002,0]
         elif b=='LRP':v=f(lambda t,x,y:t*x+(1-t)*y)
+        elif b=='SIN':v=[math.sin(s[0][0])]*4
+        elif b=='COS':v=[math.cos(s[0][0])]*4
         else:raise Exception(l)
         for m in mods:
             if m[0]=='M' and m[1:].isdigit():v=[x*int(m[1:]) for x in v]
@@ -105,15 +123,16 @@ def main():
     values = dict(uFlat=[.52, .6, .86, 0], uTiles=[10, 40, 0, .0006], uSecond=[.1, -.1, .7, .25], uThird=[.05, -.05, .25, .7],
                   uDeep=[1, 0, 1, 0], uSunColor=[3, 2.6, 2, 1 / 1024], uLow=[.34, .36, .2, 150], uSun=[.4, .7, .59, 1],
                   uHorizon=[.6, .7, .8, .35], uHigh=[.6, .7, .9, 0], uTop=[.2, .4, .8, 5], uEye=[0, 3, -8, -5],
-                  uWorld=[1 / 512, 256, 0, 0], uYear=[0, 0, 0, 0], uSurface=[1, 0, 0, 0], uShine=[1, 0, 0, 0], uWeather=[0, 0, 0, 0])
+                  uWorld=[1 / 512, 256, 0, 0], uYear=[0, 0, 0, 0], uSurface=[1, 0, 0, 0], uShine=[1, 0, 0, 0], uWeather=[0, .001, 0, 0], uSoil=[0, 0, 0, 0])
     for k in range(8):
         values["uDark[%d]" % k] = [0, 0, 0, 1]
     values["uDarkHow[0]"] = values["uDarkHow[1]"] = [1, 1, 1, 1]
     inputs = dict(WPOS=[100.5, 50.5, .5, 1], TEX0=[2, 0, 3, 14.], TEX1=[.02, 1, .03, 0], TEX2=[.3, .3, 0, 0], TEX3=[1, 1, 1, 1], TEX4=[.1, .1, .5, 1],
                   TEX5=[.1, .2, .3, .4], TEX6=[0, 0, 0, 1], TEX7=[0, 0, 0, 0])
-    # The last one also shines, so it is held against the program that does.
+    # The last two also shine, so they are held against the program that does.
     pairs = [("ps3_m_land", "ps3_m_special_land"), ("ps3_m_grass", "ps3_m_special_grass"), ("ps3_m_leaves", "ps3_m_special_leaves"), ("ps3_m_stand", "ps3_m_special_stand"),
-             ("ps3_m_detail", "ps3_m_special")]
+             ("ps3_m_detail", "ps3_m_special"), ("ps3_m_detail", "ps3_m_worn"),
+             ("ps3_m_shiny", "ps3_m_shiny_round"), ("ps3_m_detail", "ps3_m_detail_round"), ("ps3_m_detail", "ps3_m_special_round")]
     wrong = 0
     with tempfile.TemporaryDirectory() as out:
         def listing(name):
@@ -121,6 +140,12 @@ def main():
             with open(path, "w") as f:
                 subprocess.run([cgc, "-quiet", "-profile", "rsx_fp", name + ".fcg"], cwd=shaders, stdout=f, check=True)
             return path
+        for path in sorted(glob.glob(os.path.join(shaders, "*.fcg"))):
+            name = os.path.basename(path)[:-4]
+            bad = lost(open(listing(name)).read())
+            wrong += len(bad)
+            for line in bad:
+                print("%-22s written only under a condition: %s" % (name, line))
         for plain, special in pairs:
             paths = listing(plain), listing(special)
             for sun in (0, .5, 1):

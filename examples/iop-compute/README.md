@@ -108,6 +108,11 @@ maxed-out columns appears. This window keeps the graded escape-time staircase on
 screen for most of the sweep. It was picked by running the same fixed-point loop
 against several windows and comparing how much the profile actually moves.
 
+## On a PS3
+
+*Build for PS3* runs the same `iop/user_jobs.c` on one of the console's SPUs, and
+the pillars are green there too. Tried in an emulator only.
+
 ## The honest limits
 
 Everything above was verified in PCSX2, which emulates a full IOP. Three claims

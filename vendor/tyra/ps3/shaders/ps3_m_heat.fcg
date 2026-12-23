@@ -1,0 +1,23 @@
+// TyraX PS3 target, the modern look: vendor/tyra/pc/shaders/modern_tone.frag, trembles(): hot
+// air bends what is seen through it. Over the finished picture, so the outlines
+// go along. The nearest four fires here, eight there.
+#include "ps3_modern_finish.cgh"
+uniform float4 uHeat;  // seconds, heat of the ground, width / height, near edge
+uniform float4 uHot0, uHot1, uHot2, uHot3;  // where on the picture, half width in heights, nearness
+float2 fire(float4 h, float2 at, float d) {
+  float2 q = (at - h.xy) * float2(uHeat.z, -1.0) / max(h.z, 0.0001);  // up from the fire, in its own widths
+  float t = uHeat.x;
+  float in_ = smoothstep(1.0 + q.y * 0.25, 0.2, abs(q.x)) * smoothstep(0.0, 0.6, q.y) * smoothstep(6.0, 2.0, q.y) * step(d, h.w * 1.02);
+  return float2(sin(q.y * 5.0 - t * 9.0 + sin(q.x * 4.0 + t * 3.0)), 0.5 * sin(q.y * 7.0 - t * 11.0 + q.x * 3.0)) * (in_ * h.z * 0.045);
+}
+void main(float2 at : TEXCOORD0, uniform sampler2D uPicture : TEXUNIT0, uniform sampler2D uDepth : TEXUNIT1, out float4 o : COLOR) {
+  float d = nearness(uDepth, at), t = uHeat.x;
+  float2 sum = float2(0.0, 0.0);
+  sum += fire(uHot0, at, d);
+  sum += fire(uHot1, at, d);
+  sum += fire(uHot2, at, d);
+  sum += fire(uHot3, at, d);
+  float in_ = smoothstep(45.0, 160.0, uHeat.w / max(d, 0.00001)) * step(0.00001, d) * uHeat.y;
+  sum += float2(sin(at.y * 420.0 - t * 5.0 + sin(at.x * 60.0 + t)), 0.6 * sin(at.y * 300.0 - t * 7.0 + at.x * 90.0)) * (in_ * 0.0011);
+  o = tex2D(uPicture, saturate(at + sum * float2(1.0 / uHeat.z, 1.0)));
+}

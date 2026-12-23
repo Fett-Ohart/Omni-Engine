@@ -90,3 +90,12 @@ float3 shade(float3 albedo, float3 n, float3 v, float shadow, float through, flo
   float4 world : TEXCOORD0, float3 normal : TEXCOORD1, float2 uv : TEXCOORD2, \
   float4 tint : TEXCOORD3, float4 near : TEXCOORD4, float4 drift : TEXCOORD5,   \
   float4 air : TEXCOORD6, float3 lamps : TEXCOORD7
+// How much something is between the eye and the player, or right before the eye
+// (Scene::clearView). `way`: from the eye to the player, and how wide to keep free.
+float inTheWay(float4 world, float4 way) {
+  float3 at = world.xyz - uEye.xyz;
+  float along = dot(at, way.xyz) / max(dot(way.xyz, way.xyz), 0.01);
+  float beside = length(at - way.xyz * along) / max(way.w * max(along, 0.05), 0.0001);
+  float hides = smoothstep(1.1, 0.8, beside) * smoothstep(0.95, 0.80, along) * step(0.0, along);
+  return max(hides, smoothstep(1.0, 0.5, world.w) * step(along, 1.0)) * step(0.001, way.w);
+}

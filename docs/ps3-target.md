@@ -25,15 +25,17 @@ PS3 yet**.
 | Worlds made while the game runs (blocks-terrain), a city with streamed roads (big-city), a forest (deep-forest) | yes | |
 | All the other examples but two, about 75 seconds each | yes | no crashes; portals, night-walk, big-city, blocks-terrain, texture-feeds and world-facts compared with the PC, the others only looked at |
 | Sound effects and music | yes | looping engine sounds too, from builds made with *Build for PS3* |
+| A Modern game's own mixer ([modern-sound.md](modern-sound.md)) | yes | through a second port; its sounds stay packed in memory until they are heard |
 | Conversations | yes | |
-| Controller: sticks, buttons | yes | rumble and real button pressure are written, not tried |
+| Controller: sticks, buttons | yes | rumble (`Pc::shake` in Modern games too: the small motor is only on or off, the large one has strengths) and real button pressure are written, not tried |
 | Saves | saved, restarted, loaded | files beside the game, not `dev_hdd0/savedata`; the messages still say memory card (PS2) |
 | Full-screen effects: bloom, colour grading, film grain, motion blur, depth of field, god rays, heat haze | yes | the PC's list (`pc_postfx.hpp`, [pc-target.md](pc-target.md) "Post effects"); the same picture as on PC |
 | Smoother edges: 2x multisampling | yes | below; its cost on a real console is not measured |
 | Split screen | yes | the picture matches the PC target's; played with one controller |
 | Hardware shadow, two controllers | not tried | |
 | A `.pkg` to install | installed and run in RPCS3, never on a real console | made by PSL1GHT's own tools |
-| iop-compute and vu-lab | do not build | they are about the PS2's own extra processors |
+| A project's own IOP jobs ([iop-compute.md](iop-compute.md)) | yes | on an SPU, from the same `iop/user_jobs.c`; example iop-compute |
+| vu-lab | does not build | it is about programs for the PS2's vector units |
 | The Modern look ([below](#the-modern-look)) | yes | drawn like the PC's; the list below says what is missing |
 | The SPUs ([below](#the-spus)) | yes | grass and moving people; Modern only so far |
 
@@ -109,6 +111,7 @@ stand-in that touches no window, graphics card or thread library is reused.
 | `vendor/tyra/ps3/ps3.toolchain.cmake`, `CMakeLists.txt`, `engine.cmake` | The cross compiler, the samples, and the engine (`tyra_ps3`). `ps3_program()` turns a program into a `.self` with its files beside it. |
 | `vendor/tyra/ps3/src/ps3_gpu.*` | The RSX (the graphics chip) in a few calls: screen, vertex memory for a frame, programs, textures. Knows nothing of the engine. |
 | `vendor/tyra/ps3/src/ps3_sound.*` | The console's 48 kHz stereo port, filled from a thread by a mixing callback. |
+| `vendor/tyra/ps3/src/ps3_modern_speaker.cpp` | The same for a Modern game's mixer (`pc_modern_sound.*`), a port of its own. |
 | `vendor/tyra/ps3/src/ps3_platform.cpp` | The seam's hooks on `ps3_gpu`, step by step as `pc_platform.cpp` does them in OpenGL. |
 | `vendor/tyra/ps3/src/ps3_kernel.cpp` | The EE kernel's threads and semaphores as system calls. |
 | `vendor/tyra/ps3/src/ps3_pad.cpp` | `libpad` from the PS3's controllers, with real button pressure and rumble. |
@@ -118,8 +121,9 @@ stand-in that touches no window, graphics card or thread library is reused.
 | `vendor/tyra/ps3/cmake/ps2_registers.cmake` | Copies ps2sdk's register headers with each hardware address turned into a place in an ordinary array. |
 | `vendor/tyra/ps3/src/ps3_modern*`, `shaders/ps3_m*` | The Modern look. |
 | `vendor/tyra/ps3/src/ps3_spu.*`, `vendor/tyra/ps3/spu/` | Work for the SPUs. |
+| `vendor/tyra/ps3/src/ps3_large.cpp` | `malloc` and its relatives: pieces of 512 KB or more get pages of their own from the system and give them back whole. In the C library's one heap a game that streams ended with 22 MB free and no 5 MB in a row. |
 | `vendor/tyra/ps3/src/ps3_threads.cpp` | What `std::thread` and its relatives stand on. |
-| Shared with PC | `pc_audio.cpp` (the mixer; the sound port is ours), `pc_memcard.cpp`, `ps2sdk_stubs.cpp`, `disc_map_pc.cpp`, `vu0_raytracer_pc.cpp`, `pc_postfx.hpp` (what the screen effects draw), `pc/shim/`. |
+| Shared with PC | `pc_audio.cpp` (the mixer; the sound port is ours), `pc_memcard.cpp`, `ps2sdk_stubs.cpp`, `disc_map_pc.cpp`, `vu0_raytracer_pc.cpp`, `pc_postfx.hpp` (what the screen effects draw), `pc_modern_sound.*` and the file reading of `pc_modern_speaker.cpp`, `pc/shim/`. |
 
 ## What is different on this console
 
@@ -204,14 +208,20 @@ water shows (`Scene::mirrors`), leaves that make way for the player (one by one)
 shade in corners, sun rays, beams, glow, outlines, places without daylight,
 snow, wet ground and moss, old flagstones on paths, soft cards
 (`Material::Haze`: smoke, sparks, drops, prints, leaves), grading, text and
-flat pictures, and Sharp Enough. Pictures packed as BC1 and BC3 are the chip's
+flat pictures, windows that are glass by day (`Surface::room`), blur, the sun in
+the lens, hot air and smear (`Scene::blur`, `flare`, `hot`, `heat`, `motion`),
+light that comes back from lit things and eyes that get used to the light
+(`bounce`, `adjust`), shadows of lamps and their light in the mist
+(`lampShadows`, `beams`), leaving out what stands behind hills and walls
+(`hide`), mud and wet fur (`Draw::mud`, `wet`),
+soft fur (`Material::Fur`) and thin hair (`Surface::fine`), skies of another
+world (`Scene::other`), rings on the water (`Scene::stirs`, `shore`), and Sharp Enough. Pictures packed as BC1 and BC3 are the chip's
 own DXT1 and DXT5; BC7 blocks are put into those when they are loaded.
 
-Not there yet: hiders, windows that are glass by day, fur, `Draw::aside`,
-dry boats, rings that turn back at the shore,
-`Scene::around`, falling rain, slow changes from one shape to
-the next, lamp shadows and beams, light bouncing off the ground, lens effects,
-mud and wet fur.
+Not there yet: `Scene::depthFirst`, more than two samples a dot
+(`Scene::edges`), and dirt joint by joint (`Draw::dirty`: the muddiest joint
+says how muddy all of the body is). `Draw::aside` works except in the dark, in
+rain and in snow.
 
 What is done another way than on the PC, because the graphics chip is of 2005:
 
@@ -220,6 +230,33 @@ What is done another way than on the PC, because the graphics chip is of 2005:
   makes their corners and sways them (`ps3_modern_grass.hpp`, `spu/grass.h`).
   A blade is stored once, in 28 bytes: the chip's frequency dividers hand it to
   each of its three or seven corners, and a list of corners to every blade.
+  Seasons, snow, mud and drought change how it looks: patches are then grown
+  anew a few at a time, and the old ones stand until the new ones are there.
+- The sky of another world (`Scene::other`) is not worked out as a whole. The
+  processor finds where each whirl, pillar, stack of plates and the ring stand
+  (`ps3_modern_strange.hpp`), and the chip draws only their dots over the sky.
+  The usual clouds are in the sky already, so whirls, plates and pillars stand
+  before them, where the PC has them behind.
+- Thin hair (`Surface::fine`) comes from a small picture made at the start, and
+  a hair covers a dot or not; the PC shares a dot between hairs.
+- Muddy and parched ground (`Scene::mud`, `parched`) is worked out in the same
+  program as rain, snow and darkness, so dry land pays nothing for it.
+  The PC takes a pattern of its own for where fields give way, the PS3 the one
+  it already has in a picture: as much mud, in other places.
+- Slow changes from one shape to the next (`Scene::fade`): the graphics chip
+  leaves out dots by a pattern of its own (`Ps3Orders::WayOrder` in
+  `ps3_orders.hpp`), 15 steps, so no program has to ask. Meanwhile both shapes
+  are drawn, so it takes half as long a way as on a PC. Shadows, mirrors and what
+  shiny things show change at once.
+- What lies round the player (`Scene::around`, `ps3_modern_around.hpp`): six
+  small pictures in one sheet instead of a cube, one of them new with every
+  third picture and none while nothing shiny is in sight, and a second sheet an eighth as large for what is a little rough. At
+  most 128 dots a side. Only shiny things within 20 metres use the longer
+  programs that look it up. The six views are drawn with the shapes meant for
+  further away, and what would be a few dots wide stays out of them and of
+  mirrors (`Eye::small`): in a village this work was four times that of the
+  picture itself. Every five seconds a program prints which part of a picture
+  takes how long and draws how much (`stage()` in `ps3_modern.cpp`).
 - What the processors write for each picture (`TyraPs3::stream`) starts with
   1.5 MB for each of the two pictures under way and gets more pieces of 2 MB
   when a picture needs them. They are kept: a game pays for its own heaviest.
@@ -238,11 +275,24 @@ What is done another way than on the PC, because the graphics chip is of 2005:
   as the screen, the others half that, and one height of water at a time has
   one. That is 9 MB of graphics memory, taken when a scene first needs it. A
   rough mirror is softened with five looks at its picture, not with smaller ones.
+- **Graphics memory held back.** What the chip draws into (the round mirrors, the
+  water's mirror, the lamps' shadows, the lens) must be graphics memory. A game that has filled
+  all of it before the first lamp is lit would have none left, so 18 MB
+  (`kSheets` in `ps3_modern.cpp`) are kept free from the start and given out when
+  such a sheet is first needed. If it still doesn't fit, that effect is left out
+  and the log says so once.
+- The lens (`ps3_m_blur`, `smear`, `flare`, `heat`): passes of their own between
+  the 3D and the last one, so that a picture without them pays nothing. They
+  take one more sheet of the screen's size, 3.6 MB, when a scene first asks.
+  Blur looks at 12 spots, not 28; at most four fires tremble, not eight.
 - Simpler shapes for far away (`makeSimpler`) take much memory and time to work
   out. Run the game on a PC first with `TYRA_PC_SIMPLER=<folder>`: what it works
   out is written there, a small file for each shape. Put those files in
   `simpler/` beside the PS3 program and it reads them; a shape without a file is
   still worked out on the console.
+- People and animals (whatever is drawn on joints) take their simpler shapes at
+  half the PC's distances, because the picture has half the lines, and in the
+  last shadow map a shape two steps simpler (`choose` in `ps3_modern.cpp`).
 - A far tree's flat picture (`makeStandIn`) has programs of its own
   (`ps3_m_stand*`, `STAND` in `ps3_modern_vertex.cgh`): the vertex program turns
   it to whoever looks and says which of the eight sides that is, once a corner.
@@ -260,8 +310,31 @@ What is done another way than on the PC, because the graphics chip is of 2005:
 - The puffs of tall clouds (`Scene::heaps`) are a picture made once
   (`ps3_modern_sky.hpp`), not worked out for every dot.
 - Light is kept squeezed into 8 bits a colour until the last pass.
-- With `renderScale` under 1 the 3D uses the upper left part of the picture and
-  the last pass spreads it out, without FSR.
+- With `renderScale` under 1 the 3D uses the upper left part of the picture. All
+  passes work at that size, and the very last spreads the picture out and
+  sharpens it (`ps3_m_sharp.fcg`): FSR asks for more than this chip can spare.
+- Sharp Enough aims at two things here (`Aim` in `ps3_modern_pace.hpp`). For 60 a
+  second it goes down to 85% at most. When that won't do, the size comes back and
+  goes down again only to stay above 30: to 75%, or to 60% where smaller has
+  been seen to help. `Scene::leastScale` can ask for more, not for less.
+- Lamps are worked out for each corner, so their shadows are taken off afterwards
+  (`ps3_modern_lamps.hpp`): a pass at half size works out which part of all light
+  on a spot comes from lamps that can't see it. Four lamps have shadows, not
+  eight, in boxes of 256 dots a side: 3 MB, taken when a scene first asks.
+  Whatever glows by itself keeps its glow. Lamplight in the mist has no shadows.
+- Rings on the water are the PC's, in a square half as wide: 9 m to each side of
+  the player (`ps3_modern_rings.hpp`).
+- Hair is looked up in a picture made at the start that says how high it stands in
+  each spot (`ps3_modern_fur.hpp`); the PC looks for the nearest locks round every
+  dot. Ten layers at most, not eighteen, and only on what has joints.
+- Boats stay dry (`Scene::hulls`) because a lid that only has depth is drawn over
+  the opening of each before the water (`drawLids`); the PC asks every dot of water.
+- What stands behind something is found with the PC's own little depth picture at
+  160 x 90 dots (`ps3_modern_hide.hpp`), from the largest hiders in view and
+  no more than 3000 of their triangles. People are left out by it too, which the
+  PC doesn't do: here they cost the most.
+- Letters under 28 dots start on a whole dot and aren't smoothed sideways, or
+  they look smeared with 720 lines.
 
 **Numbers in a vertex program have a place too.** Rows, tint and joints are
 pinned (`C252`, `C255`, `C256` in `ps3_modern_vertex.cgh`) so that the orders
@@ -274,11 +347,37 @@ the shadow program changed its 1.0 and threw shadows to the wrong place.
 `rsx-cgc` has put one value over another without a word: the ground was black
 where the sun shone, but only in the programs for the dark, snow and rain.
 `tools/ps3/run-shader.py` works the compiled programs out on the computer and
-holds each of those five against the ordinary program it is made from. Run it
+holds each of them against the ordinary program it is made from. Run it
 after every change to a shader; when one differs, work the values out in
 another order until it doesn't. Listings of PSL1GHT before `a6ddaea` name the
 wrong registers, so `tools/ps3/setup.sh` takes that version.
+`tools/ps3/check-builtins.py` holds the compiler's own functions against plain
+maths, 173 small programs. One fault is known: `(a > b) ? a : b` straight into the
+finished colour loses its second half. `run-shader.py` looks for that in all our
+programs.
 
+## Smaller files for the PS3
+
+A PS3 has 256 MB for pictures and shapes. `tools/ps3/pack-assets.sh <files>
+<output folder>` makes a second copy of a Modern game's files for it and leaves
+the originals alone: pictures become `.dds` files in DXT1, or DXT5 where they are
+see-through, an eighth or a quarter of the size in memory, and hardly to be told
+from the originals. Pictures inside a `.glb` are written beside it. They keep
+their full size; `--most 1024` makes larger ones smaller. It runs again quickly,
+because only what has changed is packed. The game reads the `.dds` files with
+`Modern::makePacked`. Shapes for far away come from a PC run
+(`TYRA_PC_SIMPLER`, see "The Modern look").
+
+
+## A whole Modern game
+
+`tools/ps3/build-modern.sh SOURCES PROGRAM FILES OUT` does it all in one go for a
+Modern game with a `CMakeLists.txt` of its own: it builds the program, packs the
+game's files into OUT with `pack-assets.sh` (the originals stay as they are) and
+puts the program beside them. `--simpler FOLDER` adds the shapes for far away,
+`--most 1024` makes large pictures smaller, `--disc "TITLE" OMNI00001` lays a disc
+out as well. OUT is only written to when it is new, empty or its own. A project of
+the editor needs none of this: *Build > Build for PS3* does it.
 ## The SPUs
 
 The Cell has six small processors for a game (SPUs) beside its main one. Each
@@ -302,8 +401,17 @@ Spu::wait(batch);
 
 | Job | What it does |
 |---|---|
-| `kGrow` | Grows one patch of grass, straight into the graphics chip's memory. |
+| `kGrow` | Grows one patch of grass into a place of its own; it then moves into memory of just its size. |
 | `kPose` | Moves the joints of up to 16 bodies. |
+| `kOwn` | One of the game's own jobs (`spu/own.cpp`). |
+
+**A project's own jobs.** With *IOP compute* on ([iop-compute.md](iop-compute.md))
+a project has jobs in C in `iop/user_jobs.c`, for the PS2's second processor.
+*Build for PS3* compiles the same file for the SPUs and puts
+`src/ps3_own_jobs.cpp.in` in the place of the PS2's `txiop.gen.cpp`: `call()`,
+`submit()` and `poll()` work as they do there. `available()` is
+false without SPUs, and the game does the work itself. `info()` gives the SPU's
+times under the IOP's names; floats are no trouble here.
 
 To add one: a name in `Work` (`spu/omni_spu.h`), a function in `spu/*.cpp`, its
 line in `kRuns` (`spu/main.cpp`), and the same work for the main processor. Keep
@@ -315,6 +423,7 @@ the working lines in a header both can use, as `spu/grass.h` and
 
 | | |
 |---|---|
+| `TYRA_PS3_FPS=1` | Pictures a second in the top right corner, green from 30 up and orange below, in both looks. Leave it out for clean pictures. |
 | `TYRA_PS3_SPUS=0` | Off: the main processor does everything. 1 to 6: so many. |
 | `TYRA_PS3_PROVE=1` | Everything is worked out a second time by the main processor, and what differs is printed. |
 

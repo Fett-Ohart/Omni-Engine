@@ -1,0 +1,22 @@
+// TyraX PS3 target, the modern look: what the skies of another world have in
+// common (Scene::other), after the PC's modern_sky.frag. The numbers are the
+// PC's: change both. There one program works all of it out for every dot; here
+// each whirl, stack of plates and pillar is a shape of its own on the sky
+// (src/ps3_modern_strange.hpp), and only its dots are worked out.
+#include "ps3_modern.cgh"
+uniform float4 uCloud;  // w: how clouded
+uniform float4 uDisc;   // w: 1 = the moon
+#define FROM_SKY float3 way : TEXCOORD0, float4 first : TEXCOORD1, float4 second : TEXCOORD2, uniform sampler2D uPatches : TEXUNIT2
+float fbm(sampler2D p, float2 v) { return tex2D(p, v * 0.015625).x; }
+float noise(sampler2D p, float2 v) { return tex2D(p, v * 0.015625).y; }
+// Low light colours the clouds on its side of the sky.
+float warmth(float3 d) {
+  float warm = saturate(dot(normalize(d.xz + 0.00001), normalize(uDisc.xz + 0.00001)) * 0.5 + 0.5);
+  return warm * warm * warm * smoothstep(0.42, 0.06, uDisc.y) * (1.0 - uDisc.w) * (1.0 - 0.8 * uCloud.w);
+}
+// What a cloud is lit like: three tones when it is drawn, soft otherwise.
+float3 puffed(float tone, float warm) {
+  tone = saturate(tone);
+  tone = lerp(tone, 0.34 * smoothstep(0.24, 0.28, tone) + 0.36 * smoothstep(0.50, 0.54, tone) + 0.30 * smoothstep(0.78, 0.81, tone), uFlat.w * 0.85);
+  return lerp(lerp(uHorizon.xyz * 0.75, uCloud.xyz * float3(0.52, 0.56, 0.74), 0.5), uCloud.xyz * (1.0 + float3(0.30, 0.10, -0.05) * warm), tone);
+}

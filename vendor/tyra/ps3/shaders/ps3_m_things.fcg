@@ -1,10 +1,22 @@
 // TyraX PS3 target, the modern look (ps3_modern.cgh): things with or without a picture,
 // painted a little unevenly when they have none.
+//   ASIDE  what makes way for the player (Draw::aside)
+//   COAT   skin below thin hair (Surface::fine), see ps3_m_fur_fine.fcg
 #include "ps3_modern.cgh"
+#ifdef COAT
+#include "ps3_modern_coat.cgh"
+#endif
 void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1,
-          uniform sampler2D uPatches : TEXUNIT2, uniform float4 uSurface, out float4 o : COLOR) {
+          uniform sampler2D uPatches : TEXUNIT2, uniform float4 uSurface,
+#ifdef ASIDE
+          uniform sampler2D uHash : TEXUNIT6, uniform float4 uClear, float4 dot_ : WPOS,
+#endif
+          out float4 o : COLOR) {
   float4 base = tex2D(uTex, uv);
   if (base.a < 0.4) discard;
+#ifdef ASIDE
+  if (tex2D(uHash, dot_.xy * 0.00390625).z > 1.0 - 0.94 * inTheWay(world, uClear)) discard;
+#endif
   float3 n = normalize(normal), v = (uEye.xyz - world.xyz) / world.w;
   if (dot(n, v) < -0.15) n = -n;
   float3 a = abs(n);
@@ -15,6 +27,11 @@ void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uSha
   uneven = lerp(uneven, 1.03 - 0.10 * smoothstep(0.55, 0.57, worn) - 0.10 * smoothstep(0.64, 0.66, worn), flat);
   float3 albedo = linear_(base.xyz * tint.xyz) * lerp(1.0, uneven, uSurface.x);
   float3 c = shade(albedo, n, v, sunlight(uShadow, uPatches, near, drift, world.w), uSurface.y, uSurface.z, lamps, 1.0);
+#ifdef COAT
+  c += coat(albedo);
+  o = float4(kept(c * air.w + air.xyz), 0.0);
+#else
   // Alpha: outlines, for what is strongly cel shaded, and less in fog.
   o = float4(kept(c * air.w + air.xyz), air.w * step(0.6, uHorizon.w));
+#endif
 }

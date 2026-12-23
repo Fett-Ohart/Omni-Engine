@@ -128,3 +128,21 @@ unsigned char padRead(int port, int, struct padButtonStatus* s) {
 }
 
 }  // extern "C"
+
+// Shaking that a game asks for with every picture (pc_internal.hpp). A motor goes
+// on until it is told otherwise, so only changes are sent.
+namespace Tyra::Platform::Pc {
+void shake(float heavy, float light, int pad) {
+  static u8 said[2][2] = {};
+  if (pad < 0 || pad > 1 || !connected(pad)) return;
+  const auto part = [](float v) { return v < 0 ? 0.0F : v > 1 ? 1.0F : v; };
+  // The small motor only knows on and off.
+  const u8 now[2] = {static_cast<u8>(part(light) > 0.25F), static_cast<u8>(part(heavy) * 255)};
+  if (now[0] == said[pad][0] && now[1] == said[pad][1]) return;
+  std::memcpy(said[pad], now, sizeof now);
+  padActParam p;
+  std::memset(&p, 0, sizeof(p));
+  p.motor[0] = now[0], p.motor[1] = now[1];
+  ioPadSetActDirect(pad, &p);
+}
+}  // namespace Tyra::Platform::Pc

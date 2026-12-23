@@ -6,8 +6,8 @@ somewhere in the world, for music made of them, and for people who speak.
 The engine's own audio ([sound.md](sound.md)) works as the PS2 does: 48 voices,
 four bits a sample, a hundred steps of loudness, and no distance unless the game
 works it out. It stays as it is, on every system. The mixer plays beside it, only
-in the Vulkan build of the PC target, and only in a game that makes one: Classic
-projects, PS2 and Xbox have nothing of it.
+in the Vulkan build of the PC target and on PS3 ([ps3-target.md](ps3-target.md)),
+and only in a game that makes one: Classic projects, PS2 and Xbox have nothing of it.
 
 What it does:
 
@@ -39,7 +39,7 @@ S::Mixer mix;          // before the speaker, so that it outlives it
 S::Speaker speaker;
 
 S::Kind bell;
-bell.takes = {S::decodeOgg(bytesOfTheFile)};
+bell.takes = {S::takeOf(bytesOfTheFile)};
 bell.far = 60;
 mix.add("bell", std::move(bell));
 speaker.start(mix);
@@ -57,10 +57,21 @@ Sounds are one channel of floats at 48,000 a second; `decodeOgg` makes them of a
 Ogg Vorbis file of any rate. All calls may come from any thread. Decode long
 files in a thread of your own, or the picture waits.
 
+`takeOf` is `decodeOgg` on a PC. On PS3, which has little memory, it keeps the
+file as it is; the mixer unpacks it the first time it is to be heard, in a thread
+of its own, and holds on to the 4 MB heard last (`mostOpen`). The first time a
+sound may therefore start a few hundredths of a second late. A take made of
+floats stays unpacked, and so do the words given to `speak()`.
+A sound of more than six seconds is never unpacked whole: `OggReader` reads it a
+piece at a time while it plays, less than a second ahead (`Mixer::pour`). `unpackOgg`
+uses the same reader for the short ones, so that nothing needs more room than
+what comes out.
+
 `TYRA_PC_SILENT=1` opens no sound card. To hear a game without one, call
 `render()` yourself and write what comes out into a file.
 
 ## Tests
 
 `vendor/tyra/pc/tests/sound.cpp` listens in numbers, without a sound card
-(`ninja tyra-pc-test-sound`, or the line at its top).
+(`ninja tyra-pc-test-sound`, or the line at its top). The same checks on
+PS3 are the program `omni-ps3-test-sound`.

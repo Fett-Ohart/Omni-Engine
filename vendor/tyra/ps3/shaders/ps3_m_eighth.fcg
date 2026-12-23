@@ -1,0 +1,7 @@
+// TyraX PS3 target, the modern look: a picture at an eighth of its size, the mean
+// of 8 x 8 dots. uStep: one dot of it.
+void main(float2 uv : TEXCOORD0, uniform sampler2D uFrom : TEXUNIT0, uniform float4 uStep, out float4 o : COLOR) {
+  o = 0.0;
+  for (int j = 0; j < 4; j++)
+    for (int i = 0; i < 4; i++) o += tex2D(uFrom, uv + float2(float(i) * 2.0 - 3.0, float(j) * 2.0 - 3.0) * uStep.xy) * 0.0625;
+}

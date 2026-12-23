@@ -3,6 +3,7 @@
 // Scene::heaps, streaks, rainbow and aurora ask for, after the PC's
 // modern_sky.frag; NORTH is the one for the night, with two moons.
 #include "ps3_modern.cgh"
+#include "ps3_modern_cover.cgh"
 #ifdef PAINTED
 uniform float4 uPaint;  // heaps, streaks, rainbow, northern lights
 uniform float4 uWay;    // xy: where the wind blows, z: 1 - what clouds hide
@@ -83,6 +84,7 @@ float3 rainbow(float near) {
 void main(float3 way : TEXCOORD0, uniform sampler2D uPatches : TEXUNIT2,
           uniform sampler2D uHash : TEXUNIT6, uniform float4 uCloud,  // w: how clouded
           uniform float4 uDisc,  // w: 1 = the moon
+          uniform float4 uMid,  // Scene::other: what stands half way up; w: how much of the usual clouds
           uniform float4 uStars,  // x: how bright, y: a sky full of them, z: fog
 #ifdef PAINTED
           uniform sampler2D uHeaps : TEXUNIT3,
@@ -90,6 +92,8 @@ void main(float3 way : TEXCOORD0, uniform sampler2D uPatches : TEXUNIT2,
           out float4 o : COLOR) {
   float3 d = normalize(way);
   float3 c = skyAt(d);
+  float up = pow(max(d.y, 0.0), 0.45);
+  c += uMid.xyz * (4.0 * up * (1.0 - up));
 #ifdef NORTH
   // A river of light across the sky, with dark banks in it.
   float3 pole = float3(0.62136, 0.28061, -0.73161), beside = float3(0.76221, 0.0, 0.64733);  // and square to it
@@ -125,16 +129,12 @@ void main(float3 way : TEXCOORD0, uniform sampler2D uPatches : TEXUNIT2,
   far = heaps(uHeaps, d, warm);
   c = lerp(c, far.xyz, far.w);
 #endif
-  float2 u = (d.xz / (max(d.y, 0.0) + 0.12) * 1.5 + uTop.w * float2(0.006, 0.003)) * 0.0156;
-  float bent = 0.0055 * tex2D(uPatches, u * 2.0).x;
-  float a = tex2D(uPatches, u + bent).x, b = tex2D(uPatches, u + bent + uSun.xz * 0.0025).x;
-  float cover = smoothstep(lerp(0.51, 0.05, uCloud.w), lerp(0.70, 0.40, uCloud.w), a) * smoothstep(0.01, 0.16, d.y);
-  float3 cloud = lerp(uCloud.xyz * float3(0.53, 0.61, 0.79), uCloud.xyz, saturate(0.55 + (a - b) * 5.0));
+  float lit, cover = usualClouds(uPatches, d, uCloud.w, lit);
+  float3 cloud = lerp(uCloud.xyz * float3(0.53, 0.61, 0.79), uCloud.xyz, saturate(0.55 + lit * 5.0));
 #ifdef PAINTED
   cover *= 1.0 - uPaint.x * smoothstep(0.42, 0.12, d.y) * uWay.z;  // room for the heaps
 #endif
-  cover = lerp(cover, smoothstep(0.30, 0.36, cover) * (0.72 + 0.28 * smoothstep(0.62, 0.68, cover)), uFlat.w);
-  c = lerp(c, cloud, cover * 0.9);
+  c = lerp(c, cloud, drawnCover(cover, uFlat.w) * 0.9 * uMid.w);
 #if defined(PAINTED) && !defined(NORTH)
   c += rainbow(near) * uPaint.z * smoothstep(0.0, 0.06, d.y);
 #endif

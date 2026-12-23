@@ -2,8 +2,10 @@
 // lace (Material::Clear), after the PC's modern_mesh.frag. uSurface.y: how clear;
 // 0 = the picture's alpha says what is there.
 #include "ps3_modern.cgh"
+#include "ps3_modern_around.cgh"
 void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1,
           uniform sampler2D uPatches : TEXUNIT2,
+          uniform sampler2D uRoundSharp : TEXUNIT8, uniform sampler2D uRoundSoft : TEXUNIT9,
           uniform float4 uSurface, uniform float4 uShine, out float4 o : COLOR) {
   float4 base = tex2D(uTex, uv);
   if (base.a < 0.004) discard;
@@ -14,6 +16,7 @@ void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uSha
   float3 r = reflect(-v, n);
   float f = clean * (0.06 + 0.94 * pow(1.0 - saturate(dot(n, v)), 5.0)) * (1.0 - rough);
   float3 seen = lerp(uLow.xyz * 1.2, skyAt(float3(r.x, abs(r.y), r.z)), smoothstep(-0.05, 0.12, r.y));
+  seen = around(uRoundSharp, uRoundSoft, world.xyz, r, rough, seen);
   float flash = pow(max(dot(r, uSun.xyz), 0.0), lerp(900.0, 40.0, rough)) * lerp(9.0, 0.6, rough) * shadow * clean;
   float3 c = shade(linear_(base.xyz * tint.xyz), n, v, shadow, 0.0, 0.0, lamps, 1.0) * air.w + air.xyz;
   // What lies on top hides as much as it is bright, so that one number is

@@ -1,0 +1,19 @@
+// TyraX PS3 target, the modern look: light that comes back from things nearby
+// (ps3_m_bounce.fcg), the shadows of lamps (ps3_m_lamp_shade.fcg) and eyes that get used to
+// the light (ps3_m_eyes.fcg), over the picture.
+#include "ps3_modern_finish.cgh"
+uniform float4 uHow;  // how much comes back; 1 = the eyes count; 1 = lamps throw shadows
+void main(float2 uv : TEXCOORD0, uniform sampler2D uPicture : TEXUNIT0, uniform sampler2D uBounce : TEXUNIT1,
+          uniform sampler2D uEyes : TEXUNIT2, uniform sampler2D uShade : TEXUNIT3, out float4 o : COLOR) {
+  float4 seen = tex2D(uPicture, uv);
+  float3 c = spread(seen.xyz), comes = spread(tex2D(uBounce, uv).xyz) * uHow.x;
+  // What is brighter than the light on it glows by itself, and that stays.
+  float2 shade = tex2D(uShade, uv).xy;
+  c *= 1.0 - shade.x * uHow.z * min(shade.y * shade.y * 8.0 / (max(c.x, max(c.y, c.z)) + 0.0001), 1.0);
+  // It takes on the colour of what it falls on, which is guessed from the
+  // picture: that colour without its light.
+  float most = max(c.x, max(c.y, c.z));
+  c += comes * (c / (most + 0.05)) * 1.6 * smoothstep(1.1, 0.25, most);
+  c *= lerp(1.0, tex2D(uEyes, float2(0.5, 0.5)).z, uHow.y);
+  o = float4(sqrt(c / (1.0 + c)), seen.w);
+}
