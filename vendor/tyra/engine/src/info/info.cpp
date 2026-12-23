@@ -161,6 +161,15 @@ float Info::getTotalRAM() {
   static const float mb = tyraPs3TotalRamBytes() / 1024.0F / 1024.0F;
   return mb;
 }
+#elif defined(TYRA_XBOX360)
+// And so does the Xbox 360 target (xbox360/src/x360_system.cpp).
+extern "C" size_t tyraX360FreeRamBytes(void);
+size_t Info::getFreeRAMBytes() { return tyraX360FreeRamBytes(); }
+extern "C" size_t tyraX360TotalRamBytes(void);
+float Info::getTotalRAM() {
+  static const float mb = tyraX360TotalRamBytes() / 1024.0F / 1024.0F;
+  return mb;
+}
 #elif defined(TYRA_PC)
 // Modified by TyraX: the PC counts memory the PS2's way (kernel + the PS2
 // ELF's image + the game's heap growth + stack), so MEM and leak trends read

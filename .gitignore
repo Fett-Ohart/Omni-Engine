@@ -184,6 +184,8 @@ tools/toolchain/.cache/
 # The Xbox target's toolchain fetcher (docs/xbox-target.md).
 !tools/xbox/
 !tools/ps3/
+# And the Xbox 360's (docs/xbox360-target.md).
+!tools/xbox360/
 
 # Vendored dependencies are fetched separately (see README)...
 vendor/*
@@ -220,6 +222,9 @@ vendor/tyra/pc/samples/*/bin/
 # ...and the PS3 target (TyraX original - docs/ps3-target.md), an experiment on
 # the same layer with PSL1GHT.
 !vendor/tyra/ps3/
+# ...and the Xbox 360 target (TyraX original - docs/xbox360-target.md), another
+# experiment.
+!vendor/tyra/xbox360/
 
 # ...but not its build work tree: a pinned ps2sdk clone the build script
 # overlays our sources onto. The sources and the built module are committed;

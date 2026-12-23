@@ -10,6 +10,9 @@ typedef uint32_t u32;
 typedef uint64_t u64;
 #if defined(__SIZEOF_INT128__)
 typedef unsigned __int128 u128;
+#elif defined(TYRA_XBOX360)
+// A 32-bit program made by GCC, which has neither: a class of two halves.
+#include "x360_u128.hpp"
 #else
 // 32-bit hosts (the original Xbox) have no __int128: clang's 128-bit
 // _BitInt is the same size, takes the same casts, and is aligned like the
@@ -22,6 +25,8 @@ typedef int32_t s32;
 typedef int64_t s64;
 #if defined(__SIZEOF_INT128__)
 typedef __int128 s128;
+#elif defined(TYRA_XBOX360)
+typedef u128 s128;
 #else
 typedef signed _BitInt(128) s128 __attribute__((aligned(16)));
 #endif

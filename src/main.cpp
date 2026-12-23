@@ -481,12 +481,16 @@ static int exportFdvdbFromCli(int argc, char** argv) {
     return 0;
 }
 
-// --build-ps3 <projectDir> [--rebuild] comes here too (docs/ps3-target.md).
+// --build-ps3 and --build-xbox360 <projectDir> [--rebuild] come here too
+// (docs/ps3-target.md, docs/xbox360-target.md).
 static int buildFromCli(int argc, char** argv) {
     const bool ps3 = std::strcmp(argv[1], "--build-ps3") == 0;
+    const bool xbox360 = std::strcmp(argv[1], "--build-xbox360") == 0;
     if (argc < 3) {
         std::fprintf(stderr,
                      ps3 ? "usage: tyrax-editor --build-ps3 <projectDir> [--rebuild]\n"
+                     : xbox360
+                         ? "usage: tyrax-editor --build-xbox360 <projectDir> [--rebuild]\n"
                          : "usage: tyrax-editor --build <projectDir> "
                            "[--run | --run-ps2 [ip]] [--rebuild] [--docker]\n");
         return 2;
@@ -526,6 +530,8 @@ static int buildFromCli(int argc, char** argv) {
     Runner runner;
     if (ps3)
         runner.buildPs3(p, rebuild);
+    else if (xbox360)
+        runner.buildXbox360(p, rebuild);
     else if (runPs2)
         runner.buildAndRunPs2(p, true, rebuild);
     else
@@ -5939,7 +5945,8 @@ int main(int argc, char** argv) {
         return uiScriptFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--new") == 0) return createFromCli(argc, argv);
     if (argc > 1 && (std::strcmp(argv[1], "--build") == 0 ||
-                     std::strcmp(argv[1], "--build-ps3") == 0))
+                     std::strcmp(argv[1], "--build-ps3") == 0 ||
+                     std::strcmp(argv[1], "--build-xbox360") == 0))
         return buildFromCli(argc, argv);
     if (argc > 1 && std::strcmp(argv[1], "--debug-run") == 0)
         return debugRunFromCli(argc, argv);
@@ -6028,6 +6035,9 @@ int main(int argc, char** argv) {
             "  --build-ps3 <projectDir> [--rebuild]\n"
             "                                          a PlayStation 3 program "
             "(docs/ps3-target.md)\n"
+            "  --build-xbox360 <projectDir> [--rebuild]\n"
+            "                                          an Xbox 360 program "
+            "(docs/xbox360-target.md)\n"
             "  --export-fdvdb <projectDir> [--fdvdb-dir <dir>]\n"
             "                                          disc that boots on a "
             "STOCK PS2 (docs/freedvdboot.md)\n"

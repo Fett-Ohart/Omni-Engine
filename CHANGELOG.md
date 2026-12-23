@@ -14,6 +14,10 @@ under it as that release's notes, and the release's own page carries the date.
 - **Land from photographs.** A Modern game on PC can use photographed ground, rock and leaves with a snow line on top (`Surface::photographed`, `Scene::natural`). Off unless a game asks for it.
 - Shadows no longer change sharpness along a visible line in a Modern game on PC.
 
+## 2.35.0
+
+- **Xbox 360 (early).** Omni builds games for the Xbox 360: *Build > Build for Xbox 360* or `--build-xbox360`, on Linux, with the open-source kit xsdk and nothing of Microsoft's. Tested in the Xenia emulator, not yet on a real console. Editor-made examples run with animation, sound, saved games, split screen and the controller, and most of the Modern look is drawn. Missing for now: any word on speed, music and a second controller (not tried), lamp shadows and what shiny things show around them. The list is in [docs/xbox360-target.md](docs/xbox360-target.md#what-is-missing). Nothing changes for the other systems.
+
 ## 2.34.0
 
 - **The Modern look on PS3 catches up (experiment).** New there: shadows of lamps, windows with rooms behind the glass, light that bounces back, eyes that get used to the dark, blur, lens and heat effects, mud and wet fur, fur and thin hair, rings on the water, skies of another world, shiny things that show what lies round them, and shapes far off that change softly. What stands behind hills and houses is left out. Still only run in an emulator, never on a real PS3; what differs from the PC is listed in [docs/ps3-target.md](docs/ps3-target.md#the-modern-look).

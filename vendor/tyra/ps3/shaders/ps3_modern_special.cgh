@@ -12,11 +12,17 @@ uniform float4 uWeather;  // snow, wet, how far lamps shine outside the dark
 // long programs, which looked like black ground (tools/ps3/run-shader.py).
 float daylight(float3 w) {
   float4 a, b;
+#ifdef XBOX360  // its shader compiler wants a whole vector at once
+#define FAR(i) (dot(uDark[i].xyz - w, uDark[i].xyz - w) * uDark[i].w)
+  a = float4(FAR(0), FAR(1), FAR(2), FAR(3));
+  b = float4(FAR(4), FAR(5), FAR(6), FAR(7));
+#else
   for (int i = 0; i < 4; i++) {
     float3 to = uDark[i].xyz - w, past = uDark[i + 4].xyz - w;
     a[i] = dot(to, to) * uDark[i].w;
     b[i] = dot(past, past) * uDark[i + 4].w;
   }
+#endif
   a = smoothstep(1.0, 0.64, a);
   b = smoothstep(1.0, 0.64, b);
   a = (1.0 - a) + uDarkHow[0] * a;

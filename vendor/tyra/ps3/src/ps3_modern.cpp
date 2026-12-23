@@ -12,6 +12,10 @@
 #    once a picture (tellPrograms): the chip has no other place for them;
 #  - grass is made by the processor (ps3_modern_grass.hpp).
 # The numbers of the look are the PC's. Change both.
+#
+# The Xbox 360 builds this file too (TYRA_XBOX360, docs/xbox360-target.md, "The
+# Modern look"): its chip is of the same age. ../../xbox360/modern/rsx/rsx.h
+# stands in for the kit's calls there.
 */
 
 #include <malloc.h>
@@ -126,7 +130,11 @@ TYRA_PS3_PROGRAM(ps3_m_special_round_fpo)
 // Dots a side of each of the sun's three shadow maps. 2048 as on the PC: 32 MB
 // of graphics memory with the fourth square of the picture they share.
 #ifndef TYRA_PS3_MODERN_SHADOWS
+#ifdef TYRA_XBOX360  // the largest that fits into the chip's fast memory
+#define TYRA_PS3_MODERN_SHADOWS 1536
+#else
 #define TYRA_PS3_MODERN_SHADOWS 2048
+#endif
 #endif
 
 namespace Tyra {
@@ -185,6 +193,12 @@ void* cardMemory(u32 bytes, u32* offset, bool main = false) {
   static bool said = false;
   if (!m && !said) std::printf("TyraX PS3: the modern look is out of memory (%u bytes wanted)\n", bytes), said = true;
   return m;
+}
+// The 360 writes to such memory in whole words only.
+template <class From>
+void putShorts(void* to, size_t many, From&& from) {
+  u32* w = static_cast<u32*>(to);
+  for (size_t k = 0; k < many; k += 2) *w++ = static_cast<u32>(from(k)) << 16 | (k + 1 < many ? static_cast<u32>(from(k + 1)) : 0U);
 }
 void letGo(void* memory) {
   if (memory) gone.push_back({memory, pictureNumber});
@@ -320,7 +334,7 @@ float grassAt(float x, float z) { return groundLook(groundGrass, x, z) / 255.0F;
 
 struct CardVertex {
   float at[3];
-  u32 normal;  // 11, 11 and 10 bits
+  u32 normal;  // 11, 11 and 10 bits; on the 360 bytes, x in the lowest
   float uv[2];
   u8 color[4];
 };
@@ -340,7 +354,12 @@ struct Mesh {
   u32 stiff = 0;    // so many corners, all on the first joint: `skin` is only made when it is drawn on one
   int rest = -1, restFrom = 0;  // with more joints than fit at once: the mesh that goes on, and its first joint
 };
-constexpr int kJointsMost = 60;  // the chip's room for them, three numbers of four each
+// The chip's room for them, three numbers of four each.
+#ifdef TYRA_XBOX360
+constexpr int kJointsMost = 53;
+#else
+constexpr int kJointsMost = 60;
+#endif
 std::vector<Mesh> meshes;
 std::vector<int> freeMeshes;
 
@@ -378,7 +397,11 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
     CardVertex c;
     std::memcpy(c.at, q.pos, 12);
     const auto part = [&](int k, float most) { return static_cast<u32>(static_cast<s32>(std::lround(std::clamp(q.normal[k], -1.0F, 1.0F) * most))); };
+#ifdef TYRA_XBOX360
+    c.normal = (part(0, 127) & 255U) | (part(1, 127) & 255U) << 8 | (part(2, 127) & 255U) << 16;
+#else
     c.normal = (part(0, 1023) & 2047U) | (part(1, 1023) & 2047U) << 11 | part(2, 511) << 22;
+#endif
     c.uv[0] = q.uv[0], c.uv[1] = q.uv[1];
     std::memcpy(c.color, q.color, 4);
     *to++ = c;
@@ -396,7 +419,7 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   }
   if (m.wide) std::memcpy(ix, i.data(), i.size() * 4);
   else
-    for (size_t k = 0; k < i.size(); k++) static_cast<u16*>(ix)[k] = static_cast<u16>(i[k]);
+    putShorts(ix, i.size(), [&i](size_t k) { return i[k]; });
   if (stiff && !skinned) m.stiff = static_cast<u32>(v.size());
   if (skinned) {
     auto* s = static_cast<u8*>(cardMemory(static_cast<u32>(v.size() * 8), &m.skinOffset));
@@ -665,10 +688,17 @@ void prepare() {
   for (int k = 0; k < kFragmentKinds; k++) fragmentSide[k].load(f[k]);
 
   sheetsFor(TyraPs3::backBuffer().width, TyraPs3::backBuffer().height);
+#ifdef TYRA_XBOX360  // one above the other, four bytes a dot
+  constexpr int side = TYRA_PS3_MODERN_SHADOWS;
+  shadowSheet.memory = cardMemory(side * side * 3 * 4, &shadowSheet.offset);
+  shadowSheet.width = side, shadowSheet.height = side * 3;
+  shadowSheet.pitch = side * 4;
+#else
   constexpr int side = TYRA_PS3_MODERN_SHADOWS * 2;
   shadowSheet.memory = cardMemory(side * side * 2, &shadowSheet.offset);
   shadowSheet.width = shadowSheet.height = side;
   shadowSheet.pitch = side * 2;
+#endif
   shadowSheet.linear = true, shadowSheet.compare = true;
   shadowSheet.format = GCM_TEXTURE_FORMAT_DEPTH16;
   sheetsLeft = kSheets, keepSheets();
@@ -931,8 +961,7 @@ void putGround(int x, int z, const float* rgba) {
   const auto at = static_cast<size_t>(z) * groundTexels + x;
   groundHigh[at] = rgba[0];
   groundGrass[at] = static_cast<u8>(std::clamp(rgba[1], 0.0F, 1.0F) * 255 + 0.5F);
-  u16* to = static_cast<u16*>(groundSheet.memory) + at * 4;
-  for (int k = 0; k < 4; k++) to[k] = halfOf(rgba[k]);
+  putShorts(static_cast<u32*>(groundSheet.memory) + at * 2, 4, [rgba](size_t k) { return halfOf(rgba[k]); });
 }
 bool newGround(int size) {
   prepare();
@@ -948,7 +977,8 @@ bool newGround(int size) {
   groundSheet.format = GCM_TEXTURE_FORMAT_W16_Z16_Y16_X16_FLOAT;
   // Row by row: in the chip's fast order RPCS3 swaps x and z of texels this large.
   groundSheet.linear = true, groundSheet.pitch = static_cast<u32>(size) * 8;
-  groundSheet.memory = cardMemory(static_cast<u32>(size) * size * 8, &groundSheet.offset);
+  // At least what the 360 calls the smallest picture.
+  groundSheet.memory = cardMemory(std::max<u32>(static_cast<u32>(size) * size * 8, 4096), &groundSheet.offset);
   if (!groundSheet.memory) return false;
   groundHigh.assign(static_cast<size_t>(size) * size, -1000.0F);
   groundGrass.assign(groundHigh.size(), 0);
@@ -1006,8 +1036,8 @@ void add(const Draw& draw) {
     const int mesh = k ? draw.lod[k - 1].mesh : draw.mesh;
     if (mesh < 0 || !meshes[mesh].stiff) continue;
     Mesh& m = meshes[mesh];
-    auto* s = static_cast<u8*>(m.skin = cardMemory(m.stiff * 8, &m.skinOffset));
-    for (u32 c = 0; s && c < m.stiff; c++, s += 8) std::memset(s, 0, 8), s[4] = 255;
+    auto* s = static_cast<u32*>(m.skin = cardMemory(m.stiff * 8, &m.skinOffset));
+    for (u32 c = 0; s && c < m.stiff; c++) *s++ = 0, *s++ = 0xFF000000U;
     m.stiff = 0;
   }
   draws.push_back(draw);
@@ -1547,12 +1577,16 @@ void drawLids(const Scene& sc, V3 eye) {
 void drawShadow(const Scene& sc, int cascade, const Cascade& s, V3 eye) {
   gcmContextData* g = gpu();
   constexpr int side = TYRA_PS3_MODERN_SHADOWS;
+#ifdef TYRA_XBOX360
+  TyraPs3::beginShadow(side);
+#else
   const int x = cascade == 1 ? side : 0, y = cascade == 2 ? side : 0;
   const float scale[4] = {side * 0.5F, side * -0.5F, 1, 0}, offset[4] = {x + side * 0.5F, y + side * 0.5F, 0, 0};
   rsxSetViewport(g, x, y, side, side, 0.0F, 1.0F, scale, offset);
   rsxSetScissor(g, x, y, side, side);
   rsxSetClearDepthStencil(g, 0xffffff00);
   rsxClearSurface(g, GCM_CLEAR_Z);
+#endif
   rowsOf(s.matrix, told.view, 4);
   vertexNow = nullptr, meshNow = nullptr;
   const Eye from{sidesOf(s.matrix), eye, sc.detail, sc.cull};
@@ -1601,6 +1635,9 @@ void drawShadow(const Scene& sc, int cascade, const Cascade& s, V3 eye) {
       for (const Kept& k : kept[level]) v.set(v.row, k.at->rows, 3), drawMesh(m);
     }
   }
+#ifdef TYRA_XBOX360
+  TyraPs3::endShadow(side, cascade, shadowSheet);
+#endif
 }
 
 #include "ps3_modern_fur.hpp"
@@ -1629,6 +1666,7 @@ namespace {
 // Only depth from here on, into this picture.
 void drawInto(const TyraPs3::TextureImage& sheet) {
   gcmContextData* g = gpu();
+#ifndef TYRA_XBOX360
   gcmSurface sf;
   std::memset(&sf, 0, sizeof(sf));
   sf.colorFormat = GCM_SURFACE_A8R8G8B8;
@@ -1644,6 +1682,7 @@ void drawInto(const TyraPs3::TextureImage& sheet) {
   rsxSetSurface(g, &sf);
   rsxSetAntialiasingControl(g, GCM_FALSE, GCM_FALSE, GCM_FALSE, 0xFFFF);
   for (int i = 0; i < 8; i++) rsxSetViewportClip(g, i, sf.width, sf.height);
+#endif
   rsxSetColorMask(g, 0);
   rsxSetPolygonOffsetFillEnable(g, GCM_TRUE);
   rsxSetPolygonOffset(g, 2.0F, 1.5F);
@@ -1680,8 +1719,8 @@ void drawGrass(const Scene& sc, const Eye& eye) {
   static u32 fineAt = 0, plainAt = 0, cornersAt = 0;
   if (!fineAt) {
     constexpr int kMost = 65536 / 7, kOrder[15] = {0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5, 4, 5, 6};
-    auto* fine = static_cast<u16*>(cardMemory(kMost * 15 * 2, &fineAt));
-    auto* plain = static_cast<u16*>(cardMemory(65535 * 2, &plainAt));
+    void* fine = cardMemory(kMost * 15 * 2, &fineAt);
+    void* plain = cardMemory(65535 * 2, &plainAt);
     auto* corner = static_cast<float*>(cardMemory(10 * 16, &cornersAt));
     if (!fine || !plain || !corner) return;
     // Every corner of a blade, then the three of a plain one: how far up it is,
@@ -1691,9 +1730,8 @@ void drawGrass(const Scene& sc, const Eye& eye) {
       *corner++ = up, *corner++ = c == 6 ? 0 : (c % 2 == 0 ? -1.0F : 1.0F) * (1 - up * 0.6F);
       *corner++ = c == 2 || c == 3 ? 0.80F : c == 4 || c == 5 ? 0.92F : up, *corner++ = c >= 4 ? 1 : 0;
     }
-    for (int b = 0; b < kMost; b++)
-      for (int c = 0; c < 15; c++) *fine++ = static_cast<u16>(b * 7 + kOrder[c]);
-    for (int c = 0; c < 65535; c++) *plain++ = static_cast<u16>(c);
+    putShorts(fine, kMost * 15, [&](size_t k) { return k / 15 * 7 + kOrder[k % 15]; });
+    putShorts(plain, 65535, [](size_t k) { return k; });
   }
   useVertex(kGrassV);
   useFragment(shut.empty() ? kGrassF : kSpecialGrass);
@@ -1896,9 +1934,17 @@ void render(const Scene& sc) {
   float tiles[4] = {ends[1], ends[2], (1 - clouds) * now.day, 0.0006F}, deep[4], second[4], third[4];
   const auto other = [&](const Cascade& o, float x, float y, float* out) {
     const float s = a.radius / o.radius;
+#ifdef TYRA_XBOX360  // y: which of the three, from above
+    set4(out, s * 0.5F, s / -6, 0.5F + (a.cx - o.cx) / o.radius * 0.5F, (y + 0.5F) / 3 - (a.cy - o.cy) / o.radius / 6);
+#else
     set4(out, s * 0.25F, s * -0.25F, x + 0.25F + (a.cx - o.cx) / o.radius * 0.25F, y + 0.25F - (a.cy - o.cy) / o.radius * 0.25F);
+#endif
   };
+#ifdef TYRA_XBOX360
+  other(b, 0, 1, second), other(d, 0, 2, third);
+#else
   other(b, 0.5F, 0, second), other(d, 0, 0.5F, third);
+#endif
   set4(deep, a.length / b.length, (b.from - a.from) / b.length - 0.0012F, a.length / d.length, (d.from - a.from) / d.length - 0.0018F);
   const float year[4] = {part01(sc.spring), part01(sc.autumn), part01(sc.bare), part01(sc.snow)};
   const float cels[4] = {part01(sc.cel), part01(sc.celPeople < 0 ? sc.cel : sc.celPeople), part01(sc.celLand < 0 ? sc.cel : sc.celLand), part01(sc.celSky < 0 ? sc.cel : sc.celSky)};

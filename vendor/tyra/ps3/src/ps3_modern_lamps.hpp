@@ -109,7 +109,11 @@ struct LampPass {
 
   /** Chooses the lamps and draws what is new of their shadows. */
   void draw(const Scene& sc, const Eye& eye) {
+    #ifdef TYRA_XBOX360  // not yet: its sheets can't be drawn into in parts
+    const int most = 0;
+#else
     const int most = std::clamp(sc.lampShadows, 0, kLampsShaded);
+#endif
     all.clear();
     if (most || shades.inUse())
       for (const Lamp& l : lampsNow) all.insert(all.end(), {l.at[0], l.at[1], l.at[2], 1 / std::sqrt(l.at[3]), l.color[0], l.color[1], l.color[2], 0});
@@ -135,6 +139,7 @@ struct LampPass {
     const auto& jobs = shades.todo(now, std::max(sc.lampSides, 1));
     counted.lampSides = static_cast<int>(jobs.size()), counted.lampShadows = shades.inUse();
     if (jobs.empty()) return;
+#ifndef TYRA_XBOX360
     drawInto(map);
     gcmContextData* g = gpu();
     for (const auto& j : jobs) {
@@ -176,6 +181,7 @@ struct LampPass {
         v->set(v->row, one.at->rows, 3), drawMesh(*m);
       }
     }
+#endif
   }
 } lampPass;
 

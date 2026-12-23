@@ -8,5 +8,9 @@ float3 spread(float3 c) {
 // near edge / distance, 0 for the sky. The depth picture is read as a colour
 // picture: its 24 bits are alpha, red and green.
 float nearness(sampler2D depth, float2 uv) {
+#ifdef XBOX360
+  return 1.0 - tex2D(depth, uv).x;
+#else
   return dot(1.0 - tex2D(depth, uv).wxy, float3(0.99609381, 0.0038909914, 0.000015199185));
+#endif
 }
