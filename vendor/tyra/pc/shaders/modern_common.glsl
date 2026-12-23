@@ -60,6 +60,7 @@ layout(set = SCENE_SET, binding = 0, std140) uniform SceneBlock {
   vec4 mid;        // what the sky has half way up beside a plain mix; w = how wide the ring is
   vec4 sand;       // its colour, w = how far it has it
   vec4 natural;    // Scene::natural, and what grass is multiplied by
+  vec4 airy;       // x = Scene::airy
 } s;
 // Drawing what a mirror shows, not what the eye sees.
 layout(constant_id = 0) const bool kMirrored = false;
@@ -165,11 +166,6 @@ vec3 grassTint(vec2 xz) {
   vec3 c = mix(kGrassDeep, kGrassBright, k);
   c *= mix(vec3(1.0), kSpringGrass, s.season.x);
   c = mix(c, kStraw * (0.75 + 0.55 * k), max(max(s.season.y * 0.70, s.season.z * 0.62), s.hulls.z * 0.42 * smoothstep(0.25, 0.75, mid + big * 0.4)));
-  // A real meadow: green where it stays damp, golden on the dry rises, in between everything.
-  if (s.natural.x > 0.0) {
-    float dry = clamp(patchyLod(xz * 0.0135 + 7.0) * 1.5 - 0.02 + (big - 0.5) * 0.7 + (mid - 0.5) * 0.4, 0.0, 1.0);
-    c *= mix(vec3(1.0), mix(vec3(0.96, 1.00, 0.96), vec3(1.34, 1.16, 1.02), dry), s.natural.x);
-  }
   return c * s.natural.yzw;
 }
 // Where a soaked field gives way under whoever walks there, 0..1: beside paths
@@ -396,18 +392,44 @@ vec3 fogColour(vec3 dir) {
   c = mix(c, vec3(dot(c, vec3(0.30, 0.59, 0.11))) * vec3(1.03, 1.0, 0.98), 0.55);
   return c + s.sunColor.rgb * 0.10 * pow(max(dot(dir, s.sunDir.xyz), 0.0), 6.0);
 }
+// How much of a layer that thins out upwards, `high` metres to a third, lies
+// on the way: metres of it as thick as at the water.
+float layer(float from, float rise, float dist, float high) {
+  float up = clamp(rise / high, -max(from, 0.0) / high, 60.0);
+  return exp(-max(from, 0.0) / high) * (abs(up) < 0.001 ? 1.0 : (1.0 - exp(-up)) / up) * dist;
+}
+// The air one sees (Scene::airy): not one even veil but depth, thicker low down.
+vec3 aired(vec3 c, vec3 w, vec3 dir, float dist, vec3 low) {
+  if (dist < 22.0) return c;
+  float from = s.eye.y - s.sunDir.w, clear = 1.0 - 22.0 / dist;
+  float early = mix(0.35, 1.0, smoothstep(0.62, 0.22, s.sunDir.y));  // dawn and evening
+  float wide = layer(from, w.y - s.eye.y, dist, 70.0) * 0.00075 * (0.8 + 0.3 * early);
+  // Mist on the water and in the hollows, in drifting banks.
+  // More of it: first deeper on the water and far away, not before one's nose.
+  float more = max(s.airy.x - 2.0, 0.0) / 3.0;
+  float mist = layer(from, w.y - s.eye.y, dist, mix(3.2, 7.0, more)) * 0.016 * early;
+  if (mist > 0.01) mist *= 0.35 + 0.95 * smoothstep(0.30, 0.70, noise(w.xz * 0.013 + vec2(s.eye.w * 0.012, 0.0)));
+  float sunward = max(dot(dir, s.sunDir.xyz), 0.0);
+  vec3 lightIn = s.sunColor.rgb * s.world.z * (1.0 - 0.8 * s.sunColor.w);
+  float s2 = sunward * sunward, s8 = s2 * s2 * s2 * s2;
+  vec3 glow = lightIn * (0.05 * s2 + 0.13 * s8 * s2);
+  float a = (1.0 - exp(-s.airy.x * clear * wide)) * mix(0.66, 0.84, more), b = (1.0 - exp(-s.airy.x * clear * mist)) * mix(0.68, 0.88, more);
+  c = mix(c, low * vec3(0.86, 0.86, 0.96) + glow, a);
+  return mix(c, low * 1.02 + glow * 1.3, b);
+}
 // Air between the eye and a thing: it takes the red out first, so far hills
 // turn blue, and glows towards the sun. A thin mist lies in the low places.
 vec3 air(vec3 c, vec3 w) {
   vec3 d = w - s.eye.xyz;
   float dist = length(d), clouds = s.sunColor.w;
   vec3 dir = d / max(dist, 0.001);
-  vec3 left = exp(-dist * vec3(0.00062, 0.00078, 0.00100) * (1.0 + 1.6 * clouds) * (1.0 - 0.68 * s.natural.x));
+  vec3 left = exp(-dist * vec3(0.00062, 0.00078, 0.00100) * (1.0 + 1.6 * clouds) * (1.0 - 0.60 * s.natural.x));
   vec3 low = sky(normalize(vec3(dir.x, 0.04, dir.z)));
   vec3 blue = mix(low, s.skyTop.rgb * 0.95 + low * 0.16, 0.80 * (1.0 - clouds) * s.world.z);
   c = c * left + blue * (1.0 - left);
-  float thick = 0.0011 * (1.0 - 0.45 * s.natural.x) * exp(-max(min(w.y, s.eye.y) - s.sunDir.w, 0.0) / 14.0);
+  float thick = 0.0011 * exp(-max(min(w.y, s.eye.y) - s.sunDir.w, 0.0) / 14.0);
   float mist = 1.0 - exp(-max(dist - 25.0, 0.0) * thick);
   c = mix(c, low, mist * 0.6);
+  if (s.airy.x > 0.0) c = aired(c, w, dir, dist, low);
   return s.skyHorizon.w > 0.0 ? mix(c, fogColour(dir), fog(dist, d.y)) : c;
 }

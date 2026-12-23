@@ -396,6 +396,11 @@ struct Scene {
    * clear that mountains some kilometres off still stand out.
    * `grassTone` multiplies the green of all grass. */
   float natural = 0.0F, grassTone[3] = {1, 1, 1};
+  /** How much one sees of the air itself in natural land, 0..5, 2 = as on a
+   * fine day: every ridge steps back a little behind the one before it, mist
+   * lies on low ground and water while the sun is low, and it glows towards
+   * the sun. What is near stays clear. */
+  float airy = 0.0F;
   /** Says whether land or a wall stands in the water at x, z: rings turn back
    * there instead of running through. Asked once for every spot that comes
    * near the player while the water moves, so what moves by itself doesn't
