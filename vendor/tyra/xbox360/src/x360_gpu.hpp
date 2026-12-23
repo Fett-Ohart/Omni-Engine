@@ -80,6 +80,10 @@ struct Image {
   int width = 0, height = 0;
 };
 /** RGBA8 pixels into the chip's own layout, with mipmaps when asked. */
+/** The picture tools/xbox360/pack_textures.cpp packed beside `png`. False when
+ * there is none, or it is not of this size. */
+bool loadPacked(Image& out, const char* png, int width, int height,
+                bool mipmaps);
 bool makeTexture(Image& out, const uint8_t* rgba, int width, int height,
                  bool mipmaps);
 /** A picture resolve() can copy a surface into. */

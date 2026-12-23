@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "x360_shaders.h"
@@ -110,12 +111,14 @@ void setSurface(const Surface& s) {
   xsdk_gpu_set_target_at(s.width, s.height, s.colorTile, s.depthTile);
   current = s;
   active = nullptr;  // a resolve before this replaced the vertex program
+  setWindow(s, -1);
 }
 
 void setWindow(const Surface& s, int half) {
   const int halfH = s.height / 2;
   const int shift = half < 0 ? 0 : half == 0 ? -(s.height / 4) : s.height / 4;
-  xsdk_gpu_set_viewport(0.0F, static_cast<float>(shift),
+  // The middle of a pixel is at .5 for the engine, at a whole number here.
+  xsdk_gpu_set_viewport(-0.5F, static_cast<float>(shift) - 0.5F,
                         static_cast<float>(s.width),
                         static_cast<float>(s.height), 0.0F, 1.0F);
   if (half < 0)
@@ -283,6 +286,55 @@ bool makeTexture(Image& out, const uint8_t* rgba, int width, int height,
     w = nw;
     h = nh;
   }
+  xsdk_gpu_invalidate(out.texture.address, out.texture.size_bytes);
+  return true;
+}
+
+bool loadPacked(Image& out, const char* png, int width, int height,
+                bool mipmaps) {
+  std::FILE* f = std::fopen((std::string(png) + ".dds").c_str(), "rb");
+  if (!f) return false;
+  uint8_t head[128];
+  auto little = [&](int at) {
+    return head[at] | head[at + 1] << 8 | head[at + 2] << 16 |
+           static_cast<uint32_t>(head[at + 3]) << 24;
+  };
+  const bool ours = std::fread(head, 1, sizeof(head), f) == sizeof(head) &&
+                    std::memcmp(head + 32, "OMNI", 4) == 0 &&
+                    little(12) == static_cast<uint32_t>(height) &&
+                    little(16) == static_cast<uint32_t>(width);
+  const bool alpha = std::memcmp(head + 84, "DXT5", 4) == 0;
+  const uint32_t levels = mipmaps ? little(28) : 1;
+  if (!ours ||
+      !NT_SUCCESS(xsdk_texture_create(
+          &out.texture, alpha ? XSDK_FORMAT_DXT5 : XSDK_FORMAT_DXT1, width,
+          height, levels, true))) {
+    std::fclose(f);
+    return false;
+  }
+  usedByTextures += out.texture.size_bytes;
+  std::vector<uint16_t> blocks;
+  int w = width, h = height;
+  bool whole = true;
+  for (uint32_t l = 0; l < levels && whole; l++) {
+    const size_t row = static_cast<size_t>((w + 3) / 4) * (alpha ? 8 : 4);
+    blocks.resize(row * ((h + 3) / 4));
+    whole = std::fread(blocks.data(), 2, blocks.size(), f) == blocks.size();
+    for (uint16_t& b : blocks) b = __builtin_bswap16(b);  // the file: little end
+    xsdk_texture_upload(&out.texture, l, blocks.data(), row * 2);
+    w = w > 1 ? w / 2 : 1;
+    h = h > 1 ? h / 2 : 1;
+  }
+  std::fclose(f);
+  out.ready = true;
+  if (!whole) {
+    std::printf("TyraX 360: %s.dds is cut short\n", png);
+    freeTexture(out);
+    return false;
+  }
+  out.width = width;
+  out.height = height;
+  out.cutout = little(36) != 0;
   xsdk_gpu_invalidate(out.texture.address, out.texture.size_bytes);
   return true;
 }

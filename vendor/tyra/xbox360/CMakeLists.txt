@@ -23,12 +23,17 @@ add_compile_options(-ffunction-sections -fdata-sections)
 set(TYRA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 set(TYRAX_DIR ${TYRA_DIR}/../..)
 
+# The name the console shows, and the number it files saved games under: one of
+# its own for every game (tools/xbox360/build.sh).
+set(TYRA_X360_NAME "Omni" CACHE STRING "")
+set(TYRA_X360_TITLE_ID 0x4F4D0001 CACHE STRING "")
+
 # --- a program to a .xex with the game's files beside it:
 # x360_program(<target> <files dir or "">) lays it out as <target>-360/ ---
 function(x360_program target files)
   target_link_options(${target} PRIVATE -Wl,--gc-sections)
   set(_dir ${CMAKE_BINARY_DIR}/${target}-360)
-  xsdk_add_xex(${target} NAME "Omni" TITLE_ID 0x4F4D0001)
+  xsdk_add_xex(${target} NAME "${TYRA_X360_NAME}" TITLE_ID ${TYRA_X360_TITLE_ID})
   set(_copy)
   if(files)
     set(_copy COMMAND ${CMAKE_COMMAND} -E copy_directory ${files} ${_dir})
@@ -65,7 +70,8 @@ foreach(_s x360_sprite.vert x360_sprite.frag x360_plain.frag x360_textured.frag)
   list(APPEND SHADERS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${_s})
 endforeach()
 
-add_library(x360_gpu STATIC src/x360_gpu.cpp src/x360_sound.cpp)
+add_library(x360_gpu STATIC src/x360_gpu.cpp src/x360_sound.cpp
+            src/x360_save.cpp)
 target_include_directories(x360_gpu PUBLIC src)
 xsdk_add_shaders(x360_gpu ${SHADERS})
 file(WRITE ${SHADER_DIR}/include/x360_shaders.h "#include \"x360_gpu_shaders.h\"\n")

@@ -36,6 +36,8 @@
 
 extern int tyraPcHardwareShadow;  // x360_system.cpp
 
+extern "C" size_t tyraX360FreeRamBytes(void);  // x360_system.cpp
+
 namespace Tyra {
 namespace Platform {
 namespace Pc {
@@ -226,7 +228,10 @@ const Image& textureFor(Texture* tex, bool mipmaps) {
   auto it = textures.find(tex);
   if (it != textures.end()) return it->second.ready ? it->second : white;
   Image image;
-  if (tex->core && tex->core->data) {
+  if (!tex->sourcePath.empty() && tex->core &&
+      TyraX360::loadPacked(image, tex->sourcePath.c_str(), tex->core->width,
+                           tex->core->height, mipmaps)) {
+  } else if (tex->core && tex->core->data) {
     static std::vector<u8> rgba;  // kept: a scene loads many in a row
     toRgba(tex, rgba);
     TyraX360::makeTexture(image, rgba.data(), tex->core->width,
@@ -294,9 +299,14 @@ void countFrame() {
   frames++;
   const double all = std::chrono::duration<double>(now - since).count();
   if (all < 5.0) return;
+  // Every part of the game shares one memory: watch it from the first scene on.
+  static size_t least = ~static_cast<size_t>(0);
+  const size_t memory = tyraX360FreeRamBytes();
+  if (memory < least) least = memory;
   std::printf("TyraX 360: %.1f frames a second, slowest %.1f ms, "
-              "%.1f MB of textures\n",
-              frames / all, slowest, TyraX360::textureBytes() / 1048576.0);
+              "%.1f MB of textures, %.0f MB of memory free (least %.0f)\n",
+              frames / all, slowest, TyraX360::textureBytes() / 1048576.0,
+              memory / 1048576.0, least / 1048576.0);
   std::fflush(stdout);
   since = now;
   frames = 0;

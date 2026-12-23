@@ -1110,6 +1110,9 @@ architecture guides live under [.claude/skills/](.claude/skills).
 - `vendor/tyra/ps3` — the [PS3 target](docs/ps3-target.md) experiment: the
   PlayStation 3 layer (PSL1GHT) on top of the PC one; `tools/ps3/setup.sh`
   builds its toolchain.
+- `vendor/tyra/xbox360` — the [Xbox 360 target](docs/xbox360-target.md)
+  experiment: the Xbox 360 layer (xsdk) on top of the PC one;
+  `tools/xbox360/setup.sh` builds its toolchain.
 - `src/` — editor code: the UI shell (`app`) with the big panels in sibling TUs
   (`props_ui`, `flowgraph_ui`, `hud_ui`, `cutscene_ui`, `mateditor_ui`,
   `devkit_ui`, `chat_ui`), `assetbrowser`, `viewport` (GL preview),
