@@ -35,6 +35,10 @@ void main(float4 aPos : POSITION,
 #else
           uniform float4 uRow[3] : C252,
 #endif
+#ifndef XBOX360
+          uniform float4 uBox : C250,  // where the middle of its numbers is, w: how long a step of them (bindMesh() in ps3_modern.cpp)
+          uniform float4 uSheet : C251,  // x: the same for its place in the picture
+#endif
           uniform float4 uView[4],
           uniform float4 uWind,  // xz: which way it blows; w: time
 #ifdef FUR
@@ -69,6 +73,10 @@ void main(float4 aPos : POSITION,
           out float2 oUV : TEXCOORD2,
 #endif
           out float4 oPos : POSITION) {
+#ifndef XBOX360
+  aPos.xyz = aPos.xyz * uBox.w + uBox.xyz;
+  aUV.xy *= uSheet.x;
+#endif
   float4 q = float4(aPos.xyz, 1.0);
 #ifdef MANY
   float4 uRow[3];
