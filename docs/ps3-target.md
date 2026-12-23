@@ -332,6 +332,9 @@ What is done another way than on the PC, because the graphics chip is of 2005:
 - Numbers that are the same for a whole picture are written into the fragment
   programs once a picture; air, lamps and wind are worked out for each corner.
   A large sheet, such as water, needs one every 30 metres or so.
+  How far off a spot is comes from the corners too and is too long in between, so
+  wide flat things (water, sea, mirrors, panes) work out the way to the eye for
+  every dot: `normalize(uEye.xyz - world.xyz)`, not `/ world.w`.
 - The chip has no cheap way to skip part of a fragment program, so the dark,
   the weather and moss are in programs of their own (`ps3_m_special*.fcg`), and
   only what is touched by them is drawn with those: `Scene::dark` is asked for
