@@ -20,6 +20,10 @@ under it as that release's notes, and the release's own page carries the date.
 - **Snow melts to the last bit.** In a Modern game on PC the last patches of snow shrink away as `Scene::snow` goes to 0, and the first ones grow from nothing. Before, about a tenth of the ground stayed white until the very end and then changed at once.
 - **PS3: fire, lightning and mist.** Moving pictures on cards (`Card::Sheet`), bolts of light (`Card::Beam`) and veils that drift with the wind (`Card::Wisp`) show on PS3 too; before, they were left out. The walking sample shows all three with `WANDER_CARDS=1`.
 
+## 2.36.6
+
+- **Xbox 360 and PS3: clean edges in lit fog.** A dark post in front of fog with lamplight in it had glowing steps along its edges. On Xbox 360 they are gone, on PS3 the glow is; its light and shade are still enlarged without looking for edges, which would cost it time.
+
 ## 2.36.5
 
 - **PS3: games can save again and again.** The console refuses to rename a file onto one that is already there, so a game that keeps its last save as `.old` could save twice and then never again. `rename()` now replaces the old file, as on every other system.
