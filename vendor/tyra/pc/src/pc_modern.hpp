@@ -109,6 +109,12 @@ struct Surface {
    * seen through; one with u 0 just glows, like a lantern in the same mesh. */
   float room = 0.0F;
   float fur = 0.0F;  // Material::Fur only: metres from the skin to the tips
+  /** Material::Fur, and the skin below it: thin hairs, 2.3 mm apart, as an animal seen close up
+   * has them, instead of broad painted locks. The corners' red must then be the
+   * same all over each patch of the picture, or the hairs are pulled out of
+   * shape; green and blue say which way they lie on the standing body: to the
+   * left and ahead, 0.5 = neither, and down is what is left of a length of 1. */
+  bool fine = false;
 };
 
 /** A flat card for one particle: smoke, a spark, a drop. Put it in instances
@@ -150,6 +156,9 @@ struct Draw {
   /** Somebody with a skin: mud from the feet up (1 = as high as one metre of
    * the standing body), and how wet the fur or cloth is, 0..1 each. */
   float mud = 0.0F, wet = 0.0F;
+  /** Or, in place of `mud`, dirt part by part: how many joints the skin has,
+   * when addSkin() was told what is on each of them. */
+  int dirty = 0;
   bool shadow = true;
   float wind = 0.0F;
   // Simpler stand-ins from these distances on (metres, 0 = none), and the
@@ -181,6 +190,32 @@ struct Moon {
   float light = 1.0F;   // 1 = as the one moon; it shrinks with `full` by itself
 };
 
+/** The sky of another world, over the hours and the weather of this one: it is
+ * as bright as the sky of old would be, so night falls and rain comes as ever.
+ * Colours are light, 1 = as bright as white paper in the sun. */
+struct OtherSky {
+  float part = 0.0F;   // 0 = the sky of old, and then none of this costs anything
+  float nights = 0.6F; // how much of it is left at night
+  float top[3] = {0.045F, 0.18F, 0.58F}, low[3] = {0.39F, 0.62F, 0.85F}, cloud[3] = {1.25F, 1.18F, 1.06F};  // of a fine afternoon
+  /** Half way up. Top and horizon of far apart colours meet in a grey unless
+   * something else stands between them. Below 0 = what lies between the two. */
+  float mid[3] = {-1, -1, -1};
+  float sun[3] = {1, 1, 1}, shade[3] = {1, 1, 1};  // what sunlight and shade are multiplied by: stay near 1, or colours can't be told
+  float veins = 0.0F, vein[3] = {0.1F, 0.3F, 0.9F};  // bands of a second colour through the sky, 0..1
+  /** Clouds, 0..1 each: whirls that turn slowly, flat ones like stacked
+   * plates, and pillars with a spreading head, both over the horizon. */
+  float spirals = 0.0F, plates = 0.0F, towers = 0.0F;
+  float charged = 0.0F, charge[3] = {0.8F, 0.55F, 1.0F};  // light flickering inside the pillars, as before a storm
+  float ring = 0.0F, ringColor[3] = {1.0F, 0.85F, 0.6F};  // a planet's ring from one end of the sky to the other
+  float ringWide = 1.0F;  // 1 = a great band, 0.1 = a thin line
+  float planet = 0.0F;    // a small far world with a ring of its own, how plain, 0..1; in ringColor
+  float water = 0.0F, deep[3] = {0.01F, 0.05F, 0.25F};    // how much water has this colour of its own
+  float glow = 0.0F, glowing[3] = {0.1F, 0.6F, 1.0F};     // light that lives in the water, brighter where it is stirred
+  float sandy = 0.0F, sand[3] = {0.80F, 0.50F, 0.50F};  // sand of another colour, 0..1 of the way
+  /** Leaves of three colours, by groves; leafy = how many trees have them, the rest stay green. */
+  float leafy = 0.0F, leaves[3][3] = {{0.1F, 0.5F, 0.5F}, {0.4F, 0.15F, 0.4F}, {0.8F, 0.6F, 0.15F}};
+};
+
 struct Scene {
   float eye[3], look[3];
   float fovY = 0.9F;
@@ -202,10 +237,16 @@ struct Scene {
    * sun, so only while that is low enough; aurora = curtains of light over the
    * north (-z) of a night. */
   float heaps = 0.0F, streaks = 0.0F, rainbow = 0.0F, aurora = 0.0F;
+  OtherSky other;
   /** Fog lying on the land: 0 = none, 1 = one sees some 25 metres. It thins out
    * going up, so from a mountain one looks over it. */
   float mist = 0.0F;
   float wet = 0.0F;     // 1 = rained on: darker, shining, puddles on level ground
+  /** What weather leaves behind on the land, 0..1 each: earth soaked by hours of
+   * rain (dark paths, puddles that stay when the sun is out again, trampled
+   * patches in the grass), and parched by weeks without any (pale dust, straw in
+   * the green). Both 0 cost nothing. */
+  float mud = 0.0F, parched = 0.0F;
   /** Which way the wind blows, x and z, 1 long for a fresh breeze and up to 2
    * for a storm. `blown` = metres it has gone since the start, x and z: add
    * wind * 7 * seconds to it with every picture. Both 0 = the wind of old. */
@@ -224,6 +265,11 @@ struct Scene {
    * stays the same. Worth it where much stands behind much, or where colouring
    * is dear (many lamps): it costs every triangle in view a second time. */
   int depthFirst = 0;
+  /** How many samples smooth the edges of each dot: 1 = none, 2, 4 or 8, as far
+   * as the card can; 0 = leave it (4 at the start). It can change at any time:
+   * the shaders for it are built on the side, and the picture goes on with the
+   * old number until they are there. Stats::edges says what is used. */
+  int edges = 0;
   /** Caves and rooms: balls daylight doesn't get into, softly at the edge, and
    * where lamps shine by day too. x, y, z, reach, how dark 0..1; the nearest 16
    * within 150 m count. Empty costs nothing. */
@@ -372,6 +418,7 @@ struct Stats {
   float betweenMs = 0.0F;  // the made-up picture (Scene::between), in cardMs too
   float scale = 1.0F;
   int width = 0, height = 0;    // size the 3D was drawn at
+  int edges = 0;                // samples a dot, Scene::edges
   size_t triangles = 0, blades = 0;  // sent to the card, shadows included
   int drawn = 0, skipped = 0;   // things in the main view
   int lamps = 0;        // shining in this picture
@@ -443,8 +490,11 @@ void setGround(int size, float worldSize, const std::vector<float>& rgba);
 void setGroundRolling(int size, float spacing);
 void updateGround(int x, int z, int w, int h, const std::vector<float>& rgba);
 
-/** Joint matrices (column-major 4x4) for one character this frame. */
-int addSkin(const float* matrices, int joints);
+/** Joint matrices (column-major 4x4) for one character this frame. dirt: what is
+ * on each joint, 4 numbers of 0..1: mud, soot, blood, and one left free. It
+ * shows on every Draw with this skin that has `dirty` set to the same number of
+ * joints, and flows from one joint to the next as the skin does. */
+int addSkin(const float* matrices, int joints, const float* dirt = nullptr);
 void add(const Draw& draw);
 /** A simple shape that hides what is behind it: a hill as a few large
  * triangles, a house as a box. It is never seen itself and must stay inside
@@ -498,6 +548,12 @@ std::string paceWords();
  * pc_modern_pace.hpp: "raiseAt=0.9 settle=6". The environment's TYRA_PC_PACE
  * takes the same words. What it learned is forgotten: learnBraces after it. */
 void tunePace(const std::string& settings);
+
+/** Starts building the shaders and painting the land's textures now, on the
+ * other cores and out of the way of whatever is on the screen; the first picture waits for what is left of it.
+ * Call it once there is a window (and after keepShaders), before a logo or a
+ * start animation. Without it the first picture does all of it. */
+void warmUp();
 
 /** Draws everything added since the last call, under the engine's 2D. */
 void render(const Scene& scene);

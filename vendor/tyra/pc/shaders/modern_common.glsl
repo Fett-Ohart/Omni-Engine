@@ -45,9 +45,20 @@ layout(set = SCENE_SET, binding = 0, std140) uniform SceneBlock {
                    // 0..1, or -1 while drawing that picture
   vec4 paint;      // of the sky: clouds in heaps, in streaks, a rainbow, northern lights
   vec4 waterAt;    // how high the water of each of the pictures in mirrorSize stands
-  vec4 hulls;      // x = boats in use
+  vec4 hulls;      // x = boats in use; y = how muddy the ground is, z = how parched, 0..1 each
   vec4 hull[32];   // eight to a boat: three rows from the world to its own place; stern, bow,
                    // its widest, ribs a metre; how wide at eight ribs, and how high its rim is there
+  // Scene::other, a sky of another world. All 0 but the first for the sky of old.
+  vec4 other;      // what the light of the shade is multiplied by, w = how much of all this
+  vec4 veins;      // bands of a second colour in it, w = how many
+  vec4 odd;        // clouds: whirls, plates, pillars; w = the far planet
+  vec4 ring;       // its colour, w = how plain
+  vec4 deep;       // the water's own colour, w = how much of it
+  vec4 glow;       // light that lives in it, w = how bright
+  vec4 charge;     // light inside the pillars, w = how much
+  vec4 leaves[3];  // colours of leaves; w of the first = how many trees have them
+  vec4 mid;        // what the sky has half way up beside a plain mix; w = how wide the ring is
+  vec4 sand;       // its colour, w = how far it has it
 } s;
 // Drawing what a mirror shows, not what the eye sees.
 layout(constant_id = 0) const bool kMirrored = false;
@@ -120,7 +131,8 @@ vec3 linear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
 
 vec3 sky(vec3 d) {
   float h = max(d.y, 0.0);
-  vec3 c = mix(s.skyHorizon.rgb, s.skyTop.rgb, pow(h, 0.45));
+  float up = pow(h, 0.45);
+  vec3 c = mix(s.skyHorizon.rgb, s.skyTop.rgb, up) + s.mid.rgb * 4.0 * up * (1.0 - up);
   float sun = max(dot(d, s.sunDir.xyz), 0.0);
   c += s.sunColor.rgb * (0.10 * pow(sun, 8.0) + 0.25 * pow(sun, 90.0));
   return c;
@@ -148,8 +160,14 @@ vec3 grassTint(vec2 xz) {
   k = mix(k, 0.30 + 0.28 * smoothstep(0.40, 0.42, k) + 0.28 * smoothstep(0.56, 0.58, k), drawn());
   vec3 c = mix(kGrassDeep, kGrassBright, k);
   c *= mix(vec3(1.0), kSpringGrass, s.season.x);
-  c = mix(c, kStraw * (0.75 + 0.55 * k), max(s.season.y * 0.70, s.season.z * 0.62));
+  c = mix(c, kStraw * (0.75 + 0.55 * k), max(max(s.season.y * 0.70, s.season.z * 0.62), s.hulls.z * 0.42 * smoothstep(0.25, 0.75, mid + big * 0.4)));
   return c;
+}
+// Where a soaked field gives way under whoever walks there, 0..1: beside paths
+// first, and in patches. Only to be asked while there is mud.
+float mired(vec2 xz, float path) {
+  float low = fbm(xz * 0.085 + 41.0);
+  return s.hulls.y * smoothstep(0.66 - 0.10 * s.hulls.y, 0.74, low + 0.30 * smoothstep(0.02, 0.45, path));
 }
 // Out in the open, not under one of the roofs.
 bool outside(vec3 w) {
@@ -303,10 +321,10 @@ vec3 shade(vec3 albedo, vec3 n, vec3 w, float shadow, Stuff m) {
   // The ground gives back its own colour: green, straw or white.
   vec3 ground = kDayGround * mix(vec3(1.0), mix(mix(vec3(0.94, 1.10, 0.76), vec3(1.16, 1.06, 0.72), s.season.y), vec3(1.45, 1.55, 1.85), s.season.w), open * s.night.z);
   vec3 ambient = mix(mix(nightGround, ground, day),
-                     s.skyTop.rgb * 0.62 + mix(nightSky, kDaySky, day), up);
+                     s.skyTop.rgb * 0.62 + mix(nightSky, kDaySky, day) * s.other.rgb, up);
   if (s.moonLight.w > 1.5) ambient += s.moonLight.rgb * mix(max(dot(n, s.moon[1].xyz), 0.0), smoothstep(0.05, 0.12, dot(n, s.moon[1].xyz)), cel);
   // And one cool colour for all shade, so that it reads as a shape.
-  ambient = mix(ambient, mix(nightSky + s.moonLight.rgb * 0.5, kCelShade, day) * (0.90 + 0.16 * smoothstep(0.38, 0.42, n.y * 0.5 + 0.5)), flat_);
+  ambient = mix(ambient, mix(nightSky + s.moonLight.rgb * 0.5, kCelShade, day) * s.other.rgb * (0.90 + 0.16 * smoothstep(0.38, 0.42, n.y * 0.5 + 0.5)), flat_);
   ambient *= open * (1.0 - s.darkMore.w);
   float facing = clamp(dot(n, v), 0.0, 1.0);
   float rim = mix(pow(1.0 - facing, 4.0), smoothstep(0.62, 0.74, 1.0 - facing) * 0.55, cel) * (kRim + m.sheen) * (0.35 + 0.65 * shadow);

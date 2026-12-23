@@ -122,7 +122,9 @@ void main() {
   }
   vec4 corner = textureLod(uCorner, uv, 0.0);
   // Shade in corners is blue, like the sky that still reaches them.
-  c *= mix(vec3(1.0), mix(vec3(0.26, 0.31, 0.44), vec3(1.0), corner.r), p.how.x * (1.0 - 0.5 * min(p.how.z, 1.0)));
+  // Thin hair (kHairy in modern_mesh.glsl) is all corners, and has its own shade.
+  float hairy = smoothstep(0.20, 0.30, seen.a) * step(seen.a, 0.5);
+  c *= mix(vec3(1.0), mix(vec3(0.26, 0.31, 0.44), vec3(1.0), corner.r), p.how.x * (1.0 - 0.5 * min(p.how.z, 1.0)) * (1.0 - 0.8 * hairy));
   if (p.how.z > 0.0 && seen.a > 0.5 && soft < 1.0) {
     // Depth here is 1 / distance, which runs straight over any flat thing: a
     // bend in it is an edge.
@@ -132,6 +134,11 @@ void main() {
                  abs(depth(uv - vec2(0, px.y)) + depth(uv + vec2(0, px.y)) - 2.0 * d);
     float line = smoothstep(0.025, 0.09, bend / max(d, 1e-6));
     line *= smoothstep(0.0011, 0.0035, d) * p.how.z;  // gone by 90 m
+    // None along somebody's hair.
+    for (int i = 0; i < 4; i++) {
+      float other = textureLod(uScene, uv + vec2(i < 2 ? px.x : 0.0, i < 2 ? 0.0 : px.y) * (i % 2 == 0 ? 1.0 : -1.0), 0.0).a;
+      if (other > 0.2 && other < 0.5) line = 0.0;
+    }
     line *= clamp(seen.a * 2.0 - 1.0, 0.0, 1.0);  // and in fog
     line *= (1.0 - min(soft * 3.0, 1.0)) * (1.0 - smear);
     c *= mix(vec3(1.0), vec3(0.12, 0.09, 0.10), line);

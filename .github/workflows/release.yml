@@ -565,7 +565,7 @@ jobs:
           else
             gh release create "v$v" \
               --repo "${{ github.repository }}" \
-              --title "TyraX $v" \
+              --title "Omni $v" \
               "${notes[@]}" \
               --target "${{ needs.version.outputs.sha }}" \
               "${assets[@]}"

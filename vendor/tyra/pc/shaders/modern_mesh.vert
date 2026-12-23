@@ -30,7 +30,8 @@ vec4 lampSide(int which, vec3 w) {
 }
 void main() {
   vec4 q = vec4(aPos, 1.0);
-  vec3 n = aNormal, comb = vec3(0.0, -0.6, -0.8);
+  bool fine = p.material == 10 && FINE(p.tint);
+  vec3 n = aNormal, comb = fine ? combed(aColor) : vec3(0.0, -0.6, -0.8);
   if (p.skin >= 0) {
     mat4 m = skins.joint[p.skin + aJoints.x] * aWeights.x +
              skins.joint[p.skin + aJoints.y] * aWeights.y +
@@ -72,12 +73,21 @@ void main() {
   if (p.material == 10) {
     // The outermost first: what it covers needn't be coloured.
     float h = 1.0 - float(gl_InstanceIndex) / p.more.y, len = p.more.w * aColor.a;
-    w = furAt(w, normalize(vNormal), normalize(vec3(dot(iRow0.xyz, comb), dot(iRow1.xyz, comb), dot(iRow2.xyz, comb))), h, len, p.skin < 0 ? 0.0 : p.more.z);
-    vHair = vec3(h, max(aColor.r * 4.0, 0.02) / kHairWide, aColor.a);
+    w = furAt(w, normalize(vNormal), normalize(vec3(dot(iRow0.xyz, comb), dot(iRow1.xyz, comb), dot(iRow2.xyz, comb))), h, len, p.skin < 0 ? 0.0 : p.more.z, fine);
+    vHair = vec3(h, max(aColor.r * 4.0, 0.02) / (fine ? kHairThin : kHairWide), aColor.a);
   }
   vWorld = w;
   vUV = aUV;
   vRest = vec2(aPos.y, p.skin >= 0 ? 1.0 - aColor.a : 0.0);
   vColor = vec4((p.material == 10 ? vec3(1.0) : aColor.rgb) * iTint.rgb, iTint.a);  // a: see modern_fade.glsl
+  if (p.skin >= 0 && p.more.z <= -1000.0) {
+    // Dirt, joint by joint: four to a matrix, behind those of the skin.
+    int from = p.skin + int(-p.more.z) - 1000;
+    vec3 dirt = vec3(0.0);
+    for (int k = 0; k < 4; k++) dirt += skins.joint[from + int(aJoints[k] >> 2)][aJoints[k] & 3u].xyz * aWeights[k];
+    // A layer of hair needs vHair for itself, and has no colour of its own.
+    if (p.material == 10) vColor.rgb = dirt;
+    else vHair = dirt;
+  }
   gl_Position = p.cascade >= 3 ? lampSide(p.cascade - 3, w) : (p.cascade >= 0 ? s.shadow[p.cascade] : s.viewProj) * vec4(w, 1.0);
 }

@@ -214,6 +214,19 @@ validation layers.
   has no fine lines, so in pictures more than 720 dots high it is drawn on
   fewer, down to half as many each way, and laid over the sky;
   `TYRA_PC_CLOUDS_FULL=1` draws it dot by dot, to compare.
+- **Skies of another world.** `Scene::other` (`OtherSky`), off at `part` 0 and
+  the picture is then as it was. Its colours are those of a fine afternoon;
+  night, dusk, rain and moonlight follow by themselves, and so do light, shade,
+  the far hills, fog and what water mirrors. `mid` is the sky half way up: far
+  apart colours, such as teal and gold, would meet in a grey. `veins` = bands
+  of a second colour; `spirals`, `plates`, `towers` = whirls, stacked flat
+  clouds, pillars with a spreading head (`charged` lights those from within);
+  `ring` = a planet's ring that stands still, `ringWide` how
+  wide; `planet` = a small far world with a ring of its own. `water` and `deep` give water a
+  colour of its own under any sky, `glow` a light that lives in it and flares
+  where it is stirred. `leafy` = how many trees have coloured leaves, by groves,
+  and `sandy` the sand. Keep `sun` and `shade` near 1: strong ones hide what
+  is ripe, what is burning and how a face looks.
 - **What is in front, first.** With `Scene::depthFirst` the things in view are
   drawn into the depth before anything is coloured, so a dot is coloured once
   and not once for everything behind it: 1 = things without holes, which need
@@ -264,6 +277,17 @@ validation layers.
   and polishes what faces up and leaves puddles on paths; under `Scene::roofs`
   and in dark places it stays dry. `Scene::wind` and `Scene::blown` turn and
   strengthen the wind in grass and trees. All 0 looks as before.
+- **What weather leaves behind.** `Scene::mud` (0..1) soaks the land: paths turn
+  to dark, lumpy mud, patches beside them give way in the grass, and puddles
+  stay when `Scene::wet` is 0 again. `Scene::parched` does the opposite: pale
+  dust on paths and straw in the green. How they come and go is the game's to
+  say. Both 0 look and cost as before; roofs keep their ground out of it.
+- **Dirt on people.** `addSkin()` takes mud, soot and blood for every joint
+  (four numbers, 0..1 each, the last one free), and shows them on every `Draw`
+  with that skin whose `dirty` is the number of its joints, clothes and hair
+  layers as well. It lies in patches that stay with the fur and flows from one
+  joint to the next; mud is dark while `Draw::wet`, and pale once dry.
+  `Draw::mud`, one height for the whole body, still works without it.
 - **`tyra-pc-wander`** is its sample: walk a character round a village. Put
   `hero_walk.glb` and `hero_idle.glb` in the working directory for a rigged
   character. `WANDER_AT="x,z,yaw,pitch"`, `WANDER_DEMO=1`, `WANDER_STEP`
@@ -296,6 +320,12 @@ validation layers.
   mesh than the body and a `Draw::gone` of some 9 m. It throws no shadow, isn't
   shown in mirrors, lies flat when wet and is followed by `Scene::steady`. Seen
   in software drawing only, not timed on a card.
+  With `Surface::fine`, on this surface and on the skin's, the hairs are thin
+  and close together (2.3 mm apart) and end in points, for bodies whose coat
+  should look real and not painted. The corners then say how it lies (green and
+  blue) and hold one size for each patch of the picture (red). Such a coat gets
+  some of the sky's light from every side (`kCoat` in `modern_style.glsl`), so a
+  grey one isn't black in the shade, and no ink outline or shade in corners.
 - **Flat stand-ins for far trees.** `makeStandIn` (`pc_modern_stand.hpp`) draws
   a tree from eight sides while loading and gives a card of two triangles that
   turns to the eye, or to the sun for its shadow. Make it the last `Draw::lod`
@@ -379,6 +409,13 @@ validation layers.
   in a picture, and counts as one of `mirrors`. `Scene::water` is only the one
   that is tried first. Sheets under 2 metres round, or less than 5 cm apart,
   don't count as another water.
+- **A start without a stop.** `warmUp()` builds the shaders and paints the
+  land's textures on the other cores while a logo or start animation plays; otherwise the first picture stands
+  still for it (0.2 s, and 0.7 s the very first time, on a Ryzen 7 5800X3D).
+- **Smooth edges.** `Scene::edges` = samples a dot: 1 (none), 2, 4 (the usual)
+  or 8, or fewer where the card can't. It may change while the game runs; the
+  old number stays until the new shaders are built on the other cores.
+  `TYRA_PC_MSAA` in the environment wins, for tests.
 - **Leaves that would hide the player.** `Scene::clearView` = metres round the
   player's middle that are kept clear (1.1 fits a person, 0 = off, the
   default): leaves between the eye and the player, and those right before the
