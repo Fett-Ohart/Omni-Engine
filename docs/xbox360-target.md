@@ -28,7 +28,8 @@ because the test machine has no graphics card, so its speed says nothing.
 | Split screen | yes | played with one controller |
 | Mirrors | yes | mirror-room; render targets |
 | Stencil shadows, two controllers | not tried | written |
-| The Modern look | not written | |
+| The Modern look: sun and shadows, land, grass, trees, lamps, stars, snow, wet ground, dark places, mirroring water | yes | `omni-360-wander`, beside the PC's pictures of the same places; see [The Modern look](#the-modern-look) |
+| The Modern look: people, mirrors, crowds, text, open sea | not tried | written |
 
 ## Building
 
@@ -83,6 +84,7 @@ calls the same seam (`platform/pc.hpp`).
 | `src/x360_gpu.*` | The graphics chip in a few calls, on xsdk's `gpu.h`. Knows nothing of the engine. |
 | `src/x360_platform.cpp` | The seam's hooks, step by step as `pc_platform.cpp` does them. |
 | `src/x360_pad.cpp`, `x360_sound.*`, `x360_save.cpp`, `x360_system.cpp` | Controllers, the sound port, saved games, clock and memory. |
+| `src/x360_modern_chip.cpp`, `x360_modern_programs.*`, `modern/` | The Modern look's side of the chip, below. |
 | `shaders/` | GLSL, compiled at build time by xsdk's `xost`. |
 | `shim/` | What a 32-bit PowerPC compiler lacks for the engine's headers: a 128-bit number and a few names. |
 | `tools/xbox360/pack_textures.cpp` | Packs the game's pictures as DXT on the PC. |
@@ -107,6 +109,51 @@ calls the same seam (`platform/pc.hpp`).
   package on the hard disk, mounted as `save:`, the same for every profile.
 - **A pixel program has no cheap branches**, so each kind of bag has a program
   of its own.
+
+## The Modern look
+
+The 360 draws the Modern look with the PS3's code: `vendor/tyra/ps3/src/ps3_modern.cpp`
+and its Cg programs, because both chips are of one age
+([ps3-target.md](ps3-target.md)). Three things make that possible:
+
+- `tools/xbox360/shaders_from_cg.py` turns the PS3's Cg programs into HLSL when
+  the engine is built. What differs is marked `#ifdef XBOX360` in the programs.
+- `vendor/tyra/xbox360/modern/` has stand-ins for the PS3 kit's headers, and
+  `src/x360_modern_chip.cpp` does what those calls ask with the 360's chip.
+- `#ifdef TYRA_XBOX360` in `ps3_modern*` marks the few places that differ.
+
+A change to those files changes both consoles: build both.
+
+What is different from the PS3:
+
+- **The three shadow maps stand one above the other** in one picture of 1536 by
+  4608 dots, and the programs compare nine dots by themselves: this chip has no
+  comparison of its own.
+- **Everything is drawn at the start of the 10 MB** and copied out when the next
+  picture begins; the frame's depth waits behind it.
+- **A grass blade is one piece repeated** by the chip. Its program must read the
+  number of the piece, or the shader compiler draws the first only.
+- **Memory for pictures takes whole 32-bit words only**, so pairs of 16-bit
+  numbers are written together (`putShorts`).
+- **At most 56 joints** for each piece of a body (the PS3: 60).
+
+`omni-360-wander` is the PC's `wander` sample. The console has no environment
+variables, so a file `environment.txt` beside `default.xex` holds them, a line
+each: `WANDER_AT=0,6,0,0` (x, z, turn, tilt), `WANDER_HOUR=22`, `WANDER_SNOW=0.8`,
+`WANDER_WET=1`, `WANDER_DARK=8`, `WANDER_LOG=1`. The same variables and
+`TYRA_PC_SCREENSHOT` give the PC's picture (`tyra-pc-wander`) to hold beside it.
+
+**Check xsdk's shader compiler before the program.** Two of its faults looked
+like ours: a purple sky and a night without stars. `setup.sh` applies the fixes
+(`xsdk-shader-lanes.patch`), and
+
+```bash
+python3 tools/xbox360/check_builtins.py ~/.config/tyra-editor/toolchain/xbox360/xsdk
+```
+
+runs each function we may use, with one to four numbers, on xsdk's simulator and
+compares it with the right answer. `fmod` of a negative number is wrong in
+glslang itself; none of our programs use it.
 
 ## Licences
 
