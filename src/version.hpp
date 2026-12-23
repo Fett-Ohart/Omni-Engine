@@ -5621,7 +5621,10 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 32
-#define TYRAX_VERSION_PATCH 0
+#define TYRAX_VERSION_PATCH 1
+// 2.32.1 (Omni): games made from the first-person template play their weapons'
+// sounds and particle bursts again: the template never handed scripts and
+// weapons the calls for them. No format change.
 // 2.32.0 (Omni): the Modern path runs on PS3 (vendor/tyra/ps3/src/ps3_modern.cpp),
 // with grass and people's joints on the SPUs. PS3 programs have real threads,
 // futures and folders. M::Crowd moves many bodies at once, on PC too. Classic
