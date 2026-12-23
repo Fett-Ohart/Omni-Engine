@@ -36,6 +36,7 @@
 #include "modern_glow_frag.h"
 #include "modern_grass_frag.h"
 #include "modern_grass_vert.h"
+#include "modern_hair_frag.h"
 #include "modern_mesh_frag.h"
 #include "modern_mesh_vert.h"
 #include "modern_screen_frag.h"
@@ -1210,6 +1211,7 @@ void begin(bool quietly) {
 
   const VkShaderModule meshV = shader(modern_mesh_vert),
                        meshF = shader(modern_mesh_frag),
+                       hairF = shader(modern_hair_frag),
                        shadowF = shader(modern_shadow_frag),
                        grassV = shader(modern_grass_vert),
                        grassF = shader(modern_grass_frag),
@@ -1233,7 +1235,7 @@ void begin(bool quietly) {
   const auto seen = [](Recipe r) { return r.mirrored = true, r; };
   for (int i = 0; i < kMaterials; i++) {
     const bool clear = i == static_cast<int>(Material::Water) || i == static_cast<int>(Material::Haze) || sheer(static_cast<Material>(i));
-    Recipe r{meshV, meshF, true, !clear, clear};
+    Recipe r{meshV, i == static_cast<int>(Material::Fur) ? hairF : meshF, true, !clear, clear};
     r.material = i;
     make(pMesh[i], r), make(pMeshSeen[i], seen(r));
   }
@@ -1817,14 +1819,14 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
           if (!m.count) continue;
           const int layers = furLayers(k.far);
           Push q = j.push;
-          q.more[1] = static_cast<float>(layers), q.more[3] = length;
+          q.more[0] = static_cast<float>(msaa), q.more[1] = static_cast<float>(layers), q.more[3] = length;
           vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(q), &q);
           const size_t begin = streamUsed;
           for (int i = 0; i <= layers; i++) out[streamUsed] = *k.at, out[streamUsed++].tint[3] = k.shown;
           draw({&m, begin, static_cast<size_t>(layers)});
           counted.triangles += m.count / 3 * static_cast<size_t>(layers);
           // One more, for modern_ways.vert: it sets out the tips' layer alone.
-          out[streamUsed - 1].tint[0] = -length;
+          out[streamUsed - 1].tint[0] = -length, out[streamUsed - 1].tint[1] = d.surface >= 0 && paints[d.surface].s.fine ? 1.0F : 0.0F;
           if (!water && d.skin >= 0 && groups[d.instances].list.size() == 1) movers.push_back({j.from, mesh, streamUsed - 1});
         }
       }
@@ -1890,7 +1892,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     const Push p{d.skin, cascade, static_cast<int>(d.material), d.wind,
                  {look.roughness, look.metal, look.sheen, d.material == Material::Glow ? look.room : look.through},
                  {look.bumps, look.brush, worn < 0 ? worn : d.material == Material::Land ? look.snowLine : look.moss, d.material == Material::Leaves ? (look.leaf >= 0 ? 1.0F : 0.0F) : d.material == Material::Land ? (look.photographed ? 1.0F : 0.0F) : look.glowing},
-                 {look.tint[0], look.tint[1], look.tint[2], (look.normal >= 0 ? 1.0F : 0.0F) + (d.aside ? 2.0F : 0.0F)}};
+                 {look.tint[0], look.tint[1], look.tint[2], (look.normal >= 0 ? 1.0F : 0.0F) + (d.aside ? 2.0F : 0.0F) + (look.fine && d.skin >= 0 ? 4.0F : 0.0F)}};
     if (d.material == Material::Fur) {
       furs.push_back({want, {sets[0], sets[1]}, p, n, 0});
       continue;

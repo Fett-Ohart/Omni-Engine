@@ -84,6 +84,7 @@ if(TYRA_PC_VULKAN)
   file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/vk-shaders)
   set(_shader_common ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_common.glsl
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_style.glsl
+                     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_mesh.glsl
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_leaf.glsl
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_window.glsl
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_sea.glsl
@@ -91,7 +92,7 @@ if(TYRA_PC_VULKAN)
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_photo.glsl
                      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/modern_fade.glsl)
   foreach(_s vk_bag.vert vk_bag.frag vk_sprite.vert vk_sprite.frag vk_full.vert
-             vk_full.frag modern_mesh.vert modern_mesh.frag modern_shadow.frag modern_first.frag
+             vk_full.frag modern_mesh.vert modern_mesh.frag modern_hair.frag modern_shadow.frag modern_first.frag
              modern_grass.vert modern_grass.frag modern_full.vert
              modern_sky.frag modern_corner.frag modern_air.frag modern_glow.frag modern_soften.frag modern_bounce.frag modern_tone.frag modern_upscale.frag modern_steady.frag modern_between.frag modern_ways.vert modern_ways.frag
              modern_sharpen.frag modern_screen.vert modern_screen.frag)

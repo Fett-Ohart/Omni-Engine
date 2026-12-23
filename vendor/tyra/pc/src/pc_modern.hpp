@@ -120,6 +120,12 @@ struct Surface {
    * instead of grass; gravel lies along the water. */
   bool photographed = false;
   float snowLine = 0.0F;  // with it: metres up where snow begins to lie, 0 = none
+  /** Material::Fur, and the skin below it: thin hairs, 2.3 mm apart, as an animal seen close up
+   * has them, instead of broad painted locks. The corners' red must then be the
+   * same all over each patch of the picture, or the hairs are pulled out of
+   * shape; green and blue say which way they lie on the standing body: to the
+   * left and ahead, 0.5 = neither, and down is what is left of a length of 1. */
+  bool fine = false;
 };
 
 /** A flat card for one particle: smoke, a spark, a drop. Put it in instances
