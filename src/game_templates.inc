@@ -9793,6 +9793,8 @@ void TerrainGame::buildScene() {
   scriptCtx.resolveClip = &animResolveClipThunk;
   scriptCtx.spawnObject = &spawnObjectThunk;
   scriptCtx.despawnObject = &despawnObjectThunk;
+  scriptCtx.spawnFx = &spawnFxThunk;
+  scriptCtx.playSound = &playSoundThunk;
   scriptCtx.playerSpeeds[0] = players[0].speeds;
   scriptCtx.playerSpeeds[1] = players[1].speeds;
   scriptCtx.spawnPrefab = &spawnPrefabThunk;
