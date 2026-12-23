@@ -129,6 +129,7 @@ that only touch the PS2 side are offered back upstream.
 | 118 | Modern path: one wind with one set of gusts for hair, trees, plants and grass (`gustHigh` in `modern_common.glsl`, the same sums for the game in `pc_modern_gust.hpp`); `Draw::air` says what one body feels, its own running included (`furAt` in `modern_fur.glsl`) | PC target |
 | 120 | Modern path: snow on somebody, the fourth number of the dirt per joint (`vRest.z` in `modern_mesh.vert`, the skin's part of `modern_mesh.glsl`) | PC target |
 | 113 | 2.35.0: the Xbox 360 target, early (Xenia only): `vendor/tyra/xbox360` (xsdk), `tools/xbox360`, *Build > Build for Xbox 360* and `--build-xbox360`. It builds the PS3's Modern look for its own chip (`#ifdef TYRA_XBOX360`, `XBOX360` in the shaders) | Xbox 360 target (PS2 machine code the same) |
+| 124 | 2.36.0: what 116, 118, 120 and 122 brought, and: `Scene::airy` (haze, mist on low land), a picture drawn smaller is read no further than its last dot (`lastOf()` in `modern_tone.frag`), and *Use from the body* on a third-person Player (`useFromBodyCode()` in `templates.cpp`; off generates the same code as before) | PC target, Editor (generated games, only when switched on) |
 
 ## Platform rule
 
