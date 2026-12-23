@@ -1901,11 +1901,13 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
           coats.push_back({layers, std::min(0.3F * wide * wide, 0.6F * hairNow.all * mirrored * mirrored) * std::fabs(k.shown), most, far, d.dear});
         }
     }
-    if (hairNow.most > 0 && coats.size() > 1) {
+    // The dear ones have a share of their own, so that a crowd never thins them:
+    // only their own nearness does, when they fill the picture.
+    if (hairNow.most > 0) for (const bool dear : {false, true}) {
       const float most = hairNow.most * mirrored * mirrored;
       const auto cost = [&](float apart) {
         float sum = 0;
-        for (const Coat& c : coats) sum += c.dear ? 0 : c.dots * std::max(c.layers / apart, kLeastHair);
+        for (const Coat& c : coats) sum += c.dear != dear ? 0 : c.dots * std::max(c.layers / apart, kLeastHair);
         return sum;
       };
       constexpr float kFurthest = 2.5F, kBare = 5;
@@ -1917,8 +1919,8 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       }
       float over = cost(apart) - most;
       for (Coat& c : coats)
-        if (!c.dear) c.layers = std::max(c.layers / apart, kLeastHair);
-      if (apart >= kFurthest - 0.01F && over > 0) {
+        if (c.dear == dear) c.layers = std::max(c.layers / apart, kLeastHair);
+      if (!dear && apart >= kFurthest - 0.01F && over > 0) {
         static std::vector<Coat*> furthest;
         furthest.clear();
         for (Coat& c : coats)
