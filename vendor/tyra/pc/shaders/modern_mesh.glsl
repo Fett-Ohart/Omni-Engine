@@ -338,7 +338,7 @@ vec3 thinHair(out vec2 at, out float there, out float along, out float melt) {
 // With one sample for each dot (p.more.x), some dots have it and others not.
 void cover(float there, float own) {
   // Every layer rolls another number, or all of them would leave out the same dots.
-  float roll = fract(grain() + floor(vHair.x * p.more.y + 0.5) * 0.61803);
+  float roll = fract(grain() + floor((1.0 - vHair.x) * p.more.y + 0.5) * 0.61803);
   int all_ = int(p.more.x + 0.5), some = int(there * float(all_) + mix(0.05, 0.95, roll));
   if (some <= 0) discard;
   int bits = (1 << min(some, all_)) - 1, turn = int(own * float(all_)) % all_;

@@ -1800,7 +1800,16 @@ void chooseAll() {
 
 // Hair: the nearer, the more layers.
 constexpr int kFurLayers = 40;
-int furLayers(float far) { return std::clamp(static_cast<int>(std::lround(std::max(46 - 14 * far, 30 - 3.2F * far))), 5, kFurLayers); }
+constexpr float kLeastHair = 5;
+float furLayers(float far) { return std::clamp(std::max(46 - 14 * far, 30 - 3.2F * far), kLeastHair, static_cast<float>(kFurLayers)); }
+// But no more than one each so many of the picture's dots its hairs are long:
+// closer together nobody can tell them apart.
+constexpr float kApart = 1.9F, kApartDear = 1.5F;
+struct {
+  float dots = 1000;  // how many of them a metre is long, a metre before the eye
+  float all = 1e9F;   // of one picture
+  float most = 0;     // Scene::hairs, in dots
+} hairNow;
 
 // `grass` is called where it costs the least: once the depth of everything else
 // is known (Scene::depthFirst), and before the ground it covers is coloured.
@@ -1847,6 +1856,64 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
   static std::vector<Job> furs;
   furs.clear();
   const auto hair = [&] {
+    // How many layers each may have, by how big it is in the picture, and then
+    // all of them together: when they would cost too much, everybody's layers
+    // move apart alike, and if that isn't enough the furthest lose their hair,
+    // but nobody within kBare metres.
+    struct Coat {
+      float layers, dots, most, far;  // dots: how much of the picture one layer covers
+      bool dear;
+      float shown = 1;
+    };
+    static std::vector<Coat> coats;
+    coats.clear();
+    const float mirrored = eye.set ? 0.5F : 1.0F;
+    static const bool whole = std::getenv("TYRA_PC_WHOLE_HAIR");  // to compare: as many as before
+    for (const Job& j : furs) {
+      const Draw& d = draws[j.from];
+      const float length = d.surface >= 0 ? paints[d.surface].s.fur : 0.02F;
+      for (int level = 0; level < 4; level++)
+        for (const Kept& k : look_.of[j.from].kept[level]) {
+          const float* r = k.at->rows;
+          const float size = std::sqrt(r[0] * r[0] + r[4] * r[4] + r[8] * r[8]), round = std::max(stands[j.from].radius * size, 0.1F);
+          const float far = k.far * eye.detail, metre = hairNow.dots * mirrored / std::max(far, 0.15F), wide = hairNow.dots * mirrored * 2 * round / (far + round);
+          const float most = furLayers(k.far), layers = whole ? most : std::clamp(length * size * metre / (d.dear ? kApartDear : kApart), kLeastHair, most);
+          coats.push_back({layers, std::min(0.3F * wide * wide, 0.6F * hairNow.all * mirrored * mirrored) * std::fabs(k.shown), most, far, d.dear});
+        }
+    }
+    if (hairNow.most > 0 && coats.size() > 1) {
+      const float most = hairNow.most * mirrored * mirrored;
+      const auto cost = [&](float apart) {
+        float sum = 0;
+        for (const Coat& c : coats) sum += c.dear ? 0 : c.dots * std::max(c.layers / apart, kLeastHair);
+        return sum;
+      };
+      constexpr float kFurthest = 2.5F, kBare = 5;
+      float apart = 1;
+      if (cost(1) > most) {
+        float low = 1, high = kFurthest;
+        for (int k = 0; k < 12; k++) (cost((low + high) / 2) > most ? low : high) = (low + high) / 2;
+        apart = high;
+      }
+      float over = cost(apart) - most;
+      for (Coat& c : coats)
+        if (!c.dear) c.layers = std::max(c.layers / apart, kLeastHair);
+      if (apart >= kFurthest - 0.01F && over > 0) {
+        static std::vector<Coat*> furthest;
+        furthest.clear();
+        for (Coat& c : coats)
+          if (!c.dear && c.far > kBare) furthest.push_back(&c);
+        std::sort(furthest.begin(), furthest.end(), [](const Coat* a, const Coat* b) { return a->far > b->far; });
+        for (Coat* c : furthest) {
+          if (over <= 0) break;
+          const float whole = c->dots * c->layers, less = std::min(over, whole);
+          c->shown = 1 - less / std::max(whole, 1.0F), over -= less;
+        }
+      }
+    }
+    if (!eye.set && !water)
+      for (const Coat& c : coats) counted.hairs += c.dots * c.layers * c.shown * 1e-6F;
+    size_t coat = 0;
     for (const Job& j : furs) {
       const Draw& d = draws[j.from];
       const float length = d.surface >= 0 ? paints[d.surface].s.fur : 0.02F;
@@ -1855,10 +1922,13 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
         const int mesh = level ? d.lod[level - 1].mesh : d.mesh;
         for (const Kept& k : look_.of[j.from].kept[level]) {
           const Mesh& m = meshes[mesh];
-          if (!m.count) continue;
-          const int layers = furLayers(k.far);
+          const Coat& c = coats[coat++];
+          if (!m.count || c.shown < 0.02F) continue;
+          // A part of a layer more is one that only just comes out of the
+          // skin, so that nothing jumps when somebody walks up.
+          const int layers = std::min(static_cast<int>(std::ceil(c.layers)), kFurLayers);
           Push q = j.push;
-          q.more[0] = static_cast<float>(msaa), q.more[1] = static_cast<float>(layers), q.more[3] = length;
+          q.more[0] = static_cast<float>(msaa), q.more[1] = c.layers, q.more[3] = length;
           std::copy(d.air, d.air + 3, q.air), q.air[3] = d.airWaves;
           if (!d.aired) {  // whatever the scene has there
             const float* r = k.at->rows;
@@ -1869,7 +1939,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
           for (int e = 0; e < 3; e++) q.air[e] = std::clamp(q.air[e], -5.0F, 5.0F);
           vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(q), &q);
           const size_t begin = streamUsed;
-          for (int i = 0; i <= layers; i++) out[streamUsed] = *k.at, out[streamUsed++].tint[3] = k.shown;
+          for (int i = 0; i <= layers; i++) out[streamUsed] = *k.at, out[streamUsed++].tint[3] = k.shown * c.shown;
           draw({&m, begin, static_cast<size_t>(layers)});
           counted.triangles += m.count / 3 * static_cast<size_t>(layers);
           // One more, for modern_ways.vert: it sets out the tips' layer alone.
@@ -2854,6 +2924,7 @@ void render(const Scene& sc) {
   const V3 sun = unit({disc.x, std::max(disc.y, 0.16F), disc.z});
   const float aspect = static_cast<float>(width) / static_cast<float>(height);
   const float tanY = std::tan(sc.fovY * 0.5F);
+  hairNow = {static_cast<float>(drawH) / (2 * tanY), static_cast<float>(drawW) * static_cast<float>(drawH), sc.hairs * 1e6F};
   const float nearAt = 0.1F;
   M4 proj;  // reversed depth, no far edge
   std::memset(proj.m, 0, 64);
