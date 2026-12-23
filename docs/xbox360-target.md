@@ -173,6 +173,10 @@ What is different from the PS3:
 - **What shines hides a little more of what is behind it** (`hidesMore()` in
   `ps3_modern.cgh`): light is stored squeezed, and squeezed light doesn't add up.
   Without it a flame before bright grass was a yellow blaze.
+- **A program has 256 constants, and each number written in its text takes one.**
+  Bodies with joints and lamps come close: `ps3_m_fur.vcg` uses all of them, and
+  "does not fit in 8 unsigned bits" from the shader compiler means too many. Use
+  a number twice, or send four of them as one constant (`ps3_modern_banks.cgh`).
 - **Rings on water move there too**, while the main one draws. The picture shows
   the rings of the one before it (`ps3_modern_rings.hpp`).
 - **A game can hand over work of its own**: `TyraPs3::Spu::call(batch, what, with)`

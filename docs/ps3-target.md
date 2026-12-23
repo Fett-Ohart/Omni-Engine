@@ -285,7 +285,11 @@ What is done another way than on the PC, because the graphics chip is of 2005:
   is one. The PC works out the rings of rain for every dot; here 32 steps of
   them lie in one picture (`ps3_modern_rain.hpp`), and water, the sea and wet
   land each have a second program that looks there while it rains. Not here:
-  water running down steep stone, and `Scene::banks` (fog stays even).
+  water running down steep stone.
+- Fog in banks (`Scene::banks`, `ps3_modern_banks.hpp`): whatever works out the
+  air has a second program for it, in use only while there are banks. They are
+  worked out for each corner, from numbers and not from a picture. A program may
+  hold few numbers of its own on the Xbox 360, so some come as constants.
 - Mirrors, doorways and water (`ps3_modern_mirror.hpp`): the PC's own code
   chooses which get a picture. What lies in front of a mirror isn't drawn
   because the surface takes the place of the near edge of the view; the PC's

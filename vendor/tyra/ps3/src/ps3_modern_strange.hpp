@@ -23,7 +23,7 @@ struct Strange {
 void strangeSky(const Scene& sc, Hour& now) {
   const OtherSky& o = sc.other;
   static bool told_ = false;
-  if (rainTurned) told_ = false;
+  if (rainTurned || banksTurned) told_ = false;
   strange = {};
   if (o.part > 0) {
     const auto to01 = [](float v) { return std::clamp(v, 0.0F, 1.0F); };

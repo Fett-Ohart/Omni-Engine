@@ -1,6 +1,9 @@
 // TyraX PS3 target: air and the shade of clouds, worked out for each corner of
 // a mesh, for things and grass alike. After air() and clouded() in
 // vendor/tyra/pc/shaders/modern_common.glsl.
+#ifdef BANKS
+#include "ps3_modern_banks.cgh"
+#endif
 // What is left of a colour (w) and what the air adds to it: blue hills, a thin
 // mist in low places, fog. kind: y = how thick the fog, z = height of the
 // water, w = clouds.
@@ -18,9 +21,18 @@ float4 airTo(float3 w, float3 eye, float3 sun, float3 sunColor, float4 top, floa
   float mist = (1.0 - exp2(-max(dist - 25.0, 0.0) * 0.0016 * exp2(-high * 0.103))) * 0.6;
   add = lerp(add, low, mist);
   left *= 1.0 - mist;
+#ifdef BANKS
+  float lies = 1.0 - exp2(-kind.y * kind.y * 0.17 * dist / exp2(high * 0.04) * banked(eye, kind.z, dir, dist));
+#else
   float lies = 1.0 - exp2(-kind.y * kind.y * 0.17 * dist * exp2(-high * 0.04));
+#endif
   float3 veil = lerp(horizon, top.xyz, 0.15);
   veil = lerp(veil, dot(veil, float3(0.30, 0.59, 0.11)).xxx, 0.55);
+#ifdef BANKS
+  float to = max(dot(dir, sun), 0.0);
+  to *= to * to;
+  veil += sunColor * (0.10 * to * to);
+#endif
   return float4(lerp(add, veil, lies), left * (1.0 - lies));
 }
 // Where the sun's light on this spot passed the clouds' height, twice, in the

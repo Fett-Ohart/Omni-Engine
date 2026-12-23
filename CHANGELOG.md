@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.38.2
+
+- **PS3 and Xbox 360: fog in banks.** Fog drifts in banks with clear places between them there too (`Scene::banks`), in the same places as on PC, and lit windows and lanterns shine through it. Days without it cost what they did. `WANDER_LAMPS=0,0.35` with `WANDER_STORM=0,0,1,0` shows it.
+
 ## 2.38.1
 
 - **PS3 and Xbox 360: water as clear as on PC.** Shallow water mirrored too much and looked blue-grey; now its own colour and the ground show through, as in the PC's picture. Mirrors, panes, the open sea and falling water use the same correction, and by night a river's edge is no longer a bright line.
