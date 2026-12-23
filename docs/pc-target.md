@@ -293,7 +293,7 @@ validation layers.
   character. `WANDER_AT="x,z,yaw,pitch"`, `WANDER_DEMO=1`, `WANDER_STEP`
   (seconds a frame), `WANDER_GRASS` (blades), `WANDER_HOUR`, `WANDER_SCALE`,
   `WANDER_SNOW`, `WANDER_WET` (0 to 1), `WANDER_MUD`
-  (how muddy, how parched: `1,0`), `WANDER_BALLS=1` (three metal balls that show what lies round), `WANDER_DARK` (metres: the first house
+  (how muddy, how parched: `1,0`), `WANDER_BALLS=1` (three metal balls that show what lies round), `WANDER_CARDS=1` (a fire out of a moving picture, lightning, veils of mist), `WANDER_DARK` (metres: the first house
   becomes a place without daylight), `WANDER_LENS` (blur, focus in metres, motion,
   flare, heat, bounced light, eyes, with commas between), `WANDER_LAMPS` (how many
   throw shadows, mist), `WANDER_WORN` (mud on the hero, wetness), `WANDER_FUR` (hair on the
@@ -323,7 +323,12 @@ validation layers.
   it is: together they look like single hairs. `Surface::fur` is their length in
   metres. The corners' colour says how much of it grows there (alpha) and how
   large the picture is there (red, metres to one width / 4). Give it a simpler
-  mesh than the body and a `Draw::gone` of some 9 m. It throws no shadow, isn't
+  mesh than the body and a `Draw::gone` of some 9 m, and `Draw::lod` for further
+  off, since every layer has all its triangles. `Scene::hairs` limits what many
+  furry folk close by may cost together; `Draw::dear` gives the one looked at a share of their own, so a crowd never thins them.
+  `TYRA_PC_WHOLE_HAIR=1` draws all layers, to compare. `TYRA_PC_HAIR_TWICE=1`
+  finds out first which layer is seen where and colours only that; the same
+  picture, but whether it is faster is not known yet. It throws no shadow, isn't
   shown in mirrors, lies flat when wet and is followed by `Scene::steady`. Seen
   in software drawing only, not timed on a card.
   With `Surface::fine`, on this surface and on the skin's, the hairs are thin
@@ -384,7 +389,13 @@ validation layers.
   instance from `card()` for each, the furthest first. Smoke is lit like
   everything else; `shining` ones only add their light. Four kinds needn't face
   the camera: a paw print and a ring on water lie flat, leaves and wings turn
-  any way (`Card::Print`, `Ripple`, `Leaf`, `Wing`).
+  any way (`Card::Print`, `Ripple`, `Leaf`, `Wing`). `Card::Sheet` plays a moving picture out
+  of the Draw's texture (its frames in rows, `frame` with a fraction fades one
+  into the next), as light or lit like smoke, and `recoloured` gives fire another
+  colour; `Card::Beam` is a line of light for lightning.
+  `Card::Wisp` is a veil of mist or loose snow: a long card with `right` along the
+  wind and `up` across it, turned to the camera by whoever places it; its
+  threads flow by themselves. The PS3 leaves these three out.
 - **Land that loads as you go.** `Material::Land` meshes read a ground picture
   that rolls with the player (`setGroundRolling`, `updateGround`), and meshes
   can come and go (`freeMesh`, `freeInstances`) without a pause.

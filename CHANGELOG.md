@@ -8,6 +8,17 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.37.0
+
+- **Under water.** A Modern game on PC can say that the eye is under water (`Scene::under`, `surface`, `clearness`): the water swallows what is far, red first, light comes down in shafts and wanders over the ground in bright threads, and from below the surface is a round window to the sky with a mirror round it. Free of cost unless a game asks for it.
+- **A wind one can see.** In a Modern game on PC thin veils of mist or loose snow can drift along with the wind (`Card::Wisp`), and in a storm the grass bends right over and stays down between the gusts, instead of being drawn out sideways. In a light wind the grass moves as before, and no veil shows unless a game puts one there.
+- **The shorter shaders stay in use.** Dust on the land no longer counts as wet weather, so an ordinary dry day has them too; weather that has all but faded counts as gone; and when the weather turns, only a few are built at a time (a quarter of the processor's threads, four at most).
+- **Sun shadows beyond a doorway.** What one sees through a doorway to another place (`Draw::through`) in a Modern game on PC has shadows of its own there; before, everything stood in full sun until one walked through. That is for the doorway that fills most of the screen.
+- **Weather with weight.** In a Modern game on PC heavy rain brings a dark, torn ceiling of clouds with light breaking through (`Scene::storm`, `Scene::gap`), rings on water and puddles (`Scene::rain`), fog in banks that things glow through (`Scene::banks`) and lightning that lights the clouds from inside (`Scene::flash`). In natural land stones get wet in patches and snow lies in caps. Off unless a game asks for it.
+- **No more white patch over far water.** In a Modern game on PC with smoothed edges, a single dot at the far rim of a river could shine without limit and white out a part of the picture.
+- **Snow melts to the last bit.** In a Modern game on PC the last patches of snow shrink away as `Scene::snow` goes to 0, and the first ones grow from nothing. Before, about a tenth of the ground stayed white until the very end and then changed at once.
+- **PS3: fire, lightning and mist.** Moving pictures on cards (`Card::Sheet`), bolts of light (`Card::Beam`) and veils that drift with the wind (`Card::Wisp`) show on PS3 too; before, they were left out. The walking sample shows all three with `WANDER_CARDS=1`.
+
 ## 2.36.6
 
 - **Xbox 360 and PS3: clean edges in lit fog.** A dark post in front of fog with lamplight in it had glowing steps along its edges. On Xbox 360 they are gone, on PS3 the glow is; its light and shade are still enlarged without looking for edges, which would cost it time.

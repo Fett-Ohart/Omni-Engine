@@ -1,0 +1,15 @@
+// TyraX PS3 target, the modern look: cards that show a moving picture
+// (Card::Sheet; src/ps3_modern_haze.hpp puts them where they are and lights them).
+#include "ps3_modern_air.cgh"
+void main(float4 aPos : POSITION, float4 aUV : TEXCOORD0, float4 aColor : TEXCOORD1, float4 aHow : TEXCOORD2,
+          uniform float4 uView[4], uniform float4 uEye, uniform float4 uSun, uniform float4 uSunColor,
+          uniform float4 uTop, uniform float4 uHorizon, uniform float4 uKind,
+          out float4 oPos : POSITION, out float4 oUV : TEXCOORD0, out float4 oColor : TEXCOORD1, out float4 oAir : TEXCOORD2, out float4 oHow : TEXCOORD3) {
+  float4 p = float4(aPos.xyz, 1.0);
+  oPos = float4(dot(uView[0], p), dot(uView[1], p), dot(uView[2], p), dot(uView[3], p));
+  oUV = aUV;
+  oColor = aColor;
+  oHow = aHow;
+  float4 air = airTo(p.xyz, uEye.xyz, uSun.xyz, uSunColor.xyz, uTop, uHorizon.xyz, uKind);
+  oAir = aColor.w < 0.0 ? float4(0.0, 0.0, 0.0, 1.0) : air;
+}

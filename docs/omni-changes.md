@@ -136,6 +136,8 @@ that only touch the PS2 side are offered back upstream.
 | 128 | 2.36.4: Xbox 360: rings on water on another processor (`passRings`), work of a game's own there (`Spu::call`), `sqrt`, `floor`, `ceil` and `hypot` without the kit's detour (`x360_math.cpp`), `TYRA_360_ADDON`; also on PS3: `choose()` passes over far and small copies before it places them | Xbox 360 target |
 | 132 | 2.36.5: PS3: `rename()` replaces a file that is there (`renameHere` in `ps3_early.c`), so saves that keep an `.old` work more than twice | PS3 target |
 | 131 | 2.36.6: Modern path on Xbox 360 and PS3: lit fog no longer glows over the edges of what stands before it (`ps3_m_soften`); on Xbox 360 the half-size light and shade also follow edges (`beside()` in `ps3_m_finish`) | Xbox 360 target, PS3 target |
+| - | Modern path: the eye under water (`Scene::under`; `drowned` and `gathered` in `modern_common.glsl`, the surface from below in `modern_mesh.glsl`), off unless a game asks | PC target |
+| 125 | Modern path: a veil of mist or loose snow (`Card::Wisp` in `modern_mesh.glsl`), and grass that bends over in a storm and keeps its length (`modern_grass.vert`); the PS3 skips the veil | PC target |
 
 ## Platform rule
 
