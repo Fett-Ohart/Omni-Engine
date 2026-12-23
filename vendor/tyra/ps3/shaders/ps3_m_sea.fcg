@@ -33,7 +33,9 @@ void main(FROM_VERTEX, uniform sampler2D uRingSheet : TEXUNIT0, uniform float4 u
 #ifdef RAIN
   lean += rainRings(uRain, q, world.w);
 #endif
-  float3 n = normalize(float3(normal.x - lean.x, normal.y, normal.z - lean.y)), v = (uEye.xyz - world.xyz) / world.w;
+  // Not over world.w: that comes from the corners, and on wide pieces like these it is
+  // too long in between, which mirrors as if one looked along the water.
+  float3 n = normalize(float3(normal.x - lean.x, normal.y, normal.z - lean.y)), v = normalize(uEye.xyz - world.xyz);
   float depth = max(world.y - tex2D(uGround, (q + uWorld.y) * uWorld.x).x, 0.0);
   float2 off = abs(q - uAround.xy);
   depth = lerp(depth, 30.0, smoothstep(0.83, 0.98, max(off.x, off.y) / uAround.z));

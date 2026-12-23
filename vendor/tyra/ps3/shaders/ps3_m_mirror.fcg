@@ -11,7 +11,7 @@ void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uSha
   float3 seen = mirrored(uMirror, at) * 0.36;
   seen += (mirrored(uMirror, at + float2(blur, blur * 0.6)) + mirrored(uMirror, at + float2(-blur, -blur * 0.6)) +
            mirrored(uMirror, at + float2(-blur * 0.6, blur)) + mirrored(uMirror, at + float2(blur * 0.6, -blur))) * 0.16;
-  float3 n = normalize(normal), v = (uEye.xyz - world.xyz) / world.w;
+  float3 n = normalize(normal), v = normalize(uEye.xyz - world.xyz);
   n *= dot(n, v) < 0.0 ? -1.0 : 1.0;
   float metal = uShine.y;
   float3 albedo = linear_(tex2D(uTex, uv).xyz * tint.xyz), f0 = lerp(float3(0.05, 0.05, 0.05), albedo, metal);

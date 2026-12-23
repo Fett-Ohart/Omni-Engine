@@ -46,7 +46,7 @@ void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uSha
           out float4 o : COLOR) {
   float3 glows = linear_(tex2D(uTex, uv).xyz * tint.xyz);
   float3 lit = glows * lerp(5.5, 3.2, uSun.w);
-  float3 n = normalize(normal), v = (uEye.xyz - world.xyz) / world.w;
+  float3 n = normalize(normal), v = normalize(uEye.xyz - world.xyz);
   float number = floor(abs(uv.x) / 16.0 + 0.5), id = number * sign(uv.x);
   float2 at = float2(uv.x - id * 16.0, uv.y);
   float3 day = (uTop.xyz * 0.62 + kDaySky * uSun.w) * 1.1;
