@@ -13,14 +13,21 @@ Sheet mirrorSheet[kMirrorPictures];
 int mirrorPlace[kMirrorPictures];  // which of them each of mirrorViews has
 u32 mirrorDepthAt = 0, mirrorDepthPitch = 0;
 
+bool mirrorDepthRoom() {
+#ifdef TYRA_XBOX360  // stays in the chip's own fast memory
+  mirrorDepthAt = 1;
+#endif
+  if (!mirrorDepthAt) {
+    const int bigW = TyraPs3::backBuffer().width, bigH = TyraPs3::backBuffer().height;
+    mirrorDepthPitch = (static_cast<u32>(bigW) * 4 + 63) & ~63U;
+    if (!sheetMemory(mirrorDepthPitch * static_cast<u32>(bigH), &mirrorDepthAt)) mirrorDepthAt = 0;
+  }
+  return mirrorDepthAt && TyraPs3::locationOf(mirrorDepthAt) == GCM_LOCATION_RSX;
+}
 bool mirrorRoom(int slot, int w, int h) {
   const int bigW = TyraPs3::backBuffer().width, bigH = TyraPs3::backBuffer().height, part = slot ? 2 : 1;
-  if (!mirrorDepthAt) {
-    mirrorDepthPitch = (static_cast<u32>(bigW) * 4 + 63) & ~63U;
-    if (!cardMemory(mirrorDepthPitch * static_cast<u32>(bigH), &mirrorDepthAt)) mirrorDepthAt = 0;
-  }
   Sheet& s = mirrorSheet[slot];
-  if (!mirrorDepthAt || TyraPs3::locationOf(mirrorDepthAt) != GCM_LOCATION_RSX || !s.size(std::min(w, bigW / part) & ~1, std::min(h, bigH / part) & ~1, false, bigW / part, bigH / part)) return false;
+  if (!mirrorDepthRoom() || !s.size(std::min(w, bigW / part) & ~1, std::min(h, bigH / part) & ~1, false, bigW / part, bigH / part)) return false;
   if (TyraPs3::locationOf(s.image.offset) != GCM_LOCATION_RSX) return false;
   s.surface.depthOffset = mirrorDepthAt, s.surface.depthPitch = mirrorDepthPitch;
   return true;
@@ -48,6 +55,7 @@ void drawSky(V3 forward, V3 right, V3 up, float tanX, float tanY) {
   rsxSetDepthWriteEnable(g, GCM_FALSE);
   rsxDrawVertexArray(g, GCM_TYPE_TRIANGLES, 0, 3);
   rsxSetDepthWriteEnable(g, GCM_TRUE);
+  drawStrange(forward, right, up, tanX, tanY);
 }
 
 void tellMirrors(const Scene& sc, const M4& viewProj) {
@@ -131,7 +139,8 @@ void drawReflections(const Scene& sc, const Eye& seen, const M4& viewProj, const
     // Behind the player only the widest of the three shadow maps knows anything.
     const float wide[4] = {0, 0, tiles[2], tiles[3]};
     tellAll("uTiles", v.water ? tiles : wide);
-    const Eye there{sidesOf(vp), v.eye, sc.detail, sc.cull};
+    // What would be two or three dots of it stays away: a far tree's leaves, a cup.
+    const Eye there{sidesOf(vp), v.eye, sc.detail * 0.6F, sc.cull, nullptr, 0, 2.5F * tanY / static_cast<float>(s.height)};
     drawThings(sc, there, false);
     if (sc.mirrorGrass && !v.door) drawGrass(sc, there);
     drawSky(ahead, side, high, tanX, tanY);

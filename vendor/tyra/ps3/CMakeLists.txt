@@ -36,7 +36,7 @@ endfunction()
 function(ps3_shaders out_list)
   set(_all)
   file(GLOB _shared ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.cgh ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_land.fcg
-       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_leaves.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_grass.fcg
+       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_leaves.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_grass.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_things.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_special.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_shiny.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_detail.fcg
        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_sky.fcg)
   foreach(_s ${ARGN})
     get_filename_component(_n ${_s} NAME_WE)
@@ -81,13 +81,21 @@ if(SPU_GCC AND TYRA_PS3_SPU)
   get_filename_component(SPU_ROOT ${SPU_ROOT} DIRECTORY)
   file(GLOB _spu_heads ${CMAKE_CURRENT_SOURCE_DIR}/spu/*.h ${CMAKE_CURRENT_SOURCE_DIR}/../pc/src/pc_modern_crowd.hpp)
   set(_spu_elf ${CMAKE_CURRENT_BINARY_DIR}/omni_spu.elf)
+  # A game's own jobs, in C, run there too (spu/own.cpp).
+  set(_own_jobs)
+  if(TYRA_PS3_GAME AND EXISTS ${TYRA_PS3_GAME}/iop/user_jobs.c)
+    set(_own_jobs ${CMAKE_CURRENT_BINARY_DIR}/own_jobs.o)
+    add_custom_command(OUTPUT ${_own_jobs}
+      COMMAND ${SPU_GCC} -O3 -std=gnu99 -mno-branch-hints -Wall -I${TYRA_PS3_GAME}/iop -c ${TYRA_PS3_GAME}/iop/user_jobs.c -o ${_own_jobs}
+      DEPENDS ${TYRA_PS3_GAME}/iop/user_jobs.c ${TYRA_PS3_GAME}/iop/txiop.h)
+  endif()
   # -mno-branch-hints: the assembler refuses hints that reach too far.
   add_custom_command(OUTPUT ${_spu_elf}
     COMMAND ${SPU_GCC} -O3 -std=c++17 -ffast-math -fno-exceptions -fno-rtti -fno-threadsafe-statics
       -mno-branch-hints -Wall -Wextra -I${SPU_ROOT}/include -I${CMAKE_CURRENT_SOURCE_DIR}/spu
-      -I${CMAKE_CURRENT_SOURCE_DIR}/../pc/src ${SPU_FILES} -L${SPU_ROOT}/lib
+      -I${CMAKE_CURRENT_SOURCE_DIR}/../pc/src ${SPU_FILES} ${_own_jobs} -L${SPU_ROOT}/lib
       -lsputhread -s -o ${_spu_elf}
-    DEPENDS ${SPU_FILES} ${_spu_heads} ${SPU_HEADS})
+    DEPENDS ${SPU_FILES} ${_own_jobs} ${_spu_heads} ${SPU_HEADS})
   ps3_embed(SPU_C ${_spu_elf} omni_spu_elf)
   set_source_files_properties(${SPU_HOST} PROPERTIES COMPILE_DEFINITIONS TYRA_PS3_HAS_SPU=1)
 elseif(TYRA_PS3_SPU)
@@ -99,7 +107,7 @@ target_include_directories(ps3_gpu PUBLIC src)
 target_include_directories(ps3_gpu SYSTEM PUBLIC ${PSL1GHT}/ppu/include)
 target_link_directories(ps3_gpu PUBLIC ${PSL1GHT}/ppu/lib)
 target_link_options(ps3_gpu PUBLIC -Wl,--gc-sections)
-target_link_libraries(ps3_gpu PUBLIC rsx gcm_sys io sysutil sysmodule audio rt lv2 m)
+target_link_libraries(ps3_gpu PUBLIC rsx gcm_sys io sysgame sysutil sysmodule audio rt lv2 m)
 
 # --- a program to a .self the emulator and a homebrew-enabled console run:
 # ps3_program(<target> <res dir or ""> ) lays it out as <target>-ps3/ ---

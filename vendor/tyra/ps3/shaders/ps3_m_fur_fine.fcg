@@ -1,0 +1,19 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): one layer of hair as thin as an
+// animal's (Surface::fine). The picture says how high a hair stands in each spot (red) and
+// what sets it apart (green), and its neighbourhood (blue); its smaller copies melt the
+// hairs into a soft coat further off.
+#include "ps3_modern.cgh"
+#include "ps3_modern_coat.cgh"
+void main(float4 world : TEXCOORD0, float3 normal : TEXCOORD1, float4 at : TEXCOORD2,
+          float4 tint : TEXCOORD3, float4 near : TEXCOORD4, float4 drift : TEXCOORD5,
+          float4 air : TEXCOORD6, float3 lamps : TEXCOORD7,
+          uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1,
+          uniform sampler2D uPatches : TEXUNIT2, uniform sampler2D uHairs : TEXUNIT3, uniform float4 uSurface, out float4 o : COLOR) {
+  float3 hair = tex2D(uHairs, at.xy * at.z * 0.015625).xyz;
+  if (hair.x < at.w || tint.w < 0.008) discard;
+  float3 n = normalize(normal), v = (uEye.xyz - world.xyz) / world.w;
+  // Its roots are dark and its tips as painted.
+  float3 albedo = linear_(tex2D(uTex, at.xy).xyz * tint.xyz) * lerp(0.36, 1.0, pow(at.w, 0.8)) * (0.86 + 0.28 * hair.y) * (0.95 + 0.10 * hair.z);
+  float3 c = shade(albedo, n, v, sunlight(uShadow, uPatches, near, drift, world.w), uSurface.y, uSurface.z, lamps, 1.0) + coat(albedo);
+  o = float4(kept(c * air.w + air.xyz), 0.0);
+}

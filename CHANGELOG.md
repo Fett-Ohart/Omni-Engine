@@ -8,13 +8,27 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
-## 2.34.0
+## 2.36.0
 
 - **Open land as in nature.** A Modern game on PC can ask for photographed ground, rock, bark and leaves, rivers one sees the bed through, and grass that thins out blade by blade instead of along a line that runs ahead of the player (`Scene::natural`, `Surface::photographed`, `Surface::leaf`). Off unless a game asks for it.
 - **Air one sees.** Ridges step back behind one another, mist lies on low ground while the sun is low, and it glows towards the sun (`Scene::airy`, 0 to 5; a lot of it fills the low and the far land first and leaves what is near clear). Off unless a game asks for it.
 - **No more line where shadows get coarser** in Modern games on PC: the shadow maps blend into one another.
 - **One wind for everything.** In a Modern game on PC fur lies over the way the wind blows, waves with the gusts one sees run over the grass, stays flat when it is wet, and streams when somebody runs (`Draw::air`; without it hair follows `Scene::wind`). Trees and plants bend with the same gusts, and a game can ask for them too (`pc_modern_gust.hpp`), for capes and flags of its own.
 - **Fur that gathers in tufts.** Fine hair (`Surface::fine`) in a Modern game on PC now clumps the longer it is, grey and brown hairs have a pale ring under a dark tip, and close by it is drawn in more layers, so its edge no longer looks dotted.
+
+## 2.35.0
+
+- **Xbox 360 (early).** Omni builds games for the Xbox 360: *Build > Build for Xbox 360* or `--build-xbox360`, on Linux, with the open-source kit xsdk and nothing of Microsoft's. Tested in the Xenia emulator, not yet on a real console. Editor-made examples run with animation, sound, saved games, split screen and the controller, and most of the Modern look is drawn. Missing for now: any word on speed, music and a second controller (not tried), lamp shadows and what shiny things show around them. The list is in [docs/xbox360-target.md](docs/xbox360-target.md#what-is-missing). Nothing changes for the other systems.
+
+## 2.34.0
+
+- **The Modern look on PS3 catches up (experiment).** New there: shadows of lamps, windows with rooms behind the glass, light that bounces back, eyes that get used to the dark, blur, lens and heat effects, mud and wet fur, fur and thin hair, rings on the water, skies of another world, shiny things that show what lies round them, and shapes far off that change softly. What stands behind hills and houses is left out. Still only run in an emulator, never on a real PS3; what differs from the PC is listed in [docs/ps3-target.md](docs/ps3-target.md#the-modern-look).
+- **Install to hard drive on PS3.** A game on a disc can copy itself to the console's hard drive ([docs/hdd-install.md](docs/hdd-install.md)), and what it saves goes there too. `tools/ps3/make-disc.sh` lays a game out as a disc. Tried in an emulator only.
+- **Smaller pictures for PS3.** `tools/ps3/pack-assets.sh` makes a second copy of a Modern game's files with its pictures packed for the PS3, an eighth of the size in memory; the originals stay as they are.
+- **Memory on PS3 no longer falls to pieces.** Whatever takes half a megabyte or more gets memory of its own and gives it back whole, so a long game doesn't run out while plenty is free. Grass takes just the memory it needs.
+- **Your own jobs on a PS3's extra processors.** A project with *IOP compute* on builds for PS3 too, and its jobs run on an SPU there, from the same file.
+- **A speed counter on PS3.** `TYRA_PS3_FPS=1` in `environment.txt` shows the pictures a second in a corner, in both looks.
+- **Small sounds, small memory.** The Modern sound mixer runs on PS3 and keeps sounds packed until they are heard. A sound longer than six seconds is unpacked while it plays, a moment ahead, so rain or the sea takes 0.3 MB instead of up to 14; if there is no memory for a short one, it waits instead of ending the game.
 
 ## 2.33.0
 

@@ -27,8 +27,30 @@ float3 skyAt(float3 d) {
 // All look the same way, so a place in the first gives its place in the others.
 // tiles: x, y = where the first two end, metres; then see tellPrograms().
 uniform float4 uTiles, uSecond, uThird, uDeep;
+#ifdef XBOX360
+// The 360's three maps stand one above the other, and its chip can't compare by
+// itself: nine dots around the place, weighed by how near they are.
+float3 inMaps(float3 near, float2 past) {
+  float3 at = near * float3(0.5, -0.16666667, 1.0) + float3(0.5, 0.16666667, -uTiles.w);
+  at = lerp(at, float3(near.xy * uSecond.xy + uSecond.zw, near.z * uDeep.x + uDeep.y), past.x);
+  return lerp(at, float3(near.xy * uThird.xy + uThird.zw, near.z * uDeep.z + uDeep.w), past.y);
+}
+float3 threeOf(sampler2D map, float2 at, float2 dot_, float z) {
+  return step(z, float3(tex2D(map, at - float2(dot_.x, 0.0)).x, tex2D(map, at).x, tex2D(map, at + float2(dot_.x, 0.0)).x));
+}
+float litAt(sampler2D map, float3 at) {
+  float2 dot_ = uSunColor.w * float2(1.0, 0.33333333), place = at.xy / dot_, part = frac(place);
+  float2 mid = (floor(place) + 0.5) * dot_;
+  float3 near = float3(1.0 - part.x, 1.0, part.x);
+  return 0.25 * (dot(threeOf(map, mid - float2(0.0, dot_.y), dot_, at.z), near) * (1.0 - part.y) + dot(threeOf(map, mid, dot_, at.z), near) +
+                 dot(threeOf(map, mid + float2(0.0, dot_.y), dot_, at.z), near) * part.y);
+}
+#endif
 float sunlight(sampler2D map, sampler2D patches, float4 near, float4 drift, float dist) {
   float2 past = step(uTiles.xy, dist.xx);
+#ifdef XBOX360
+  float lit = litAt(map, inMaps(near.xyz, past)) * 4.0;
+#else
   float3 at = near.xyz * float3(0.25, -0.25, 1.0) + float3(0.25, 0.25, -uTiles.w);
   at = lerp(at, float3(near.xy * uSecond.xy + uSecond.zw, near.z * uDeep.x + uDeep.y), past.x);
   at = lerp(at, float3(near.xy * uThird.xy + uThird.zw, near.z * uDeep.z + uDeep.w), past.y);
@@ -37,6 +59,7 @@ float sunlight(sampler2D map, sampler2D patches, float4 near, float4 drift, floa
               tex2Dproj(map, float4(at.xy + e * float2(1.3, -0.6), at.z, 1.0)).x +
               tex2Dproj(map, float4(at.xy + e * float2(-1.3, 0.6), at.z, 1.0)).x +
               tex2Dproj(map, float4(at.xy + e * float2(0.6, 1.3), at.z, 1.0)).x;
+#endif
   float cloud = tex2D(patches, drift.xy).y * 0.68 + tex2D(patches, drift.zw).y * 0.32;
   cloud = lerp(1.0, lerp(0.34, 1.0, smoothstep(0.66, 0.52, cloud)), uTiles.z);
   return lerp(lit * 0.25, 1.0, smoothstep(uLow.w * 0.85, uLow.w, dist)) * cloud;
@@ -67,3 +90,12 @@ float3 shade(float3 albedo, float3 n, float3 v, float shadow, float through, flo
   float4 world : TEXCOORD0, float3 normal : TEXCOORD1, float2 uv : TEXCOORD2, \
   float4 tint : TEXCOORD3, float4 near : TEXCOORD4, float4 drift : TEXCOORD5,   \
   float4 air : TEXCOORD6, float3 lamps : TEXCOORD7
+// How much something is between the eye and the player, or right before the eye
+// (Scene::clearView). `way`: from the eye to the player, and how wide to keep free.
+float inTheWay(float4 world, float4 way) {
+  float3 at = world.xyz - uEye.xyz;
+  float along = dot(at, way.xyz) / max(dot(way.xyz, way.xyz), 0.01);
+  float beside = length(at - way.xyz * along) / max(way.w * max(along, 0.05), 0.0001);
+  float hides = smoothstep(1.1, 0.8, beside) * smoothstep(0.95, 0.80, along) * step(0.0, along);
+  return max(hides, smoothstep(1.0, 0.5, world.w) * step(along, 1.0)) * step(0.001, way.w);
+}

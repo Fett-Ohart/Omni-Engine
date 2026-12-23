@@ -1,0 +1,24 @@
+// TyraX PS3 target, the modern look: what lies round the player, for curved shiny
+// things: around() of modern_common.glsl in the PC build. Six pictures in one
+// sheet (src/ps3_modern_around.hpp).
+uniform float4 uRound;      // where it was taken; w = how much it counts
+uniform float4 uRoundSize;  // half a dot of a side, and of the soft one; dots to a full look round
+float3 around(sampler2D sharp, sampler2D soft, float3 w, float3 r, float rough, float3 sky_) {
+  float3 from = w - uRound.xyz;
+  float much = uRound.w * (1.0 - smoothstep(0.55, 0.85, rough)) * (1.0 - smoothstep(12.0, 20.0, length(from)));
+  // Taken at one spot, used at others: as if all stood a room's width away, and
+  // the ground where it is, 1.1 below that spot.
+  float reach = r.y < -0.01 ? clamp((from.y + 1.1) / max(-r.y, 0.01), 0.3, 8.0) : 8.0;
+  float3 d = from + r * reach, a = abs(d), below = step(d, float3(0.0, 0.0, 0.0)), way = 1.0 - 2.0 * below;
+  float x = step(max(a.y, a.z), a.x), y = (1.0 - x) * step(a.z, a.y);
+  float3 at = float3(d.x * way.z, d.y, a.z);  // across, up, ahead
+  at = lerp(at, float3(d.x, -d.z * way.y, a.y), y);
+  at = lerp(at, float3(-d.z * way.x, d.y, a.x), x);
+  float2 tile = float2(2.0 - 2.0 * x - y, dot(below, float3(x, y, 1.0 - x - y)));
+  float2 on = 0.5 + float2(0.5, -0.5) * at.xy / max(at.z, 0.001), many = float2(0.3333333, 0.5);
+  float3 fine = tex2D(sharp, (tile + clamp(on, uRoundSize.x, 1.0 - uRoundSize.x)) * many).xyz;
+  float3 vague = tex2D(soft, (tile + clamp(on, uRoundSize.y, 1.0 - uRoundSize.y)) * many).xyz;
+  float3 c = lerp(fine, vague, saturate((rough * rough * uRoundSize.z - 1.0) / 7.0));
+  c *= c;
+  return lerp(sky_, c / max(1.0 - c, 0.004), much);  // what kept() did
+}

@@ -308,7 +308,60 @@ double waited() {
   return static_cast<double>(waitTicks) / static_cast<double>(sysGetTimebaseFrequency());
 }
 
+namespace {
+// TYRA_PS3_FPS=1: how many pictures a second reach the TV, top right. Small
+// boxes cleared to one colour, so it costs next to nothing, needs no letters
+// of the engine's and is the same in both looks.
+void showCounter() {
+  static const char* wish = std::getenv("TYRA_PS3_FPS");
+  if (!wish || *wish != '1') return;
+  static u64 from = sysGetSystemTime();
+  static u32 since = 0, fps = 0;
+  since++;
+  const u64 now = sysGetSystemTime();
+  if (now - from >= 500000) {
+    fps = static_cast<u32>(since * 1000000.0 / static_cast<double>(now - from) + 0.5);
+    from = now, since = 0;
+  }
+  // Three dots wide and five high, a row in an octal digit, the top one first.
+  static const u16 digits[10] = {075557, 026227, 071747, 071717, 055711, 074717, 074757, 071111, 075757, 075717};
+  static const u16 word[3] = {074744, 075744, 074717};  // F P S
+  u16 signs[8];
+  int n = 0;
+  const u32 shown = fps > 999 ? 999 : fps;
+  if (shown >= 100) signs[n++] = digits[shown / 100];
+  if (shown >= 10) signs[n++] = digits[shown / 10 % 10];
+  signs[n++] = digits[shown % 10], signs[n++] = 0;
+  for (u16 w : word) signs[n++] = w;
+
+  const Surface& s = screens[back];
+  setSurface(s);
+  const int dot = s.height >= 1080 ? 6 : s.height >= 720 ? 4 : 2;
+  const int wide = (n * 4 - 1) * dot, left = s.width - s.width / 40 - wide, top = s.height / 24;
+  const auto box = [&](int x, int y, int w, int h) {
+    rsxSetScissor(context, static_cast<u16>(x), static_cast<u16>(y), static_cast<u16>(w), static_cast<u16>(h));
+    rsxClearSurface(context, GCM_CLEAR_R | GCM_CLEAR_G | GCM_CLEAR_B | GCM_CLEAR_A);
+  };
+  rsxSetColorMask(context, GCM_COLOR_MASK_R | GCM_COLOR_MASK_G | GCM_COLOR_MASK_B | GCM_COLOR_MASK_A);
+  rsxSetClearColor(context, 0xFF101418);
+  box(left - 2 * dot, top - 2 * dot, wide + 4 * dot, 9 * dot);
+  rsxSetClearColor(context, shown >= 30 ? 0xFF7CF29A : 0xFFFFB04A);  // green, or orange below 30
+  for (int k = 0; k < n; k++)
+    for (int row = 0; row < 5; row++) {
+      const int dots = signs[k] >> (12 - 3 * row) & 7;
+      for (int x = 0; x < 3; x++) {
+        int run = 0;
+        while (x + run < 3 && (dots >> (2 - x - run) & 1)) run++;
+        if (run) box(left + (k * 4 + x) * dot, top + row * dot, run * dot, dot);
+        x += run;
+      }
+    }
+  setSurface(s);
+}
+}  // namespace
+
 void present() {
+  showCounter();
   doingNow = "showing the picture";
   // The flip before this one must have reached the TV: its buffer is the one
   // the next frame draws into.
@@ -484,14 +537,21 @@ void* room(u32 bytes, u32* offset, bool main) {
   given[p] = bytes;
   return p;
 }
-void trimRoom(void* p, u32 bytes) {
-  const auto it = given.find(p);
-  bytes = (bytes + 127) & ~127U;
-  if (it == given.end() || it->second <= bytes || !inMain(p)) return;
-  // The rest becomes a piece of its own, which is then let go.
-  given[static_cast<u8*>(p) + bytes] = it->second - bytes;
-  given[p] = bytes;
-  freeRoom(static_cast<u8*>(p) + bytes);
+// A block with nothing left in it goes back to the program, if the others have
+// some room: the next piece would only ask for it again.
+static void giveBack() {
+  for (size_t k = 0; k < blocks.size(); k++) {
+    const Block& b = blocks[k];
+    if (b.open.size() != 1 || b.open.begin()->second != b.size) continue;
+    u32 other = 0;
+    for (const Block& c : blocks)
+      if (&c != &b)
+        for (const auto& [at, bytes] : c.open) other += bytes;
+    if (other < kMegabyte || gcmUnmapEaIoAddress(b.base) != 0) continue;
+    std::free(b.base), blockBytes -= b.size;
+    blocks.erase(blocks.begin() + static_cast<std::ptrdiff_t>(k));
+    return;
+  }
 }
 void freeRoom(void* p) {
   const auto it = given.find(p);
@@ -513,9 +573,12 @@ void freeRoom(void* p) {
       const auto before = std::prev(at);
       if (before->first + before->second == at->first) before->second += at->second, b.open.erase(at);
     }
+    giveBack();
+    return;
   }
 }
-void roomUsed(float* card, float* main) {
+void roomUsed(float* card, float* main, float* held) {
+  if (held) *held = static_cast<float>(blockBytes) / kMegabyte;
   *card = static_cast<float>(usedCard) / kMegabyte, *main = static_cast<float>(usedMain) / kMegabyte;
 }
 

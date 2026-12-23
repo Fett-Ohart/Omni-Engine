@@ -23,15 +23,69 @@
 #include <string>
 #include <vector>
 
+#ifdef TYRA_PS3
+#include <condition_variable>
+#include <thread>
+#endif
+
 namespace Tyra::Platform::Modern::Sound {
 
 constexpr int kRate = 48000;
 
 enum class Group { Effects, Nature, Menu, Music, Voices, kCount };
 
+/** Reads an Ogg Vorbis file a piece at a time: one channel at kRate, 16 bits a
+ * sample. The bytes must stay where they are. */
+class OggReader {
+ public:
+  explicit OggReader(const std::string& bytes);
+  ~OggReader();
+  OggReader(const OggReader&) = delete;
+  size_t size() const { return frames; }  // all of it; 0: can't be read
+  /** The next ones, up to the end. */
+  size_t read(int16_t* to, size_t many);
+  void from(size_t frame);  // go on from there
+
+ private:
+  void* file = nullptr;
+  size_t frames = 0, given = 0;
+  int channels = 0, there = 0;
+  double step = 1, at = 0;
+  float before = 0;
+  bool fresh = true;
+  short some[2048];
+};
+
+#ifdef TYRA_PS3
+/** One recording. That console has little memory: what takeOf() made stays
+ * packed until it is to be heard, and those heard last stay unpacked. A long
+ * one is only ever unpacked a second ahead of where it is heard. */
+class Take {
+ public:
+  Take() = default;
+  Take(const std::vector<float>& sound);  // stays unpacked for good
+  size_t size() const { return in ? in->frames : 0; }
+  bool empty() const { return size() == 0; }
+
+ private:
+  friend class Mixer;
+  friend Take takeOf(std::string bytes);
+  struct Inside {
+    std::string packed;
+    size_t frames = 0;
+    std::shared_ptr<const std::vector<int16_t>> open;
+    double heard = 0;
+    bool asked = false;
+  };
+  std::shared_ptr<Inside> in;
+};
+#else
+using Take = std::vector<float>;
+#endif
+
 /** A sound of the game, by its name. */
 struct Kind {
-  std::vector<std::vector<float>> takes;  // one is picked, never the same twice
+  std::vector<Take> takes;  // one is picked, never the same twice
   Group group = Group::Effects;
   float loud = 1;
   float vary = 0.06F;        // how much the pitch and loudness differ each time
@@ -50,6 +104,10 @@ struct Way {
 class Mixer {
  public:
   Mixer();
+#ifdef TYRA_PS3
+  ~Mixer();
+  size_t mostOpen = 4 * 1024 * 1024;  // bytes of short sounds that stay unpacked
+#endif
 
   /** All the sounds there are, in the place of those before. */
   void set(std::map<std::string, Kind> all);
@@ -107,9 +165,28 @@ class Mixer {
   std::function<void(const std::string& name, float loud)> heard;
 
  private:
+#ifdef TYRA_PS3
+  // The next part of a long sound. Places count on through all rounds of a loop.
+  struct Flow {
+    Flow(std::shared_ptr<Take::Inside> t, size_t from) : take(std::move(t)), next(kRoom), got(from), heard(from) {}
+    static constexpr size_t kRoom = 32768;
+    std::shared_ptr<Take::Inside> take;
+    std::unique_ptr<OggReader> file;  // the unpacker's own
+    std::vector<int16_t> next;
+    size_t got = 0, heard = 0, round = 0;
+    bool loops = false, done = false;
+  };
+#endif
   struct Voice {
     const Kind* kind = nullptr;
-    const std::vector<float>* take = nullptr;
+    const Take* take = nullptr;
+#ifdef TYRA_PS3
+    std::shared_ptr<const std::vector<int16_t>> data;  // once it is unpacked
+    std::shared_ptr<Flow> flow;                        // or a long one, as it goes
+    size_t size() const { return words ? words->size() : take->size(); }
+#else
+    size_t size() const { return take->size(); }
+#endif
     std::string key;       // of a loop
     std::string who;       // of somebody who speaks
     Words words;           // what they say: take points into it
@@ -151,10 +228,28 @@ class Mixer {
   std::array<std::vector<float>, 4> lines_;
   std::array<size_t, 4> head_{}, long_{};  // where each delay is, and how long it is for this room
   std::array<float, 4> damp_{};
+#ifdef TYRA_PS3
+  bool opened(Voice& v);  // asks for it if it isn't
+  void unpacking();
+  void pour(std::unique_lock<std::mutex>& lock);
+  std::vector<std::shared_ptr<Take::Inside>> wanted_;
+  std::vector<std::weak_ptr<Flow>> flows_;
+  bool thirsty_ = false;  // one of them has room again
+  std::condition_variable news_;
+  std::thread unpacker_;
+  bool over_ = false;
+#endif
 };
 
 /** An Ogg Vorbis file's sound, one channel at kRate; or nothing. */
 std::vector<float> decodeOgg(const std::string& bytes);
+/** The same in 16 bits a sample, a small piece at a time: it never needs more
+ * memory than its answer. Empty if there isn't that much. */
+std::vector<int16_t> unpackOgg(const std::string& bytes);
+
+/** The same file as a take. On a PC that is decodeOgg(); a PS3 keeps the file
+ * and unpacks it when it is to be heard. */
+Take takeOf(std::string bytes);
 
 /** The sound card. It asks the mixer for more from a thread of its own, so the
  * mixer has to live longer. Without a sound card, or with TYRA_PC_SILENT=1, it

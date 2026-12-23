@@ -11,7 +11,7 @@
 
 #include <tamtypes.h>
 
-#ifdef TYRA_PS3
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
 /** [0x10000000, 0x11000000, 0x12000000, 0x70000000][low 16 bits] */
 extern "C" unsigned char tyraPs3Registers[4][0x10000];
 #define TYRA_HW_REGISTER(address)                                             \

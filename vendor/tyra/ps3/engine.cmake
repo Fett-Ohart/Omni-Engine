@@ -62,7 +62,9 @@ list(FILTER ENGINE_SOURCES EXCLUDE REGEX "/src/renderer/rt/vu0_raytracer\\.cpp$"
 file(GLOB PC_SOURCES ${PC_DIR}/src/*.cpp)
 list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_(platform|pad|rumble|modern_.*|soak|kernel|hw_shadow|.*_vk)\\.cpp$")
 add_library(tyra_ps3 STATIC ${ENGINE_SOURCES} ${PC_SOURCES}
-  src/ps3_platform.cpp src/ps3_modern.cpp src/ps3_kernel.cpp src/ps3_system.cpp src/ps3_threads.cpp src/ps3_pad.cpp src/ps3_early.c)
+  src/ps3_platform.cpp src/ps3_modern.cpp src/ps3_kernel.cpp src/ps3_system.cpp src/ps3_large.cpp src/ps3_install.cpp src/ps3_threads.cpp src/ps3_pad.cpp src/ps3_early.c
+  # the mixer of a Modern game (docs/modern-sound.md), and its sound card here
+  ${PC_DIR}/src/pc_modern_sound.cpp ${PC_DIR}/src/pc_modern_speaker.cpp src/ps3_modern_speaker.cpp)
 target_compile_definitions(tyra_ps3 PUBLIC TYRA_PC=1 TYRA_PS3=1)
 # Two samples a pixel: 14.7 MB of graphics memory at 720p, and the graphics
 # chip fills twice as much.
@@ -92,9 +94,11 @@ target_compile_options(tyra_ps3 PUBLIC -fpermissive -w
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/shim/ps3_compat.h")
 target_link_libraries(tyra_ps3 PUBLIC ps3_gpu ps3_png)
 # The program's own path, read before the game's main (src/ps3_system.cpp), and
-# exceptions in more than one thread at a time (src/ps3_threads.cpp).
+# exceptions in more than one thread at a time (src/ps3_threads.cpp). Large
+# pieces of memory get pages of their own (src/ps3_large.cpp).
 target_link_options(tyra_ps3 INTERFACE -Wl,--wrap=main -Wl,--wrap=_Unwind_Find_FDE
-  -Wl,--wrap=_vfprintf_r -Wl,--wrap=_svfprintf_r -Wl,--wrap=_vfiprintf_r -Wl,--wrap=_svfiprintf_r -Wl,--wrap=vfprintf)
+  -Wl,--wrap=_vfprintf_r -Wl,--wrap=_svfprintf_r -Wl,--wrap=_vfiprintf_r -Wl,--wrap=_svfiprintf_r -Wl,--wrap=vfprintf
+  -Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=memalign)
 
 # --- samples: the PC target's hello, unchanged ---
 add_executable(omni-ps3-hello ${PC_DIR}/samples/hello/src/main.cpp)
@@ -105,6 +109,12 @@ ps3_program(omni-ps3-hello ${PC_DIR}/samples/hello/res)
 add_executable(omni-ps3-threads samples/threads/main.cpp)
 target_link_libraries(omni-ps3-threads PRIVATE tyra_ps3)
 ps3_program(omni-ps3-threads "")
+
+# --- tests/sound: the checks of a Modern game's mixer, no picture ---
+add_executable(omni-ps3-test-sound ${PC_DIR}/tests/sound.cpp)
+target_include_directories(omni-ps3-test-sound PRIVATE ${PC_DIR}/src)
+target_link_libraries(omni-ps3-test-sound PRIVATE tyra_ps3)
+ps3_program(omni-ps3-test-sound "")
 
 # --- samples/wander: the PC target's walk through a small valley, unchanged,
 # in the modern look (src/ps3_modern.cpp). shim/GLFW stands in for the PC's
@@ -136,6 +146,17 @@ option(TYRA_PS3_GAME_FILES "Copy the project's bin/ beside the program (tools/ps
 if(TYRA_PS3_GAME)
   file(GLOB_RECURSE GAME_SOURCES ${TYRA_PS3_GAME}/src/*.cpp)
   list(FILTER GAME_SOURCES EXCLUDE REGEX "/src/vu0?/")
+  # Its own jobs for the PS2's IOP (docs/iop-compute.md) run on an SPU: the same
+  # calls, in the game's own namespace.
+  set(_txiop ${TYRA_PS3_GAME}/inc/txiop.gen.hpp)
+  if(EXISTS ${TYRA_PS3_GAME}/iop/user_jobs.c AND EXISTS ${_txiop})
+    file(STRINGS ${_txiop} _space REGEX "^namespace [A-Za-z0-9_]+ {")
+    list(GET _space 0 _space)
+    string(REGEX REPLACE "^namespace ([A-Za-z0-9_]+) {.*" "\\1" OWN_JOBS_SPACE "${_space}")
+    configure_file(src/ps3_own_jobs.cpp.in ${CMAKE_CURRENT_BINARY_DIR}/ps3_own_jobs.cpp @ONLY)
+    list(FILTER GAME_SOURCES EXCLUDE REGEX "/txiop\\.gen\\.cpp$")
+    list(APPEND GAME_SOURCES ${CMAKE_CURRENT_BINARY_DIR}/ps3_own_jobs.cpp)
+  endif()
   add_executable(omni-ps3-game ${GAME_SOURCES})
   target_include_directories(omni-ps3-game PRIVATE ${TYRA_PS3_GAME}/inc ${TYRA_PS3_GAME}/src)
   target_link_libraries(omni-ps3-game PRIVATE tyra_ps3)

@@ -31,6 +31,7 @@ Line* line = nullptr;
 Job* jobs = nullptr;  // [kSlots]
 Diary* diaries = nullptr;
 int spus = -1;
+bool over = false;  // the SPUs have been told to stop: nobody waits for them
 Job sheet __attribute__((aligned(128)));
 u64 heldFor = 0;  // microseconds in wait()
 constexpr double kTicks = 79800000.0;
@@ -43,6 +44,18 @@ T* room(int many) {
   if (p) std::memset(static_cast<void*>(p), 0, sizeof(T) * static_cast<size_t>(many));
   return p;
 }
+
+#ifdef TYRA_PS3_HAS_SPU
+// Before the program's memory goes: an SPU that still looks at the line then
+// reads what isn't there any more. Whatever it is at comes to its end.
+sys_spu_group_t running = 0;
+void stopAll() {
+  __atomic_store_n(&line->stop, 1, __ATOMIC_SEQ_CST);
+  u32 cause = 0, status = 0;
+  sysSpuThreadGroupJoin(running, &cause, &status);
+  spus = 0, over = true;
+}
+#endif
 
 void start() {
   spus = 0;
@@ -73,7 +86,7 @@ void start() {
     sys_spu_thread_t thread = 0;
     if (sysSpuThreadInitialize(&thread, group, static_cast<u32>(k), &image, &how, &tell) != 0) return;
   }
-  if (got && sysSpuThreadGroupStart(group) == 0) spus = got;
+  if (got && sysSpuThreadGroupStart(group) == 0) spus = got, running = group, std::atexit(stopAll);
 #else
   (void)want;
 #endif
@@ -105,7 +118,7 @@ void post(Kind kind, Work work, Batch& batch) {
   __atomic_store_n(&line->put, n + 1, __ATOMIC_SEQ_CST);
 }
 void wait(const Batch& batch) {
-  if (batch.done()) return;
+  if (over || batch.done()) return;
   const u64 from = sysGetSystemTime();
   // Short waits are watched, long ones leave the processor to other threads.
   for (int k = 0; !batch.done(); k++) {

@@ -1,0 +1,20 @@
+// TyraX PS3 target, the modern look (ps3_modern_strange.cgh): a stack of flat clouds that
+// stand still while the wind goes by.
+#include "ps3_modern_strange.cgh"
+float4 plate(float4 below, sampler2D p, float n, float q, float round_, float high, float cell, float warm) {
+  float2 at = float2((round_ - 0.16 * (q - 0.5)) / (0.62 - 0.12 * n + 0.22 * q), (high - 0.046 * n) / 0.027);
+  at.y += at.x * at.x * 0.35 + 0.45 * (noise(p, float2(round_ * 9.0 + cell * 7.0, (n + cell) * 5.0 + 0.5)) - 0.5);
+  float r = length(float2(at.x, at.y * (at.y > 0.0 ? 0.62 : 1.6)));  // round above, flat below
+  return lerp(below, float4(puffed(0.62 + 0.55 * at.y - 0.12 * abs(at.x), warm), 1.0), smoothstep(1.0, lerp(0.70, 0.95, uFlat.w), r) * step(0.0, q));
+}
+void main(FROM_SKY, out float4 o : COLOR) {  // first: its middle round the horizon in 17ths, how high, which; second: a number for each plate, below 0 = none
+  float3 d = normalize(way);
+  float round_ = (atan2(d.x, d.z) * 0.15915494 + 0.5) * 17.0 - first.x, high = d.y - first.y, warm = warmth(d);
+  round_ -= 17.0 * floor(round_ / 17.0 + 0.5);
+  float4 c = float4(0.0, 0.0, 0.0, 0.0);
+  c = plate(c, uPatches, 0.0, second.x, round_, high, first.z, warm);
+  c = plate(c, uPatches, 1.0, second.y, round_, high, first.z, warm);
+  c = plate(c, uPatches, 2.0, second.z, round_, high, first.z, warm);
+  c = plate(c, uPatches, 3.0, second.w, round_, high, first.z, warm);
+  o = float4(kept(c.xyz / max(c.w, 0.001)), c.w * 0.95 * smoothstep(0.0, 0.05, d.y));
+}

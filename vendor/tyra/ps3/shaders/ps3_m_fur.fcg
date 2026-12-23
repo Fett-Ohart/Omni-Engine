@@ -1,0 +1,21 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): hair on a body (Material::Fur), one
+// layer of it. The PC looks for the nearest locks round every dot; here a picture made at the
+// start says how high the hair stands in each spot (red), and what sets one lock apart (green, blue).
+#include "ps3_modern.cgh"
+void main(float4 world : TEXCOORD0, float3 normal : TEXCOORD1, float4 at : TEXCOORD2,
+          float4 tint : TEXCOORD3, float4 near : TEXCOORD4, float4 drift : TEXCOORD5,
+          float4 air : TEXCOORD6, float3 lamps : TEXCOORD7,
+          uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1,
+          uniform sampler2D uPatches : TEXUNIT2, uniform sampler2D uHairs : TEXUNIT3, uniform float4 uSurface, out float4 o : COLOR) {
+  float3 hair = tex2D(uHairs, at.xy * at.z * 0.03125).xyz;
+  // Locks hang together in tufts, which are still seen from where a lock is too thin.
+  float3 tuft = tex2D(uHairs, at.xy * at.z * 0.0078125 + 0.37).xyz;
+  hair.x = hair.x * 0.6 + (tuft.x - 0.2) * 0.75;
+  hair.yz = hair.yz * 0.5 + tuft.yz * 0.5;
+  if (hair.x < at.w || tint.w < 0.04) discard;
+  float3 n = normalize(normalize(normal) + (hair.yzy - 0.5) * 0.35), v = (uEye.xyz - world.xyz) / world.w;
+  // Dark at the roots, light at the tips.
+  float3 albedo = linear_(tex2D(uTex, at.xy).xyz * tint.xyz) * (0.66 + 0.42 * at.w) * (0.90 + 0.20 * hair.y);
+  float3 c = shade(albedo, n, v, sunlight(uShadow, uPatches, near, drift, world.w), uSurface.y, uSurface.z, lamps, 1.0);
+  o = float4(kept(c * air.w + air.xyz), 0.0);
+}

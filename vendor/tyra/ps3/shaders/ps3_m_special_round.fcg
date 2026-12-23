@@ -1,0 +1,4 @@
+// TyraX PS3 target, the modern look: ps3_m_special.fcg for what stands near the player and
+// shows what is round it (Scene::around).
+#define ROUND
+#include "ps3_m_special.fcg"

@@ -1,0 +1,85 @@
+diff --git a/src/xsc_lower.c b/src/xsc_lower.c
+index a7cb2f5..db59ce9 100644
+--- a/src/xsc_lower.c
++++ b/src/xsc_lower.c
+@@ -658,11 +658,27 @@ XscOperand xsdk_xsc_to_reg(XscLower *l, XscOperand opnd)
+ 	return xsc_reg(r);
+ }
+ 
+-int64_t xsdk_xsc_dotself(XscLower *l, XscOperand ov, int64_t n)
++int64_t xsdk_xsc_dot_of(XscLower *l, XscOperand oa, XscOperand ob, int64_t n)
+ {
+ 	const int64_t d = xsdk_xsc_fresh(l);
+-	const XscSrc ops[2] = { xsc_src(ov, false, 0), xsc_src(ov, false, 0) };
+-	return xsdk_xsc_emit(l, n == 3 ? XSC_VECTOR_DP3 : XSC_VECTOR_DP4, ops, 2, d, false, 0xF, false) ? d : XSC_NONE;
++	XscSrc ops[3] = { xsc_src(oa, false, 0), xsc_src(ob, false, 0) };
++	size_t count = 2;
++	int64_t opcode = n == 1 ? XSC_VECTOR_MUL : n == 3 ? XSC_VECTOR_DP3 : XSC_VECTOR_DP4;
++	// dp2add adds src3: zero, as dot does. A dp4 would add what z and w hold.
++	if (n == 2) {
++		static const double zero[4] = { 0, 0, 0, 0 };
++		const int64_t z = xsdk_xsc_literal_reg(l, zero);
++		if (z == XSC_NONE)
++			return XSC_NONE;
++		opcode = XSC_VECTOR_DP2_ADD;
++		ops[count++] = xsc_src(xsc_const(z), false, 0);
++	}
++	return xsdk_xsc_emit(l, opcode, ops, count, d, false, 0xF, false) ? d : XSC_NONE;
++}
++
++int64_t xsdk_xsc_dotself(XscLower *l, XscOperand ov, int64_t n)
++{
++	return xsdk_xsc_dot_of(l, ov, ov, n);
+ }
+ 
+ int64_t xsdk_xsc_recip(XscLower *l, XscOperand opnd, int64_t n)
+diff --git a/src/xsc_lower.h b/src/xsc_lower.h
+index 025d176..8cd72dd 100644
+--- a/src/xsc_lower.h
++++ b/src/xsc_lower.h
+@@ -252,6 +252,7 @@ bool xsdk_xsc_emit_value(XscLower *l, uint32_t ssa, int64_t dst, bool export_, b
+ bool xsdk_xsc_emit_construct(XscLower *l, const XscInstr *ins, int64_t dst_reg, bool export_);
+ int64_t xsdk_xsc_binop(XscLower *l, uint32_t op, uint32_t a, uint32_t b, int64_t dst, bool export_, bool clamp);
+ int64_t xsdk_xsc_extinst(XscLower *l, const XscInstr *ins, int64_t dst, bool export_);
++int64_t xsdk_xsc_dot_of(XscLower *l, XscOperand oa, XscOperand ob, int64_t n);
+ int64_t xsdk_xsc_dotself(XscLower *l, XscOperand ov, int64_t n);
+ int64_t xsdk_xsc_recip(XscLower *l, XscOperand opnd, int64_t n);
+ int64_t xsdk_xsc_emit_clamped(XscLower *l, uint32_t ssa, int64_t dst, bool export_);
+diff --git a/src/xsc_lower_glsl.c b/src/xsc_lower_glsl.c
+index 33b3b2d..508069e 100644
+--- a/src/xsc_lower_glsl.c
++++ b/src/xsc_lower_glsl.c
+@@ -377,9 +377,7 @@ static int64_t reflect(XscLower *l, const XscInstr *ins, int64_t dst, bool expor
+ 	if (arg(ins, 0) == arg(ins, 1)) {
+ 		d = xsdk_xsc_dotself(l, on, n);
+ 	} else {
+-		d = xsdk_xsc_fresh(l);
+-		const int64_t dp = n == 3 ? XSC_VECTOR_DP3 : XSC_VECTOR_DP4;
+-		d = done(xsc_emit2(l, dp, xsc_plain(on), xsc_plain(oi), d, false, 0xF), d);
++		d = xsdk_xsc_dot_of(l, on, oi, n);
+ 	}
+ 	if (d == XSC_NONE)
+ 		return XSC_NONE;
+@@ -408,7 +406,9 @@ static int64_t power(XscLower *l, const XscInstr *ins, int64_t dst, bool export_
+ 				l, XSC_VECTOR_MUL, xsc_temp(li), xsc_src(oy, false, xsdk_xsc_bsw(y_vector ? i : 0)), mi, false, 0xF))
+ 			return XSC_NONE;
+ 		const int64_t ri = xsdk_xsc_emit_scalar(l, XSC_SCALAR_EXP, xsdk_xsc_fresh(l), xsc_reg(mi), 3, 0xF);
+-		if (ri == XSC_NONE || !xsc_emit2(l, XSC_VECTOR_MAX, xsc_temp(ri), xsc_temp(ri), dst, export_, (int64_t)1 << i))
++		// A scalar is read in any lane, as scalar_result leaves it.
++		const int64_t lanes = size > 1 ? (int64_t)1 << i : 0xF;
++		if (ri == XSC_NONE || !xsc_emit2(l, XSC_VECTOR_MAX, xsc_temp(ri), xsc_temp(ri), dst, export_, lanes))
+ 			return XSC_NONE;
+ 	}
+ 	return dst;
+@@ -563,9 +563,8 @@ static int64_t refract(XscLower *l, const XscInstr *ins, int64_t dst, bool expor
+ 	if (eta_reg == XSC_NONE || !splat(l, 1.0, &one))
+ 		return XSC_NONE;
+ 	const XscSrc eta = xsc_temp(eta_reg);
+-	const int64_t d = xsdk_xsc_fresh(l);
+-	const int64_t dp = n == 3 ? XSC_VECTOR_DP3 : XSC_VECTOR_DP4;
+-	if (!xsc_emit2(l, dp, xsc_plain(on), xsc_plain(oi), d, false, 0xF))
++	const int64_t d = xsdk_xsc_dot_of(l, on, oi, n);
++	if (d == XSC_NONE)
+ 		return XSC_NONE;
+ 	const int64_t d2 = xsdk_xsc_fresh(l);
+ 	if (!xsc_emit2(l, XSC_VECTOR_MUL, xsc_temp(d), xsc_temp(d), d2, false, 0xF))

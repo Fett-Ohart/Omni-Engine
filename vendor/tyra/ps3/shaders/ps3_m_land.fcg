@@ -10,7 +10,11 @@ void main(FROM_VERTEX, uniform sampler2D uTurf : TEXUNIT0, uniform sampler2D uSh
           uniform sampler2D uPatches : TEXUNIT2, uniform sampler2D uRock : TEXUNIT3,
           uniform sampler2D uEarth : TEXUNIT4, uniform sampler2D uGround : TEXUNIT5, uniform sampler2D uSlabs : TEXUNIT7,
           uniform float4 uWorld,  // 1 / size of the ground picture, its shift; z: 1 = the land carries it itself; w: how high the sea goes
+          uniform float4 uSand,  // Scene::other: its colour, w: how far it has it
           uniform float4 uSea,  // a spot on the line where the sea begins, and the way out from there
+#ifdef SPECIAL
+          uniform float4 uSoil,  // how muddy the ground is and how parched
+#endif
           uniform float4 uYear, out float4 o : COLOR) {
   float3 n = normalize(normal), v = (uEye.xyz - world.xyz) / world.w;
   float2 q = world.xz;
@@ -23,6 +27,9 @@ void main(FROM_VERTEX, uniform sampler2D uTurf : TEXUNIT0, uniform sampler2D uSh
   float3 green = lerp(float3(0.225, 0.345, 0.150), float3(0.410, 0.480, 0.225), k);
   green *= lerp(float3(1.0, 1.0, 1.0), float3(0.95, 1.05, 0.90), uYear.x);
   green = lerp(green, float3(0.560, 0.450, 0.230) * (0.75 + 0.55 * k), max(uYear.y * 0.70, uYear.z * 0.62));
+#ifdef SPECIAL
+  green = lerp(green, float3(0.560, 0.450, 0.230) * (0.75 + 0.55 * k), uSoil.y * 0.42 * smoothstep(0.25, 0.75, mid.y + wide.x * 0.4));
+#endif
   float3 grass = green * lerp(paint(uTurf, q * 0.5), float3(1.0, 1.0, 1.0), smoothstep(60.0, 260.0, world.w) * 0.6);
   float steep = max(smoothstep(0.82, 0.68, n.y + (small - 0.5) * 0.14), smoothstep(0.35, 0.65, what.y + (small - 0.5) * 0.35));
   // Bigger blocks far away, or a mountain turns to gravel.
@@ -38,10 +45,20 @@ void main(FROM_VERTEX, uniform sampler2D uTurf : TEXUNIT0, uniform sampler2D uSh
   // A river's bank is dark where the water keeps it wet. A beach reaches
   // higher, and stays wet as far as the waves come.
   float over = world.y - uEye.w, past = dot(q - uSea.xy, uSea.zw);
+  sand = lerp(sand, uSand.xyz * (dot(sand, float3(0.5625, 0.625, 0.4125)) * (0.92 + 0.176 * wide.x)), uSand.w * lerp(0.25, 1.0, step(0.001, past)));
   float3 bank = lerp(float3(0.58, 0.56, 0.53), float3(1.0, 1.0, 1.0), smoothstep(0.05, 0.55, over + (small - 0.5) * 0.45));
   float3 beach = lerp(float3(0.74, 0.72, 0.71), float3(1.10, 1.08, 1.02), smoothstep(0.08, 0.32, over / max(uWorld.w, 0.5) + (small - 0.5) * 0.12));
   sand *= lerp(bank, beach, step(0.001, past));
   over -= 0.9 * smoothstep(0.0, 60.0, past);
+#ifdef SPECIAL
+  // Weeks without rain leave pale dust, hours of it mud, and the grass beside a
+  // path gives way.
+  dirt = lerp(dirt, float3(0.70, 0.61, 0.46) * (0.80 + 0.35 * small) * earth, uSoil.y * 0.6);
+  float mire = uSoil.x * smoothstep(0.66 - 0.10 * uSoil.x, 0.74, tex2D(uPatches, q * 0.001328 + 0.64).x + 0.30 * smoothstep(0.02, 0.45, what.x)) * (1.0 - steep) * smoothstep(0.1, 0.4, over);
+  float2 lump = float2(tex2D(uPatches, q * 0.0828 + 0.0156).y, tex2D(uPatches, q * 0.0828 + 0.2969).y) - 0.5;
+  float deep = lerp(0.70, 1.32, tex2D(uPatches, q * float2(0.0328, 0.0297) + 0.0469).y * 0.6 + small * 0.4) * lerp(earth.y, 1.0, 0.3) * (1.0 + 0.5 * (lump.x + lump.y));
+  dirt = lerp(dirt, float3(0.375, 0.285, 0.185) * deep, uSoil.x * 0.85);
+#endif
   // Old flagstones along the busier stretches, sunk in and grown over: how
   // far from the gap, how bright and whether it is still there, for 16 x 16.
   float laid = smoothstep(0.46, 0.56, tex2D(uPatches, q * 0.000703 + 0.0781).y) * smoothstep(0.45, 0.8, what.x);
@@ -55,6 +72,11 @@ void main(FROM_VERTEX, uniform sampler2D uTurf : TEXUNIT0, uniform sampler2D uSh
   c = lerp(c, sand, smoothstep(0.60, 0.0, over + (small - 0.5) * 0.5));
   float soft = lerp(0.15, 0.03, flat);
   float way = smoothstep(0.5 - soft, 0.5 + soft, what.x + (small - 0.5) * 0.35 + (earth.y - 1.0) * 0.12);
+#ifdef SPECIAL
+  c = lerp(c, float3(0.375, 0.290, 0.180) * deep, smoothstep(0.25, 0.80, mire + (small - 0.5) * 0.9) * step(0.001, mire) * 0.85);
+  float flatEnough = smoothstep(0.97, 0.99, n.y);
+  n = normalize(n + float3(lump.x, 0.0, lump.y) * 0.42 * max(mire, way * uSoil.x));
+#endif
   c = lerp(c, dirt, way);
   float snow = smoothstep(1.05 - 0.63 * uYear.w, 1.20 - 0.67 * uYear.w, n.y + (mid.y - 0.5) * 0.3) * step(0.01, uYear.w);
   c = lerp(c, float3(0.74, 0.80, 0.90), snow * (1.0 - 0.55 * what.x));
@@ -65,9 +87,10 @@ void main(FROM_VERTEX, uniform sampler2D uTurf : TEXUNIT0, uniform sampler2D uSh
 #ifdef SPECIAL
   // Rain darkens the ground and lies in the hollows of a path.
   float low = tex2D(uPatches, q * 0.00703 + 0.2656).x;
-  float pool = smoothstep(0.56, 0.60, low + 0.10 * what.x) * smoothstep(0.25, 0.7, what.x) * smoothstep(0.3, 0.9, wet) * smoothstep(0.97, 0.99, n.y);
+  float soaked = max(wet, min(uSoil.x * 1.6, 1.0) * wet / uWeather.y);
+  float pool = smoothstep(0.56, 0.60, low + 0.10 * what.x + 0.075 * uSoil.x) * max(smoothstep(0.25, 0.7, what.x), smoothstep(0.45, 0.85, mire) * 0.95) * smoothstep(0.3, 0.9, soaked) * flatEnough;
   n = normalize(lerp(n, float3(0.0, 1.0, 0.0), pool));
-  rough = lerp(1.0, 0.06, pool);
+  rough = lerp(1.0 - 0.432 * max(smoothstep(0.3, 0.8, what.x), mire) * soaked * step(0.001, uSoil.x), 0.06, pool);
   c = linear_(c) * (1.0 - 0.45 * pool) * (1.0 - 0.30 * wet);
   float3 seenLamps = lamps * lerp(1.0, uWeather.z, day), albedo = c;
   shadow *= open;

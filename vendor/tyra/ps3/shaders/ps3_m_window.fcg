@@ -1,0 +1,74 @@
+// TyraX PS3 target, the modern look: vendor/tyra/pc/shaders/modern_window.glsl: a window
+// that glows by night, and by day is glass with a room behind it that is worked
+// out here, not built. Every ray is followed to the wall, floor or ceiling it
+// would meet, so the room shifts as one walks past.
+#include "ps3_modern.cgh"
+#include "ps3_modern_around.cgh"
+uniform float4 uSurface;  // x = how much of it by day
+static const float3 kDaySky = float3(0.40, 0.42, 0.42), kDayGround = float3(0.36, 0.33, 0.27);
+float hash(float2 v) {
+  float3 q = frac(v.xyx * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return frac((q.x + q.y) * q.z);
+}
+// The room: metres, with the middle of the window at 0, z going in.
+float3 roomBehind(float2 at, float id, float3 dir) {
+  float3 pick = float3(hash(float2(id, 3.1)), hash(float2(id, 7.7)), hash(float2(id, 11.3)));
+  float3 from = float3(at, 0.0), d = dir + 0.0001 * step(abs(dir), float3(0.0001, 0.0001, 0.0001));
+  float3 t = max((float3(-1.7, -1.25, 0.0) - from) / d, (float3(1.7, 1.15, 2.7) - from) / d);
+  float way = min(t.x, min(t.y, t.z));
+  float3 q = from + d * way;
+  float level = step(t.y, way), back = step(t.z, way);
+  // Floor boards, or beams under the ceiling.
+  float3 boards = float3(0.23, 0.13, 0.07) * (0.75 + 0.45 * hash(float2(floor(q.x * 5.0), id)));
+  float3 beams = lerp(float3(0.40, 0.34, 0.25), float3(0.12, 0.07, 0.04), step(0.72, frac(q.z * 1.4 + pick.y)));
+  float x = lerp(q.z - 1.35, q.x, back) - (pick.z - 0.5) * 1.6;
+  float3 wall = lerp(float3(0.52, 0.44, 0.32), float3(0.20, 0.115, 0.06), step(q.y, -0.55));
+  // Something along the wall: a cupboard, or a shelf with things on it.
+  float doors = step(abs(abs(x) - 0.24), 0.20) * step(abs(q.y), 0.42);
+  float has = back * step(pick.y, 0.5) * step(abs(x), 0.5) * step(q.y, 0.55);
+  wall = lerp(wall, float3(0.17, 0.09, 0.045) * (1.0 + 0.5 * doors), has);
+  float k = floor(x * 8.0), shelf = back * step(0.5, pick.y) * step(abs(x), 0.65) * step(abs(q.y - 0.25), 0.17);
+  float3 thing = lerp(float3(0.38, 0.13, 0.07), float3(0.11, 0.23, 0.27), hash(float2(id, k)));
+  wall = lerp(wall, thing, shelf * step(q.y, 0.18 + 0.22 * hash(float2(k, id))));
+  wall = lerp(wall, float3(0.16, 0.09, 0.045), shelf * step(q.y, 0.12));
+  float3 c = lerp(wall, lerp(beams, boards, step(d.y, 0.0)), level);
+  // Day comes in at the window and is all the light there is.
+  float far = length(q), onto = lerp(lerp(abs(q.x), q.z, back), abs(q.y), level) / far;
+  c *= 0.10 + 1.5 * (q.z / far) * onto / (0.7 + far * far);
+  // Curtains, drawn a little to each side, just behind the glass.
+  float cx = at.x + dir.x / max(dir.z, 0.05) * 0.05, open = lerp(0.16, 0.27, pick.y) + 0.05 * smoothstep(-0.5, 0.4, at.y);
+  float3 cloth = lerp(lerp(float3(0.62, 0.55, 0.42), float3(0.45, 0.13, 0.09), step(0.4, pick.z)), float3(0.16, 0.27, 0.22), step(0.7, pick.z));
+  return lerp(c, cloth * (0.34 + 0.12 * sin(cx * 75.0 + sin(at.y * 4.0))), step(pick.x, 0.7) * step(open, abs(cx)));
+}
+void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D uPatches : TEXUNIT2,
+          uniform sampler2D uRoundSharp : TEXUNIT8, uniform sampler2D uRoundSoft : TEXUNIT9,
+          out float4 o : COLOR) {
+  float3 glows = linear_(tex2D(uTex, uv).xyz * tint.xyz);
+  float3 lit = glows * lerp(5.5, 3.2, uSun.w);
+  float3 n = normalize(normal), v = (uEye.xyz - world.xyz) / world.w;
+  float number = floor(abs(uv.x) / 16.0 + 0.5), id = number * sign(uv.x);
+  float2 at = float2(uv.x - id * 16.0, uv.y);
+  float3 day = (uTop.xyz * 0.62 + kDaySky * uSun.w) * 1.1;
+  day = lerp(day, dot(day, float3(0.3, 0.6, 0.1)) * float3(1.10, 1.0, 0.86), 0.7) + uSunColor.xyz * (0.10 + 0.25 * saturate(dot(n, uSun.xyz)));
+  // Which way the window's own right and up lie, however the house is turned.
+  float3 px = ddx(world.xyz), py = ddy(world.xyz);
+  float2 ux = ddx(uv), uy = ddy(uv);
+  float side = ux.x * uy.y - uy.x * ux.y;
+  side = side < 0.0 ? -1.0 : 1.0;
+  float3 right = normalize((px * uy.y - py * ux.y) * side + 0.000001), up = normalize((py * ux.x - px * uy.x) * side + 0.000001);
+  float3 c = roomBehind(at, id, normalize(float3(-dot(v, right), -dot(v, up), max(dot(v, n), 0.02))));
+  // A number below 0: coloured glass.
+  c = lerp(c, glows * 0.16, step(id, -0.5)) * day;
+  // Old glass: each pane hangs a little askew, and none is quite flat.
+  float3 q = world.xyz * 2.3;
+  float3 bent = normalize(n + 0.030 * (float3(hash(float2(id, 1.0)), hash(float2(id, 2.0)), hash(float2(id, 5.0))) - 0.5) + 0.012 * sin(q.yzx * 3.0 + q.zxy));
+  float3 r = reflect(-v, bent);
+  float3 seen = lerp(kDayGround * 1.2, skyAt(float3(r.x, abs(r.y), r.z)), smoothstep(-0.05, 0.12, r.y));
+  seen = around(uRoundSharp, uRoundSoft, world.xyz, r, 0.06, seen);
+  float f = 0.13 + 0.87 * pow(1.0 - saturate(dot(bent, v)), 5.0);
+  float flash = pow(max(dot(r, uSun.xyz), 0.0), 500.0) * 7.0 * sunlight(uShadow, uPatches, near, drift, world.w);
+  c = c * (1.0 - f) + seen * f + uSunColor.xyz * flash;
+  c = lerp(lit, c, uSurface.x * smoothstep(0.25, 0.75, uSun.w) * step(0.5, number));
+  o = float4(kept(c * air.w + air.xyz), 0.0);
+}

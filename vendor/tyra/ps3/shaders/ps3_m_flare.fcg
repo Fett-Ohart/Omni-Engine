@@ -1,0 +1,32 @@
+// TyraX PS3 target, the modern look: vendor/tyra/pc/shaders/modern_tone.frag, flare(): pale
+// discs and a ring on the line from the sun through the middle, added to the
+// picture before it is put together.
+#include "ps3_modern.cgh"
+#include "ps3_modern_finish.cgh"
+uniform float4 uFrom;  // where on the picture, height / width
+uniform float4 uLight;
+float open_(sampler2D depth, float2 at) { return step(nearness(depth, saturate(at)), 0.00001) * 0.125; }
+float3 ghost(float2 to, float part, float blue, float strong) {
+  float r = length(to) * part;
+  return lerp(float3(1.0, 0.62, 0.30), float3(0.45, 0.80, 1.0), blue) * (smoothstep(1.0, 0.80, r) * (0.35 + 0.65 * smoothstep(0.3, 1.0, r)) * strong);
+}
+void main(float2 uv : TEXCOORD0, uniform sampler2D uPicture : TEXUNIT0, uniform sampler2D uDepth : TEXUNIT1, out float4 o : COLOR) {
+  float seen = 0.0;
+  seen += open_(uDepth, uFrom.xy + float2(0.01200 * uFrom.z, 0.00000));
+  seen += open_(uDepth, uFrom.xy + float2(0.00849 * uFrom.z, 0.00849));
+  seen += open_(uDepth, uFrom.xy + float2(0.00000 * uFrom.z, 0.01200));
+  seen += open_(uDepth, uFrom.xy + float2(-0.00849 * uFrom.z, 0.00849));
+  seen += open_(uDepth, uFrom.xy + float2(-0.01200 * uFrom.z, 0.00000));
+  seen += open_(uDepth, uFrom.xy + float2(-0.00849 * uFrom.z, -0.00849));
+  seen += open_(uDepth, uFrom.xy + float2(-0.00000 * uFrom.z, -0.01200));
+  seen += open_(uDepth, uFrom.xy + float2(0.00849 * uFrom.z, -0.00849));
+  float2 wide = float2(1.0 / uFrom.z, 1.0), from = (uFrom.xy - 0.5) * wide, here = (uv - 0.5) * wide;
+  float3 sum = float3(1.0, 0.75, 0.5) * (smoothstep(0.07, 0.0, abs(length(here - from) * 2.9412 - 1.0)) * 0.10);
+  sum += ghost(here - from * -0.35, 28.6, 0.9, 0.55);
+  sum += ghost(here - from * -0.62, 14.3, 0.5, 0.35);
+  sum += ghost(here - from * -0.95, 45.5, 0.7, 0.90);
+  sum += ghost(here - from * -1.30, 9.1, 0.2, 0.22);
+  sum += ghost(here - from * 0.45, 38.5, 0.6, 0.45);
+  float4 was = tex2D(uPicture, uv);
+  o = float4(kept(spread(was.xyz) + sum * uLight.xyz * seen), was.w);
+}

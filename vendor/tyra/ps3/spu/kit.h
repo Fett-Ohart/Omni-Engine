@@ -35,5 +35,6 @@ T& roomFor() {
 void add(Job&);
 void grow(Job&);
 void pose(Job&);
+void own(Job&);
 
 }  // namespace OmniSpu

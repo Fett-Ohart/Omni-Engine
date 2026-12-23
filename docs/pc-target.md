@@ -292,8 +292,14 @@ validation layers.
   `hero_walk.glb` and `hero_idle.glb` in the working directory for a rigged
   character. `WANDER_AT="x,z,yaw,pitch"`, `WANDER_DEMO=1`, `WANDER_STEP`
   (seconds a frame), `WANDER_GRASS` (blades), `WANDER_HOUR`, `WANDER_SCALE`,
-  `WANDER_SNOW`, `WANDER_WET` (0 to 1), `WANDER_DARK` (metres: the first house
-  becomes a place without daylight), `WANDER_DETAIL`, `WANDER_CULL=0`,
+  `WANDER_SNOW`, `WANDER_WET` (0 to 1), `WANDER_MUD`
+  (how muddy, how parched: `1,0`), `WANDER_BALLS=1` (three metal balls that show what lies round), `WANDER_DARK` (metres: the first house
+  becomes a place without daylight), `WANDER_LENS` (blur, focus in metres, motion,
+  flare, heat, bounced light, eyes, with commas between), `WANDER_LAMPS` (how many
+  throw shadows, mist), `WANDER_WORN` (mud on the hero, wetness), `WANDER_FUR` (hair on the
+  hero, in metres), `WANDER_DRY` (x,
+  height, z of a boat's opening, to see that no water shows in it), `WANDER_STIR` (x, z of
+  something that swims in circles), `WANDER_DETAIL`, `WANDER_CULL=0`,
   `WANDER_READOUT=1` and `WANDER_LOG=1` help
   testing. `WANDER_BENCH=1` walks six times with the savers off and on and
   writes `speed-report.txt` and `speed-frames.csv` (every frame). At start the

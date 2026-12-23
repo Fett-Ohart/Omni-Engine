@@ -15,6 +15,9 @@ void giveSkin(const VertexSide& v, int first) {
   const size_t have = joints.size() / 12, at = static_cast<size_t>(first);
   if (at >= have) return;
   const u32 many = static_cast<u32>(std::min<size_t>(have - at, kJointsMost));
+#ifdef TYRA_XBOX360  // its chip takes them out of the orders as they come
+  v.set(v.joint, &joints[at * 12], many * 3);
+#else
   jointOrdersAt.resize(have, 0);
   if (!jointOrdersAt[at]) {
     u32 offset = 0;
@@ -22,10 +25,11 @@ void giveSkin(const VertexSide& v, int first) {
   }
   if (jointOrdersAt[at]) rsxSetCallCommand(g, jointOrdersAt[at]);
   else v.set(v.joint, &joints[at * 12], many * 3);
+#endif
 }
 
 bool castsShadow(const Draw& d) {
-  return d.shadow && d.material != Material::Water && d.material != Material::Haze && !sheer(d.material) && d.material != Material::Mirror;
+  return d.shadow && d.material != Material::Water && d.material != Material::Haze && d.material != Material::Fur && !sheer(d.material) && d.material != Material::Mirror;
 }
 
 // Where daylight doesn't come (Scene::dark), nearest first, and which draws

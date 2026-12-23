@@ -99,7 +99,7 @@ class Info {
   float getAvailableRAM();
 
   /** MB the console has for a game: what "MEM used/total" is measured by. */
-#ifdef TYRA_PS3
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
   static float getTotalRAM();  // its kernel says how much it gave us
 #else
   static constexpr float getTotalRAM() { return 32.0F; }

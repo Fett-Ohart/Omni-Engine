@@ -4,11 +4,16 @@
 //   SKIN    bodies with joints: three rows of a matrix for each joint
 //   SHADOW  only where it lands on the sun's shadow map
 //   LAMPS   lamps that reach the thing being drawn
+//   FUR     one of the thin layers of hair on a body (Material::Fur), after
+//           modern_fur.glsl; with SKIN
 //   STAND   a far tree's flat stand-in: turns to whoever looks, or to the sun
 //           (after modern_mesh.vert)
 #include "ps3_modern_air.cgh"
 #ifndef LAMPS
 #define LAMPS 0
+#endif
+#ifndef JOINT_ROWS  // three for each joint
+#define JOINT_ROWS 180
 #endif
 void main(float4 aPos : POSITION,
 #ifndef SHADOW
@@ -17,10 +22,14 @@ void main(float4 aPos : POSITION,
           float4 aUV : TEXCOORD0,
 #ifdef SKIN
           float4 aJoints : TEXCOORD1, float4 aWeights : TEXCOORD2,
-          uniform float4 uJoint[180] : C256,
+          uniform float4 uJoint[JOINT_ROWS] : C256,
 #endif
           uniform float4 uRow[3] : C252, uniform float4 uView[4],
           uniform float4 uWind,  // xz: which way it blows; w: time
+#ifdef FUR
+          uniform float4 uFur,  // how far out this layer is, the longest hair, locks a metre, how wet
+          uniform float4 uMud,  // x: how high mud reaches, y: 1 = Surface::fine
+#endif
           uniform float4 uKind,  // x: sway, y: how thick the fog, z: height of the water, w: clouds
 #if defined(STAND) && defined(SHADOW)
           uniform float4 uSun, uniform float4 uYear,
@@ -38,10 +47,22 @@ void main(float4 aPos : POSITION,
           out float4 oDrift : TEXCOORD5, out float4 oAir : TEXCOORD6,
           out float3 oLamps : TEXCOORD7,
 #endif
-          out float2 oUV : TEXCOORD2, out float4 oPos : POSITION) {
+#ifdef FUR
+          out float4 oUV : TEXCOORD2,  // z: locks to a width of the picture, w: how far out
+#elif defined(SKIN) && !defined(SHADOW)
+          out float3 oUV : TEXCOORD2,  // z: how high up the body, however it stands
+#else
+          out float2 oUV : TEXCOORD2,
+#endif
+          out float4 oPos : POSITION) {
   float4 q = float4(aPos.xyz, 1.0);
 #ifndef SHADOW
   float3 n = aNormal.xyz;
+#ifdef FUR
+  // Thin hair lies as the corners' green and blue say (combed() in modern_fur.glsl).
+  float2 lie = aColor.yz * 2.0 - 1.0;
+  float3 comb = lerp(float3(0.0, -0.6, -0.8), float3(lie.x, -sqrt(max(1.0 - dot(lie, lie), 0.0)), lie.y), uMud.y);
+#endif
 #endif
 #ifdef SKIN
   float4 at = aJoints * 765.0 + 0.5;  // a byte as 0..1, three rows a joint
@@ -50,6 +71,9 @@ void main(float4 aPos : POSITION,
   float4 r2 = uJoint[at.x + 2] * aWeights.x + uJoint[at.y + 2] * aWeights.y + uJoint[at.z + 2] * aWeights.z + uJoint[at.w + 2] * aWeights.w;
 #ifndef SHADOW
   n = float3(dot(r0.xyz, n), dot(r1.xyz, n), dot(r2.xyz, n));
+#ifdef FUR
+  comb = float3(dot(r0.xyz, comb), dot(r1.xyz, comb), dot(r2.xyz, comb));
+#endif
 #endif
   q = float4(dot(r0, q), dot(r1, q), dot(r2, q), 1.0);
 #endif
@@ -82,6 +106,20 @@ void main(float4 aPos : POSITION,
   float facing = floor(part * 8.0 + 0.5);
   oUV = float2((facing > 7.5 ? 0.0 : facing) + oUV.x, oUV.y + step(0.5, uYear.z)) * float2(0.125, 0.5);
 #endif
+#elif defined(FUR)
+  // Straight out at first, then more and more the way it is combed. Wet hair lies flat.
+  float3 out_ = normalize(float3(dot(uRow[0].xyz, n), dot(uRow[1].xyz, n), dot(uRow[2].xyz, n)));
+  comb = normalize(float3(dot(uRow[0].xyz, comb), dot(uRow[1].xyz, comb), dot(uRow[2].xyz, comb)));
+  float h = uFur.x, lies = 0.75 + 0.75 * uFur.w;
+  float3 along = comb - out_ * dot(comb, out_);
+  along = lerp(along, normalize(along + out_ * 0.0001), uMud.y);
+  along.x += 0.18 * sin(t * 2.1 + w.y * 9.0);
+  along.z += 0.18 * cos(t * 1.7 + w.y * 7.0);
+  float rises = lerp(1.0 - 0.35 * h * lies, 0.55, uMud.y), bends = lerp(h * lies, 0.55 + 0.75 * h, uMud.y);
+  w.xyz += (out_ * (h * rises * (1.0 - 0.55 * uFur.w)) + along * (h * bends)) * (uFur.y * aColor.w);
+  oUV = float4(aUV.xy, max(aColor.x * 4.0, 0.02) * uFur.z, h);
+#elif defined(SKIN) && !defined(SHADOW)
+  oUV = float3(aUV.xy, aPos.y);
 #else
   oUV = aUV.xy;
 #endif
@@ -93,7 +131,12 @@ void main(float4 aPos : POSITION,
 #ifdef STAND
   oNormal = float3(part * 8.0, own);
 #endif
+#ifdef FUR
+  float dirt = saturate((uMud.x + 0.05 - aPos.y) * 8.0) * step(0.005, uMud.x);
+  oColor = float4(uTint.xyz * lerp(float3(1.0, 1.0, 1.0), float3(0.55, 0.50, 0.48), dirt) * (1.0 - 0.48 * uFur.w), aColor.w);
+#else
   oColor = aColor * uTint;
+#endif
   oWorld = float4(w.xyz, length(w.xyz - uEye.xyz));
   float4 s = float4(w.xyz + n * 0.05, 1.0);
   oNear = float4(dot(uNear[0], s), dot(uNear[1], s), dot(uNear[2], s), 1.0);
