@@ -268,10 +268,24 @@ What is done another way than on the PC, because the graphics chip is of 2005:
 - What the processors write for each picture (`TyraPs3::stream`) starts with
   1.5 MB for each of the two pictures under way and gets more pieces of 2 MB
   when a picture needs them. They are kept: a game pays for its own heaviest.
-- A corner of a shape takes 28 bytes: its normal is one number of three parts
-  (11, 11 and 10 bits). Which joints it hangs on is kept only for shapes that
+- A corner of a shape takes 20 bytes (`SmallVertex`): place and place in the
+  picture are whole numbers of 16 bits, counted from the shape's middle in steps
+  of a half of a half and so on of a metre, half a millimetre at most for a shape
+  up to 31 m from its middle. The middle lies on such a step too, so pieces of
+  the same size still meet. `uBox` and `uSheet` in `ps3_modern_vertex.cgh` say
+  how to read them. Larger shapes, pictures repeated more than about 16 times
+  within one shape, flat stand-ins and Xbox 360 keep plain numbers and 28 bytes
+  (`CardVertex`). A shape with 16,384 corners or more that brings a tenth of them
+  twice, as trees made of leaves do, keeps each once (`alikeCorners`, on Xbox 360
+  too). The normal is one number of three parts (11, 11 and 10 bits). Which joints it hangs on is kept only for shapes that
   are drawn on joints. A shape with more than 60 joints, such as a large flag,
   is drawn in parts (`takeApart`): the chip has room for no more at once.
+- A shape that finds the chip's own memory full stays in main memory, in blocks
+  of 8 MB lent to the chip (`room()`). `moveHome` in `ps3_modern.cpp` looks at
+  some shapes with each picture and moves a megabyte or more of them over while
+  8 MB in a row stay free there. What finds no room yet, and the orders, which the main
+  processor writes, move to earlier blocks, so that the last ones empty and go
+  back to the program.
 - `Material::Haze`: the PC thinks up every dot of a soft card in every picture.
   Here the kinds are painted once into one sheet, puffs in eight versions,
   flames in eight steps and veils (`Card::Wisp`) in four, and the main processor
