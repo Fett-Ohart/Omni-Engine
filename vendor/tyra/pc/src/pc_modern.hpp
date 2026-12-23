@@ -140,8 +140,9 @@ struct Card {
    * Draw's texture, which holds its frames in rows, the first at the top left:
    * see `frame`. Shining, its colours are light on black; else they are lit
    * like a puff and its alpha says what is there. Beam is a line of light along
-   * up with a white-hot middle; many end to end make a bolt of lightning. */
-  enum Look { Drop, Puff, Flame, Spark, Bubble, Print, Ripple, Leaf, Wing, Sheet, Beam } look = Puff;
+   * up with a white-hot middle; many end to end make a bolt of lightning. Wisp
+   * is a veil of mist or loose snow, drawn out along right, the way it goes. */
+  enum Look { Drop, Puff, Flame, Spark, Bubble, Print, Ripple, Leaf, Wing, Sheet, Beam, Wisp = 20 } look = Puff;
   float at[3], right[3], up[3];
   float color[3] = {1, 1, 1}, opacity = 1;
   float seed = 0;        // 0..1: no two puffs alike

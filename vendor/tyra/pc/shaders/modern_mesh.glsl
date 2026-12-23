@@ -227,8 +227,16 @@ vec4 haze(vec2 q, float opacity, float which, bool shining, vec3 view) {
     if (max(c.r, max(c.g, c.b)) < 0.003) discard;
     return vec4(c * mix(9.0, 6.0, s.world.z), 0.0);
   }
-  if (look > 4) return flatThing(q, opacity, look, seed, view);
-  if (look == 0) {  // a drop: darker at the rim, so it shows in front of white too
+  if (look > 4 && look != 20) return flatThing(q, opacity, look, seed, view);
+  if (look == 20) {  // a veil: threads side by side that swing together, part and cross
+    float t = s.eye.w * 0.30, x = q.x * 1.5 - t;
+    float y = q.y + 0.34 * sin(x * 1.7 + seed) + 0.5 * (fbm(vec2(x * 0.8, seed)) - 0.5);
+    y *= mix(1.0, 1.9, smoothstep(-0.2, 0.9, q.x * sin(seed * 3.0)));  // drawn together at one end
+    float wavy = y + 0.10 * sin(x * 3.1 + y * 4.0 + seed);
+    float broad = noise(vec2(x * 0.7 + seed, wavy * 5.0)), fine = noise(vec2(x * 0.5 - seed, wavy * 21.0));
+    float threads = 0.10 + pow(broad, 2.0) * 0.75 + pow(fine, 3.0) * (0.35 + broad) + pow(noise(vec2(x * 0.4, wavy * 47.0 + seed)), 4.0) * 0.8;
+    a = threads * smoothstep(1.0, 0.35, abs(q.x)) * smoothstep(0.85, 0.05, abs(y)) * smoothstep(1.0, 0.75, abs(q.y));
+  } else if (look == 0) {  // a drop: darker at the rim, so it shows in front of white too
     a = (1.0 - smoothstep(0.75, 1.0, r)) * mix(0.95, 0.6, r);
     light = mix(1.0, 0.45, smoothstep(0.3, 0.9, r));
   } else if (look == 1) {  // a puff with a ragged, slowly turning edge
