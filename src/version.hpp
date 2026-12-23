@@ -5624,6 +5624,8 @@
 #define TYRAX_VERSION_PATCH 6
 // 2.36.6 (Omni): the Modern path on Xbox 360 and PS3 - lit fog no longer glows
 // over the edges of things in front of it. No format change.
+// 2.36.5 (Omni): games on PS3 can save over an older save more than twice: the
+// console's rename() now takes the place of a file that is there. No format change.
 // 2.36.4 (Omni): the Modern path on Xbox 360 works out rings on water on another
 // processor and uses the console's own square root; on PS3 too, copies that are
 // too far or too small are passed over sooner. No format change.
