@@ -134,6 +134,7 @@ that only touch the PS2 side are offered back upstream.
 | 127 | 2.36.2: Modern path on PS3: far trees in one go (`drawStands`, `ps3_m_stands`), room for grass rounded up to what an SPU writes, a table top is no stand-in, much let go of at once is freed at once, `TYRA_PS3_MEMORY=1`. For PC and Xbox 360 too: letters lie on the smallest page that holds them (`fontPage` in `pc_modern_screen.hpp`), same picture | PS3 target, Modern path |
 | 129 | 2.36.3: Modern path on PS3: `drawStands` reads far trees' places from main memory, where `stream()` puts them; before, many trees were missing or drawn as noise | PS3 target, Modern path |
 | 128 | 2.36.4: Xbox 360: rings on water on another processor (`passRings`), work of a game's own there (`Spu::call`), `sqrt`, `floor`, `ceil` and `hypot` without the kit's detour (`x360_math.cpp`), `TYRA_360_ADDON`; also on PS3: `choose()` passes over far and small copies before it places them | Xbox 360 target |
+| 132 | 2.36.5: PS3: `rename()` replaces a file that is there (`renameHere` in `ps3_early.c`), so saves that keep an `.old` work more than twice | PS3 target |
 
 ## Platform rule
 

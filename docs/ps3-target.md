@@ -164,6 +164,10 @@ stand-in that touches no window, graphics card or thread library is reused.
   on that. Do not open relative paths directly.
 - **Memory** is 256 MB for the program and 256 MB for the graphics chip, and
   the main thread's stack is 1 MB at most.
+- **`rename()` onto a file that is there** is refused by the console, so a game
+  that keeps its last save as `.old` could save twice and never again.
+  `renameHere` in `src/ps3_early.c` removes the file in the way first, as C
+  programs expect. For a moment only the new file is there, under its old name.
 - **`printf` knows no `%zu`.** The kit's C library is older than it, and what
   follows is read from the wrong place. `engine.cmake` wraps `printf` and its
   relatives so that `z`, `t` and `j` work.

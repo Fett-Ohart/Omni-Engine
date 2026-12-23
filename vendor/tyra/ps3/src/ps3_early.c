@@ -108,7 +108,16 @@ static int unlinkHere(struct _reent* r, const char* path) {
 }
 static int renameHere(struct _reent* r, const char* from, const char* to) {
   Whole a, b;
-  return asIs.rename_r(r, whole(a, from, 1), whole(b, to, 1));
+  const char *at = whole(a, from, 1), *goal = whole(b, to, 1);
+  if (!asIs.rename_r(r, at, goal)) return 0;
+  /* The console refuses where a file is already; C's rename() takes its place. */
+  const int why = r->_errno;
+  struct stat s;
+  if (!strcmp(at, goal) || asIs.stat_r(r, at, &s) || S_ISDIR(s.st_mode) || asIs.stat_r(r, goal, &s) || S_ISDIR(s.st_mode) || asIs.unlink_r(r, goal)) {
+    r->_errno = why;
+    return -1;
+  }
+  return asIs.rename_r(r, at, goal);
 }
 
 void tyraPs3OpenHere(const char* folder) {
