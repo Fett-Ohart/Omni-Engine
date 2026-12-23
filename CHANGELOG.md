@@ -10,6 +10,7 @@ under it as that release's notes, and the release's own page carries the date.
 
 ## 2.39.0
 
+- **Lakes that mirror up to your feet.** In a Modern game on PC a sheet of water that holds a lake and the sloping river running down to it now gets its mirror picture for each level part (it got none, so the lake's picture ended in a hard line some metres in front of the player).
 - **Simpler shapes for what is made of boards and boxes.** `simplerShape()` for Modern games takes `across`: seams and hard edges may then be crossed. A house built board by board is nothing but such edges and hardly got simpler before.
 - **Soft shade in corners reads less.** In a Modern game on PC it takes the depth of far spots from a small copy instead of the whole picture. It looks the same; how much time that saves is still to be measured on a real card.
 - **Water that ends softly.** In a Modern game on PC the last few centimetres of clear water run out in a ragged, see-through line instead of a hard edge along the triangles of the land. Over a ground picture that rolls along (`setGroundRolling`) no straight line crosses the sea far out any more.

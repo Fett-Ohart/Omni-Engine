@@ -409,7 +409,7 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   m.radius = std::sqrt(m.radius);
   m.facing = {v[0].normal[0], v[0].normal[1], v[0].normal[2]}, m.flat = true;
   for (const Vertex& q : v) m.flat = m.flat && dot(m.facing, {q.normal[0], q.normal[1], q.normal[2]}) > 0.9999F * dot(m.facing, m.facing);
-  if (m.flat && m.facing.y > 0.99F && m.half.y < 0.01F && m.radius > 4) m.parts = partsOf(m, v, i);
+  if (m.flat && m.facing.y > 0.99F && m.radius > 4) m.parts = partsOf(m, v, i);
   m.wide = v.size() > 65535;
   // As makeStandIn() makes them, and nothing else: a table top is four corners too.
   m.stand = v.size() == 4 && v[0].uv[0] == -1 && v[1].uv[0] == -2 && v[2].uv[0] == -2 && v[3].uv[0] == -1;
