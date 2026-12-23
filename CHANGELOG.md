@@ -8,6 +8,12 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.34.0
+
+- **Fur that gathers in tufts.** Fine hair (`Surface::fine`) in a Modern game on PC now clumps the longer it is, grey and brown hairs have a pale ring under a dark tip, and close by it is drawn in more layers, so its edge no longer looks dotted.
+- **Land from photographs.** A Modern game on PC can use photographed ground, rock and leaves with a snow line on top (`Surface::photographed`, `Scene::natural`). Off unless a game asks for it.
+- Shadows no longer change sharpness along a visible line in a Modern game on PC.
+
 ## 2.33.0
 
 - **Fur as fine as an animal's.** A Modern game on PC can give somebody thin, soft hair in place of painted locks (`Surface::fine`): it ends in points, keeps the coat's markings readable in the shade and gets no ink outline. Off unless a game asks for it.
