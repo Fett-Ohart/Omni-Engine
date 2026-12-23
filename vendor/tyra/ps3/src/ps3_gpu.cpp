@@ -479,8 +479,9 @@ void* streamAt(u32 offset) {
 // --- room() ---
 namespace {
 // Main memory is handed to the GPU in pieces of a megabyte, so it is taken in
-// large blocks and shared out from them.
-constexpr u32 kBlock = 8 * 1024 * 1024, kMegabyte = 1024 * 1024;
+// blocks and shared out from them. Small ones: a block goes back to the program
+// only when nothing is left in it.
+constexpr u32 kBlock = 2 * 1024 * 1024, kMegabyte = 1024 * 1024;
 #ifndef TYRA_PS3_SHARED_MB
 #define TYRA_PS3_SHARED_MB 88
 #endif

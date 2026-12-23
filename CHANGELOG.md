@@ -11,6 +11,7 @@ under it as that release's notes, and the release's own page carries the date.
 ## 2.41.0
 
 - **PS3: simpler shapes for far away hardly take memory.** In a Modern game they were copies of their own; now they are drawn with the corners of the full shape and only bring a short list. The picture is the same. Make the full shape first (`makeMesh()`), then the simpler ones.
+- **PS3: main memory lent to the graphics chip comes in smaller blocks.** Shapes and pictures that find no room in the chip's own memory took 8 MB of the program's at a time, much of it empty. Now it is 2 MB, taken from the system in one piece, so it goes back whole and leaves no holes.
 
 ## 2.40.0
 

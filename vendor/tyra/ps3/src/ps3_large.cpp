@@ -6,9 +6,10 @@
 # The C library keeps one heap. In a game that streams, pieces of many megabytes
 # come and go between small ones that stay, until 20 MB are free but no 5 MB in a
 # row. So whatever takes 512 KB or more is asked of the system directly, in steps
-# of 64 KB, and goes back whole. The linker sends malloc and its relatives here
-# (engine.cmake); what the C library asks for itself stays in its heap, and
-# free() takes both kinds. If the system has nothing left, the heap is tried.
+# of 64 KB, or of a megabyte for the graphics chip, and goes back whole. The
+# linker sends malloc and its relatives here (engine.cmake); what the C library
+# asks for itself stays in its heap, and free() takes both kinds. If the system
+# has nothing left, the heap is tried.
 */
 #include <errno.h>
 #include <malloc.h>
@@ -30,7 +31,7 @@ void* __real_memalign(size_t, size_t);
 
 namespace {
 
-constexpr size_t kLarge = 512 * 1024, kPage = 64 * 1024;
+constexpr size_t kLarge = 512 * 1024, kPage = 64 * 1024, kMegabyte = 1024 * 1024;
 constexpr unsigned kMost = 1024;  // pieces at once, a power of two
 struct Piece {
   u32 at, bytes;  // at: 0 = never used, 1 = given back
@@ -50,13 +51,14 @@ struct Hold {
 unsigned placeOf(u32 at) { return (at >> 16) * 2654435761U >> 22; }
 static_assert(kMost == 1U << 10);
 
-void* large(size_t bytes) {
-  const size_t whole = (bytes + kPage - 1) & ~(kPage - 1);
+/** `page`: 64 KB or a megabyte, and it starts on one. */
+void* large(size_t bytes, size_t page = kPage) {
+  const size_t whole = (bytes + page - 1) & ~(page - 1);
   if (whole < bytes || whole > 0x40000000U) return nullptr;
   Hold h;
   if (many >= kMost * 3 / 4) return nullptr;
   sys_mem_addr_t at = 0;
-  if (sysMemoryAllocate(whole, SYS_MEMORY_PAGE_SIZE_64K, &at) || !at) return nullptr;
+  if (sysMemoryAllocate(whole, page == kPage ? SYS_MEMORY_PAGE_SIZE_64K : SYS_MEMORY_PAGE_SIZE_1M, &at) || !at) return nullptr;
   unsigned k = placeOf(at);
   while (pieces[k].at > 1) k = (k + 1) & (kMost - 1);
   pieces[k] = {at, static_cast<u32>(whole)}, many++, held += static_cast<u32>(whole);
@@ -105,6 +107,9 @@ void* __wrap_calloc(size_t many, size_t each) {
 void* __wrap_memalign(size_t step, size_t n) {
   if (n >= kLarge && step <= kPage)
     if (void* p = large(n)) return p;
+  // What the graphics chip reads. In the heap it would leave holes on both sides.
+  if (step == kMegabyte && !(n & (kMegabyte - 1)))
+    if (void* p = large(n, kMegabyte)) return p;
   return __real_memalign(step, n);
 }
 void* __wrap_realloc(void* p, size_t n) {
