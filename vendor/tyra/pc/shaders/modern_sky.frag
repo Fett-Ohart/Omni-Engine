@@ -376,5 +376,6 @@ void main() {
   // Up through the fog; the ground's own is in air().
   if (s.gap.w > 0.0) c += s.cloudColor.rgb * 0.85 * shafts(d);
   if (s.skyHorizon.w > 0.0) c = mix(c, fogColour(d), banked(fog(4000.0, d.y * 4000.0), d, 4000.0) * (1.0 - 0.35 * s.storm.z * smoothstep(0.10, 0.45, d.y)));
+  if (UNDER.x > 0.0) c = drowned(c, d, 4000.0);
   outColor = vec4(c, 0.0);
 }
