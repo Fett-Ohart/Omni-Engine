@@ -538,7 +538,8 @@ void setGroundRolling(int size, float spacing);
 void updateGround(int x, int z, int w, int h, const std::vector<float>& rgba);
 
 /** Joint matrices (column-major 4x4) for one character this frame. dirt: what is
- * on each joint, 4 numbers of 0..1: mud, soot, blood, and one left free. It
+ * on each joint, 4 numbers of 0..1: mud, soot, blood, and snow, which lies on
+ * what faces up, first in flakes and then as a cover, whatever the pose. It
  * shows on every Draw with this skin that has `dirty` set to the same number of
  * joints, and flows from one joint to the next as the skin does. */
 int addSkin(const float* matrices, int joints, const float* dirt = nullptr);
