@@ -585,7 +585,7 @@ void* betterRoom(const void* p, u32* offset, bool stays) {
   void* to = nullptr;
   if (!stays) {
     // Some stays free there for what comes next: a jump brings a lot at once.
-    constexpr u32 kSpare = 8 * kMegabyte;
+    constexpr u32 kSpare = 4 * kMegabyte;
     void* spare = rsxMemalign(128, kSpare);
     if (!spare) return nullptr;
     to = rsxMemalign(128, bytes);

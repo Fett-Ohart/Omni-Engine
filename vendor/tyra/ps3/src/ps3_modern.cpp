@@ -573,8 +573,8 @@ void dropMesh(Mesh& m) {
   m = {};
 }
 #ifndef TYRA_XBOX360
-/** While a game loads, shapes often find the chip's memory full and stay in main
- * memory. Once there is room again they move over, some with each picture. What
+/** While a game loads, shapes and pictures often find the chip's memory full and stay
+ * in main memory. Once there is room again they move over, some with each picture. What
  * can't yet moves up to earlier blocks of main memory, so that the last ones empty
  * and the program gets them back. */
 void moveHome(float frameMs) {
@@ -602,6 +602,23 @@ void moveHome(float frameMs) {
       u32 at = m.ordersAt | 0x80000000U;
       if (void* to = TyraPs3::betterRoom(m.orders, &at, true)) letGo(m.orders), m.orders = to, m.ordersAt = TyraPs3::placeOf(at);
     }
+  }
+  // Pictures are larger than most shapes: one that stayed kept a whole block from going back.
+  static size_t nextPicture = 0;
+  for (size_t k = 0; k < 32 && k < pictures.size() && moved < most; k++) {
+    nextPicture = (nextPicture + 1) % pictures.size();
+    TyraPs3::TextureImage& image = pictures[nextPicture].image;
+    move(image.memory, image.offset);
+  }
+  // Grass comes and goes, and is never drawn from anywhere else.
+  static size_t nextPatch = 0;
+  nextPatch++;
+  for (GrassRing& r : grassRings) {
+    if (r.patches.empty()) continue;
+    GrassPatch& p = r.patches[nextPatch % r.patches.size()];
+    u32 at = 0;
+    if (p.memory && TyraPs3::locationOf(p.offset) != GCM_LOCATION_RSX)
+      if (void* to = TyraPs3::betterRoom(p.memory, &at, true)) letGo(p.memory), p.memory = to, p.offset = at;
   }
 }
 #else
