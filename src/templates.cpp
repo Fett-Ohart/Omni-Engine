@@ -14793,6 +14793,48 @@ static std::vector<const ScreenFxPlacement*> enabledScreenFx(const Project& p) {
     return v;
 }
 
+// "Use from the body" on a third-person Player (docs/animated-models.md): what
+// USE reaches is measured from the avatar. Empty while no player asks for it,
+// so other projects generate what they always did.
+static std::string useFromBodyCode(const Project& p) {
+    std::string scenes;
+    bool any = false;
+    for (const auto& sc : p.scenes) {
+        const SceneObject* first = nullptr;  // player 1, the one who uses things
+        for (const SceneObject& o : sc.objects)
+            if (o.type == PrimitiveType::Player) {
+                first = &o;
+                break;
+            }
+        const bool on = first && first->playerMode == 2 && first->playerUseFromBody;
+        any |= on;
+        scenes += (scenes.empty() ? "" : ", ") + std::string(on ? "true" : "false");
+    }
+    if (!any) return "";
+    return "    // Players with \"Use from the body\", a scene each.\n"
+           "    static const bool fromBody[SCENE_COUNT] = {" + scenes + "};\n" + R"(    if (fromBody[g_activeScene]) {
+      const PlayerCtl& P = players[0];
+      if (P.objIndex < 0 || i == P.objIndex) continue;
+      const float bx = o.data.position[0] - P.x, bz = o.data.position[2] - P.z;
+      const float flat = sqrtf(bx * bx + bz * bz);
+      // Between a little under the feet and a little over the head.
+      const float up = o.data.position[1] - P.y;
+      if (flat > USE_BODY_DISTANCE + half || up < -0.5F - half ||
+          up > PLAYER_EYE_HEIGHT + 0.5F + half)
+        continue;
+      // In front, or so close that it hardly matters.
+      if (flat > half + 0.4F &&
+          bx * sinf(P.faceYaw) + bz * cosf(P.faceYaw) < flat * USE_BODY_DOT)
+        continue;
+      if (useTargetIndex < 0 || flat - half < bestDist) {
+        useTargetIndex = i;
+        bestDist = flat - half;
+      }
+      continue;
+    }
+)";
+}
+
 // The applyCustomPostFx() calls injected into the frame loop. inLoop = the
 // dispatch inside `for (i ...)` (placements with a concrete layer); otherwise
 // the post-loop dispatch for topmost placements (layer -1 / >= hud size).
@@ -24382,6 +24424,17 @@ static std::string fillTemplate(const Project& p, const char* tpl) {
                    talk ? "conversations::reach(scriptCtx, i, dist)" : "dist");
     s = replaceAll(s, "{{CONVERSATION_AIM}}",
                    talk ? "conversations::aim(scriptCtx, i, cameraPosition, dir, dot)" : "dot");
+    const std::string fromBody = useFromBodyCode(p);
+    s = replaceAll(s, "{{USE_FROM_BODY}}", fromBody);
+    s = replaceAll(s, "{{USE_FROM_BODY_SIZES}}",
+                   fromBody.empty() ? ""
+                                    : "// \"Use from the body\"; controls.hpp may set its own.\n"
+                                      "#ifndef USE_BODY_DISTANCE\n"
+                                      "#define USE_BODY_DISTANCE 1.6F  // from the body to the object's side\n"
+                                      "#endif\n"
+                                      "#ifndef USE_BODY_DOT\n"
+                                      "#define USE_BODY_DOT 0.35F  // cosine: about 70 degrees to either side\n"
+                                      "#endif\n");
     s = replaceAll(s, "{{CONVERSATION_FRAME}}",
                    talk ? "    conversations::frame(engine, scriptCtx, g_gameplayPaused);\n" : "");
     s = replaceAll(s, "{{SCREEN_FX_IN_LOOP}}", screenFxDispatch(p, true));
