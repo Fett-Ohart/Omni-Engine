@@ -19,6 +19,8 @@ if(NOT CMAKE_BUILD_TYPE)
   add_compile_options(-O2)
 endif()
 add_compile_options(-ffunction-sections -fdata-sections)
+# This processor has a square root of its own; the kit builds for one without.
+add_compile_options(-mpowerpc-gpopt -fno-math-errno)
 
 set(TYRA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 set(TYRAX_DIR ${TYRA_DIR}/../..)

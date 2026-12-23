@@ -63,7 +63,8 @@ file(GLOB PC_SOURCES ${PC_DIR}/src/*.cpp)
 list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_(platform|pad|rumble|modern_.*|soak|hw_shadow|.*_vk)\\.cpp$")
 add_library(tyra_xbox360 STATIC ${ENGINE_SOURCES} ${PC_SOURCES}
   src/x360_platform.cpp src/x360_system.cpp src/x360_pad.cpp
-  src/x360_modern_chip.cpp src/x360_jobs.cpp ${TYRA_DIR}/ps3/src/ps3_modern.cpp)
+  src/x360_modern_chip.cpp src/x360_jobs.cpp src/x360_math.cpp ${TYRA_DIR}/ps3/src/ps3_modern.cpp)
+set_source_files_properties(src/x360_math.cpp PROPERTIES COMPILE_OPTIONS -fno-builtin)
 target_compile_definitions(tyra_xbox360 PUBLIC TYRA_PC=1 TYRA_XBOX360=1)
 target_include_directories(tyra_xbox360 PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/shim
@@ -89,6 +90,13 @@ target_sources(tyra_xbox360 PRIVATE ${TYRAX_DIR}/vendor/meshoptimizer/src/simpli
 target_include_directories(tyra_xbox360 PRIVATE ${TYRAX_DIR}/vendor/meshoptimizer/src
   ${CMAKE_CURRENT_BINARY_DIR}/modern ${TYRA_DIR}/ps3/spu)
 target_include_directories(tyra_xbox360 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/modern ${TYRA_DIR}/ps3/src)
+
+# An add-on folder of one's own (addon_draws.hpp), like TYRA_PS3_ADDON.
+set(TYRA_360_ADDON "" CACHE PATH "")
+if(TYRA_360_ADDON)
+  target_compile_definitions(tyra_xbox360 PRIVATE TYRA_360_ADDON=1)
+  target_include_directories(tyra_xbox360 PRIVATE ${TYRA_360_ADDON})
+endif()
 
 # --- samples: the PC target's hello, unchanged ---
 add_executable(omni-360-hello ${PC_DIR}/samples/hello/src/main.cpp)

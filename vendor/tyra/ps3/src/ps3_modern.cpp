@@ -1322,13 +1322,15 @@ bool anySeen(const Draw& d, const Mesh& whole, float least, const Eye& eye) {
   if (whole.radius * group.biggest < least) return false;
   if (group.radius < 0) return true;
   const float r = group.radius + (std::sqrt(dot(whole.centre, whole.centre)) + whole.radius) * group.biggest + 0.5F, gone = goneAt(d, whole);
+  if (!within(eye.sides, group.centre, r)) return false;
   const V3 to = sub(group.centre, eye.at);
-  if (gone > 0 && (std::sqrt(dot(to, to)) - r) / eye.detail > gone * group.biggest) return false;
-  return within(eye.sides, group.centre, r);
+  const float near = std::sqrt(dot(to, to)) - r;
+  if (eye.small > 0 && near > 0 && whole.radius * group.biggest * (d.skin >= 0 ? 1.6F : 1.0F) < eye.small * near) return false;
+  return gone <= 0 || near <= gone * group.biggest * eye.detail;
 }
 // What one view shows of one draw, by how simple a shape: choose() of
 // pc_modern_vk.cpp. Only the picture itself changes slowly from one to the next.
-void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, std::vector<Kept> (&kept)[4]) {
+void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, std::vector<Kept> (&kept)[4], Stats& counted) {
   for (auto& k : kept) k.clear();
   const Group& group = groups[d.instances];
   constexpr float kDot[3] = {0.0F, 0.03F, 0.11F};
@@ -1344,6 +1346,7 @@ void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, std::
   // has, one looks the same with a simpler shape at half the distance.
   const float nearer = skinned ? 0.5F : 1.0F;
   const float reach = (std::sqrt(dot(whole.centre, whole.centre)) + whole.radius) * (skinned ? 1.6F : 1.0F), hides = std::sqrt(dot(whole.centre, whole.centre)) + std::sqrt(dot(box, box));
+  const float aside = std::sqrt(dot(whole.centre, whole.centre));
   const auto passed = [&](const Flock& f) {
     if (whole.radius * f.biggest * (skinned ? 1.6F : 1.0F) < least) return true;
     const float r = f.radius + reach * f.biggest + 0.5F;
@@ -1367,10 +1370,16 @@ void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, std::
     }
     if (eye.cull && !group.spots.empty()) {  // most are out of sight, which takes no more to know
       const auto& s = group.spots[n];
+      const float big = whole.radius * s[3] * (skinned ? 1.6F : 1.0F);
+      if (big < least) continue;
       if (!within(eye.sides, {s[0], s[1], s[2]}, reach * s[3] + 0.5F)) {
         if (cascade < 0) counted.skipped++;
         continue;
       }
+      // Too far or too small: so it is with the nearest its middle can be.
+      const V3 to = sub({s[0], s[1], s[2]}, eye.at);
+      const float near = std::sqrt(dot(to, to)) - aside * s[3] - 0.01F;
+      if ((gone > 0 && near - big > gone * s[3] * eye.detail) || (eye.small > 0 && near > 0 && big < eye.small * near)) continue;
     }
     const Instance& at = group.list[n];
     if (!eye.cull) {
@@ -1542,6 +1551,7 @@ u32 standRows(const std::vector<Kept>& kept, const float* tint) {
   }
   return offset;
 }
+int viewNow = 0;  // 0: the picture itself, 1 to 3: the sun's shadows, from 4 on: mirrors; -1: another
 
 // The lamps that matter most to one thing.
 struct Lamp {
@@ -1606,10 +1616,16 @@ bool weatherOn(const Scene& sc, const Draw& d, size_t n) {
   return inTheDark[n] || weathered(sc, d, skinned) || (moss > 0 && groundSheet.memory && !skinned && !land);
 }
 
-#ifdef TYRA_PS3_ADDON
+#if defined(TYRA_PS3_ADDON) || defined(TYRA_360_ADDON)
 #include "addon_draws.hpp"
 #else
 #include "ps3_modern_addon.hpp"
+#endif
+#ifndef TYRA_ADDON_CHOOSES  // an add-on may know already what each view shows
+void addonScene(const Scene&, const M4&) {}
+void addonView(int, const Eye&) {}
+constexpr bool addonKept(int, size_t, std::vector<Kept> (&)[4]) { return false; }
+constexpr bool addonMirrors() { return false; }
 #endif
 
 #ifdef TYRA_XBOX360
@@ -1657,7 +1673,7 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
     if (!whole.count) continue;
     const bool night = lampsReach(n), ready = !inMirror && addonHas(n, 0);
     int many[4];
-    if (!ready) choose(d, whole, -1, eye, kept);
+    if (!ready && !(viewNow >= 0 && !inRound && addonKept(viewNow, n, kept))) choose(d, whole, -1, eye, kept, counted);
     for (int k = 0; k < 4; k++) many[k] = ready ? addonMany(n, 0, k) : static_cast<int>(kept[k].size());
     if (!many[0] && !many[1] && !many[2] && !many[3]) continue;
     const bool skinned = d.skin >= 0 && whole.skin, together = atOnce(d, whole);
@@ -1843,7 +1859,7 @@ void drawShadow(const Scene& sc, int cascade, const Cascade& s, V3 eye) {
     const Mesh& whole = meshes[d.mesh];
     if (!whole.count) continue;
     const bool ready = addonHas(n, cascade + 1);
-    if (!ready) choose(d, whole, cascade, from, kept);
+    if (!ready && !addonKept(cascade + 1, n, kept)) choose(d, whole, cascade, from, kept, counted);
     const bool skinned = d.skin >= 0 && whole.skin;
     const bool together = atOnce(d, whole);
     const VertexKind kind = skinned ? kShadowSkin : together ? kShadowMany : kShadow;
@@ -2303,6 +2319,7 @@ void render(const Scene& sc) {
   const auto now3 = [&](int k) { return shadowSheet.memory && redraw[k] ? &suns[k] : nullptr; };
   const Eye* const eyes[4] = {&seen, now3(0), now3(1), now3(2)};
   stage("gathering things alike");
+  addonScene(sc, viewProj);
   addonStart(sc, eyes);
 
   stage("waiting for the joints");
