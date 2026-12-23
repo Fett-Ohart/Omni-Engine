@@ -30,7 +30,7 @@ void main() {
   float z = -at.z, reach = 1.6 + z * 0.06, wide = min(reach / (z * f.lens.y) * 0.5, 0.22);
   const int kTaps = 20;
   // What lies beyond the whole dots that are drawn may be anything at all.
-  vec2 last = (max(floor(p.size.xy / 8.0), vec2(1.0)) - 0.5) / vec2(textureSize(uScene, 3));
+  vec2 last = (max(floor(p.size.xy / 8.0), vec2(1.0)) - 0.52) / vec2(textureSize(uScene, 3));
   for (int i = 0; i < kTaps; i++) {
     float r = sqrt((float(i) + 0.5) / float(kTaps)), w = float(i) * 2.3999632;
     vec2 uv = vUV + vec2(cos(w) * p.size.y / p.size.x, sin(w)) * r * wide;

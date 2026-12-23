@@ -21,8 +21,10 @@ layout(set = 2, binding = 4) uniform sampler2D uGlow;
 float depth(vec2 uv) { return textureLod(uDepth, uv, 0.0).r; }
 // The smaller pictures are only drawn in their top left part, whole dots of it,
 // and what lies beyond may be anything at all: the last spot to read "by"
-// times smaller, in a picture so large.
-vec2 lastOf(float by, ivec2 full) { return (max(floor(p.size.xy / by), vec2(1.0)) - 0.5) / vec2(full); }
+// times smaller, in a picture so large. A hair before the middle of the last
+// dot: at its middle the card mixes in none of the next one, and none of what
+// is not a number is still not a number.
+vec2 lastOf(float by, ivec2 full) { return (max(floor(p.size.xy / by), vec2(1.0)) - 0.52) / vec2(full); }
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 outColor;
 // How far out of focus a depth is, 0..1.
@@ -108,6 +110,7 @@ void main() {
   // The scene may fill only the top left part of its image.
   vec2 part = p.size.xy / p.size.zw, uv = vUV * part;
   if (f.more.z > 0.0 || f.how.w > 0.0) uv = clamp(vUV + trembles(vUV, part), vec2(0.0), 1.0 - 1.0 / p.size.xy) * part;
+  if (part.x < 1.0 || part.y < 1.0) uv = min(uv, lastOf(1.0, textureSize(uScene, 0)));
   vec4 seen = textureLod(uScene, uv, 0.0);
   vec3 c = seen.rgb;
   float soft = 0.0;
