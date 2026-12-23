@@ -47,7 +47,10 @@ void Mixer::speak(const std::string& who, Words words, const double* at, float l
   const std::lock_guard lock(busy_);
   if (Voice* was = saying(who)) was->stops = true;
   Voice v;
-  v.kind = &words_, v.who = who, v.words = std::move(words), v.take = v.words.get(), v.loud = loud, v.wall = v.wallNow = wall, v.looked = clock_, v.asks = asks;
+  v.kind = &words_, v.who = who, v.words = std::move(words), v.loud = loud, v.wall = v.wallNow = wall, v.looked = clock_, v.asks = asks;
+#ifndef TYRA_PS3
+  v.take = v.words.get();
+#endif
   if (at) v.placed = true, std::copy(at, at + 3, v.at.begin());
   // Words are never the ones to make room: it is whatever else there is.
   if (voices_.size() >= kVoices) {
@@ -77,7 +80,7 @@ void Mixer::quiet(const std::string& who) {
 double Mixer::speaking(const std::string& who) const {
   const std::lock_guard lock(busy_);
   const Voice* v = saying(who);
-  return v ? std::max(0.0, static_cast<double>(v->take->size()) - v->from) / kRate : 0;
+  return v ? std::max(0.0, static_cast<double>(v->size()) - v->from) / kRate : 0;
 }
 float Mixer::mouth(const std::string& who) const {
   const std::lock_guard lock(busy_);
@@ -171,7 +174,7 @@ void Mixer::keep(const std::string& key, const std::string& name, float loud, co
     if (at) std::copy(at, at + 3, one.at.begin());
     if (const Aim a = aim(one); std::max(a.left, a.right) < 1e-4F) return;
     one.fresh = false;  // it fades in
-    one.from = static_cast<double>(dice_() % one.take->size());  // so two of a kind don't go in step
+    one.from = static_cast<double>(dice_() % one.size());  // so two of a kind don't go in step
     voices_.push_back(std::move(one)), v = voices_.end() - 1;
     if (heard) heard(name, loud);
   }
@@ -218,6 +221,97 @@ void Mixer::echo(float in, float& left, float& right) {
   left = d[0] - d[2], right = d[1] - d[3];
 }
 
+#ifdef TYRA_PS3
+Take::Take(const std::vector<float>& sound) : in(std::make_shared<Inside>()) {
+  auto all = std::make_shared<std::vector<int16_t>>(sound.size());
+  std::transform(sound.begin(), sound.end(), all->begin(), [](float x) { return static_cast<int16_t>(std::clamp(x * 32768.0F, -32768.0F, 32767.0F)); });
+  in->frames = all->size(), in->open = std::move(all);
+}
+namespace {
+constexpr float kLong = 6;  // seconds: longer ones are unpacked as they are heard
+}
+/** Unpacks some more of whatever long sound has room for it. */
+void Mixer::pour(std::unique_lock<std::mutex>& lock) {
+  constexpr size_t kPiece = 4096;
+  std::array<int16_t, kPiece> some;
+  for (bool more = true; more && !over_;) {
+    more = false;
+    std::erase_if(flows_, [](const auto& f) { return f.expired(); });
+    for (size_t k = 0; k < flows_.size() && !over_; k++) {
+      const auto f = flows_[k].lock();
+      if (!f || f->done || f->got - f->heard + kPiece > Flow::kRoom) continue;
+      lock.unlock();  // only this thread touches the file
+      if (!f->file) {
+        f->file = std::make_unique<OggReader>(f->take->packed);
+        if (f->got) f->file->from(f->got);
+      }
+      size_t n = f->file->read(some.data(), kPiece);
+      if (!n && f->loops && f->file->size()) f->file->from(0), n = f->file->read(some.data(), kPiece);
+      lock.lock();
+      if (!n) f->done = true;
+      for (size_t q = 0; q < n; q++) f->next[(f->got + q) % Flow::kRoom] = some[q];
+      f->got += n, more = true;
+    }
+  }
+}
+bool Mixer::opened(Voice& v) {
+  if (v.data || v.flow) return true;
+  const auto& t = v.take->in;
+  if (!t->open && t->frames > static_cast<size_t>(kLong * kRate)) {
+    v.flow = std::make_shared<Flow>(t, static_cast<size_t>(v.from)), v.flow->loops = !v.key.empty();
+    flows_.push_back(v.flow), thirsty_ = true;
+    if (!unpacker_.joinable()) unpacker_ = std::thread([this] { unpacking(); });
+    return news_.notify_one(), true;
+  }
+  if (t->open) return v.data = t->open, t->heard = clock_, true;
+  if (t->asked) return false;
+  t->asked = true, wanted_.push_back(t);
+  if (!unpacker_.joinable()) unpacker_ = std::thread([this] { unpacking(); });
+  news_.notify_one();
+  return false;
+}
+void Mixer::unpacking() {
+  std::unique_lock lock(busy_);
+  for (;;) {
+    news_.wait(lock, [this] { return over_ || !wanted_.empty() || thirsty_; });
+    if (over_) return;
+    if (thirsty_) {
+      thirsty_ = false, pour(lock);
+      continue;
+    }
+    const auto t = wanted_.front();
+    wanted_.erase(wanted_.begin());
+    lock.unlock();
+    auto all = std::make_shared<std::vector<int16_t>>(unpackOgg(t->packed));
+    if (all->empty()) std::this_thread::sleep_for(std::chrono::milliseconds(200));  // no room now: asked for again, silent until then
+    lock.lock();
+    t->asked = false, t->heard = clock_;
+    if (!all->empty()) t->frames = all->size(), t->open = std::move(all);
+    // Whatever was heard longest ago goes, unless it still sounds.
+    for (;;) {
+      size_t bytes = 0;
+      Take::Inside* oldest = nullptr;
+      for (const auto& [name, kind] : kinds_)
+        for (const Take& q : kind.takes) {
+          if (!q.in || q.in->packed.empty() || !q.in->open) continue;
+          bytes += q.in->open->size() * sizeof(int16_t);
+          if (q.in->open.use_count() == 1 && q.in != t && (!oldest || q.in->heard < oldest->heard)) oldest = q.in.get();
+        }
+      if (bytes <= mostOpen || !oldest) break;
+      oldest->open.reset();
+    }
+  }
+}
+Mixer::~Mixer() {
+  {
+    const std::lock_guard lock(busy_);
+    over_ = true;
+  }
+  news_.notify_one();
+  if (unpacker_.joinable()) unpacker_.join();
+}
+#endif
+
 void Mixer::render(float* out, int frames) {
   const std::lock_guard lock(busy_);
   std::fill(out, out + 2 * frames, 0.0F);
@@ -243,17 +337,45 @@ void Mixer::render(float* out, int frames) {
     const float slow = std::min(1.0F, seconds * (v.key.empty() ? 30.0F : 5.0F));
     const float to[2] = {v.gain[0] + (a.left - v.gain[0]) * slow, v.gain[1] + (a.right - v.gain[1]) * slow};
     const float step[2] = {(to[0] - v.gain[0]) / static_cast<float>(frames), (to[1] - v.gain[1]) / static_cast<float>(frames)};
+#ifdef TYRA_PS3
+    if (!v.words && !opened(v)) continue;  // it starts as soon as it is unpacked
+    struct {
+      const float* words;
+      const int16_t* take;
+      size_t many;
+      Flow* flow;
+      size_t size() const { return many; }
+      float operator[](size_t k) const { return words ? words[k] : static_cast<float>(flow ? flow->next[(flow->round * many + k) % Flow::kRoom] : take[k]) / 32768.0F; }
+    } const s{v.words ? v.words->data() : nullptr, v.words || v.flow ? nullptr : v.data->data(), v.words ? v.words->size() : v.flow ? v.take->in->frames : v.data->size(), v.words ? nullptr : v.flow.get()};
+    if (s.flow) {
+      Flow& f = *s.flow;
+      if (!s.many) continue;
+      f.heard = f.round * s.many + static_cast<size_t>(v.from);
+      if (f.got - f.heard < Flow::kRoom / 2 && !f.done) thirsty_ = true, news_.notify_one();
+      if (!f.done && f.got < f.heard + static_cast<size_t>(static_cast<double>(frames) * v.pitch) + 2) continue;  // not ready: a gap, not noise
+    }
+#else
     const auto& s = *v.take;
+#endif
     const auto size = static_cast<double>(s.size());
     const bool inWorld = worldly(v.kind->group);
     float loudest = 0;
+    const auto first = [&] {  // a long sound's beginning comes round after its end
+#ifdef TYRA_PS3
+      if (s.flow) return static_cast<float>(s.flow->next[(s.flow->round + 1) * s.many % Flow::kRoom]) / 32768.0F;
+#endif
+      return s[0];
+    };
     for (int k = late; k < frames; k++) {
       if (v.from >= size) {
         if (v.key.empty()) break;
         v.from -= size;
+#ifdef TYRA_PS3
+        if (s.flow) s.flow->round++;
+#endif
       }
       const auto i = static_cast<size_t>(v.from);
-      const float part = static_cast<float>(v.from - static_cast<double>(i)), next = i + 1 < s.size() ? s[i + 1] : v.key.empty() ? 0 : s[0];
+      const float part = static_cast<float>(v.from - static_cast<double>(i)), next = i + 1 < s.size() ? s[i + 1] : v.key.empty() ? 0 : first();
       const float x = s[i] + (next - s[i]) * part;
       v.dull[0] += (x - v.dull[0]) * a.open, v.dull[1] += (v.dull[0] - v.dull[1]) * std::min(1.0F, a.open * 1.6F);
       loudest = std::max(loudest, std::fabs(x));
@@ -264,7 +386,7 @@ void Mixer::render(float* out, int frames) {
     }
     v.mouth += (std::min(1.0F, loudest * 2.5F) - v.mouth) * std::min(1.0F, seconds * 25);
   }
-  std::erase_if(voices_, [](const Voice& v) { return v.stops && v.gain[0] + v.gain[1] < 1e-3F ? true : v.key.empty() ? v.from >= static_cast<double>(v.take->size()) : v.asked > kLetGo && v.gain[0] + v.gain[1] < 2e-4F; });
+  std::erase_if(voices_, [](const Voice& v) { return v.stops && v.gain[0] + v.gain[1] < 1e-3F ? true : v.key.empty() ? v.from >= static_cast<double>(v.size()) : v.asked > kLetGo && v.gain[0] + v.gain[1] < 2e-4F; });
   // Another size of room: the old one stops ringing first.
   const bool other = std::fabs(across_ - acrossNow_) > 0.15F * acrossNow_;
   if (other && ringNow_ < 0.015F) fit(across_);

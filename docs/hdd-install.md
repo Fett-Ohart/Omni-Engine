@@ -10,6 +10,7 @@ another build of the game is ignored.
 |---|---|
 | Original Xbox | Works (`vendor/tyra/xbox/src/xbox_install.cpp`): copies `D:\` to `E:\TDATA\54595258\<game title>\` |
 | PS2 (HDD) | Works, opt-in (`TYRA_PS2_HDD_INSTALL`, `vendor/tyra/engine/src/platform/ps2_install.cpp`): copies a disc boot's files to `pfs0:/TYRAX/<volume id>/` in the hard disk's `__common` partition |
+| PS3 | Works for a game on a disc, in RPCS3 (`vendor/tyra/ps3/src/ps3_install.cpp`): copies the disc's files to `/dev_hdd0/game/<title id>INSTALL/USRDIR/`. A game installed from a `.pkg` is on the hard drive already: `Unsupported` |
 | PC | Not offered (the game already runs from its own folder) |
 
 No game menu offers it yet: a game calls the functions below from its own
@@ -83,6 +84,25 @@ engine copy, built with `make ENGINEDIR=...`).
   skipped once installed (`discPackOpen` answers -1). The first redirected
   read is logged: `TyraX HDD install: first read from the copy: ...`.
 
+## How the PS3 does it
+
+- **Complete or nothing.** As on the Xbox: `tyrax-install.txt` is written last
+  and names the build (size and time of `EBOOT.BIN`), the count of files and
+  their bytes. A copy that doesn't match the disc is ignored.
+- **The console knows it.** Only the console may make or delete a folder in
+  `/dev_hdd0/game`, so it is asked to (`sysGameCreateGameData`,
+  `sysGameContentPermit`, `sysGameDeleteGameData`). The folder gets the game's own `PARAM.SFO`, turned
+  into "game data", and its picture, so it is listed in the PS3's *Game Data
+  Utility* and can be deleted there too.
+- **Redirect at the open.** Every `fopen`, `stat` and `opendir` of a file under
+  `/dev_bdvd/PS3_GAME/USRDIR/` asks `tyraPs3Elsewhere()` (called from
+  `ps3_early.c`). The program itself starts from the disc.
+- **Saves.** A disc can't be written, so what a game on a disc writes beside
+  itself goes to `/dev_hdd0/game/<title id>SAVES/USRDIR/`, and is read from there
+  first. `remove()` leaves that folder alone. A folder that is on the disc and
+  in the saves is listed from the saves only.
+- `tools/ps3/make-disc.sh` lays a built game out as a disc.
+
 ## Testing
 
 `cmake ... -DTYRA_XBOX_INSTALL_SELFTEST=ON` builds a check into the game.
@@ -114,3 +134,7 @@ files):
 - The default build's ELF is unchanged (4193 KiB, none of the modules
   inside).
 
+PS3: put `TYRA_PS3_INSTALL_TEST=1` into the game's `environment.txt`, lay it out
+with `tools/ps3/make-disc.sh`, and start `PS3_GAME/USRDIR/EBOOT.BIN` in RPCS3
+twice. The first run copies and logs `INSTALL test:` lines, the second says
+`reading from the copy on the hard drive` and that it has written once before.

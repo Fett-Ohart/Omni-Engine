@@ -1,10 +1,16 @@
 // TyraX PS3 target, the modern look (ps3_modern.cgh): things with fine detail in pictures:
 // bumps, how smooth and how metal each spot is, soft shade in folds, and what glows.
 #include "ps3_modern.cgh"
+#ifdef ROUND
+#include "ps3_modern_around.cgh"
+#endif
 #include "ps3_modern_detail.cgh"
 void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1,
           uniform sampler2D uPatches : TEXUNIT2, uniform sampler2D uNormal : TEXUNIT3,
           uniform sampler2D uRough : TEXUNIT4, uniform sampler2D uGlow : TEXUNIT7,
+#ifdef ROUND
+          uniform sampler2D uRoundSharp : TEXUNIT8, uniform sampler2D uRoundSoft : TEXUNIT9,
+#endif
           uniform float4 uSurface, uniform float4 uShine, out float4 o : COLOR) {
   float4 base = tex2D(uTex, uv);
   if (base.a < 0.4) discard;
@@ -14,7 +20,7 @@ void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uSha
   float3 albedo = linear_(base.xyz * tint.xyz) * lerp(0.55, 1.0, orm.x);
   float shadow = sunlight(uShadow, uPatches, near, drift, world.w), rough = clamp(orm.y * uShine.x, 0.05, 1.0), metal = orm.z * uShine.y;
   float3 c = shade(albedo * (1.0 - metal), n, v, shadow, uSurface.y, uSurface.z, lamps, 1.0);
-  c += shine(albedo, n, v, shadow, rough, metal, lamps, 1.0);
+  c += shine(albedo, n, v, shadow, rough, metal, lamps, 1.0 ROUND_TOO);
   c += linear_(tex2D(uGlow, uv).xyz * tint.xyz) * uShine.z * lerp(1.8, 1.0, uSun.w);
   // Alpha: outlines, for what is strongly cel shaded, and less in fog.
   o = float4(kept(c * air.w + air.xyz), air.w * step(0.6, uHorizon.w));

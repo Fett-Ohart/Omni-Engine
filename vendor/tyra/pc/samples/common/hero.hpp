@@ -46,6 +46,7 @@ struct Hero {
   };
   bool loaded = false, full = false;
   int mesh = -1, texture = -1, surface = -1;
+  int hair = -1;  // all of the body once more, when WANDER_FUR says how long hair is (metres)
   float scale = 1;
   int joints = 0;
   Clip clips[kMoves];
@@ -395,6 +396,10 @@ struct Hero {
       }
     }
     mesh = M::makeMesh(v, ix);
+    if (std::getenv("WANDER_FUR")) {  // a metre to a width of the picture: a guess, good enough to look at
+      for (M::Vertex& q : v) q.color[0] = 64, q.color[1] = q.color[2] = q.color[3] = 255;
+      hair = M::makeMesh(v, ix);
+    }
     const auto picture = [](const cgltf_texture* t) {
       if (!t || !t->image || !t->image->buffer_view) return -1;
       const cgltf_buffer_view* bv = t->image->buffer_view;

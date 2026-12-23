@@ -1,0 +1,10 @@
+// TyraX PS3 target, the modern look: the usual clouds, shared by the sky and by
+// what stands behind them (ps3_m_sky.fcg, ps3_m_veins.fcg, ps3_m_ring.fcg).
+float usualClouds(sampler2D p, float3 d, float clouded, out float lit) {
+  float2 u = (d.xz / (max(d.y, 0.0) + 0.12) * 1.5 + uTop.w * float2(0.006, 0.003)) * 0.0156;
+  float bent = 0.0055 * tex2D(p, u * 2.0).x;
+  float a = tex2D(p, u + bent).x;
+  lit = a - tex2D(p, u + bent + uSun.xz * 0.0025).x;
+  return smoothstep(lerp(0.51, 0.05, clouded), lerp(0.70, 0.40, clouded), a) * smoothstep(0.01, 0.16, d.y);
+}
+float drawnCover(float cover, float drawn) { return lerp(cover, smoothstep(0.30, 0.36, cover) * (0.72 + 0.28 * smoothstep(0.62, 0.68, cover)), drawn); }

@@ -2,11 +2,13 @@
 // it leans and where it breaks come with its corners (src/ps3_modern_sea.hpp).
 #include "ps3_modern.cgh"
 #include "ps3_modern_mirror.cgh"
-void main(FROM_VERTEX, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D uPatches : TEXUNIT2,
+#include "ps3_modern_alive.cgh"
+void main(FROM_VERTEX, uniform sampler2D uRingSheet : TEXUNIT0, uniform float4 uRings, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D uPatches : TEXUNIT2,
           uniform sampler2D uGround : TEXUNIT5, uniform sampler2D uWaves : TEXUNIT3, uniform sampler2D uMirror : TEXUNIT4,
           uniform float4 uWorld, uniform float4 uAround,
           uniform float4 uSea,      // a spot on the line where it begins, and the way out from there
           uniform float4 uSeaMore,  // x: how high the waves go
+          uniform float4 uOwn, uniform float4 uGlows,  // Scene::other: the water's colour, and of the light that lives in it
           uniform float4 uMirrorAt,  // see ps3_m_water.fcg
           out float4 o : COLOR) {
   float2 q = world.xz;
@@ -19,6 +21,9 @@ void main(FROM_VERTEX, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D u
   // Far off the corners lie too wide for the waves; there they are only shade.
   float2 far = tex2D(uWaves, q * float2(0.0011, 0.0016) + t * float2(0.0009, 0.0021)).xy - 0.5;
   lean += far * (uSeaMore.x * 0.5 * open * smoothstep(110.0, 260.0, world.w) * smoothstep(1500.0, 500.0, world.w));
+  // Rings (ps3_modern_rings.hpp): their slopes.
+  float2 rings = (tex2D(uRingSheet, q * uRings.x + uRings.yz).xy - 0.50196) * uRings.w;
+  lean += rings;
   float3 n = normalize(float3(normal.x - lean.x, normal.y, normal.z - lean.y)), v = (uEye.xyz - world.xyz) / world.w;
   float depth = max(world.y - tex2D(uGround, (q + uWorld.y) * uWorld.x).x, 0.0);
   float2 off = abs(q - uAround.xy);
@@ -28,6 +33,7 @@ void main(FROM_VERTEX, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D u
   float3 body = lerp(float3(0.10, 0.42, 0.40), float3(0.02, 0.13, 0.19), smoothstep(0.2, 2.2, depth));
   body = lerp(body, float3(0.012, 0.075, 0.13), smoothstep(3.0, 13.0, depth) * open);
   body = lerp(body, float3(0.08, 0.44, 0.40), clamp(high * 1.1, 0.0, 0.55) * open);  // light falls through a wave's back
+  body = lerp(body, uOwn.xyz * lerp(2.6, 1.0, smoothstep(0.2, 2.6, depth)), uOwn.w);
   body *= lerp(0.05, 0.45, uSun.w) + sunny;
   float3 r = reflect(-v, n);
   r.y = abs(r.y);
@@ -37,7 +43,8 @@ void main(FROM_VERTEX, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D u
   float3 seen = (mirrored(uMirror, at) * 3.0 + (mirrored(uMirror, at - more) + mirrored(uMirror, at + more)) * 2.0 +
                  mirrored(uMirror, at - 2.0 * more) + mirrored(uMirror, at + 2.0 * more)) / 9.0;
   // Clearer than real water, which shows little from above.
-  float f = lerp(0.03 + 0.97 * pow(away, 5.0), 0.06 + 0.94 * pow(away, 3.2), has);
+  float f = lerp(0.03 + 0.97 * pow(away, 5.0), 0.06 + 0.94 * pow(away, 3.2), has) * (1.0 - 0.55 * uOwn.w);
+  body += uGlows.xyz * (uGlows.w * smoothstep(0.15, 1.6, depth) * lives(uPatches, q + n.xz * 2.2, flow, rings, world.w));
   float3 c = lerp(body, lerp(skyAt(r), seen, has), f);
   c += uSunColor.xyz * (pow(max(dot(r, uSun.xyz), 0.0), 350.0) * 3.0 * shadow) + lamps * 0.05;
   // White where a wave breaks, a lace of it left behind, and some on the crests far out.

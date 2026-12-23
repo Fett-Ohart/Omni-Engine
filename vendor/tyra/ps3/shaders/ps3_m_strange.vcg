@@ -1,0 +1,9 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): the skies of another world
+// (src/ps3_modern_strange.hpp). Corners are ways from the eye, on the screen already.
+void main(float4 aPos : POSITION, float4 aWay : TEXCOORD0, float4 aFirst : TEXCOORD1, float4 aSecond : TEXCOORD2,
+          out float4 oPos : POSITION, out float3 oWay : TEXCOORD0, out float4 oFirst : TEXCOORD1, out float4 oSecond : TEXCOORD2) {
+  oPos = aPos;
+  oWay = aWay.xyz;
+  oFirst = aFirst;
+  oSecond = aSecond;
+}

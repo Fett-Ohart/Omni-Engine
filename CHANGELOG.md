@@ -8,6 +8,16 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.34.0
+
+- **The Modern look on PS3 catches up (experiment).** New there: shadows of lamps, windows with rooms behind the glass, light that bounces back, eyes that get used to the dark, blur, lens and heat effects, mud and wet fur, fur and thin hair, rings on the water, skies of another world, shiny things that show what lies round them, and shapes far off that change softly. What stands behind hills and houses is left out. Still only run in an emulator, never on a real PS3; what differs from the PC is listed in [docs/ps3-target.md](docs/ps3-target.md#the-modern-look).
+- **Install to hard drive on PS3.** A game on a disc can copy itself to the console's hard drive ([docs/hdd-install.md](docs/hdd-install.md)), and what it saves goes there too. `tools/ps3/make-disc.sh` lays a game out as a disc. Tried in an emulator only.
+- **Smaller pictures for PS3.** `tools/ps3/pack-assets.sh` makes a second copy of a Modern game's files with its pictures packed for the PS3, an eighth of the size in memory; the originals stay as they are.
+- **Memory on PS3 no longer falls to pieces.** Whatever takes half a megabyte or more gets memory of its own and gives it back whole, so a long game doesn't run out while plenty is free. Grass takes just the memory it needs.
+- **Your own jobs on a PS3's extra processors.** A project with *IOP compute* on builds for PS3 too, and its jobs run on an SPU there, from the same file.
+- **A speed counter on PS3.** `TYRA_PS3_FPS=1` in `environment.txt` shows the pictures a second in a corner, in both looks.
+- **Small sounds, small memory.** The Modern sound mixer runs on PS3 and keeps sounds packed until they are heard. A sound longer than six seconds is unpacked while it plays, a moment ahead, so rain or the sea takes 0.3 MB instead of up to 14; if there is no memory for a short one, it waits instead of ending the game.
+
 ## 2.33.0
 
 - **Fur as fine as an animal's.** A Modern game on PC can give somebody thin, soft hair in place of painted locks (`Surface::fine`): it ends in points, keeps the coat's markings readable in the shade and gets no ink outline. Off unless a game asks for it.

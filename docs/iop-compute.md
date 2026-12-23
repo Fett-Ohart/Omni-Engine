@@ -252,6 +252,13 @@ debug profile and `--audit-release` does not flag it. One consequence worth
 knowing: `TYRA_LOG`/`TYRA_WARN` compile out under `NDEBUG`, so the boot line
 reporting what `init()` found is only visible in a debug build.
 
+## On a PS3
+
+*Build for PS3* compiles the same `iop/user_jobs.c` for the console's SPUs, and
+`txiop::` calls go there ([ps3-target.md](ps3-target.md), "The SPUs"). Nothing in
+the project changes. The rules for a job stay those of the IOP if it is to run on
+both: integers, no libc, static arrays.
+
 ## Where the module is loaded
 
 `src/main.cpp` (generated, always overwritten) calls `txiop::init()` **after**

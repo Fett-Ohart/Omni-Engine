@@ -1,0 +1,35 @@
+// TyraX PS3 target, the modern look: vendor/tyra/pc/shaders/modern_tone.frag, smeared(): the
+// picture smeared along the way each spot has gone since the last one. Eight
+// looks here, ten there.
+#include "ps3_modern.cgh"
+#include "ps3_modern_finish.cgh"
+uniform float4 uHow;  // how much, the nearness that nothing smears beyond, width / height
+// Where a spot was on the last picture: across, down and its distance, for the
+// last eye itself, straight ahead, one picture's half to the right and up.
+uniform float4 uFrom, uAhead, uRight, uUp;
+void step_(sampler2D picture, sampler2D depth, float2 uv, float2 by, inout float3 c, inout float all) {
+  float2 q = uv + by;
+  float2 in_ = step(abs(q - 0.5), float2(0.5, 0.5));
+  float w = in_.x * in_.y * step(nearness(depth, q), uHow.y);
+  c += min(spread(tex2D(picture, q).xyz), 12.0) * w;
+  all += w;
+}
+void main(float2 uv : TEXCOORD0, float4 dot_ : WPOS, uniform sampler2D uPicture : TEXUNIT0, uniform sampler2D uDepth : TEXUNIT1, out float4 o : COLOR) {
+  float4 seen = tex2D(uPicture, uv);
+  float d = nearness(uDepth, uv);
+  float3 was = uFrom.xyz * d + uAhead.xyz + uRight.xyz * (uv.x * 2.0 - 1.0) + uUp.xyz * (1.0 - uv.y * 2.0);
+  float2 way = (uv - (was.xy / max(was.z, 0.01) * float2(0.5, -0.5) + 0.5)) * uHow.x * smoothstep(1.0, 0.6, d / uHow.y);
+  float l = length(way * float2(uHow.z, 1.0));
+  way *= min(1.0, 0.045 / max(l, 0.0001)) * step(0.0015, l) * step(0.01, was.z);
+  float turn = frac(sin(dot(floor(dot_.xy), float2(12.9898, 78.233))) * 437.585453) - 0.5, all = 1.0;
+  float3 c = spread(seen.xyz);
+  step_(uPicture, uDepth, uv, way * ((0.5 + turn) / 8.0 - 0.5), c, all);
+  step_(uPicture, uDepth, uv, way * ((1.5 + turn) / 8.0 - 0.5), c, all);
+  step_(uPicture, uDepth, uv, way * ((2.5 + turn) / 8.0 - 0.5), c, all);
+  step_(uPicture, uDepth, uv, way * ((3.5 + turn) / 8.0 - 0.5), c, all);
+  step_(uPicture, uDepth, uv, way * ((4.5 + turn) / 8.0 - 0.5), c, all);
+  step_(uPicture, uDepth, uv, way * ((5.5 + turn) / 8.0 - 0.5), c, all);
+  step_(uPicture, uDepth, uv, way * ((6.5 + turn) / 8.0 - 0.5), c, all);
+  step_(uPicture, uDepth, uv, way * ((7.5 + turn) / 8.0 - 0.5), c, all);
+  o = float4(kept(c / all), seen.w * (1.0 - smoothstep(0.002, 0.010, l)));
+}

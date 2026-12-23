@@ -1,0 +1,105 @@
+/*
+# TyraX PS3 target - a project's own jobs (iop/user_jobs.c, docs/iop-compute.md)
+# on an SPU. CMake fills in the game's namespace and compiles this in the place
+# of the game's src/gen/txiop.gen.cpp, which talks to a PS2's IOP. Without SPUs
+# available() is false, as on a PS2 whose IOP doesn't answer.
+# Licensed under Apache License 2.0
+*/
+#include <malloc.h>
+#include <sys/systime.h>
+
+#include <algorithm>
+#include <cstring>
+#include <tyra>
+
+#include "ps3_spu.hpp"
+#include "txiop.gen.hpp"
+
+namespace @OWN_JOBS_SPACE@ {
+namespace txiop {
+
+namespace {
+
+namespace Spu = TyraPs3::Spu;
+using OmniSpu::OwnPacket;
+
+Info info_ = {};
+bool begun = false, waiting = false;
+OwnPacket* packet = nullptr;  // an SPU reads and writes it: lines of its own
+Spu::Batch* batch = nullptr;
+
+constexpr unsigned kRounds = 20000;
+// The twin of calibrate() in spu/own.cpp.
+unsigned calibrate(unsigned rounds) {
+  unsigned h = 2166136261u;
+  for (unsigned i = 0; i < rounds; i++) h ^= i, h *= 16777619u, h += h << 3, h ^= h >> 11;
+  return h;
+}
+void send(unsigned job, const int* in, int many) {
+  packet->job = job, packet->inCount = static_cast<unsigned>(many), packet->status = STATUS_OK;
+  std::copy(in, in + many, packet->data);
+  Spu::Job& j = Spu::blank();
+  j.a[0] = Spu::at(packet);
+  Spu::post(OmniSpu::kTest, OmniSpu::kOwn, *batch);
+}
+int take(int* out, int most) {
+  const int n = packet->status == STATUS_OK ? std::min(static_cast<int>(packet->outCount), most) : -1;
+  if (n > 0) std::copy(packet->data, packet->data + n, out);
+  return n;
+}
+
+}  // namespace
+
+void init() {
+  if (begun) return;
+  begun = true, info_.moduleId = -1;
+  if (!ENABLED || Spu::count() == 0) return TYRA_LOG("IOP compute: no SPUs here - running everything on the main processor.");
+  packet = static_cast<OwnPacket*>(memalign(128, sizeof(OwnPacket)));
+  if (!packet) return;
+  batch = new Spu::Batch;
+  std::memset(static_cast<void*>(packet), 0, sizeof(*packet));
+  info_.loaded = info_.bound = true, info_.freeMem = 0;
+  const int rounds = static_cast<int>(kRounds), none = 0;
+  int back[2] = {};
+  send(OmniSpu::kOwnBench, &rounds, 1), Spu::wait(*batch), take(back, 2);
+  info_.iopUs = static_cast<unsigned>(packet->ticks / 79.8), info_.jobCount = back[1];
+  u64 t = sysGetSystemTime();
+  const unsigned mine = calibrate(kRounds);
+  info_.eeUs = static_cast<unsigned>(sysGetSystemTime() - t);
+  info_.ratio = info_.eeUs ? static_cast<float>(info_.iopUs) / static_cast<float>(info_.eeUs) : 0;
+  info_.verified = static_cast<unsigned>(back[0]) == mine;
+  t = sysGetSystemTime();
+  send(OmniSpu::kOwnBench, &none, 1), Spu::wait(*batch);
+  info_.roundTripUs = static_cast<unsigned>(sysGetSystemTime() - t);
+  if (info_.verified)
+    TYRA_LOG("IOP compute: ready, on an SPU. ", info_.jobCount, " job(s), round trip ", info_.roundTripUs, "us, calibration ", info_.iopUs, "us vs ", info_.eeUs,
+             "us on the main processor.");
+  else
+    TYRA_WARN("IOP compute: the SPU's sum is not ours - running everything on the main processor.");
+}
+
+bool available() { return info_.verified; }
+const Info& info() { return info_; }
+
+int call(int job, const int* in, int inCount, int* out, int outMax) {
+  if (!submit(job, in, inCount)) return -1;
+  Spu::wait(*batch);
+  waiting = false;
+  return take(out, outMax);
+}
+bool submit(int job, const int* in, int inCount) {
+  if (!available() || waiting || job < 0 || inCount < 0 || inCount > MAX_WORDS) return false;
+  send(static_cast<unsigned>(job), in, inCount);
+  return waiting = true;
+}
+bool pending() { return waiting; }
+bool poll(int* out, int outMax, int* outCount) {
+  if (!waiting || !batch->done()) return false;
+  waiting = false;
+  const int n = std::max(take(out, outMax), 0);
+  if (outCount) *outCount = n;
+  return true;
+}
+
+}  // namespace txiop
+}  // namespace @OWN_JOBS_SPACE@

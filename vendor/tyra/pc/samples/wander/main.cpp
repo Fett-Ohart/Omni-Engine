@@ -8,6 +8,7 @@
  * WASD or left stick: walk. Shift or R1: run. Mouse or right stick: look.
  * Space or Cross: jump. Esc: quit. T: time passes fast. F1: readout.
  * F2: picture size (automatic, full, two thirds, half). F3: detail.
+ * WANDER_OTHER=1,1,0,0,1,0.3,1 shows the sky of another world; see build().
  * WANDER_BENCH=1 walks by itself with the savers off and on, and writes
  * speed-report.txt.
  */
@@ -101,6 +102,7 @@ class Wander : public Tyra::Game {
     if (const char* s = std::getenv("WANDER_CULL")) cull = std::atoi(s) != 0;
     if (const char* s = std::getenv("WANDER_SNOW")) snow = std::strtof(s, nullptr);
     if (const char* s = std::getenv("WANDER_WET")) wet = std::strtof(s, nullptr);
+    if (const char* s = std::getenv("WANDER_MUD")) std::sscanf(s, "%f,%f", &mud, &parched);
     if (const char* s = std::getenv("WANDER_DARK")) shut = std::strtof(s, nullptr);  // metres past the first house's walls
     if (const char* s = std::getenv("WANDER_READOUT")) readout = std::atoi(s) != 0;
     if (const char* s = std::getenv("WANDER_BENCH")) bench = std::atoi(s);
@@ -201,13 +203,52 @@ class Wander : public Tyra::Game {
     d.mesh = hero.mesh;
     d.texture = hero.texture;
     d.instances = heroAt;
+    d.around = false;
     if (hero.loaded) {
       const auto j = hero.pose(stride, std::clamp(speed / 1.8F, 0.0F, 1.0F));
       d.skin = M::addSkin(j.data(), static_cast<int>(j.size() / 16));
     }
+    if (const char* v = std::getenv("WANDER_WORN")) std::sscanf(v, "%f,%f", &d.mud, &d.wet);
     M::moveInstance(heroAt, 0, place(x, y, z, face, hero.loaded ? hero.scale : 1));
     M::add(d);
+    if (hero.hair >= 0 && d.skin >= 0) {
+      static const int fur = [&] {
+        M::Surface f = M::surfaceType("fur");
+        int thin = 0;
+        f.color = hero.texture, std::sscanf(std::getenv("WANDER_FUR"), "%f,%d", &f.fur, &thin), f.fine = thin != 0;
+        return M::makeSurface(f);
+      }();
+      d.mesh = hero.hair, d.surface = fur, d.material = M::Material::Fur, d.shadow = false, d.gone = 9;
+      M::add(d);
+    }
     for (const M::Draw& q : scenery) M::add(q);
+    if (std::getenv("WANDER_BALLS")) {  // polished, brushed and dull: what lies round shows in them
+      static int ball = -1;
+      if (ball < 0) {
+        Shape b;
+        const float white[3] = {1, 1, 1};
+        for (int j = 0; j <= 24; j++)
+          for (int i = 0; i <= 48; i++) {
+            const float up = static_cast<float>(j) / 24 * 3.14159F, round = static_cast<float>(i) / 48 * 6.28319F;
+            const V3 n{std::sin(up) * std::cos(round), std::cos(up), std::sin(up) * std::sin(round)};
+            b.vert({n.x * 0.45F, n.y * 0.45F, n.z * 0.45F}, n, 0, 0, white);
+            if (const auto k = static_cast<uint32_t>(j * 49 + i); j < 24 && i < 48)
+              for (const uint32_t q : {k, k + 1, k + 49, k + 1, k + 50, k + 49}) b.i.push_back(q);
+          }
+        ball = M::makeMesh(b.v, b.i);
+      }
+      static const int bright[3] = {[] { M::Surface f; f.roughness = 0.05F, f.metal = 1; return M::makeSurface(f); }(), [] { M::Surface f; f.roughness = 0.35F, f.metal = 1; return M::makeSurface(f); }(),
+                                    [] { M::Surface f; f.roughness = 0.6F, f.metal = 1; return M::makeSurface(f); }()};
+      static const int places[3] = {M::makeInstances({place(0, 0, 0, 0, 1)}), M::makeInstances({place(0, 0, 0, 0, 1)}), M::makeInstances({place(0, 0, 0, 0, 1)})};
+      for (int k = 0; k < 3; k++) {
+        const float away = 1.6F, turn = camYaw + 0.55F * static_cast<float>(k - 1);
+        M::Draw q;
+        q.around = false;  // or they show the inside of themselves
+        q.mesh = ball, q.surface = bright[k], q.instances = places[k];
+        M::moveInstance(places[k], 0, place(x + std::sin(turn) * away, y + 1.1F, z + std::cos(turn) * away, 0, 1));
+        M::add(q);
+      }
+    }
 
     // Camera: over the shoulder, a little back, never under the ground.
     M::Scene s;
@@ -235,7 +276,37 @@ class Wander : public Tyra::Game {
     s.renderScale = scale;
     s.detail = detail;
     s.cull = cull;
-    s.snow = snow, s.wet = wet;
+    s.around = std::getenv("WANDER_BALLS") ? 128 : 0;
+    s.snow = snow, s.wet = wet, s.mud = mud, s.parched = parched;
+    if (const char* v = std::getenv("WANDER_OTHER")) {  // the sky of another world: bands, whirls, plates, pillars, a ring and its width, a planet
+      M::OtherSky& o = s.other;
+      o.part = 1, o.ringWide = 0.3F;
+      std::sscanf(v, "%f,%f,%f,%f,%f,%f,%f", &o.veins, &o.spirals, &o.plates, &o.towers, &o.ring, &o.ringWide, &o.planet);
+      const float top[3] = {0.12F, 0.10F, 0.48F}, low[3] = {0.95F, 0.60F, 0.55F}, mid[3] = {0.45F, 0.35F, 0.75F};
+      for (int c = 0; c < 3; c++) o.top[c] = top[c], o.low[c] = low[c], o.mid[c] = mid[c];
+      o.charged = 0.8F, o.water = 0.8F, o.glow = 0.8F, o.sandy = 0.8F, o.leafy = 0.8F;
+    }
+    if (const char* v = std::getenv("WANDER_LENS")) {
+      std::sscanf(v, "%f,%f,%f,%f,%f,%f,%f", &s.blur, &s.focus, &s.motion, &s.flare, &s.heat, &s.bounce, &s.adjust);
+      if (s.heat > 0) s.hot = {s.player[0] + std::sin(camYaw) * 3, s.player[1], s.player[2] + std::cos(camYaw) * 3, 1.0F};
+    }
+    if (const char* v = std::getenv("WANDER_DRY")) {  // a boat's opening without the boat, at x, height, z
+      M::Hull h;
+      h.at = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, {1, 1, 1, 1}};
+      std::sscanf(v, "%f,%f,%f", &h.at.rows[3], &h.at.rows[7], &h.at.rows[11]);
+      const float wide[8] = {0.5F, 0.9F, 1.1F, 1.2F, 1.2F, 1.0F, 0.6F, 0.05F};
+      for (int k = 0; k < 8; k++) h.wide[k] = wide[k], h.rim[k] = 0.4F;
+      s.hulls = {h};
+    }
+    if (const char* v = std::getenv("WANDER_STIR")) {  // something swims in a small circle at x, z
+      float at[2] = {};
+      std::sscanf(v, "%f,%f", &at[0], &at[1]);
+      M::Scene::Stir w;
+      w.x = at[0] + std::sin(s.time) * 0.8F, w.z = at[1] + std::cos(s.time) * 0.8F, w.size = 0.4F, w.push = 0.03F, w.falls = false;
+      s.stirs.push_back(w);
+      s.shore = [](float px, float pz) { return land.at(px, pz) > 0.35F; };
+    }
+    if (const char* v = std::getenv("WANDER_LAMPS")) std::sscanf(v, "%d,%f", &s.lampShadows, &s.mist);
     if (shut > 0) {  // the first house is a room without daylight, with a lamp of its own
       const Solid& h = houses.front();
       const float middle = floorAt(h.x, h.z) + 1.5F, reach = std::max(h.hx, h.hz) + shut;
@@ -274,7 +345,7 @@ class Wander : public Tyra::Game {
   int mouseSettle = 15;
   double mx = 0, my = 0, last = 0, fpsFrom = 0;
   static constexpr float kDaySeconds = 24 * 60;  // a day lasts 24 minutes
-  float hour = 15, scale = 0, detail = 1, snow = 0, wet = 0, shut = 0;
+  float hour = 15, scale = 0, detail = 1, snow = 0, wet = 0, mud = 0, parched = 0, shut = 0;
   bool cull = true, readout = false;
   std::map<int, bool> held;
   std::vector<float> lamps;

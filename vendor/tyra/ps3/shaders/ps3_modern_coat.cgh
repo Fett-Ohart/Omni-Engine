@@ -1,0 +1,8 @@
+// TyraX PS3 target, the modern look: a coat of thin hair (Surface::fine) is lit
+// from every side, by what its hairs hand on. Dark hair gets more of it:
+// finishing the picture darkens what is dark. After modern_mesh.glsl.
+float3 coat(float3 albedo) {
+  const float3 kGrey = float3(0.30, 0.59, 0.11);
+  float3 sky = lerp(uHigh.xyz, dot(uHigh.xyz, kGrey) * float3(1.06, 1.0, 0.92), 0.85 * uSun.w);
+  return albedo * sky * (1.05 * (1.0 + 0.09 / (dot(albedo, kGrey) + 0.09)));
+}

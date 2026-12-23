@@ -1,0 +1,26 @@
+// TyraX PS3 target, the modern look: lamplight that the mist between the eye and a spot
+// catches, caught() of vendor/tyra/pc/shaders/modern_air.frag. The PC walks along the way in
+// twelve steps; here each lamp's share is worked out as a whole. A square root in alpha.
+#include "ps3_modern_finish.cgh"
+uniform float4 uLens;
+uniform float4 uFrom, uAhead, uRight, uUp;
+uniform float4 uLamp0, uLamp1, uLamp2, uLamp3, uLamp4, uLamp5, uLamp6, uLamp7;  // w: 1 / reach squared
+uniform float4 uMuchA, uMuchB;  // how bright each is, times how thick the air is there
+float share(float4 lamp, float3 way, float far) {
+  float3 to = lamp.xyz - uFrom.xyz;
+  float near = dot(to, way), beside = max(dot(to, to) - near * near, 0.0);
+  float stop = clamp(near, 0.0, far) - near, fade = saturate(1.0 - (beside + stop * stop) * lamp.w);
+  // The whole of 1 / (0.25 + 0.35 d d) from the eye to the spot; x / (1 + x) for the bend of an arc.
+  float narrow = 0.25 + 0.35 * beside, k = sqrt(0.35 / narrow);
+  float2 ends = float2(near, far - near) * k;
+  ends = ends / (abs(ends) + 0.6366);
+  return fade * fade * (ends.x + ends.y) * 1.5708 / (k * narrow);
+}
+void main(float2 uv : TEXCOORD0, uniform sampler2D uDepth : TEXUNIT0, out float4 o : COLOR) {
+  float3 way = uAhead.xyz + uRight.xyz * (uv.x * 2.0 - 1.0) + uUp.xyz * (1.0 - uv.y * 2.0);
+  float len = length(way), far = min(uLens.z / (nearness(uDepth, uv) + uLens.w) * len, 80.0);
+  way /= len;
+  float warm = dot(uMuchA, float4(share(uLamp0, way, far), share(uLamp1, way, far), share(uLamp2, way, far), share(uLamp3, way, far))) +
+               dot(uMuchB, float4(share(uLamp4, way, far), share(uLamp5, way, far), share(uLamp6, way, far), share(uLamp7, way, far)));
+  o = float4(0.0, 0.0, 0.0, sqrt(saturate(warm)));
+}

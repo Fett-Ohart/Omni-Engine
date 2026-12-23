@@ -5,6 +5,11 @@
 */
 #pragma once
 
+void startHiders(const Eye& eye, const M4& viewProj) {
+  findHiders(eye);
+  if (!hidersNow.empty()) drawHiders(viewProj);
+}
+bool hidersDrawn() { return !hidersNow.empty(); }
 void addonStart(const Eye* const (&)[4]) {}
 constexpr bool addonHas(size_t, int) { return false; }
 constexpr int addonMany(size_t, int, int) { return 0; }
