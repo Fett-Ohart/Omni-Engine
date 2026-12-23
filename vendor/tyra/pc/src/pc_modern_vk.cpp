@@ -210,7 +210,7 @@ struct SceneBlock {
       moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4], around[4], paint[4], waterAt[4],
       hulls[4], hull[32][4];  // eight to a boat: M::Hull
   float other[4], veins[4], odd[4], ring[4], deep[4], glow[4], charge[4], leaves[3][4], mid[4], sand[4];  // Scene::other
-  float natural[4], airy[4], storm[4], gap[4], flash[4];
+  float natural[4], airy[4], storm[4], gap[4], flash[4], under[4];
 };
 struct Push {
   int skin, cascade, material;
@@ -3169,11 +3169,12 @@ void render(const Scene& sc) {
       const V3 at = unit({sc.flash[0], sc.flash[1] + 1e-4F, sc.flash[2]});
       set4(b.flash, at.x, at.y, at.z, 0);
     }
+    set4(b.under, std::clamp(sc.under, 0.0F, 1.0F), sc.surface, std::max(sc.clearness, 1.0F), 0);
     set4(b.airy, some(sc.natural) > 0 ? std::clamp(sc.airy, 0.0F, 5.0F) : 0, 0, 0, 0);
     set4(b.hulls, static_cast<float>(many), some(sc.mud), some(sc.parched), 0);
     trimsDone();
     const auto none = [](std::initializer_list<float> all) { return std::all_of(all.begin(), all.end(), [](float v) { return some(v) <= 0; }); };
-    leftNow = (none({sc.mud, sc.wet, sc.storm, sc.rain, sc.banks}) ? 1 : 0) | (none({sc.parched}) ? 64 : 0) | (none({sc.spring, sc.autumn, sc.bare, sc.snow}) ? 2 : 0) | (none({sc.natural}) ? 4 : 0);
+    leftNow = (none({sc.mud, sc.wet, sc.storm, sc.rain, sc.banks, sc.under}) ? 1 : 0) | (none({sc.parched}) ? 64 : 0) | (none({sc.spring, sc.autumn, sc.bare, sc.snow}) ? 2 : 0) | (none({sc.natural}) ? 4 : 0);
     for (size_t k = 0; k < many; k++) {
       const Hull& h = *near[k].second;
       float(*to)[4] = b.hull + k * 8;

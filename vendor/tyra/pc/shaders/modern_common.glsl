@@ -64,6 +64,7 @@ layout(set = SCENE_SET, binding = 0, std140) uniform SceneBlock {
   vec4 storm;      // Scene::storm, rain, banks; w = how bright the lightning is
   vec4 gap;        // where light falls through torn clouds, w = how much
   vec4 flash;      // where the lightning is
+  vec4 under;      // the eye is under water: how much, 0..1, how high that water stands, how far one sees in it
 } s;
 // Drawing what a mirror shows, not what the eye sees.
 layout(constant_id = 0) const bool kMirrored = false;
@@ -83,6 +84,7 @@ layout(constant_id = 2) const int kLeft = 0;
 #define AIRY ((kLeft & 4) != 0 ? vec4(0.0) : s.airy)
 #define STORM ((kLeft & 1) != 0 ? vec4(0.0) : s.storm)
 #define GAP ((kLeft & 1) != 0 ? vec4(0.0) : s.gap)
+#define UNDER (kMirrored || (kLeft & 1) != 0 ? vec4(0.0) : s.under)
 #define SPOTLESS ((kLeft & 8) != 0)
 layout(set = SCENE_SET, binding = 1) uniform sampler2DArrayShadow uShadow;
 layout(set = SCENE_SET, binding = 2) uniform sampler2D uGround;
@@ -267,6 +269,18 @@ float arrives(int c, vec3 w, vec3 n) {
   for (int k = -1; k <= 1; k += 2) sum += texture(uShadow, vec4(uv + vec2(k, 0) * step_, float(c), z)) + texture(uShadow, vec4(uv + vec2(0, k) * step_, float(c), z));
   return sum / 9.0;
 }
+// Waves gather the sunlight into bright threads that wander over whatever lies
+// below them, softer the deeper it lies (Scene::under).
+float gathered(vec3 w) {
+  float low = UNDER.y - w.y;
+  if (UNDER.x <= 0.0 || low <= 0.0) return 1.0;
+  vec2 q = w.xz + s.sunDir.xz / max(s.sunDir.y, 0.35) * low * 0.75, flow = s.eye.w * vec2(0.16, 0.11);
+  vec2 bent = q + (vec2(patchy(q * 0.5 + flow), patchy(q * 0.5 + 9.0 - flow)) - 0.5) * 1.6;
+  float a = 1.0 - abs(patchy(bent * 0.85 + flow * 1.7) * 2.0 - 1.0), b = 1.0 - abs(patchy(bent * 1.15 + 23.0 - flow * 1.3) * 2.0 - 1.0);
+  float thread = pow(clamp(min(a, b) * 1.12, 0.0, 1.0), 7.0);
+  float sharp = smoothstep(0.0, 0.5, low) * exp(-low * 0.10);
+  return mix(1.0, (0.62 + 2.6 * thread * sharp) * exp(-low * 0.05), UNDER.x);
+}
 float sunlight(vec3 w, vec3 n) {
   float dist = distance(w, s.eye.xyz);
   int c = dist < s.cascade.x ? 0 : dist < s.cascade.y ? 1 : 2;
@@ -277,7 +291,7 @@ float sunlight(vec3 w, vec3 n) {
       vec2 at = abs((s.shadow[c] * vec4(w, 1.0)).xy);
       if (max(at.x, at.y) < 0.97) break;
     }
-  if (dist > s.cascade.z || c > 2) return clouded(w);
+  if (dist > s.cascade.z || c > 2) return clouded(w) * gathered(w);
   float lit = arrives(c, w, n);
   // From one map to the next without a line, which would run ahead of whoever
   // walks: the coarser one begins well before the finer one ends.
@@ -288,7 +302,7 @@ float sunlight(vec3 w, vec3 n) {
   }
 #endif
   if (lit <= 0.0 && dist < s.cascade.z * 0.85) return 0.0;
-  return mix(lit, 1.0, smoothstep(s.cascade.z * 0.85, s.cascade.z, dist)) * clouded(w);
+  return mix(lit, 1.0, smoothstep(s.cascade.z * 0.85, s.cascade.z, dist)) * clouded(w) * gathered(w);
 }
 
 // Light and air shared by everything: a soft two-tone sun (a painted look,
@@ -491,12 +505,30 @@ vec3 aired(vec3 c, vec3 w, vec3 dir, float dist, vec3 low) {
   c = mix(c, low * vec3(0.86, 0.86, 0.96) + glow, a);
   return mix(c, low * 1.02 + glow * 1.3, b);
 }
+// Under water (Scene::under): it takes the red out first and swallows what is
+// far, bright towards the surface and dark towards the deep, with the sun
+// coming down in shafts.
+vec3 drowned(vec3 c, vec3 dir, float dist) {
+  float low = max(UNDER.y - s.eye.y, 0.0), way = dir.y > 0.0 ? min(dist, low / max(dir.y, 0.0005)) : dist;
+  vec3 hue = s.deep.w > 0.0 ? mix(vec3(0.05, 0.36, 0.38), s.deep.rgb / max(max(s.deep.r, max(s.deep.g, s.deep.b)), 0.01) * 0.40, 0.6 * s.deep.w) : vec3(0.05, 0.36, 0.38);
+  float day = mix(0.13, 1.0, s.world.z) * (1.0 - 0.45 * s.sunColor.w);
+  vec3 body = hue * day * mix(0.22, 1.0, smoothstep(-0.7, 0.9, dir.y)) * exp(-low * 0.05);
+  // Shafts: threads of light on the wall round the way the sun comes from.
+  vec3 sun = normalize(vec3(s.sunDir.x * 0.75, max(s.sunDir.y, 0.25), s.sunDir.z * 0.75)), side = normalize(cross(sun, vec3(0.31, 0.17, 0.93))), other = cross(sun, side);
+  float to = dot(dir, sun), round = atan(dot(dir, side), dot(dir, other)), t = s.eye.w * 0.25;
+  float ray = patchy(vec2(sin(round) * 5.0 + t, cos(round) * 5.0 - t * 0.6)) * 0.6 + patchy(vec2(sin(round) * 11.0 - t, cos(round) * 11.0 + 30.0)) * 0.4;
+  body += s.sunColor.rgb * vec3(0.10, 0.20, 0.17) * day * (0.10 + 1.5 * smoothstep(0.48, 0.80, ray)) * pow(clamp(to * 0.5 + 0.5, 0.0, 1.0), 5.0) * exp(-low * 0.06) * (1.0 - exp(-way * 0.09));
+  float clear = max(UNDER.z, 1.0);
+  vec3 left = exp(-way * vec3(4.6, 2.5, 2.2) / clear);
+  return mix(c, c * left + body * (1.0 - left), UNDER.x);
+}
 // Air between the eye and a thing: it takes the red out first, so far hills
 // turn blue, and glows towards the sun. A thin mist lies in the low places.
 vec3 air(vec3 c, vec3 w) {
   vec3 d = w - s.eye.xyz;
   float dist = length(d), clouds = s.sunColor.w;
   vec3 dir = d / max(dist, 0.001);
+  if (UNDER.x >= 1.0) return drowned(c, dir, dist);
   vec3 left = exp(-dist * vec3(0.00062, 0.00078, 0.00100) * (1.0 + 1.6 * clouds) * (1.0 - 0.60 * NATURAL.x));
   vec3 low = sky(normalize(vec3(dir.x, 0.04, dir.z)));
   vec3 blue = mix(low, s.skyTop.rgb * 0.95 + low * 0.16, 0.80 * (1.0 - clouds) * s.world.z);
@@ -510,5 +542,6 @@ vec3 air(vec3 c, vec3 w) {
     c = mix(c, s.skyHorizon.rgb * 0.95, 0.55 * STORM.y * smoothstep(60.0, 900.0, dist));
     c += s.cloudColor.rgb * 0.85 * shafts(dir) * smoothstep(120.0, 700.0, dist);
   }
-  return s.skyHorizon.w > 0.0 ? mix(c, fogColour(dir), banked(fog(dist, d.y), dir, dist)) : c;
+  if (s.skyHorizon.w > 0.0) c = mix(c, fogColour(dir), banked(fog(dist, d.y), dir, dist));
+  return UNDER.x > 0.0 ? drowned(c, dir, dist) : c;
 }

@@ -442,6 +442,12 @@ struct Scene {
   /** Lightning lights the clouds from inside there (a direction from the eye,
    * and how bright, 0..1), and the land a little. */
   float flash[4] = {0, 0.3F, -1, 0};
+  /** The eye is under water, 0..1 (0 = not, and then free of cost), and how
+   * high that water stands there. It swallows what is far, red first, light
+   * comes down in shafts and wanders in threads over the ground, and the
+   * surface is seen from below. clearness = metres until hardly anything is
+   * left to be seen. */
+  float under = 0.0F, surface = 0.0F, clearness = 26.0F;
   /** Says whether land or a wall stands in the water at x, z: rings turn back
    * there instead of running through. Asked once for every spot that comes
    * near the player while the water moves, so what moves by itself doesn't

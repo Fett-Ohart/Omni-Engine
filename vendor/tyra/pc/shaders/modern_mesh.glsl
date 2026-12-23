@@ -430,6 +430,19 @@ void main() {
       }
     }
     n = normalize(vec3((h0 - hx) / e * fade - ring.x, 1.0, (h0 - hz) / e * fade - ring.y));
+    if (UNDER.x > 0.0 && s.eye.y < vWorld.y) {
+      // From below: straight up one looks out through it, as through a round
+      // window that the waves bend; further off it is a mirror for the deep.
+      vec3 up = -view, m_ = normalize(vec3(n.x * 2.2, n.y, n.z * 2.2)), out_ = refract(up, -m_, 1.33);
+      float window = dot(out_, out_) > 0.0 ? smoothstep(0.0, 0.22, dot(out_, m_)) : 0.0;
+      vec3 glass = sky(normalize(vec3(out_.x, max(out_.y, 0.03), out_.z) + vec3(0.0, 0.0001, 0.0))) * vec3(0.72, 0.95, 0.95);
+      glass += s.sunColor.rgb * pow(max(dot(normalize(out_ + vec3(0.0, 0.0001, 0.0)), s.sunDir.xyz), 0.0), 90.0) * 2.2 * (1.0 - s.sunColor.w);
+      vec3 mirror = vec3(0.035, 0.26, 0.28) * mix(0.12, 0.75, s.world.z) * (0.75 + 0.9 * clamp(length(n.xz) * 3.0, 0.0, 1.0));
+      if (s.deep.w > 0.0) mirror = mix(mirror, s.deep.rgb * mix(0.10, 1.2, s.world.z), 0.6 * s.deep.w);
+      float solid = mix(1.0, 0.42, window) * UNDER.x;
+      outColor = vec4(air(mix(mirror, glass, window), vWorld) * solid, solid);
+      return;
+    }
     float depth = open > 0.0 ? max(seaDeep(q) + vWorld.y - s.sunDir.w, 0.0) : max(vWorld.y - ground(vWorld.xz).x, 0.0);
     // Past the ground picture the mesh says how deep it is.
     vec2 off = abs(vWorld.xz - s.player.xz);
@@ -791,6 +804,8 @@ void main() {
   if (m.rough < 0.85) mirrorSpread = 2.0 * max(length(dFdx(n)), length(dFdy(n)));
   // Alpha: may be given an outline (modern_tone.frag).
   outColor = vec4(air(shade(albedo, n, vWorld, shadow, m) + glow, vWorld) + through(glow, vWorld), MATERIAL == 0 && celNow > 0.6 ? 1.0 : 0.0);
-  if ((MATERIAL == 0 || MATERIAL == 10) && FINE(p.tint)) outColor.a = kHairy; else
+  if ((MATERIAL == 0 || MATERIAL == 10) && FINE(p.tint)) outColor.a = kHairy;
+  else if (UNDER.x > 0.0) outColor.a *= exp(-distance(vWorld, s.eye.xyz) * 6.0 / max(UNDER.z, 1.0) * UNDER.x);  // no outlines round what is lost in the water
+  else
   if (s.skyHorizon.w > 0.0) outColor.a *= 1.0 - 0.5 * fog(distance(vWorld, s.eye.xyz), vWorld.y - s.eye.y);
 }
