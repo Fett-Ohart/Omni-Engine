@@ -210,7 +210,7 @@ struct SceneBlock {
       moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4], around[4], paint[4], waterAt[4],
       hulls[4], hull[32][4];  // eight to a boat: M::Hull
   float other[4], veins[4], odd[4], ring[4], deep[4], glow[4], charge[4], leaves[3][4], mid[4], sand[4];  // Scene::other
-  float natural[4], airy[4];
+  float natural[4], airy[4], storm[4], gap[4], flash[4];
 };
 struct Push {
   int skin, cascade, material;
@@ -2803,6 +2803,15 @@ void render(const Scene& sc) {
     const float full = std::clamp(first.full, 0.0F, 1.0F), up = sc.moons.empty() ? 1.0F : std::clamp(disc.y / 0.12F + 0.5F, 0.0F, 1.0F);
     for (int c = 0; c < 3; c++) now.light[c] *= first.light * full * full * up * first.color[c] / kOne[0].color[c];
   }
+  // Torn storm clouds: a dark ceiling, brighter only where it lets light in.
+  // Lightning lifts it all for a moment.
+  if (const float torn = to01(sc.storm), flash = to01(sc.flash[3]); torn > 0 || flash > 0) {
+    constexpr float kFlash[3] = {0.30F, 0.38F, 0.60F};
+    for (int c = 0; c < 3; c++) {
+      now.top[c] = now.top[c] * (1 - 0.62F * torn) + kFlash[c] * 0.5F * flash, now.horizon[c] = now.horizon[c] * (1 - 0.42F * torn) + kFlash[c] * 0.4F * flash;
+      now.cloud[c] *= 1 - 0.15F * torn, now.light[c] *= 1 - 0.35F * torn, b.mid[c] *= 1 - torn;
+    }
+  }
   // Starlight has no direction: it lifts the shade and the sky itself.
   const float starry = std::clamp(sc.starlight, 0.0F, 1.0F) * now.stars;
   b.night[0] = starry, b.night[1] = 1 + 4.5F * starry + 5 * std::clamp(sc.paleNight, 0.0F, 1.0F), b.night[2] = std::clamp(sc.meadow, 0.0F, 1.0F);
@@ -2962,6 +2971,15 @@ void render(const Scene& sc) {
     std::sort(near.begin(), near.end());
     const size_t many = std::min<size_t>(near.size(), 4);
     set4(b.natural, std::clamp(sc.natural, 0.0F, 1.0F), sc.grassTone[0], sc.grassTone[1], sc.grassTone[2]);
+    {
+      const auto part = [](float v) { return std::clamp(v, 0.0F, 1.0F); };
+      const float torn = part(sc.storm) * now.day, wide = std::hypot(sc.gap[0], sc.gap[1]);
+      set4(b.storm, part(sc.storm), part(sc.rain), part(sc.banks), part(sc.flash[3]));
+      const V3 to = unit(wide > 0.01F ? V3{sc.gap[0] / wide, 0.24F, sc.gap[1] / wide} : V3{b.sunDir[0], 0.24F * std::max(0.1F, std::hypot(b.sunDir[0], b.sunDir[2])), b.sunDir[2]});
+      set4(b.gap, to.x, to.y, to.z, torn);
+      const V3 at = unit({sc.flash[0], sc.flash[1] + 1e-4F, sc.flash[2]});
+      set4(b.flash, at.x, at.y, at.z, 0);
+    }
     set4(b.airy, sc.natural > 0 ? std::clamp(sc.airy, 0.0F, 5.0F) : 0, 0, 0, 0);
     set4(b.hulls, static_cast<float>(many), std::clamp(sc.mud, 0.0F, 1.0F), std::clamp(sc.parched, 0.0F, 1.0F), 0);
     for (size_t k = 0; k < many; k++) {
