@@ -499,7 +499,7 @@ void main() {
 #ifdef HAIR
   // Grey and brown hairs are banded: a pale ring under a dark tip. White and black ones aren't.
   if (FINE(p.tint)) {
-    float light = dot(albedo, kGrey) / max(mix(0.36, 1.0, pow(hair.x, 0.8)), 0.1), much = smoothstep(0.012, 0.05, light) * (1.0 - smoothstep(0.30, 0.55, light)) * smoothstep(0.05, 0.16, vHair.z);
+    float light = dot(albedo, vec3(0.30, 0.59, 0.11)) / max(mix(0.36, 1.0, pow(hair.x, 0.8)), 0.1), much = smoothstep(0.012, 0.05, light) * (1.0 - smoothstep(0.30, 0.55, light)) * smoothstep(0.05, 0.16, vHair.z);
     float ring = smoothstep(0.35, 0.55, strand) * (1.0 - smoothstep(0.70, 0.84, strand)), tip = smoothstep(0.74, 0.92, strand) * step(0.35, fract(hair.y * 5.0 + 0.3));
     albedo *= mix(vec3(1.0), mix(mix(vec3(0.92), vec3(1.62, 1.50, 1.30), ring), vec3(0.38, 0.36, 0.36), tip), much);
   }
