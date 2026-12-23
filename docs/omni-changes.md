@@ -130,6 +130,8 @@ that only touch the PS2 side are offered back upstream.
 | 120 | Modern path: snow on somebody, the fourth number of the dirt per joint (`vRest.z` in `modern_mesh.vert`, the skin's part of `modern_mesh.glsl`) | PC target |
 | 113 | 2.35.0: the Xbox 360 target, early (Xenia only): `vendor/tyra/xbox360` (xsdk), `tools/xbox360`, *Build > Build for Xbox 360* and `--build-xbox360`. It builds the PS3's Modern look for its own chip (`#ifdef TYRA_XBOX360`, `XBOX360` in the shaders) | Xbox 360 target (PS2 machine code the same) |
 | 124 | 2.36.0: what 116, 118, 120 and 122 brought, and: `Scene::airy` (haze, mist on low land), a picture drawn smaller is read no further than its last dot (`lastOf()` in `modern_tone.frag`), and *Use from the body* on a third-person Player (`useFromBodyCode()` in `templates.cpp`; off generates the same code as before) | PC target, Editor (generated games, only when switched on) |
+| 121 | 2.36.1: Xbox 360: many copies of a thing with one order, grass and joints on the other processors, no dark picture with `Scene::adjust`; also on PS3: only land that changed grows anew | Xbox 360 target |
+| 127 | 2.36.2: Modern path on PS3: far trees in one go (`drawStands`, `ps3_m_stands`), room for grass rounded up to what an SPU writes, a table top is no stand-in, much let go of at once is freed at once, `TYRA_PS3_MEMORY=1`. For PC and Xbox 360 too: letters lie on the smallest page that holds them (`fontPage` in `pc_modern_screen.hpp`), same picture | PS3 target, Modern path |
 | 125 | Modern path: a veil of mist or loose snow (`Card::Wisp` in `modern_mesh.glsl`), and grass that bends over in a storm and keeps its length (`modern_grass.vert`); the PS3 skips the veil | PC target |
 
 ## Platform rule

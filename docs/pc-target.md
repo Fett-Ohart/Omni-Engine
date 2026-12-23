@@ -387,10 +387,13 @@ validation layers.
   instance from `card()` for each, the furthest first. Smoke is lit like
   everything else; `shining` ones only add their light. Four kinds needn't face
   the camera: a paw print and a ring on water lie flat, leaves and wings turn
-  any way (`Card::Print`, `Ripple`, `Leaf`, `Wing`). `Card::Wisp` is a veil of
-  mist or loose snow: a long card with `right` along the wind and `up` across
-  it, turned to the camera by whoever places it; its threads flow by themselves.
-  The PS3 leaves it out.
+  any way (`Card::Print`, `Ripple`, `Leaf`, `Wing`). `Card::Sheet` plays a moving picture out
+  of the Draw's texture (its frames in rows, `frame` with a fraction fades one
+  into the next), as light or lit like smoke, and `recoloured` gives fire another
+  colour; `Card::Beam` is a line of light for lightning.
+  `Card::Wisp` is a veil of mist or loose snow: a long card with `right` along the
+  wind and `up` across it, turned to the camera by whoever places it; its
+  threads flow by themselves. The PS3 leaves these three out.
 - **Land that loads as you go.** `Material::Land` meshes read a ground picture
   that rolls with the player (`setGroundRolling`, `updateGround`), and meshes
   can come and go (`freeMesh`, `freeInstances`) without a pause.

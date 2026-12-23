@@ -24,7 +24,7 @@ namespace Modern {
 
 class HidePicture {
  public:
-#ifdef TYRA_PS3
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
   // Smaller there, and asked from the next level on: an SPU has room for that.
   static constexpr int kW = 160, kH = 90;
   static constexpr size_t kFirst = 1;
@@ -80,6 +80,9 @@ class HidePicture {
   // Whether a box (its middle, half its size) is wholly behind the picture.
   bool hides(const float centre[3], const float half[3], const float rows[12]) const {
     float x0 = 1e30F, x1 = -1e30F, y0 = 1e30F, y1 = -1e30F, close = 1e30F;
+#ifdef __ALTIVEC__  // the consoles' processors: all eight corners at once
+    if (!corners(centre, half, rows, x0, x1, y0, y1, close)) return false;
+#else
     for (int k = 0; k < 8; k++) {
       const float at[3] = {centre[0] + (k & 1 ? half[0] : -half[0]), centre[1] + (k & 2 ? half[1] : -half[1]), centre[2] + (k & 4 ? half[2] : -half[2])};
       const Point p = project(rows, at);
@@ -87,6 +90,7 @@ class HidePicture {
       const float x = p.x / p.w, y = p.y / p.w;
       x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y), close = std::min(close, p.w);
     }
+#endif
     if (x1 <= 0 || y1 <= 0 || x0 >= kW || y0 >= kH) return false;  // beside the view: not ours to say
     // One dot more on every side: the picture only knows the middle of a dot.
     int l = std::max(static_cast<int>(std::floor(x0 - 1)), 0), r = std::min(static_cast<int>(std::floor(std::min(x1, 1e6F) + 1)), kW - 1);
@@ -121,6 +125,35 @@ class HidePicture {
     const float cx = m[0] * x + m[4] * y + m[8] * z + m[12], cy = m[1] * x + m[5] * y + m[9] * z + m[13], cw = m[3] * x + m[7] * y + m[11] * z + m[15];
     return {(cx + cw) * 0.5F * kW, (cw - cy) * 0.5F * kH, cw};
   }
+
+#ifdef __ALTIVEC__
+  typedef float Four __attribute__((vector_size(16)));
+  static Four all(float v) { return Four{v, v, v, v}; }
+  // False: not all of it is in front.
+  bool corners(const float centre[3], const float half[3], const float r[12], float& x0, float& x1, float& y0, float& y1, float& close) const {
+    // The thing's own matrix and the view's in one, column by column: x, y, -, w.
+    const auto column = [this](int k) { return Four{m[k * 4], m[k * 4 + 1], 0, m[k * 4 + 3]}; };
+    const Four mx = column(0), my = column(1), mz = column(2);
+    const auto way = [&](int k) { return mx * all(r[k]) + my * all(r[4 + k]) + mz * all(r[8 + k]); };
+    const Four wx = way(0), wy = way(1), wz = way(2);
+    const Four c = wx * all(centre[0]) + wy * all(centre[1]) + wz * all(centre[2]) + way(3) + column(3);
+    const Four a = wx * all(half[0]), b = wy * all(half[1]), d = wz * all(half[2]);
+    const Four lo = c - a, hi = c + a, bd = b + d, be = b - d;
+    const Four p[8] = {lo - bd, hi - bd, lo - be, hi - be, lo + be, hi + be, lo + bd, hi + bd};
+    Four least = all(1e30F), most = all(-1e30F), front = all(1e30F);
+    typedef int Picks __attribute__((vector_size(16)));
+    for (int k = 0; k < 8; k++) {
+      const Four w = __builtin_shuffle(p[k], Picks{3, 3, 3, 3}), first = __builtin_altivec_vrefp(w);
+      const Four at = p[k] * (first * (all(2) - w * first));
+      least = __builtin_altivec_vminfp(least, at), most = __builtin_altivec_vmaxfp(most, at), front = __builtin_altivec_vminfp(front, w);
+    }
+    alignas(16) float l[4], h[4], f[4];
+    *reinterpret_cast<Four*>(l) = least, *reinterpret_cast<Four*>(h) = most, *reinterpret_cast<Four*>(f) = front;
+    if (!(f[0] >= kNear)) return false;
+    x0 = (l[0] + 1) * 0.5F * kW, x1 = (h[0] + 1) * 0.5F * kW, y0 = (1 - h[1]) * 0.5F * kH, y1 = (1 - l[1]) * 0.5F * kH, close = f[0];
+    return true;
+  }
+#endif
 
   void triangle(const Point& a, const Point& b, const Point& c) {
     if (a.w < kNear && b.w < kNear && c.w < kNear) return;

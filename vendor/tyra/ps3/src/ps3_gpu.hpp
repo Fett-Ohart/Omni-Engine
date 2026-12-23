@@ -83,7 +83,15 @@ inline u32 locationOf(u32 offset) {
 inline const char* volatile doingNow = "";
 /** Megabytes given out by room() and makeTexture() from each, and how much main
  * memory is held for it. */
+/** How many bytes a piece from room() has; 0: it isn't one. */
+u32 roomBytes(const void* p);
 void roomUsed(float* card, float* main, float* held = nullptr);
+
+#ifdef TYRA_XBOX360
+/** The bound mesh `many` times with one order; attributes bound with `each` 1
+ * move on from one to the next. At most 65532 corners. */
+bool drawMany(u32 indexOffset, u32 count, bool wide, u32 many);
+#endif
 
 /** A vertex + fragment program pair (rsx-cgc's .vpo and .fpo, linked in). */
 struct Program {

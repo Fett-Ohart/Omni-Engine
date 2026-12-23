@@ -100,7 +100,7 @@ void drawHaze(const Scene& sc, const Eye& eye, const float* low, const float* hi
       const V3 at{r[3], r[7], r[11]}, view = unit(sub(eye.at, at));
       const float opacity = r[2], which = r[6], size = std::sqrt(r[0] * r[0] + r[4] * r[4] + r[8] * r[8] + r[1] * r[1] + r[5] * r[5] + r[9] * r[9]);
       if (opacity < 0.002F || (eye.cull && !within(eye.sides, at, size))) continue;
-      if (which >= 9) continue;  // Wisp: not here yet
+      if (which >= 9) continue;  // Sheet, Beam and Wisp: not here yet
       const int look = std::clamp(static_cast<int>(which), 0, 8);
       const float seed = (which - std::floor(which)) * 40;
       const bool shining = look < 5 && r[10] > 0.5F;

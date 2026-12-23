@@ -11,10 +11,14 @@
 
 #include "x360_modern_shaders.h"
 
-#define PROGRAM(name, built)                                              \
-  extern "C" const TyraX360::ModernProgram name = {                       \
-      built##_container, sizeof(built##_container),                       \
-      [] { xsdk_built_shader_set_literals(&built); }};
+template <const XsdkBuiltShader& built>
+static void tellLiterals(void (*tell)(uint32_t at, const float* four)) {
+  for (uint32_t k = 0; k < built.literal_count; k++) tell(built.literals[k].reg, built.literals[k].values);
+}
+
+#define PROGRAM(name, built)                                 \
+  extern "C" const TyraX360::ModernProgram name = {          \
+      built##_container, sizeof(built##_container), tellLiterals<built>};
 #define VERTEX(name) PROGRAM(name##_vpo, name##_vs_hlsl)
 #define PIXEL(name) PROGRAM(name##_fpo, name##_ps_hlsl)
 #include "x360_modern_list.h"
