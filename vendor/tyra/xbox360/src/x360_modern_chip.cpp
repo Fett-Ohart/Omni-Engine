@@ -27,6 +27,7 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "omni_spu.h"
@@ -73,6 +74,7 @@ struct Piece {
 std::vector<std::unique_ptr<Block>> blocks;
 std::map<u32, Piece> pieces;  // by address
 std::mutex roomLock;
+std::unordered_set<u32> drawnInto;  // pieces that are pictures the chip fills
 bool fresh = false;  // some was given out: the chip may remember what was there
 u32 usedRoom = 0;
 
@@ -129,7 +131,7 @@ struct Pixel {
   std::vector<std::unique_ptr<Named>> names;
 };
 struct Values {
-  std::vector<std::array<float, 4>> own;
+  std::vector<std::pair<u32, std::array<float, 4>>> own;  // by register
 };
 struct Variant {
   XsdkShader shader;
@@ -172,13 +174,41 @@ const rsxProgramConst* named(P& p, const char* name) {
   return named(p, name);
 }
 
+// ------------------------------------------------ the numbers programs are told
+
+/** Only what differs from what the chip holds goes out, in groups of four
+ * registers as it takes them: most of what one draw is told, the last one was
+ * told too. */
+struct Told {
+  float now[256][4];
+  u64 known[4], fresh;  // a bit for each register, for each group
+  void set(u32 first, const float* from, u32 many) {
+    for (u32 r = first; r < first + many; r++, from += 4) {
+      const u64 bit = 1ULL << (r & 63);
+      if ((known[r >> 6] & bit) && !std::memcmp(now[r], from, 16)) continue;
+      known[r >> 6] |= bit, fresh |= 1ULL << (r >> 2);
+      std::memcpy(now[r], from, 16);
+    }
+  }
+  void send(void (*to)(uint32_t, const float*, uint32_t)) {
+    while (fresh) {
+      const u32 from = static_cast<u32>(__builtin_ctzll(fresh));
+      u32 many = 0;
+      for (; from + many < 64 && (fresh >> (from + many) & 1); many++) fresh &= ~(1ULL << (from + many));
+      to(from * 4, now[from * 4], many * 4);
+    }
+  }
+  void forget() { std::memset(known, 0, sizeof(known)); }
+};
+alignas(16) Told vertexTold, pixelTold;
+
 // --------------------------------------------------- the chip's state to draw
 
 struct Attribute {
   u32 offset = 0, stride = 0, size = 0, type = 0;
   u16 each = 0;
 };
-constexpr int kAttributes = 6;
+constexpr int kAttributes = 8;
 struct Bound {
   XsdkTexture texture;
   int sampler = 0;
@@ -214,6 +244,7 @@ u32 standardAt = 0;  // what a program reads of an input nobody gives it
 
 void anew() {
   now.programs = now.numbers = now.streams = now.sent = false;
+  vertexTold.forget(), pixelTold.forget();
   for (Bound& b : now.bound) b.sent = false;
 }
 
@@ -267,7 +298,7 @@ void copyOut() {
 // ---------------------------------------------------------------------- draws
 
 XsdkVertexElement elementOf(int k, const Attribute& a, u32 stream, u32 offset) {
-  static const u32 usage[kAttributes][2] = {{XSDK_USAGE_POSITION, 0}, {XSDK_USAGE_NORMAL, 0}, {XSDK_USAGE_COLOR, 0}, {XSDK_USAGE_TEXCOORD, 0}, {XSDK_USAGE_TEXCOORD, 1}, {XSDK_USAGE_TEXCOORD, 2}};
+  static const u32 usage[kAttributes][2] = {{XSDK_USAGE_POSITION, 0}, {XSDK_USAGE_NORMAL, 0}, {XSDK_USAGE_COLOR, 0}, {XSDK_USAGE_TEXCOORD, 0}, {XSDK_USAGE_TEXCOORD, 1}, {XSDK_USAGE_TEXCOORD, 2}, {XSDK_USAGE_TEXCOORD, 3}, {XSDK_USAGE_TEXCOORD, 4}};
   XsdkVertexElement e;
   std::memset(&e, 0, sizeof(e));
   e.usage = usage[k][0], e.usage_index = usage[k][1];
@@ -345,14 +376,16 @@ bool ready(u32 from) {
   if (!now.programs) {
     TyraX360::forgetProgram();
     xsdk_gpu_set_shaders(&now.variant->shader, &now.pixel->shader);
-    now.vertex->built->literals();
+    now.vertex->built->literals([](uint32_t at, const float* four) { vertexTold.set(at, four, 1); });
     now.programs = true, now.numbers = false;
   }
   if (!now.numbers) {
-    if (now.values && !now.values->own.empty()) xsdk_gpu_set_pixel_constants(0, now.values->own[0].data(), now.values->own.size());
-    now.pixel->built->literals();
+    if (now.values)
+      for (const auto& v : now.values->own) pixelTold.set(v.first, v.second.data(), 1);
+    now.pixel->built->literals([](uint32_t at, const float* four) { pixelTold.set(at, four, 1); });
     now.numbers = true;
   }
+  vertexTold.send(xsdk_gpu_set_vertex_constants), pixelTold.send(xsdk_gpu_set_pixel_constants);
   if (!now.sent) {
     now.sent = true;
     XsdkDepthStencil d;
@@ -437,6 +470,34 @@ const XsdkRepeatedIndices* repeated(u32 offset, u32 corners) {
   return &r;
 }
 
+// The same for a whole mesh (drawMany), by where its own list lies. As many
+// copies as go into a small piece of memory; one is the list itself.
+struct Copies {
+  XsdkRepeatedIndices list;
+  void* memory = nullptr;
+};
+std::unordered_map<u32, Copies> copies;
+std::mutex copiesLock;
+const XsdkRepeatedIndices& copiesOf(u32 offset, u32 count, bool wide) {
+  constexpr u32 kMost = 24000;  // corners in all copies together
+  const std::lock_guard<std::mutex> only(copiesLock);
+  const auto it = copies.find(offset);
+  if (it != copies.end()) return it->second.list;
+  Copies& c = copies[offset];
+  u32 start = 0, most = 0, step = 1, at = 0;
+  const Piece* p = pieceAt(offset, &start);
+  const volatile void* from = p->memory + (offset - start);
+  std::vector<uint32_t> order(count);
+  for (u32 k = 0; k < count; k++) most = std::max<u32>(most, order[k] = wide ? static_cast<const volatile u32*>(from)[k] : static_cast<const volatile u16*>(from)[k]);
+  while (step <= most) step *= 2;
+  const u32 many = std::min({kMost / count, 65536 / step, 256U});
+  if (many > 1 && (c.memory = room(xsdk_gpu_repeated_index_bytes(order.data(), count, many), &at)))
+    xsdk_gpu_repeat_indices(&c.list, static_cast<volatile uint32_t*>(c.memory), order.data(), count, many), xsdk_gpu_invalidate(at, xsdk_gpu_repeated_index_bytes(order.data(), count, many));
+  else
+    c.list.address = offset, c.list.index_count = count, c.list.step = step, c.list.copies = 1, c.list.indices_32_bit = wide;
+  return c.list;
+}
+
 }  // namespace
 
 // --------------------------------------------------------------- ps3_gpu.hpp
@@ -486,6 +547,7 @@ void setSurface(const Surface& s) {
     if (!drewFrame) TyraX360::clearSurface(0, 0, 0, 255, true, true, 0xFF);
   } else {
     place = Place::Sheet;
+    drawnInto.insert(s.colorOffset);
     leaveInto = pictureAt(s.colorOffset, static_cast<int>(s.colorPitch / (s.wide ? 8 : 4)), rows8(s.height), static_cast<int>(s.colorPitch / (s.wide ? 8 : 4)), s.wide ? XSDK_FORMAT_R16G16B16A16F : XSDK_FORMAT_A8R8G8B8);
     TyraX360::Surface t;
     t.width = static_cast<int>(leaveInto.pitch), t.height = rows8(s.height);
@@ -579,13 +641,20 @@ void* room(u32 bytes, u32* offset, bool) {
   return memory;
 }
 void freeRoom(void* memory) {
-  const std::lock_guard<std::mutex> only(roomLock);
   const u32 address = static_cast<u32>(xsdk_gpu_address(static_cast<uint32_t*>(memory)));
+  void* also = nullptr;
+  {
+    const std::lock_guard<std::mutex> only(copiesLock);
+    const auto it = copies.find(address);
+    if (it != copies.end()) also = it->second.memory, copies.erase(it);
+  }
+  if (also) freeRoom(also);
+  const std::lock_guard<std::mutex> only(roomLock);
   const auto it = pieces.find(address);
   if (it == pieces.end()) return;
   Block& b = *it->second.block;
   const u32 bytes = it->second.size;
-  pieces.erase(it);
+  pieces.erase(it), drawnInto.erase(address);
   usedRoom -= bytes;
   auto at = b.open.emplace(address, bytes).first;
   const auto next = std::next(at);
@@ -696,6 +765,7 @@ void freeTexture(TextureImage& t) {
 
 void bindTexture(int unit, const TextureImage& t, bool clampS, bool clampT, bool nearest) {
   Bound& b = now.bound[unit];
+  const Bound before = b;
   b.there = true, b.sent = false;
   if (t.compare) nearest = true;  // the programs compare by themselves
   b.sampler = (clampS ? 1 : 0) | (clampT ? 2 : 0) | (nearest ? 4 : 0) | (t.levels > 1 ? 8 : 0);
@@ -706,33 +776,22 @@ void bindTexture(int unit, const TextureImage& t, bool clampS, bool clampT, bool
     b.texture = pictureAt(t.offset, t.width, t.height, t.width, XSDK_FORMAT_D24S8);
   } else if (t.linear) {
     const bool wide = t.format == GCM_TEXTURE_FORMAT_W16_Z16_Y16_X16_FLOAT;
-    // The land's picture is the only one the processor writes row by row.
-    const bool rows = wide && t.width == t.height && t.pitch == static_cast<u32>(t.width) * 8;
+    // What the processor writes itself (the land's picture) lies row by row.
+    const bool rows = !drawnInto.count(t.offset);
     b.texture = pictureAt(t.offset, t.width, t.height, static_cast<int>(t.pitch / (wide ? 8 : 4)), wide ? XSDK_FORMAT_R16G16B16A16F : XSDK_FORMAT_A8R8G8B8, !rows);
   } else {
     const auto it = made.find(t.offset);
     b.there = it != made.end();
     if (b.there) b.texture = it->second;
   }
+  b.sent = before.sent && b.there == before.there && b.sampler == before.sampler && !std::memcmp(&b.texture, &before.texture, sizeof(b.texture));
 }
 
-// ----------------------------------------------- ps3_spu.hpp: no SPUs here yet
-
-namespace Spu {
-int count() { return 0; }
-bool takes(Kind) { return false; }
-Batch::Batch() : line(nullptr) {}
-Batch::~Batch() {}
-bool Batch::done() const { return true; }
-Job& blank() {
-  static Job none;
-  return none;
+bool drawMany(u32 indexOffset, u32 count, bool wide, u32 many) {
+  if (count > 65532 || !ready(0) || !now.variant->shader.instanced) return false;
+  xsdk_gpu_draw_indexed_instanced(XSDK_PRIMITIVE_TRIANGLE_LIST, &copiesOf(indexOffset, count, wide), 0, many);
+  return true;
 }
-void post(Kind, Work, Batch&) {}
-void wait(const Batch&) {}
-Report report() { return {}; }
-void tellReport(unsigned) {}
-}  // namespace Spu
 
 }  // namespace TyraPs3
 
@@ -750,7 +809,7 @@ void rsxLoadVertexProgram(gcmContextData*, const rsxVertexProgram* p, const void
   if (now.vertex != v) now.layout = now.programs = false;
   now.vertex = v;
 }
-void rsxLoadVertexProgramParameterBlock(gcmContextData*, u32 at, u32 many, const float* numbers) { xsdk_gpu_set_vertex_constants(at, numbers, many); }
+void rsxLoadVertexProgramParameterBlock(gcmContextData*, u32 at, u32 many, const float* numbers) { vertexTold.set(at, numbers, many); }
 void rsxFragmentProgramGetUCode(const rsxFragmentProgram* p, void** code, u32* size) {
   static u8 nothing[16];
   loaded(pixelPrograms, p);
@@ -759,8 +818,9 @@ void rsxFragmentProgramGetUCode(const rsxFragmentProgram* p, void** code, u32* s
 const rsxProgramConst* rsxFragmentProgramGetConst(const rsxFragmentProgram* p, const char* name) { return named(loaded(pixelPrograms, p), name); }
 void rsxSetFragmentProgramParameter(gcmContextData*, const rsxFragmentProgram*, const rsxProgramConst* c, const float* four, u32 offset, u32) {
   Values& v = values[offset];
-  if (v.own.size() <= c->index) v.own.resize(c->index + 1);
-  std::memcpy(v.own[c->index].data(), four, 16);
+  auto it = std::lower_bound(v.own.begin(), v.own.end(), c->index, [](const auto& a, u32 b) { return a.first < b; });
+  if (it == v.own.end() || it->first != c->index) it = v.own.insert(it, {c->index, {}});
+  std::memcpy(it->second.data(), four, 16);
   if (now.values == &v) now.numbers = false;
 }
 void rsxLoadFragmentProgramLocation(gcmContextData*, const rsxFragmentProgram* p, u32 offset, u32) {

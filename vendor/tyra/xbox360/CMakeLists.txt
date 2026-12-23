@@ -78,10 +78,11 @@ file(WRITE ${SHADER_DIR}/include/x360_shaders.h "#include \"x360_gpu_shaders.h\"
 target_include_directories(x360_gpu PRIVATE ${SHADER_DIR}/include)
 
 # --- the modern look's shaders: the PS3's, turned into the 360's language
-# (docs/xbox360-target.md, "The Modern look") ---
+# (docs/xbox360-target.md, "The Modern look"), and a few of its own ---
 set(PS3_SHADERS ${TYRA_DIR}/ps3/shaders)
 set(FROM_CG ${TYRAX_DIR}/tools/xbox360/shaders_from_cg.py)
-file(GLOB CG_FILES CONFIGURE_DEPENDS ${PS3_SHADERS}/ps3_m_*.vcg ${PS3_SHADERS}/ps3_m_*.fcg)
+file(GLOB CG_FILES CONFIGURE_DEPENDS ${PS3_SHADERS}/ps3_m_*.vcg ${PS3_SHADERS}/ps3_m_*.fcg
+     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/x360_m_*.vcg)
 file(GLOB CG_SHARED CONFIGURE_DEPENDS ${PS3_SHADERS}/*.cgh)
 set(HLSL)
 set(_list "")

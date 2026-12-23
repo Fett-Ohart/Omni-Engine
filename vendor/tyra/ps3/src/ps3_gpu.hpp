@@ -85,6 +85,12 @@ inline const char* volatile doingNow = "";
  * memory is held for it. */
 void roomUsed(float* card, float* main, float* held = nullptr);
 
+#ifdef TYRA_XBOX360
+/** The bound mesh `many` times with one order; attributes bound with `each` 1
+ * move on from one to the next. At most 65532 corners. */
+bool drawMany(u32 indexOffset, u32 count, bool wide, u32 many);
+#endif
+
 /** A vertex + fragment program pair (rsx-cgc's .vpo and .fpo, linked in). */
 struct Program {
   const rsxVertexProgram* vp = nullptr;

@@ -8,6 +8,8 @@
 //           modern_fur.glsl; with SKIN
 //   STAND   a far tree's flat stand-in: turns to whoever looks, or to the sun
 //           (after modern_mesh.vert)
+//   MANY    many of one thing with one order (Xbox 360): where each stands and
+//           its paint come with its corners instead of as constants
 #include "ps3_modern_air.cgh"
 #ifndef LAMPS
 #define LAMPS 0
@@ -24,7 +26,15 @@ void main(float4 aPos : POSITION,
           float4 aJoints : TEXCOORD1, float4 aWeights : TEXCOORD2,
           uniform float4 uJoint[JOINT_ROWS] : C256,
 #endif
-          uniform float4 uRow[3] : C252, uniform float4 uView[4],
+#ifdef MANY
+          float4 aRow0 : TEXCOORD1, float4 aRow1 : TEXCOORD2, float4 aRow2 : TEXCOORD3,
+#ifndef SHADOW
+          float4 uTint : TEXCOORD4,
+#endif
+#else
+          uniform float4 uRow[3] : C252,
+#endif
+          uniform float4 uView[4],
           uniform float4 uWind,  // xz: which way it blows; w: time
 #ifdef FUR
           uniform float4 uFur,  // how far out this layer is, the longest hair, locks a metre, how wet
@@ -35,7 +45,10 @@ void main(float4 aPos : POSITION,
           uniform float4 uSun, uniform float4 uYear,
 #endif
 #ifndef SHADOW
-          uniform float4 uTint : C255, uniform float4 uEye,
+#ifndef MANY
+          uniform float4 uTint : C255,
+#endif
+          uniform float4 uEye,
           uniform float4 uNear[3], uniform float4 uDrift,
           uniform float4 uSun, uniform float4 uSunColor,
           uniform float4 uTop, uniform float4 uHorizon,  // w of uTop: daylight
@@ -56,6 +69,10 @@ void main(float4 aPos : POSITION,
 #endif
           out float4 oPos : POSITION) {
   float4 q = float4(aPos.xyz, 1.0);
+#ifdef MANY
+  float4 uRow[3];
+  uRow[0] = aRow0, uRow[1] = aRow1, uRow[2] = aRow2;
+#endif
 #ifndef SHADOW
   float3 n = aNormal.xyz;
 #ifdef FUR

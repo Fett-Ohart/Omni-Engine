@@ -140,7 +140,7 @@ void drawReflections(const Scene& sc, const Eye& seen, const M4& viewProj, const
     const float wide[4] = {0, 0, tiles[2], tiles[3]};
     tellAll("uTiles", v.water ? tiles : wide);
     // What would be two or three dots of it stays away: a far tree's leaves, a cup.
-    const Eye there{sidesOf(vp), v.eye, sc.detail * 0.6F, sc.cull, nullptr, 0, 2.5F * tanY / static_cast<float>(s.height)};
+    const Eye there{sidesOf(v), v.eye, sc.detail * 0.6F, sc.cull, nullptr, 0, 2.5F * tanY / static_cast<float>(s.height)};
     drawThings(sc, there, false);
     if (sc.mirrorGrass && !v.door) drawGrass(sc, there);
     drawSky(ahead, side, high, tanX, tanY);

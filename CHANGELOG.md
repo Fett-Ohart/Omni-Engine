@@ -8,6 +8,12 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.35.1
+
+- **Xbox 360: far fewer drawing orders.** The Modern look draws many copies of a thing with one order and sends only what changed since the last one. A village picture that took about 11,000 orders takes under 800, and the picture is the same. Grass and people's joints are worked out on the console's other processors. How fast a real console is, is still unknown.
+- **Xbox 360: no more dark, blurry picture** in Modern games whose eyes get used to the dark (`Scene::adjust`), and rings on water are read right.
+- **Xbox 360 and PS3: no more stops when grass burns.** A change to the land lets only the grass in that place grow anew, not all of it.
+
 ## 2.35.0
 
 - **Xbox 360 (early).** Omni builds games for the Xbox 360: *Build > Build for Xbox 360* or `--build-xbox360`, on Linux, with the open-source kit xsdk and nothing of Microsoft's. Tested in the Xenia emulator, not yet on a real console. Editor-made examples run with animation, sound, saved games, split screen and the controller, and most of the Modern look is drawn. Missing for now: any word on speed, music and a second controller (not tried), lamp shadows and what shiny things show around them. The list is in [docs/xbox360-target.md](docs/xbox360-target.md#what-is-missing). Nothing changes for the other systems.

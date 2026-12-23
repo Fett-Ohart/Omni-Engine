@@ -19,6 +19,16 @@ TyraPs3::Spu::Batch& crowdBatch() {
   return b;
 }
 
+#ifdef TYRA_XBOX360
+void poseJob(const TyraPs3::Spu::Job& job) {
+  const auto* const a = job.a;
+  auto* const bodies = reinterpret_cast<Crowd::Doing*>(a[3]);
+  for (u32 b = 0; b < a[5]; b++) {
+    Crowd::live(bodies[b], job.f[6], job.f[7]);
+    Crowd::pose(*reinterpret_cast<const Crowd::Bones*>(a[0]), *reinterpret_cast<const Crowd::Move*>(a[1]), *reinterpret_cast<const Crowd::Move*>(a[2]), bodies[b], reinterpret_cast<CrowdRows*>(a[4])[b]);
+  }
+}
+#endif
 int addCrowd(const Crowd::Bones& bones, const Crowd::Move& one, const Crowd::Move& two, Crowd::Doing* bodies, int many, float dt, float faster) {
   namespace Spu = TyraPs3::Spu;
   u32 offset = 0;
