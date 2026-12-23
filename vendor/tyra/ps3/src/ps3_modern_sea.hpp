@@ -165,6 +165,7 @@ void drawSea(const Scene& sc, V3 forward, float tanY, float aspect) {
   for (int at : kAll) TyraPs3::unbind(at);
   meshNow = nullptr;
   useVertex(kMesh);
+  tellBox(kAsTheyAre);
   const VertexSide& v = vertexSide[kMesh];
   const float still[4] = {0, told.kind[1], told.kind[2], told.kind[3]}, rows[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, plain[4] = {1, 1, 1, 1};
   v.set(v.kind, still), v.set(v.row, rows, 3), v.set(v.tint, plain);
