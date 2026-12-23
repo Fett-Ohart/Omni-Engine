@@ -140,10 +140,14 @@ Sides sidesOf(const MirrorView& v) {
 void coverSeen(float* rect, const M4& vp, const Eye& seen, const Instance& at, V3 middle, V3 half) {
   Mesh piece;
   piece.centre = middle, piece.half = half, piece.radius = std::sqrt(dot(half, half));
-  if (!inside(seen.sides, piece, at) || (seen.hidden && behind(*seen.hidden, at, piece, 0))) return;
+  if (!inside(seen.sides, piece, at)) return;
+  float grown[4] = {rect[0], rect[1], rect[2], rect[3]};
+  coverSheet(grown, vp, piece, at);
+  if (std::equal(grown, grown + 4, rect)) return;  // it lies in what is known to be seen
+  if (seen.hidden && behind(*seen.hidden, at, piece, 0)) return;
   const V3 from = sub(placed(at.rows, middle), seen.at);
   const float wide = std::max(half.x, half.z);
-  if (!seen.hidden || wide < 0.6F || wide < 0.03F * std::sqrt(dot(from, from))) return coverSheet(rect, vp, piece, at);
+  if (!seen.hidden || wide < 0.6F || wide < 0.03F * std::sqrt(dot(from, from))) return void(std::copy(grown, grown + 4, rect));
   for (int k = 0; k < 4; k++)
     coverSeen(rect, vp, seen, at, {middle.x + (k & 1 ? 0.5F : -0.5F) * half.x, middle.y, middle.z + (k & 2 ? 0.5F : -0.5F) * half.z}, {half.x / 2, half.y, half.z / 2});
 }

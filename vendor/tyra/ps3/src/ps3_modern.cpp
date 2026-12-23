@@ -311,14 +311,6 @@ struct FragmentSide {
   }
   // Written into the program by the card itself, in its turn between two
   // draws. use() afterwards, so that the card reads the program anew.
-#ifdef TYRA_XBOX360
-  static constexpr bool waits = false;
-  void set(const char* name, const float* v) const {
-    if (const rsxProgramConst* c = rsxFragmentProgramGetConst(fp, name))
-      rsxSetFragmentProgramParameter(gpu(), fp, c, v, offset, GCM_LOCATION_RSX);
-  }
-  void use() const { rsxLoadFragmentProgramLocation(gpu(), fp, offset, GCM_LOCATION_RSX); }
-#else
   // Light, weather and each mirror's view go to all programs, but a picture is
   // drawn with a few of them. So set() only keeps the numbers, and use() writes
   // those that are others than what the program has.
@@ -345,7 +337,9 @@ struct FragmentSide {
   void set(const char* name, const float* v) const {
     Number& n = numberOf(name);
     if (!n.place) return;
+#ifndef TYRA_XBOX360
     if (n.place->rows) return rsxSetFragmentProgramParameter(gpu(), fp, n.place, v, offset, GCM_LOCATION_RSX);
+#endif
     std::memcpy(n.wanted, v, sizeof(n.wanted));
     n.waits = !n.any || std::memcmp(n.wanted, n.written, sizeof(n.wanted)) != 0;
     waits = waits || n.waits;
@@ -360,7 +354,6 @@ struct FragmentSide {
     waits = false;
     rsxLoadFragmentProgramLocation(gpu(), fp, offset, GCM_LOCATION_RSX);
   }
-#endif
 };
 
 enum VertexKind { kMesh, kMeshNight, kSkin, kSkinNight, kFurV, kShadow, kShadowSkin, kStandV, kShadowStand, kGrassV, kGrassNight, kSkyV, kStrangeV, kHazeV, kSheetV, kScreenV,

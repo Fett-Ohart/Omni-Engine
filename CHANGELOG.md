@@ -8,6 +8,12 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.41.1
+
+- **Xbox 360, PS3 and PC: less work for the processor in water and mirrors.** How much of the picture a river takes up is found without looking twice at what is known to be seen.
+- **Xbox 360 and PS3: less work in every Modern picture with dark places in it, and under skies of another world.** Whether a thing stands in the dark is asked only of what is drawn.
+- **Xbox 360: light, weather and each mirror's view are written only into the programs a picture uses,** as on PS3 since 2.41.0.
+
 ## 2.41.0
 
 - **PS3: simpler shapes for far away hardly take memory.** In a Modern game they were copies of their own; now they are drawn with the corners of the full shape and only bring a short list. The picture is the same. Make the full shape first (`makeMesh()`), then the simpler ones.

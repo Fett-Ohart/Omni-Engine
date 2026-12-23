@@ -93,8 +93,8 @@ class HidePicture {
 #endif
     if (x1 <= 0 || y1 <= 0 || x0 >= kW || y0 >= kH) return false;  // beside the view: not ours to say
     // One dot more on every side: the picture only knows the middle of a dot.
-    int l = std::max(static_cast<int>(std::floor(x0 - 1)), 0), r = std::min(static_cast<int>(std::floor(std::min(x1, 1e6F) + 1)), kW - 1);
-    int t = std::max(static_cast<int>(std::floor(y0 - 1)), 0), b = std::min(static_cast<int>(std::floor(std::min(y1, 1e6F) + 1)), kH - 1);
+    int l = static_cast<int>(std::max(x0 - 1, 0.0F)), r = std::min(static_cast<int>(std::min(x1, 1e6F) + 1), kW - 1);
+    int t = static_cast<int>(std::max(y0 - 1, 0.0F)), b = std::min(static_cast<int>(std::min(y1, 1e6F) + 1), kH - 1);
     size_t level = 0;
     while (level + 1 < levels.size() && (level < kFirst || r - l > 3 || b - t > 3)) l >>= 1, r >>= 1, t >>= 1, b >>= 1, level++;
     const float mine = 1.002F / close;
