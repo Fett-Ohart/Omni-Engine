@@ -1,6 +1,6 @@
 // Hair (Material::Fur). Shared by modern_mesh.vert and modern_ways.vert.
 // Surface::fine reaches the shader in the Push's last number.
-#define FINE(tint) ((tint).w > 3.5)
+#define FINE(tint) ((kLeft & 48) != 0 ? (kLeft & 32) != 0 : (tint).w > 3.5)
 const float kHairThin = 0.0023;  // the same for Surface::fine
 const float kHairWide = 0.0036;  // metres from one hair, or rather lock, to the next
 // Where a spot of the skin is at `h` of the hair's length: straight out at

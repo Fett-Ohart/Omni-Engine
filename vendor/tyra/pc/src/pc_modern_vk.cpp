@@ -871,6 +871,7 @@ struct Recipe {
   bool screenInput = false;
   bool mirrored = false;  // for a mirror's picture: no anti-aliasing, and which side is the front is set while drawing
   int material = -1;      // the one it is for
+  int left = 0;           // kLeft in modern_common.glsl: what its shader needn't ask for
   bool bright = false;    // a picture of light, not of finished colours
   bool close = false;     // drawn however near the eye is
   bool ways = false;      // where things went, for what is seen of them
@@ -889,10 +890,10 @@ VkPipeline build(const Recipe& r) {
   st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
   st[1].module = r.frag;
   st[0].pName = st[1].pName = "main";
-  // kMirrored and kMaterial in modern_common.glsl.
-  const int32_t values[2] = {r.mirrored, r.material};
-  const VkSpecializationMapEntry entries[2] = {{0, 0, sizeof(int32_t)}, {1, sizeof(int32_t), sizeof(int32_t)}};
-  const VkSpecializationInfo special{2, entries, sizeof(values), values};
+  // kMirrored, kMaterial and kLeft in modern_common.glsl.
+  const int32_t values[3] = {r.mirrored, r.material, r.left};
+  const VkSpecializationMapEntry entries[3] = {{0, 0, sizeof(int32_t)}, {1, sizeof(int32_t), sizeof(int32_t)}, {2, 2 * sizeof(int32_t), sizeof(int32_t)}};
+  const VkSpecializationInfo special{3, entries, sizeof(values), values};
   st[0].pSpecializationInfo = st[1].pSpecializationInfo = &special;
   const VkVertexInputBindingDescription vb[2] = {
       {0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX},
@@ -1056,6 +1057,17 @@ int samplesFor(int asked) {
     if (n <= asked && samplesThere & static_cast<VkSampleCountFlags>(n)) return n;
   return 1;
 }
+// The shaders for things ask at every dot whether it rains, what season it is
+// and so on, though the answer is the same all over a picture and mostly no.
+// So there are shorter ones for when it is no, built on the other cores the
+// first time they are wanted; until then the whole ones do.
+Recipe recipes[kMaterials];
+struct Trimmed {
+  VkPipeline used = VK_NULL_HANDLE;
+  std::future<VkPipeline> next{};
+};
+std::map<int, Trimmed> trims;  // by what is left out, material and which eye
+int leftNow = 0;               // the scene's part of kLeft
 // Everything whose edges are smoothed, and the same again for another number
 // of samples: built on the other cores while the game goes on with the old.
 struct Smoothed {
@@ -1065,6 +1077,7 @@ struct Smoothed {
 };
 std::vector<Smoothed> smoothed;
 int nextSamples = 0;  // 0 = nothing is being built
+bool trimming();
 void begin(bool quietly);
 void prepare() {
   if (!ready) begin(false);
@@ -1236,6 +1249,7 @@ void begin(bool quietly) {
     Recipe r{meshV, i == static_cast<int>(Material::Fur) ? hairF : meshF, true, !clear, clear};
     r.material = i;
     make(pMesh[i], r), make(pMeshSeen[i], seen(r));
+    recipes[i] = r, recipes[i].layout = layout;
   }
   Tyra::Platform::Pc::doing("building the shaders: shadows, grass, sky");
   make(pShadow, {meshV, shadowF, true, true, false, VK_CULL_MODE_NONE,
@@ -1308,7 +1322,7 @@ void begin(bool quietly) {
 // Scene::edges. True once everything uses the new number.
 bool changeEdges(int asked) {
   if (nextSamples == 0) {
-    if (edgesTold || asked <= 0) return false;
+    if (edgesTold || asked <= 0 || trimming()) return false;
     const int to = samplesFor(asked);
     if (to == msaa) return false;
     nextSamples = to;
@@ -1325,6 +1339,33 @@ bool changeEdges(int asked) {
   msaa = std::exchange(nextSamples, 0);
   shaderCache.keep();
   return true;
+}
+
+bool trimming() {
+  return std::any_of(trims.begin(), trims.end(), [](const auto& t) { return t.second.next.valid(); });
+}
+// Once a picture: those that are done are used from now on.
+void trimsDone() {
+  bool some = false;
+  for (auto& [key, t] : trims)
+    if (t.next.valid() && t.next.wait_for(std::chrono::seconds(0)) == std::future_status::ready) t.used = t.next.get(), some = true;
+  if (some && !trimming()) shaderCache.keep();
+}
+VkPipeline meshPipe(int material, bool seen, int left) {
+  const VkPipeline whole = (seen ? pMeshSeen : pMesh)[material];
+  static const bool never = std::getenv("TYRA_PC_WHOLE_SHADERS") != nullptr;
+  if (!left || never) return whole;
+  const int key = left * 64 + material * 2 + (seen ? 1 : 0);
+  const auto known = trims.find(key);
+  if (known != trims.end()) return known->second.used ? known->second.used : whole;
+  if (nextSamples) return whole;  // everything is being built anew already
+  Recipe r = recipes[material];
+  r.left = left, r.mirrored = seen;
+  r.samples = r.smooth() ? msaa : 1;
+  Trimmed& t = trims[key];
+  t.next = std::async(std::launch::async, [r] { return stepBack(true), build(r); });
+  if (r.smooth()) smoothed.push_back({&t.used, r});
+  return whole;
 }
 
 // What needs the card and nothing of it before the first picture.
@@ -1759,7 +1800,16 @@ void chooseAll() {
 
 // Hair: the nearer, the more layers.
 constexpr int kFurLayers = 40;
-int furLayers(float far) { return std::clamp(static_cast<int>(std::lround(std::max(46 - 14 * far, 30 - 3.2F * far))), 5, kFurLayers); }
+constexpr float kLeastHair = 5;
+float furLayers(float far) { return std::clamp(std::max(46 - 14 * far, 30 - 3.2F * far), kLeastHair, static_cast<float>(kFurLayers)); }
+// But no more than one each so many of the picture's dots its hairs are long:
+// closer together nobody can tell them apart.
+constexpr float kApart = 1.9F, kApartDear = 1.5F;
+struct {
+  float dots = 1000;  // how many of them a metre is long, a metre before the eye
+  float all = 1e9F;   // of one picture
+  float most = 0;     // Scene::hairs, in dots
+} hairNow;
 
 // `grass` is called where it costs the least: once the depth of everything else
 // is known (Scene::depthFirst), and before the ground it covers is coloured.
@@ -1806,6 +1856,64 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
   static std::vector<Job> furs;
   furs.clear();
   const auto hair = [&] {
+    // How many layers each may have, by how big it is in the picture, and then
+    // all of them together: when they would cost too much, everybody's layers
+    // move apart alike, and if that isn't enough the furthest lose their hair,
+    // but nobody within kBare metres.
+    struct Coat {
+      float layers, dots, most, far;  // dots: how much of the picture one layer covers
+      bool dear;
+      float shown = 1;
+    };
+    static std::vector<Coat> coats;
+    coats.clear();
+    const float mirrored = eye.set ? 0.5F : 1.0F;
+    static const bool whole = std::getenv("TYRA_PC_WHOLE_HAIR");  // to compare: as many as before
+    for (const Job& j : furs) {
+      const Draw& d = draws[j.from];
+      const float length = d.surface >= 0 ? paints[d.surface].s.fur : 0.02F;
+      for (int level = 0; level < 4; level++)
+        for (const Kept& k : look_.of[j.from].kept[level]) {
+          const float* r = k.at->rows;
+          const float size = std::sqrt(r[0] * r[0] + r[4] * r[4] + r[8] * r[8]), round = std::max(stands[j.from].radius * size, 0.1F);
+          const float far = k.far * eye.detail, metre = hairNow.dots * mirrored / std::max(far, 0.15F), wide = hairNow.dots * mirrored * 2 * round / (far + round);
+          const float most = furLayers(k.far), layers = whole ? most : std::clamp(length * size * metre / (d.dear ? kApartDear : kApart), kLeastHair, most);
+          coats.push_back({layers, std::min(0.3F * wide * wide, 0.6F * hairNow.all * mirrored * mirrored) * std::fabs(k.shown), most, far, d.dear});
+        }
+    }
+    if (hairNow.most > 0 && coats.size() > 1) {
+      const float most = hairNow.most * mirrored * mirrored;
+      const auto cost = [&](float apart) {
+        float sum = 0;
+        for (const Coat& c : coats) sum += c.dear ? 0 : c.dots * std::max(c.layers / apart, kLeastHair);
+        return sum;
+      };
+      constexpr float kFurthest = 2.5F, kBare = 5;
+      float apart = 1;
+      if (cost(1) > most) {
+        float low = 1, high = kFurthest;
+        for (int k = 0; k < 12; k++) (cost((low + high) / 2) > most ? low : high) = (low + high) / 2;
+        apart = high;
+      }
+      float over = cost(apart) - most;
+      for (Coat& c : coats)
+        if (!c.dear) c.layers = std::max(c.layers / apart, kLeastHair);
+      if (apart >= kFurthest - 0.01F && over > 0) {
+        static std::vector<Coat*> furthest;
+        furthest.clear();
+        for (Coat& c : coats)
+          if (!c.dear && c.far > kBare) furthest.push_back(&c);
+        std::sort(furthest.begin(), furthest.end(), [](const Coat* a, const Coat* b) { return a->far > b->far; });
+        for (Coat* c : furthest) {
+          if (over <= 0) break;
+          const float whole = c->dots * c->layers, less = std::min(over, whole);
+          c->shown = 1 - less / std::max(whole, 1.0F), over -= less;
+        }
+      }
+    }
+    if (!eye.set && !water)
+      for (const Coat& c : coats) counted.hairs += c.dots * c.layers * c.shown * 1e-6F;
+    size_t coat = 0;
     for (const Job& j : furs) {
       const Draw& d = draws[j.from];
       const float length = d.surface >= 0 ? paints[d.surface].s.fur : 0.02F;
@@ -1814,10 +1922,13 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
         const int mesh = level ? d.lod[level - 1].mesh : d.mesh;
         for (const Kept& k : look_.of[j.from].kept[level]) {
           const Mesh& m = meshes[mesh];
-          if (!m.count) continue;
-          const int layers = furLayers(k.far);
+          const Coat& c = coats[coat++];
+          if (!m.count || c.shown < 0.02F) continue;
+          // A part of a layer more is one that only just comes out of the
+          // skin, so that nothing jumps when somebody walks up.
+          const int layers = std::min(static_cast<int>(std::ceil(c.layers)), kFurLayers);
           Push q = j.push;
-          q.more[0] = static_cast<float>(msaa), q.more[1] = static_cast<float>(layers), q.more[3] = length;
+          q.more[0] = static_cast<float>(msaa), q.more[1] = c.layers, q.more[3] = length;
           std::copy(d.air, d.air + 3, q.air), q.air[3] = d.airWaves;
           if (!d.aired) {  // whatever the scene has there
             const float* r = k.at->rows;
@@ -1828,7 +1939,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
           for (int e = 0; e < 3; e++) q.air[e] = std::clamp(q.air[e], -5.0F, 5.0F);
           vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(q), &q);
           const size_t begin = streamUsed;
-          for (int i = 0; i <= layers; i++) out[streamUsed] = *k.at, out[streamUsed++].tint[3] = k.shown;
+          for (int i = 0; i <= layers; i++) out[streamUsed] = *k.at, out[streamUsed++].tint[3] = k.shown * c.shown;
           draw({&m, begin, static_cast<size_t>(layers)});
           counted.triangles += m.count / 3 * static_cast<size_t>(layers);
           // One more, for modern_ways.vert: it sets out the tips' layer alone.
@@ -1887,7 +1998,6 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
       counted.skipped += static_cast<int>(all.size() - total);
     }
     if (!total) continue;
-    const VkPipeline want = cascade >= 0 ? pShadow : (eye.set ? pMeshSeen : pMesh)[static_cast<int>(d.material)];
     const Surface& look = d.surface >= 0 ? paints[d.surface].s : bare(d.texture < 0);
     const VkDescriptorSet sets[2] = {
         eye.set ? eye.set : sceneSet[slot], (d.material == Material::Land || d.material == Material::Terrain) && d.surface < 0 && d.texture < 0 ? landPaint
@@ -1900,6 +2010,9 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
                  {look.roughness, look.metal, look.sheen, d.material == Material::Glow ? look.room : look.through},
                  {look.bumps, look.brush, worn < 0 ? worn : d.material == Material::Land ? look.snowLine : look.moss, d.material == Material::Leaves ? (look.leaf >= 0 ? 1.0F : 0.0F) : d.material == Material::Land ? (look.photographed ? 1.0F : 0.0F) : look.glowing},
                  {look.tint[0], look.tint[1], look.tint[2], (look.normal >= 0 ? 1.0F : 0.0F) + (d.aside ? 2.0F : 0.0F) + (look.fine && d.skin >= 0 ? 4.0F : 0.0F)}};
+    const bool fine = look.fine && d.skin >= 0;
+    const bool spotless = worn >= 0 && !(d.material == Material::Leaves && look.leaf >= 0) && !(d.material == Material::Land && look.photographed);
+    const VkPipeline want = cascade >= 0 ? pShadow : meshPipe(static_cast<int>(d.material), eye.set != VK_NULL_HANDLE, leftNow | (spotless ? 8 : 0) | (d.material == Material::Fur && fine ? 32 : fine ? 0 : 16));
     if (d.material == Material::Fur) {
       furs.push_back({want, {sets[0], sets[1]}, p, n, 0});
       continue;
@@ -2820,6 +2933,7 @@ void render(const Scene& sc) {
   const V3 sun = unit({disc.x, std::max(disc.y, 0.16F), disc.z});
   const float aspect = static_cast<float>(width) / static_cast<float>(height);
   const float tanY = std::tan(sc.fovY * 0.5F);
+  hairNow = {static_cast<float>(drawH) / (2 * tanY), static_cast<float>(drawW) * static_cast<float>(drawH), sc.hairs * 1e6F};
   const float nearAt = 0.1F;
   M4 proj;  // reversed depth, no far edge
   std::memset(proj.m, 0, 64);
@@ -2982,6 +3096,8 @@ void render(const Scene& sc) {
     }
     set4(b.airy, sc.natural > 0 ? std::clamp(sc.airy, 0.0F, 5.0F) : 0, 0, 0, 0);
     set4(b.hulls, static_cast<float>(many), std::clamp(sc.mud, 0.0F, 1.0F), std::clamp(sc.parched, 0.0F, 1.0F), 0);
+    trimsDone();
+    leftNow = (sc.mud <= 0 && sc.parched <= 0 && sc.wet <= 0 && sc.storm <= 0 && sc.rain <= 0 && sc.banks <= 0 ? 1 : 0) | (sc.spring <= 0 && sc.autumn <= 0 && sc.bare <= 0 && sc.snow <= 0 ? 2 : 0) | (sc.natural <= 0 ? 4 : 0);
     for (size_t k = 0; k < many; k++) {
       const Hull& h = *near[k].second;
       float(*to)[4] = b.hull + k * 8;
