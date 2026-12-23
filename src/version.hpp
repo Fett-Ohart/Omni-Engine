@@ -5620,8 +5620,10 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 37
-#define TYRAX_VERSION_PATCH 1
+#define TYRAX_VERSION_MINOR 38
+#define TYRAX_VERSION_PATCH 0
+// 2.38.0 (Omni): the Modern path on PS3 gets storm skies, lightning in the clouds and
+// rings of rain; denser veils of mist there and on Xbox 360. No format change.
 // 2.37.1 (Omni): the Modern path on Xbox 360 - flames and lightning on cards no
 // longer melt into a bright glow in daylight. No format change.
 // 2.37.0 (Omni): the Modern path on PC gets storms, the eye under water, a wind

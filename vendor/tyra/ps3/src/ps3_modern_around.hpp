@@ -58,6 +58,11 @@ void drawRound(const Scene& sc, const float* disc, const float* tiles) {
     const float near = vp.m[14];
     for (int c = 0; c < 4; c++) vp.m[c * 4 + 2] = vp.m[c * 4 + 3];
     vp.m[14] -= 2 * near;
+    // A little more than a quarter of the way round, so that the outermost dot of
+    // the soft sheet looks along the very edge: there two sides know the same, and
+    // a rough round thing shows no seam between them.
+    const float own = 1.0F - 8.0F / static_cast<float>(side);
+    for (int c = 0; c < 4; c++) vp.m[c * 4] *= own, vp.m[c * 4 + 1] *= own;
 
     float eyeWas[4];
     std::memcpy(eyeWas, told.eye, sizeof(eyeWas));
@@ -84,7 +89,7 @@ void drawRound(const Scene& sc, const float* disc, const float* tiles) {
     // Few dots: far shapes do, and what would be a few of them stays away.
     const Eye there{sidesOf(vp), v.eye, sc.detail * 0.2F, sc.cull, nullptr, 0, 4.0F / static_cast<float>(side)};
     drawThings(sc, there, false);
-    drawSky(look[2], look[0], look[1], 1, 1);
+    drawSky(look[2], look[0], look[1], 1 / own, 1 / own);
     drawThings(sc, there, true);
     rsxSetBlendEnable(g, GCM_FALSE);
     inMirror = inRound = false;
@@ -118,7 +123,7 @@ void drawRound(const Scene& sc, const float* disc, const float* tiles) {
     allRound.done = std::min(allRound.done + 1, 6);
     if (allRound.done == 6) allRound.much = std::min(allRound.much + 0.2F, 1.0F);
     at[0] = v.eye.x, at[1] = v.eye.y, at[2] = v.eye.z, at[3] = allRound.much;
-    sizes[0] = 0.5F / static_cast<float>(side), sizes[1] = 4.0F / static_cast<float>(side), sizes[2] = 1.2F * static_cast<float>(side) / 1.57F;
+    sizes[0] = own, sizes[2] = 1.2F * own * static_cast<float>(side) / 1.57F;
     TyraPs3::bindTexture(8, roundSheet.image, true, true), TyraPs3::bindTexture(9, roundSoft.image, true, true);
   } else {
     allRound = {}, at[3] = 0, rest = 0;

@@ -69,6 +69,7 @@ void passRings(const Scene& sc) {
 void passRings(const Scene& sc) {
   static Ripples rings;
   static bool told_ = false;
+  if (rainTurned) told_ = false;
   rings.pass(sc.time, sc.player, sc.stirs, sc.shore);
   const bool moves = ringsMove(rings);
   if (!moves && told_) return;
