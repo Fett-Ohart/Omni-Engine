@@ -465,9 +465,9 @@ void main() {
       return;
     }
     float depth = open > 0.0 ? max(seaDeep(q) + vWorld.y - s.sunDir.w, 0.0) : max(vWorld.y - ground(vWorld.xz).x, 0.0);
-    // Past the ground picture the mesh says how deep it is.
+    // Past the ground picture the mesh says how deep it is. A rolling one follows in steps, so its rim is not to be trusted.
     vec2 off = abs(vWorld.xz - s.player.xz);
-    if (open <= 0.0 && (max(off.x, off.y) > s.world.x * 0.46 || depth > 500.0)) depth = vColor.r * 8.0;
+    if (open <= 0.0 && (max(off.x, off.y) > s.world.x * 0.38 || depth > 500.0)) depth = vColor.r * 8.0;
     float shadow = sunlight(vWorld, vec3(0, 1, 0));
     vec3 body = mix(vec3(0.10, 0.42, 0.40), vec3(0.02, 0.13, 0.19), smoothstep(0.2, 2.2, depth));
     if (open > 0.0) {
@@ -535,6 +535,8 @@ void main() {
       float all_ = 1.0 - (1.0 - hides) * (1.0 - f) * (1.0 - wash);
       vec3 lit = body * hides * (1.0 - f) + seen * f + s.sunColor.rgb * pow(max(dot(r, s.sunDir.xyz), 0.0), 350.0) * 3.0 * shadow;
       lit = mix(lit, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), wash) / max(all_, 0.02);
+      // The last hand's breadth runs out in a ragged line, not where two flat pieces of the land's mesh happen to cut the water.
+      all_ *= smoothstep(0.0, 0.10, depth + (patchy(q * 3.1 + flow * 0.3) - 0.5) * 0.08);
       c = mix(c, lit, NATURAL.x), thick = mix(thick, all_, NATURAL.x);
     }
     outColor = vec4(air(c, vWorld) * thick, thick);
