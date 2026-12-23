@@ -457,6 +457,7 @@ void writeOrders(Mesh& m) {
 // do. `first`: each different one, as its place in v; `now`: which of those each
 // corner is. False, and both empty: hardly any.
 bool alikeCorners(const std::vector<Vertex>& v, std::vector<u32>& first, std::vector<u32>& now) {
+  if (v.size() < 16384) return false;
   size_t slots = 1;
   while (slots < v.size() * 3 / 2) slots *= 2;
   std::vector<u32> table(slots, ~0U);
@@ -498,7 +499,7 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   if (m.flat && m.facing.y > 0.99F && m.half.y < 0.01F && m.radius > 4) m.parts = partsOf(m, v, i);
   if (shareCorners(m, v, i, stiff, skinned)) return m;
   std::vector<u32> first, now;
-  const bool fewer = v.size() >= 16384 && alikeCorners(v, first, now);
+  const bool fewer = alikeCorners(v, first, now);
   const size_t corners = fewer ? first.size() : v.size();
   const auto corner = [&](size_t k) -> const Vertex& { return v[fewer ? first[k] : k]; };
   const auto index = [&](size_t k) { return fewer ? now[i[k]] : i[k]; };
@@ -522,7 +523,6 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
     return m;
   }
   m.vertices = to, m.indices = ix, m.count = static_cast<u32>(i.size()), m.corners = static_cast<u32>(corners);
-  if (fewer) m.key = 0;
   for (size_t at = 0; at < corners; at++) {
     const Vertex& q = corner(at);
     CardVertex c;

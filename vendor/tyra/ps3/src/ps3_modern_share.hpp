@@ -36,6 +36,9 @@ bool simplerOf(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, flo
   if (!simpler(v, i, part, most, outV, outI, &which, more...)) return false;
   Left l{cornersKey(outV), cornersKey(v), {which.begin(), which.end()}};
   if (!l.few) return true;
+  // upload() keeps corners that are alike once, so it will number them like this.
+  if (std::vector<u32> first, now; alikeCorners(v, first, now))
+    for (u32& k : l.which) k = now[k];
   const std::lock_guard<std::mutex> one(leftLock);
   leftOver.push_back(std::move(l));
   size_t all = 0;
@@ -56,6 +59,7 @@ bool shareCorners(Mesh& m, const std::vector<Vertex>& v, const std::vector<uint3
   }
   const auto owner = std::find_if(meshes.begin(), meshes.end(), [&](const Mesh& o) { return o.key == key && o.vertices; });
   if (owner == meshes.end() || (skinned && !owner->jointed)) return false;
+  if (std::vector<u32> first; which.empty() && !alikeCorners(v, first, which)) which = {};
   const bool wide = owner->corners > 65535;
   // Longer numbers in its list must not cost more than the corners do.
   if (wide && v.size() <= 65535 && i.size() * 2 >= v.size() * sizeof(SmallVertex)) return false;
