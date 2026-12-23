@@ -316,8 +316,9 @@ a Mac) finds any command, object or window by name.
   install.
 - [The PS3 target (experiment)](ps3-target.md) — the same engine built for the
   PlayStation 3 with the open-source PSL1GHT kit (never Sony's SDK): what runs
-  in RPCS3 today, how to build a game for it, and what is different on that
-  console (byte order, hardware addresses, memory).
+  in RPCS3 today, how to build a game for it, the Modern look, work for the
+  SPUs, and what is different on that console (byte order, hardware addresses,
+  memory).
 - [Optional hard-drive install](hdd-install.md) — `platform/install.hpp`: a
   game's "Install to hard drive" option (works on Xbox; the PS2 HDD cache
   will answer the same calls), and how a half-done copy is never used.

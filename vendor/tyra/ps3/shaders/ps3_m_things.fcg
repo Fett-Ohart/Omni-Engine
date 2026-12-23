@@ -1,0 +1,20 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): things with or without a picture,
+// painted a little unevenly when they have none.
+#include "ps3_modern.cgh"
+void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1,
+          uniform sampler2D uPatches : TEXUNIT2, uniform float4 uSurface, out float4 o : COLOR) {
+  float4 base = tex2D(uTex, uv);
+  if (base.a < 0.4) discard;
+  float3 n = normalize(normal), v = (uEye.xyz - world.xyz) / world.w;
+  if (dot(n, v) < -0.15) n = -n;
+  float3 a = abs(n);
+  float2 q = a.y > 0.6 ? world.xz : a.x > a.z ? world.zy : world.xy;
+  float flat = uFlat.w;
+  float uneven = 0.62 + 0.42 * tex2D(uPatches, q * 0.078).x + 0.34 * tex2D(uPatches, q * 0.0125).x;
+  float worn = tex2D(uPatches, q * float2(0.0172, 0.0297) + 0.047).x;
+  uneven = lerp(uneven, 1.03 - 0.10 * smoothstep(0.55, 0.57, worn) - 0.10 * smoothstep(0.64, 0.66, worn), flat);
+  float3 albedo = linear_(base.xyz * tint.xyz) * lerp(1.0, uneven, uSurface.x);
+  float3 c = shade(albedo, n, v, sunlight(uShadow, uPatches, near, drift, world.w), uSurface.y, uSurface.z, lamps, 1.0);
+  // Alpha: outlines, for what is strongly cel shaded, and less in fog.
+  o = float4(kept(c * air.w + air.xyz), air.w * step(0.6, uHorizon.w));
+}

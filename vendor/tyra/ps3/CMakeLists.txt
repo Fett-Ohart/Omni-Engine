@@ -35,7 +35,9 @@ function(ps3_embed out_list file name)
 endfunction()
 function(ps3_shaders out_list)
   set(_all)
-  file(GLOB _shared ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.cgh)
+  file(GLOB _shared ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.cgh ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_land.fcg
+       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_leaves.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_grass.fcg
+       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_sky.fcg)
   foreach(_s ${ARGN})
     get_filename_component(_n ${_s} NAME_WE)
     get_filename_component(_e ${_s} EXT)
@@ -56,11 +58,43 @@ function(ps3_shaders out_list)
   set(${out_list} ${_all} PARENT_SCOPE)
 endfunction()
 
-file(GLOB _shader_files ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.vcg
+file(GLOB _shader_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.vcg
      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.fcg)
 ps3_shaders(SHADER_C ${_shader_files})
 
-add_library(ps3_gpu STATIC src/ps3_gpu.cpp src/ps3_sound.cpp ${SHADER_C})
+# Work for the SPUs (docs/ps3-target.md): one program that runs on every SPU,
+# carried inside the game. Without the kit's compiler for them the main
+# processor does that work itself.
+set(SPU_C)
+file(GLOB SPU_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/spu/*.cpp)
+set(SPU_HOST src/ps3_spu.cpp)
+# A folder kept elsewhere may put sources of its own in the place of some of
+# these: its addon.cmake is read here (docs/ps3-target.md, "An add-on").
+set(TYRA_PS3_ADDON "" CACHE PATH "A folder with an addon.cmake")
+if(TYRA_PS3_ADDON)
+  include(${TYRA_PS3_ADDON}/addon.cmake)
+endif()
+find_program(SPU_GCC spu-gcc PATHS ${PS3DEV}/spu/bin ${PSL1GHT}/spu/bin NO_DEFAULT_PATH)
+option(TYRA_PS3_SPU "Give work to the SPUs" ON)
+if(SPU_GCC AND TYRA_PS3_SPU)
+  get_filename_component(SPU_ROOT ${SPU_GCC} DIRECTORY)
+  get_filename_component(SPU_ROOT ${SPU_ROOT} DIRECTORY)
+  file(GLOB _spu_heads ${CMAKE_CURRENT_SOURCE_DIR}/spu/*.h ${CMAKE_CURRENT_SOURCE_DIR}/../pc/src/pc_modern_crowd.hpp)
+  set(_spu_elf ${CMAKE_CURRENT_BINARY_DIR}/omni_spu.elf)
+  # -mno-branch-hints: the assembler refuses hints that reach too far.
+  add_custom_command(OUTPUT ${_spu_elf}
+    COMMAND ${SPU_GCC} -O3 -std=c++17 -ffast-math -fno-exceptions -fno-rtti -fno-threadsafe-statics
+      -mno-branch-hints -Wall -Wextra -I${SPU_ROOT}/include -I${CMAKE_CURRENT_SOURCE_DIR}/spu
+      -I${CMAKE_CURRENT_SOURCE_DIR}/../pc/src ${SPU_FILES} -L${SPU_ROOT}/lib
+      -lsputhread -s -o ${_spu_elf}
+    DEPENDS ${SPU_FILES} ${_spu_heads} ${SPU_HEADS})
+  ps3_embed(SPU_C ${_spu_elf} omni_spu_elf)
+  set_source_files_properties(${SPU_HOST} PROPERTIES COMPILE_DEFINITIONS TYRA_PS3_HAS_SPU=1)
+elseif(TYRA_PS3_SPU)
+  message(STATUS "no spu-gcc: built without work for the SPUs (tools/ps3/setup.sh)")
+endif()
+
+add_library(ps3_gpu STATIC src/ps3_gpu.cpp src/ps3_sound.cpp ${SPU_HOST} ${SHADER_C} ${SPU_C})
 target_include_directories(ps3_gpu PUBLIC src)
 target_include_directories(ps3_gpu SYSTEM PUBLIC ${PSL1GHT}/ppu/include)
 target_link_directories(ps3_gpu PUBLIC ${PSL1GHT}/ppu/lib)
@@ -103,6 +137,11 @@ add_executable(omni-ps3-party samples/party/main.cpp ${PARTY_DATA})
 target_link_libraries(omni-ps3-party PRIVATE ps3_gpu)
 ps3_program(omni-ps3-party "")
 
+# --- samples/spu: the SPUs on their own, no picture ---
+add_executable(omni-ps3-spu samples/spu/main.cpp)
+target_link_libraries(omni-ps3-spu PRIVATE ps3_gpu)
+ps3_program(omni-ps3-spu "")
+
 # --- the engine (docs/ps3-target.md, "The engine"): needs ps2sdk's headers
 # (types only, as on PC) and libpng + zlib sources, which tools/ps3/setup.sh
 # fetches. Without them only the samples above the engine are built.
@@ -114,4 +153,7 @@ if(TYRA_PS2SDK_SRC AND TYRA_PS3_PNG AND TYRA_PS3_ZLIB)
 else()
   message(STATUS "PS3: TYRA_PS2SDK_SRC, TYRA_PS3_PNG or TYRA_PS3_ZLIB not set: "
                  "the cube and the party only, no engine")
+endif()
+if(COMMAND addon_programs)
+  addon_programs()
 endif()

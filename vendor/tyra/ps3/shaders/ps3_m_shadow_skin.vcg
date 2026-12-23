@@ -1,0 +1,4 @@
+// TyraX PS3 target, the modern look: see ps3_modern_vertex.cgh.
+#define SHADOW
+#define SKIN
+#include "ps3_modern_vertex.cgh"

@@ -1,0 +1,22 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): a flat mirror with a picture of
+// its own, after the PC's modern_mesh.frag. uDoor.x: 1 = a doorway, which shows
+// the other place as it is.
+#include "ps3_modern.cgh"
+#include "ps3_modern_mirror.cgh"
+void main(FROM_VERTEX, uniform sampler2D uTex : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1,
+          uniform sampler2D uPatches : TEXUNIT2, uniform sampler2D uMirror : TEXUNIT4,
+          uniform float4 uSurface, uniform float4 uShine, uniform float4 uDoor, out float4 o : COLOR) {
+  float2 at = onScreen(world.xyz);
+  float blur = uShine.x * 0.02 * (1.0 - uDoor.x);  // a little rough: a soft picture
+  float3 seen = mirrored(uMirror, at) * 0.36;
+  seen += (mirrored(uMirror, at + float2(blur, blur * 0.6)) + mirrored(uMirror, at + float2(-blur, -blur * 0.6)) +
+           mirrored(uMirror, at + float2(-blur * 0.6, blur)) + mirrored(uMirror, at + float2(blur * 0.6, -blur))) * 0.16;
+  float3 n = normalize(normal), v = (uEye.xyz - world.xyz) / world.w;
+  n *= dot(n, v) < 0.0 ? -1.0 : 1.0;
+  float metal = uShine.y;
+  float3 albedo = linear_(tex2D(uTex, uv).xyz * tint.xyz), f0 = lerp(float3(0.05, 0.05, 0.05), albedo, metal);
+  float3 f = f0 + (1.0 - f0) * pow(1.0 - saturate(dot(n, v)), 5.0);
+  float shadow = sunlight(uShadow, uPatches, near, drift, world.w);
+  float3 under = (shade(albedo, n, v, shadow, 0.0, uSurface.z, lamps, 1.0) * air.w + air.xyz) * (1.0 - metal);
+  o = float4(kept(lerp(lerp(under, seen, f), seen, uDoor.x)), 0.0);
+}

@@ -1,0 +1,61 @@
+// TyraX PS3 target, the modern look: caught() of vendor/tyra/pc/shaders/modern_corner.frag:
+// the sunlight that the air between the eye and a spot catches, with shadows in
+// it. A square root of a quarter in blue, beside what ps3_m_corner.fcg wrote.
+#include "ps3_modern.cgh"
+#include "ps3_modern_finish.cgh"
+uniform float4 uSize;
+uniform float4 uLens;
+uniform float4 uAhead, uRight, uUp;  // the eye's directions
+uniform float4 uNear0, uNear1, uNear2;  // rows: from the world to the near shadow map
+uniform float4 uAir;  // how thick fog is, haze, strength
+struct Beam {
+  float3 way;
+  float far, turn, sun, through, last;
+};
+void march(sampler2D map, float i, inout Beam q) {
+  float t = (i + q.turn) / 12.0;
+  float to = q.far * t * t;
+  float end = q.far * ((i + 1.0) * (i + 1.0) / 144.0);
+  float3 w = uEye.xyz + q.way * to;
+  float high = max(w.y - uEye.w, 0.0);
+  float some = uAir.x * exp2(high * -0.04007) + uAir.y * exp2(high * -0.10305);
+  float2 past = step(uTiles.xy, float2(to, to));
+  float4 spot = float4(w, 1.0);
+  float3 near = float3(dot(uNear0, spot), dot(uNear1, spot), dot(uNear2, spot));
+  float3 at = near * float3(0.25, -0.25, 1.0) + float3(0.25, 0.25, -uTiles.w);
+  at = lerp(at, float3(near.xy * uSecond.xy + uSecond.zw, near.z * uDeep.x + uDeep.y), past.x);
+  at = lerp(at, float3(near.xy * uThird.xy + uThird.zw, near.z * uDeep.z + uDeep.w), past.y);
+  q.sun += some * (end - q.last) * q.through * tex2Dproj(map, float4(at, 1.0)).x;
+  q.through *= exp2(some * (q.last - end) * 1.4427);
+  q.last = end;
+}
+void main(float2 uv : TEXCOORD0, uniform sampler2D uDepth : TEXUNIT0, uniform sampler2D uShadow : TEXUNIT1,
+          out float4 o : COLOR) {
+  float2 cell = floor(frac(uv * uSize.xy * 0.25) * 4.0);
+  float turn = frac(cell.x * 1.75 + cell.y * 0.625);
+  float3 way = uAhead.xyz + uRight.xyz * (uv.x * 2.0 - 1.0) + uUp.xyz * (1.0 - uv.y * 2.0);
+  float len = length(way), far = min(uLens.z / (nearness(uDepth, uv) + uLens.w) * len, 80.0);
+  way /= len;
+  // Drops of mist throw light on, more than back or aside.
+  float on = 0.16 / pow(1.36 - 1.2 * dot(way, uSun.xyz), 1.5) + 0.05;
+  Beam b;
+  b.way = way;
+  b.far = far;
+  b.turn = turn;
+  b.sun = 0.0;
+  b.through = 1.0;
+  b.last = 0.0;
+  march(uShadow, 0.0, b);
+  march(uShadow, 1.0, b);
+  march(uShadow, 2.0, b);
+  march(uShadow, 3.0, b);
+  march(uShadow, 4.0, b);
+  march(uShadow, 5.0, b);
+  march(uShadow, 6.0, b);
+  march(uShadow, 7.0, b);
+  march(uShadow, 8.0, b);
+  march(uShadow, 9.0, b);
+  march(uShadow, 10.0, b);
+  march(uShadow, 11.0, b);
+  o = float4(0.0, 0.0, sqrt(saturate(b.sun * on * uAir.z * 0.25)), 0.0);
+}

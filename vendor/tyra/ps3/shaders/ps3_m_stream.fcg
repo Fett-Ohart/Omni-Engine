@@ -1,0 +1,36 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): water that runs, after
+// stream() in vendor/tyra/pc/shaders/modern_mesh.frag. Its noise comes from the
+// picture of the clouds' patches: red: four layers of it, green: one.
+#include "ps3_modern.cgh"
+void main(FROM_VERTEX, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D uPatches : TEXUNIT2, out float4 o : COLOR) {
+  float rim = tint.x, wild = tint.y, depth = tint.z * 2.0;
+  float2 q = float2(uv.x, uv.y - uTop.w);
+  float wide = tex2D(uPatches, float2(q.x * 1.3 + 7.0, q.y * 1.1) * 0.015625).x;
+  float2 along = float2(q.x * lerp(3.0, 5.5, wild), q.y * 2.3 + wide);
+  float thin = tex2D(uPatches, along * 0.015625).x;
+  float hair = tex2D(uPatches, float2(q.x * 17.0, q.y * 5.0) * 0.015625).y;
+  float strands = wide * 0.45 + thin * 0.60 + (hair - 0.5) * 0.16 * wild;
+  float bunch = tex2D(uPatches, float2(q.x * 1.9 + 3.0, q.y * 2.6) * 0.015625).y - 0.5;
+  strands = lerp(strands, 0.5 + (strands - 0.5) * 1.9 + bunch * 0.42, wild);
+  float bx = tex2D(uPatches, (along + float2(0.06 * lerp(3.0, 5.5, wild), 0.0)) * 0.015625).x - thin;
+  float bz = tex2D(uPatches, (along + float2(0.0, 0.138)) * 0.015625).x - thin;
+  float3 v = (uEye.xyz - world.xyz) / world.w, n = normalize(normal);
+  n *= dot(n, v) < 0.0 ? -1.0 : 1.0;
+  float3 across = normalize(float3(n.z + 0.001, 0.0, -n.x)), down = cross(n, across);
+  n = normalize(n - (across * bx + down * bz) * lerp(1.6, 3.2, wild));
+  float shadow = sunlight(uShadow, uPatches, near, drift, world.w);
+  float day = lerp(0.05, 0.45, uSun.w) + 0.75 * shadow * min(uSunColor.y * 0.5, 1.0);
+  float3 body = lerp(float3(0.22, 0.52, 0.50), float3(0.05, 0.24, 0.29), smoothstep(0.1, 1.2, depth)) * (lerp(1.0, 0.62, wild) * day);
+  float3 r = reflect(-v, n);
+  r.y = abs(r.y);
+  float f = (0.04 + 0.96 * pow(1.0 - abs(dot(n, v)), 5.0)) * (1.0 - 0.75 * wild);
+  float3 c = lerp(body, skyAt(r), f);
+  c += uSunColor.xyz * (pow(max(dot(r, uSun.xyz), 0.0), 180.0) * 1.6 * shadow * (1.0 - 0.7 * wild));
+  float from = lerp(0.74, 0.24, wild), soft = lerp(0.05, 0.42, wild);
+  float foam = smoothstep(from, from + soft, strands + 0.10 * rim);
+  float relief = clamp(0.72 + (strands - 0.45) * 0.9 + dot(n, uSun.xyz) * 0.22 * shadow, 0.45, 1.12);
+  float3 white = lerp(float3(0.66, 0.82, 0.88), float3(0.95, 0.99, 1.0), smoothstep(0.55, 1.0, relief)) * (relief * day * 1.08);
+  c = lerp(c, white, foam * 0.94) + lamps * lerp(0.05, 0.4, foam);
+  float frays = smoothstep(1.0, lerp(0.86, 0.50, wild), rim + (strands - 0.5) * lerp(0.2, 1.1, wild));
+  o = float4(kept(c * air.w + air.xyz), clamp(lerp(0.40 + depth * 0.7, 0.50, wild) + foam * 0.55, 0.0, 0.97) * frays * tint.w);
+}

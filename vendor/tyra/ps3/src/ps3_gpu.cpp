@@ -7,6 +7,7 @@
 #include "ps3_gpu.hpp"
 
 #include <malloc.h>
+#include <ppu-asm.h>
 #include <sysutil/sysutil.h>
 #include <sysutil/video.h>
 #include <unistd.h>
@@ -14,21 +15,30 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
+#include <map>
+#include <sys/systime.h>
+#include <unordered_map>
 #include <vector>
 
 namespace TyraPs3 {
 namespace {
 
-constexpr u32 kCommandBytes = 1024 * 1024;
+// The joints of a hundred people, drawn into the picture and three shadows,
+// are more than 1 MB of commands; a full buffer makes the processor wait.
+constexpr u32 kCommandBytes = 4 * 1024 * 1024;
+constexpr u32 kStreamAt = kCommandBytes + 1024 * 1024;
 // Main memory the GPU may read: the command buffer, then the vertex stream,
-// one half for each frame in flight.
-constexpr u32 kSharedBytes = 32 * 1024 * 1024;
-constexpr u32 kStreamBytes = (kSharedBytes - 2 * 1024 * 1024) / 2;
+// one half for each frame in flight. A heavier frame gets more, see stream().
+constexpr u32 kSharedBytes = 8 * 1024 * 1024;
+constexpr u32 kStreamBytes = (kSharedBytes - kStreamAt) / 2;
 constexpr u8 kFrameLabel = 64;  // 0-63 are the system's
 
 gcmContextData* context = nullptr;
 u8* streamBase = nullptr;
 u32 streamUsed = 0;
+size_t moreAt = 0;  // of what a frame needs beyond that: which piece, and how far
+u32 moreUsed = 0;
 u32 frame = 0;
 
 Surface screens[2];
@@ -86,6 +96,14 @@ int log2of(int v) {
   return n;
 }
 
+// RGBA bytes to the big-endian A8R8G8B8 word the RSX reads.
+u32 argb(const u8* p) {
+  return (static_cast<u32>(p[3]) << 24) | (static_cast<u32>(p[0]) << 16) |
+         (static_cast<u32>(p[1]) << 8) | p[2];
+}
+
+}  // namespace
+
 // Bit-interleaved (Morton) order, x first; the longer side's extra bits
 // follow on top. The RSX's own layout for power-of-two textures.
 u32 swizzled(u32 x, u32 y, int bitsX, int bitsY) {
@@ -97,14 +115,6 @@ u32 swizzled(u32 x, u32 y, int bitsX, int bitsY) {
   }
   return out;
 }
-
-// RGBA bytes to the big-endian A8R8G8B8 word the RSX reads.
-u32 argb(const u8* p) {
-  return (static_cast<u32>(p[3]) << 24) | (static_cast<u32>(p[0]) << 16) |
-         (static_cast<u32>(p[1]) << 8) | p[2];
-}
-
-}  // namespace
 
 gcmContextData* gpu() { return context; }
 int screenWidth() { return screens[0].width; }
@@ -119,14 +129,56 @@ bool running() {
   return keepRunning;
 }
 
+namespace {
+// The orders to the chip are written into pieces, one after the other and then
+// round again. The system's own way of doing that looks at where the chip is
+// reading to know whether a piece is free, and is wrong while the chip is away
+// at orders it was called to (ps3_orders.hpp): then it writes over orders that
+// were still to be read. So every piece starts by saying that the
+// one before it is done.
+constexpr u32 kPieceBytes = 128 * 1024, kPieces = kCommandBytes / kPieceBytes - 1;  // the first is the system's
+constexpr u8 kPieceLabel = kFrameLabel + 1;
+u32 pieceCount = 0;  // pieces begun
+s32 nextPiece(gcmContextData* g, u32) {
+  volatile u32* done = reinterpret_cast<volatile u32*>(gcmGetLabelAddress(kPieceLabel));
+  u32* to = reinterpret_cast<u32*>(streamBase - kStreamAt + kPieceBytes * (1 + pieceCount % kPieces));
+  const u32 number = ++pieceCount;
+  u32 offset = 0;
+  rsxAddressToOffset(to, &offset);
+  *g->current = 0x20000000 | offset;  // a jump; `end` keeps room for it
+  gcmControlRegister* control = gcmGetControlRegister();
+  // Free once the piece that followed it the last time round has begun.
+  if (number > kPieces) {
+    u32 here = 0;
+    rsxAddressToOffset(g->current, &here);
+    asm volatile("sync");
+    control->put = here;
+    while (static_cast<s32>(*done - (number - kPieces + 1)) < 0) usleep(30);
+  }
+  to[0] = 1 << 18 | 0x64, to[1] = kPieceLabel * 16;  // the chip writes `number` as soon as it gets here
+  to[2] = 1 << 18 | 0x6C, to[3] = number;
+  asm volatile("sync");
+  g->begin = to, g->current = to + 4, g->end = to + kPieceBytes / 4 - 1;
+  u32 now = 0;
+  rsxAddressToOffset(g->current, &now);
+  control->put = now;
+  return 0;
+}
+}  // namespace
+
 void openScreen() {
   if (context) return;
+  // What a picture gives back it wants again in the next one: asking the system
+  // each time takes longer than anything it is needed for.
+  mallopt(M_TRIM_THRESHOLD, 64 * 1024 * 1024);
   void* shared = memalign(1024 * 1024, kSharedBytes);
   if (!shared || rsxInit(&context, kCommandBytes, kSharedBytes, shared) != 0) {
     std::printf("TyraX PS3: the graphics chip did not start\n");
     std::exit(1);
   }
-  streamBase = static_cast<u8*>(shared) + 2 * 1024 * 1024;
+  streamBase = static_cast<u8*>(shared) + kStreamAt;
+  *reinterpret_cast<volatile u32*>(gcmGetLabelAddress(kPieceLabel)) = 0;
+  context->callback = reinterpret_cast<gcmContextCallback>(__get_opd32(nextPiece));
   openVideo();
   sysUtilRegisterCallback(0, onSystem, nullptr);
   gcmSetFlipMode(GCM_FLIP_VSYNC);
@@ -171,7 +223,7 @@ bool smoothEdges() {
 void setSurface(const Surface& s) {
   gcmSurface sf;
   std::memset(&sf, 0, sizeof(sf));
-  sf.colorFormat = GCM_SURFACE_A8R8G8B8;
+  sf.colorFormat = s.wide ? GCM_SURFACE_F_W16Z16Y16X16 : GCM_SURFACE_A8R8G8B8;
   sf.colorTarget = GCM_SURFACE_TARGET_0;
   for (int i = 0; i < 4; i++) {
     sf.colorLocation[i] = GCM_LOCATION_RSX;
@@ -242,14 +294,31 @@ void beginScreen(float r, float g, float b) {
   clearSurface(r, g, b, 255.0F, true, true, true, 0xFF);
 }
 
+namespace {
+u64 waitTicks = 0, waitLast = 0;
+// Two time stamps a frame, for the last four frames.
+u32 stampOf(u32 of, int end) { return 128 + (of & 3) * 2 + end; }
+double cardLast = 0;
+}
+double waitedLast() {
+  return static_cast<double>(waitLast) / static_cast<double>(sysGetTimebaseFrequency());
+}
+double cardTime() { return cardLast; }
+double waited() {
+  return static_cast<double>(waitTicks) / static_cast<double>(sysGetTimebaseFrequency());
+}
+
 void present() {
+  doingNow = "showing the picture";
   // The flip before this one must have reached the TV: its buffer is the one
   // the next frame draws into.
+  const u64 from = __builtin_ppc_get_timebase();
   if (shownOne)
     while (gcmGetFlipStatus() != 0) usleep(200);
   gcmResetFlipStatus();
   shownOne = true;
 
+  rsxSetTimeStamp(context, stampOf(frame, 1));
   rsxSetWriteBackendLabel(context, kFrameLabel, ++frame);
   // Hand over what is written so far first: gcmSetFlip moves the graphics
   // chip's stop mark on by its own size alone, which is past the end of the
@@ -258,12 +327,20 @@ void present() {
   gcmSetFlip(context, back);
   rsxFlushBuffer(context);
   gcmSetWaitFlip(context);
+  rsxSetTimeStamp(context, stampOf(frame, 0));
   back ^= 1;
 
   // The half of the stream the next frame fills was read by the frame
   // before this one.
   if (frame >= 2) waitForFrame(frame - 1);
-  streamUsed = 0;
+  waitLast = __builtin_ppc_get_timebase() - from;
+  waitTicks += waitLast;
+  if (frame >= 3) {  // the frame that label stood for; its stamps are in, in ns
+    const u64 a = gcmGetTimeStamp(stampOf(frame - 2, 0)), b = gcmGetTimeStamp(stampOf(frame - 2, 1));
+    if (b > a && b - a < 10000000000ULL) cardLast = static_cast<double>(b - a) / 1e9;
+  }
+  streamUsed = 0, moreAt = 0, moreUsed = 0;
+  doingNow = "the game";
 }
 
 void finish() {
@@ -271,20 +348,175 @@ void finish() {
   rsxFinish(context, reference++);
 }
 
+void grabFrame(u8* rgba) {
+  finish();
+  const Surface& s = screens[back ^ 1];
+  gcmConfiguration chip;
+  gcmGetConfiguration(&chip);
+  const u8* from = static_cast<const u8*>(chip.localAddress) + s.colorOffset;
+  std::vector<u32> row(static_cast<size_t>(s.width));
+  for (int y = 0; y < s.height; y++) {
+    std::memcpy(row.data(), from + static_cast<size_t>(y) * s.colorPitch, row.size() * 4);
+    for (const u32 c : row) {
+      *rgba++ = static_cast<u8>(c >> 16), *rgba++ = static_cast<u8>(c >> 8);
+      *rgba++ = static_cast<u8>(c), *rgba++ = 255;
+    }
+  }
+}
+
+namespace {
+// What a frame needs beyond its fixed part. Taken once and kept, so a game
+// pays for its own heaviest frame and nothing is asked for while it is calm.
+constexpr u32 kMoreBytes = 2 * 1024 * 1024, kMoreMost = 32 * 1024 * 1024;
+struct More {
+  u8* base;
+  u32 size, offset;
+};
+std::vector<More> more[2];  // a row for each of the two frames
+u32 moreBytes = 0;
+
+bool addMore(std::vector<More>& row, u32 bytes) {
+  const u32 size = bytes > kMoreBytes ? (bytes + 1024 * 1024 - 1) & ~(1024U * 1024 - 1) : kMoreBytes;
+  if (moreBytes + size > kMoreMost) return false;
+  void* base = memalign(1024 * 1024, size);
+  u32 io = 0;
+  if (!base) return false;
+  if (gcmMapMainMemory(base, size, &io) != 0) {
+    std::free(base);
+    return false;
+  }
+  moreBytes += size;
+  row.push_back({static_cast<u8*>(base), size, io});
+  return true;
+}
+}  // namespace
+
 void* stream(u32 bytes, u32* offset) {
   bytes = (bytes + 127) & ~127U;
-  if (streamUsed + bytes > kStreamBytes) {
+  if (streamUsed + bytes <= kStreamBytes) {
+    u8* at = streamBase + (frame & 1) * kStreamBytes + streamUsed;
+    streamUsed += bytes;
+    rsxAddressToOffset(at, offset);
+    return at;
+  }
+  std::vector<More>& row = more[frame & 1];
+  while (moreAt < row.size() && moreUsed + bytes > row[moreAt].size) moreAt++, moreUsed = 0;
+  if (moreAt == row.size() && !addMore(row, bytes)) {
     static bool said = false;
-    if (!said)
-      std::printf("TyraX PS3: more than %u MB of vertices in one frame\n",
-                  kStreamBytes >> 20);
+    if (!said) std::printf("TyraX PS3: no room for more vertices in one frame (%u KB, on top of %u)\n", bytes >> 10, static_cast<unsigned>((kStreamBytes + moreBytes) >> 10));
     said = true;
     return nullptr;
   }
-  u8* at = streamBase + (frame & 1) * kStreamBytes + streamUsed;
-  streamUsed += bytes;
-  rsxAddressToOffset(at, offset);
+  const More& m = row[moreAt];
+  *offset = m.offset + moreUsed;
+  u8* at = m.base + moreUsed;
+  moreUsed += bytes;
   return at;
+}
+
+void* streamAt(u32 offset) {
+  for (const auto& row : more)
+    for (const More& m : row)
+      if (offset - m.offset < m.size) return m.base + (offset - m.offset);
+  static u32 first = 0;
+  if (!first) rsxAddressToOffset(streamBase, &first);
+  return streamBase + (offset - first);
+}
+
+// --- room() ---
+namespace {
+// Main memory is handed to the GPU in pieces of a megabyte, so it is taken in
+// large blocks and shared out from them.
+constexpr u32 kBlock = 8 * 1024 * 1024, kMegabyte = 1024 * 1024;
+#ifndef TYRA_PS3_SHARED_MB
+#define TYRA_PS3_SHARED_MB 88
+#endif
+struct Block {
+  u8* base;
+  u32 size, offset;
+  std::map<u32, u32> open;  // where nothing is yet, and how much
+};
+std::vector<Block> blocks;
+std::unordered_map<void*, u32> given;  // how large each piece is
+u32 usedCard = 0, usedMain = 0, blockBytes = 0;
+bool inMain(const void* p) {
+  for (const Block& b : blocks)
+    if (p >= b.base && p < b.base + b.size) return true;
+  return false;
+}
+void* fromMain(u32 bytes, u32* offset) {
+  for (int again = 0; again < 2; again++) {
+    for (Block& b : blocks)
+      for (auto it = b.open.begin(); it != b.open.end(); ++it) {
+        if (it->second < bytes) continue;
+        const u32 at = it->first, left = it->second - bytes;
+        b.open.erase(it);
+        if (left) b.open[at + bytes] = left;
+        *offset = (b.offset + at) | 0x80000000U;
+        return b.base + at;
+      }
+    const u32 size = bytes > kBlock ? (bytes + kMegabyte - 1) & ~(kMegabyte - 1) : kBlock;
+    if (blockBytes + size > TYRA_PS3_SHARED_MB * kMegabyte) return nullptr;
+    void* base = memalign(kMegabyte, size);
+    u32 io = 0;
+    if (!base) return nullptr;
+    if (gcmMapMainMemory(base, size, &io) != 0) {
+      std::free(base);
+      return nullptr;
+    }
+    blockBytes += size;
+    blocks.push_back({static_cast<u8*>(base), size, io, {{0, size}}});
+  }
+  return nullptr;
+}
+}  // namespace
+
+void* room(u32 bytes, u32* offset, bool main) {
+  bytes = (bytes + 127) & ~127U;
+  void* p = main ? fromMain(bytes, offset) : nullptr;
+  if (!p) {
+    p = rsxMemalign(128, bytes);
+    if (p) rsxAddressToOffset(p, offset), usedCard += bytes;
+    else if (!main) p = fromMain(bytes, offset);
+  }
+  if (!p) return nullptr;
+  if (*offset >> 31) usedMain += bytes;
+  given[p] = bytes;
+  return p;
+}
+void trimRoom(void* p, u32 bytes) {
+  const auto it = given.find(p);
+  bytes = (bytes + 127) & ~127U;
+  if (it == given.end() || it->second <= bytes || !inMain(p)) return;
+  // The rest becomes a piece of its own, which is then let go.
+  given[static_cast<u8*>(p) + bytes] = it->second - bytes;
+  given[p] = bytes;
+  freeRoom(static_cast<u8*>(p) + bytes);
+}
+void freeRoom(void* p) {
+  const auto it = given.find(p);
+  if (it == given.end()) return;
+  const u32 bytes = it->second;
+  given.erase(it);
+  if (!inMain(p)) {
+    usedCard -= bytes;
+    rsxFree(p);
+    return;
+  }
+  usedMain -= bytes;
+  for (Block& b : blocks) {
+    if (p < b.base || p >= b.base + b.size) continue;
+    auto at = b.open.emplace(static_cast<u32>(static_cast<u8*>(p) - b.base), bytes).first;
+    const auto next = std::next(at);
+    if (next != b.open.end() && at->first + at->second == next->first) at->second += next->second, b.open.erase(next);
+    if (at != b.open.begin()) {
+      const auto before = std::prev(at);
+      if (before->first + before->second == at->first) before->second += at->second, b.open.erase(at);
+    }
+  }
+}
+void roomUsed(float* card, float* main) {
+  *card = static_cast<float>(usedCard) / kMegabyte, *main = static_cast<float>(usedMain) / kMegabyte;
 }
 
 void Program::load(const u8* vpo, const u8* fpo) {
@@ -322,6 +554,19 @@ void unbind(int attribute) {
                            GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
 }
 
+namespace {
+// How many bytes a dot really needs, without losing anything: 1 if it is all
+// white and only more or less solid, 2 if there is only red and green.
+u32 bytesNeeded(const u8* rgba, size_t dots) {
+  bool white = true, two = true;
+  for (size_t k = 0; k < dots && (white || two); k++, rgba += 4) {
+    white = white && (rgba[0] & rgba[1] & rgba[2]) == 255;
+    two = two && !rgba[2] && rgba[3] == 255;
+  }
+  return white ? 1 : two ? 2 : 4;
+}
+}  // namespace
+
 bool makeTexture(TextureImage& out, const u8* rgba, int width, int height,
                  bool mipmaps) {
   const int bitsX = log2of(width), bitsY = log2of(height);
@@ -329,6 +574,9 @@ bool makeTexture(TextureImage& out, const u8* rgba, int width, int height,
   out.width = width;
   out.height = height;
   out.levels = 1;
+  const u32 each = out.linear || width < 64 || height < 64 ? 4 : bytesNeeded(rgba, static_cast<size_t>(width) * height);
+  out.format = each == 1 ? GCM_TEXTURE_FORMAT_B8 : each == 2 ? GCM_TEXTURE_FORMAT_G8B8 : 0;
+  out.lone = each == 1;
   if (mipmaps && !out.linear) out.levels = 1 + (bitsX > bitsY ? bitsX : bitsY);
 
   u32 texels = 0;
@@ -336,25 +584,28 @@ bool makeTexture(TextureImage& out, const u8* rgba, int width, int height,
     const int w = width >> l, h = height >> l;
     texels += (w ? w : 1) * (h ? h : 1);
   }
-  out.memory = rsxMemalign(128, texels * 4);
+  out.memory = room(texels * each, &out.offset);
   if (!out.memory) {
     std::printf("TyraX PS3: out of graphics memory for a %dx%d texture\n",
                 width, height);
     return false;
   }
-  rsxAddressToOffset(out.memory, &out.offset);
 
-  u32* to = static_cast<u32*>(out.memory);
+  u8* to = static_cast<u8*>(out.memory);
   std::vector<u8> level, smaller;
   const u8* from = rgba;
   int w = width, h = height;
   for (int l = 0; l < out.levels; l++) {
     const int bx = log2of(w), by = log2of(h);
     for (int y = 0; y < h; y++)
-      for (int x = 0; x < w; x++)
-        to[out.linear ? static_cast<u32>(y * w + x) : swizzled(x, y, bx, by)] =
-            argb(from + (static_cast<size_t>(y) * w + x) * 4);
-    to += w * h;
+      for (int x = 0; x < w; x++) {
+        const u8* dot = from + (static_cast<size_t>(y) * w + x) * 4;
+        const u32 at = out.linear ? static_cast<u32>(y * w + x) : swizzled(x, y, bx, by);
+        if (each == 4) reinterpret_cast<u32*>(to)[at] = argb(dot);
+        else if (each == 2) reinterpret_cast<u16*>(to)[at] = static_cast<u16>(dot[1] << 8 | dot[0]);
+        else to[at] = dot[3];
+      }
+    to += static_cast<u32>(w * h) * each;
     if (l + 1 == out.levels) break;
     const int nw = w > 1 ? w / 2 : 1, nh = h > 1 ? h / 2 : 1;
     smaller.resize(static_cast<size_t>(nw) * nh * 4);
@@ -376,10 +627,32 @@ bool makeTexture(TextureImage& out, const u8* rgba, int width, int height,
   return true;
 }
 
+bool makePacked(TextureImage& out, const u8* blocks, int width, int height, int levels, bool soft) {
+  out = {};
+  const u32 each = soft ? 16 : 8;
+  const bool even = 1 << log2of(width) == width && 1 << log2of(height) == height;
+  // Other sizes lie in rows, as wide as the first picture's all the way down.
+  out.linear = !even;
+  if (!even) levels = 1;
+  u32 bytes = 0;
+  for (int l = 0, w = width, h = height; l < levels; l++, w = w > 1 ? w / 2 : 1, h = h > 1 ? h / 2 : 1)
+    bytes += static_cast<u32>((w + 3) / 4) * static_cast<u32>((h + 3) / 4) * each;
+  out.width = width, out.height = height, out.levels = levels;
+  out.pitch = even ? 0 : static_cast<u32>((width + 3) / 4) * each;
+  out.format = soft ? GCM_TEXTURE_FORMAT_DXT45 : GCM_TEXTURE_FORMAT_DXT1;
+  out.memory = room(bytes, &out.offset);
+  if (!out.memory) {
+    std::printf("TyraX PS3: out of graphics memory for a packed %dx%d texture\n", width, height);
+    return false;
+  }
+  std::memcpy(out.memory, blocks, bytes);
+  return true;
+}
+
 void freeTexture(TextureImage& t) {
   if (!t.memory) return;
   finish();  // the GPU may still be reading it
-  rsxFree(t.memory);
+  freeRoom(t.memory);
   t.memory = nullptr;
 }
 
@@ -387,7 +660,7 @@ void bindTexture(int unit, const TextureImage& t, bool clampS, bool clampT,
                  bool nearest) {
   gcmTexture tex;
   std::memset(&tex, 0, sizeof(tex));
-  tex.format = GCM_TEXTURE_FORMAT_A8R8G8B8 |
+  tex.format = (t.format ? t.format : GCM_TEXTURE_FORMAT_A8R8G8B8) |
                (t.linear ? GCM_TEXTURE_FORMAT_LIN : GCM_TEXTURE_FORMAT_SWZ);
   tex.mipmap = t.levels;
   tex.dimension = GCM_TEXTURE_DIMS_2D;
@@ -401,12 +674,21 @@ void bindTexture(int unit, const TextureImage& t, bool clampS, bool clampT,
       (GCM_TEXTURE_REMAP_COLOR_G << GCM_TEXTURE_REMAP_COLOR_G_SHIFT) |
       (GCM_TEXTURE_REMAP_COLOR_R << GCM_TEXTURE_REMAP_COLOR_R_SHIFT) |
       (GCM_TEXTURE_REMAP_COLOR_A << GCM_TEXTURE_REMAP_COLOR_A_SHIFT);
+  constexpr u32 kColors = 0xFF;  // the lower half of a remap: where each comes from
+  if (t.lone)
+    tex.remap = (tex.remap & kColors & ~(3U << GCM_TEXTURE_REMAP_COLOR_A_SHIFT)) | GCM_TEXTURE_REMAP_COLOR_B << GCM_TEXTURE_REMAP_COLOR_A_SHIFT |
+                GCM_TEXTURE_REMAP_TYPE_ONE << GCM_TEXTURE_REMAP_TYPE_B_SHIFT | GCM_TEXTURE_REMAP_TYPE_ONE << GCM_TEXTURE_REMAP_TYPE_G_SHIFT |
+                GCM_TEXTURE_REMAP_TYPE_ONE << GCM_TEXTURE_REMAP_TYPE_R_SHIFT | GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_A_SHIFT;
+  else if (t.format == GCM_TEXTURE_FORMAT_G8B8)
+    tex.remap = (tex.remap & kColors & ~(3U << GCM_TEXTURE_REMAP_COLOR_R_SHIFT)) | GCM_TEXTURE_REMAP_COLOR_B << GCM_TEXTURE_REMAP_COLOR_R_SHIFT |
+                GCM_TEXTURE_REMAP_TYPE_ZERO << GCM_TEXTURE_REMAP_TYPE_B_SHIFT | GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_G_SHIFT |
+                GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_R_SHIFT | GCM_TEXTURE_REMAP_TYPE_ONE << GCM_TEXTURE_REMAP_TYPE_A_SHIFT;
   tex.width = t.width;
   tex.height = t.height;
   tex.depth = 1;
-  tex.location = GCM_LOCATION_RSX;
+  tex.location = locationOf(t.offset);
   tex.pitch = !t.linear ? 0 : t.pitch ? t.pitch : t.width * 4;
-  tex.offset = t.offset;
+  tex.offset = placeOf(t.offset);
   rsxLoadTexture(context, unit, &tex);
   rsxTextureControl(context, unit, GCM_TRUE, 0 << 8, (t.levels - 1) << 8,
                     t.levels > 1 ? GCM_TEXTURE_MAX_ANISO_4
@@ -419,7 +701,8 @@ void bindTexture(int unit, const TextureImage& t, bool clampS, bool clampT,
     return clamp ? GCM_TEXTURE_CLAMP_TO_EDGE : GCM_TEXTURE_REPEAT;
   };
   rsxTextureWrapMode(context, unit, wrap(clampS), wrap(clampT),
-                     GCM_TEXTURE_CLAMP_TO_EDGE, 0, GCM_TEXTURE_ZFUNC_LESS, 0);
+                     GCM_TEXTURE_CLAMP_TO_EDGE, 0,
+                     t.compare ? GCM_TEXTURE_ZFUNC_GEQUAL : GCM_TEXTURE_ZFUNC_LESS, 0);
 }
 
 }  // namespace TyraPs3
