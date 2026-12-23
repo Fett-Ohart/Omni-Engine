@@ -3230,7 +3230,7 @@ void render(const Scene& sc) {
   if (apart) {
     const int allH = driftHigh(height), allW = std::max(width * allH / height, 1);
     const auto wide = static_cast<float>(allW), high = static_cast<float>(allH);
-    const Push from{-1, -1, 2, 0, {static_cast<float>(driftW) / wide, static_cast<float>(driftH) / high, (static_cast<float>(driftW) - 0.5F) / wide, (static_cast<float>(driftH) - 0.5F) / high}, {}, {}};
+    const Push from{-1, -1, 2, 0, {static_cast<float>(driftW) / wide, static_cast<float>(driftH) / high, (static_cast<float>(driftW) - 0.52F) / wide, (static_cast<float>(driftH) - 0.52F) / high}, {}, {}};  // 0.52: lastOf() in modern_tone.frag
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &driftSet, 0, nullptr);
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(from), &from);
   }

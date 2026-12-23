@@ -10,7 +10,7 @@ void main() {
   vec3 glow = vec3(0.0);
   for (int i = 2; i < 6; i++) {
     // What lies beyond the whole dots that are drawn may be anything at all.
-    vec2 full = vec2(textureSize(uScene, i)), px = 0.5 / full, last = (max(floor(p.size.xy / float(1 << i)), vec2(1.0)) - 0.5) / full;
+    vec2 full = vec2(textureSize(uScene, i)), px = 0.5 / full, last = (max(floor(p.size.xy / float(1 << i)), vec2(1.0)) - 0.52) / full;  // lastOf() in modern_tone.frag
     for (int k = 0; k < 4; k++) {
       vec2 at = uv + px * vec2(k % 2 == 0 ? -1 : 1, k < 2 ? -1 : 1);
       glow += textureLod(uScene, min(at, last), float(i)).rgb;
