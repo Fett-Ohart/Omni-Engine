@@ -125,6 +125,7 @@ that only touch the PS2 side are offered back upstream.
 | 114 | Modern path: `Surface::fine`, hair as thin as an animal's (`modern_hair.frag`; what it shares with `modern_mesh.frag` is in `modern_mesh.glsl` now), off unless a game asks | PC target |
 | 115 | 2.33.0: what 110 and 114 brought, and: `warmUp` (shaders built during a start animation), `Scene::edges` (edge samples changed while playing), skies of another world (`Scene::other`), all in the Modern path and off unless a game asks. `sceSdGetSwitch` on PC says which voices are free (`pc_audio.cpp`), so Classic sounds without a fixed channel are heard | PC target |
 | 117 | 2.34.0: the Modern path on PS3 catches up with the PC's (`ps3_modern_*.hpp`, `ps3_m_*` shaders), install to the hard drive (`ps3_install.cpp`, `platform/install.hpp`, docs/hdd-install.md), pictures packed for the chip (`tools/ps3/pack-assets.*`), large memory in pages of its own (`ps3_large.cpp`), the shader compiler's small functions checked (`tools/ps3/check-builtins.py`). For PC too: files of far shapes have other names (`pc_modern_simpler.hpp`: make them again) | PS3 target, Modern samples |
+| 113 | 2.35.0: the Xbox 360 target, early (Xenia only): `vendor/tyra/xbox360` (xsdk), `tools/xbox360`, *Build > Build for Xbox 360* and `--build-xbox360`. It builds the PS3's Modern look for its own chip (`#ifdef TYRA_XBOX360`, `XBOX360` in the shaders) | Xbox 360 target (PS2 machine code the same) |
 
 ## Platform rule
 

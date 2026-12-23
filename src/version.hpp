@@ -5620,8 +5620,10 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 34
+#define TYRAX_VERSION_MINOR 35
 #define TYRAX_VERSION_PATCH 0
+// 2.35.0 (Omni): the Xbox 360 target, early: tested in the Xenia emulator, not
+// yet on a real console (docs/xbox360-target.md). No format change.
 // 2.34.0 (Omni): the Modern path on PS3 has nearly all that the PC's has: lamp
 // shadows, lens effects, mud, fur and thin hair, rings on water, skies of
 // another world, and things that stand behind others are left out. Games from a

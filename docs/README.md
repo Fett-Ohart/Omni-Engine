@@ -319,7 +319,7 @@ a Mac) finds any command, object or window by name.
   in RPCS3 today, how to build a game for it, the Modern look, work for the
   SPUs, and what is different on that console (byte order, hardware addresses,
   memory).
-- [The Xbox 360 target (experiment)](xbox360-target.md) — the same engine built
+- [The Xbox 360 target (early)](xbox360-target.md) — the same engine built
   for the Xbox 360 with the open-source xsdk kit (never Microsoft's SDK): what
   runs in Xenia today, how to build a game for it, and what is different there.
 - [Optional hard-drive install](hdd-install.md) — `platform/install.hpp`: a

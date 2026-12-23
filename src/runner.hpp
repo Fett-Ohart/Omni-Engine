@@ -40,7 +40,7 @@ public:
     // Linux only: that is where the open-source kit builds.
     void buildPs3(const Project& p, bool rebuild = false);
     static bool canBuildPs3();
-    // The same for the Xbox 360 (docs/xbox360-target.md, an experiment) through
+    // The same for the Xbox 360 (docs/xbox360-target.md, early) through
     // tools/xbox360/build.sh: <project>/xbox360/<name>/default.xex.
     void buildXbox360(const Project& p, bool rebuild = false);
     // Network deploy to a PS2 running ps2link at p.ps2LinkIp: reset ps2link,

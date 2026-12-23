@@ -2030,7 +2030,7 @@ void App::drawMainMenus() {
                 "A PlayStation 3 program in the project's ps3 folder, for the RPCS3\n"
                 "emulator. Not tried on a real console yet. Linux only, and it needs\n"
                 "the free PS3 kit once: tools/ps3/setup.sh.");
-        if (menuact::MenuItem("Build for Xbox 360 (experiment)", nullptr, false,
+        if (menuact::MenuItem("Build for Xbox 360 (early)", nullptr, false,
                               !busy && Runner::canBuildPs3()))
             runner_.buildXbox360(projectForBuild());
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))

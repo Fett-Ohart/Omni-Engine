@@ -137,6 +137,7 @@ shows how much Sharp Enough helps in each one, not which engine is faster.
 ### Why use it
 
 - **One project, three systems.** The same project builds for PC, PlayStation 2 and the original Xbox.
+  PlayStation 3 and Xbox 360 are early: tested in emulators, not yet on real consoles.
 - **Classic or Modern, per project.** *Classic* is the console look, the same on all three systems. *Modern* is
   the newer look for PC games. The editor shows it while you build, but for now a
   Modern game itself is written in C++ ([how it works](docs/modern-view.md)).
@@ -158,9 +159,11 @@ One editor and one project file:
 | **PlayStation** (blue) | **PlayStation 2:** everything TyraX does. Work for the other systems is checked so it never changes the PS2 build's machine code.<br><br>**PlayStation 3, an experiment:** built with the open-source PSL1GHT kit only (*Build > Build for PS3*, on Linux). The showcase and other editor-made examples run in the RPCS3 emulator with animation, sound and the controller, and can be made into a package that installs. Most of the [Modern look](docs/ps3-target.md#the-modern-look) is drawn there too. Not tried on a real console yet. | **PS2:** [native toolchain](docs/native-toolchain.md), [real PS2](docs/ps2link-setup.md)<br><br>**PS3:** [ps3-target](docs/ps3-target.md) |
 | **PC** (orange) | Native Linux first, plus Windows and macOS, on OpenGL 3.3, or Vulkan 1.3 if you build it so. Each project is *Classic* (the same picture on all three systems, the default) or *Modern* (adds sun shadows, grass, water and light per pixel for PC games). Editor projects build and run, with lights, fog, shadows, camera feeds, mirrors, rain and ground cover. A parity check compares PC frames against PCSX2, so the PC can stand in for quick tests, and soak runs leave it playing for hours. | [pc-target](docs/pc-target.md), [Classic or Modern](docs/modern-view.md), [soak-runs](docs/soak-runs.md) |
 | **Original Xbox** (green) | Early but real. Built with the open-source nxdk only. Editor-made examples boot in xemu, up to the Motor District roads example with traffic. Lighting and skinning run on the Xbox GPU, with compressed textures (plus optional sharper Xbox-only ones), 720p/480p/widescreen and 4x anti-aliasing. Xbox controllers (pressure buttons, rumble) and an optional install to the hard drive work. | [xbox-target](docs/xbox-target.md), [hdd-install](docs/hdd-install.md) |
+| **Xbox 360** (green) | **Early: tested in the Xenia emulator, not yet on a real console.** Built with the open-source xsdk only, never Microsoft's kit (*Build > Build for Xbox 360*, on Linux). Editor-made examples run with animation, sound, saved games, split screen and the controller, and most of the [Modern look](docs/xbox360-target.md#the-modern-look) is drawn too. Still missing: how fast it runs on a console, music and two controllers (not tried yet), and in the Modern look lamp shadows and what shiny things show around them. | [xbox360-target](docs/xbox360-target.md) |
 
 What is still missing on PC and Xbox is tracked in [docs/backlog.md](docs/backlog.md),
-and on PS3 in its [status table](docs/ps3-target.md#status).
+and on PS3 and Xbox 360 in their status tables ([PS3](docs/ps3-target.md#status),
+[Xbox 360](docs/xbox360-target.md#status)).
 
 ### What Omni adds
 
@@ -1094,7 +1097,7 @@ the [VS Code extension](docs/vscode-extension.md) for `.flownode`/`.screenfx`
 files, and the [profiling](docs/profiling.md) / [VU1 clipping](docs/vu1-clipping-plan.md)
 / [GS VRAM residency](docs/gs-vram.md) developer notes, and the
 [PC target](docs/pc-target.md) prototype (the same engine in a PC window), the
-[Xbox target](docs/xbox-target.md) proof of concept (the same engine on an original Xbox, via nxdk) and the [PS3 target](docs/ps3-target.md) experiment. Per-feature example projects are listed above; the developer
+[Xbox target](docs/xbox-target.md) proof of concept (the same engine on an original Xbox, via nxdk) the [PS3 target](docs/ps3-target.md) experiment and the early [Xbox 360 target](docs/xbox360-target.md). Per-feature example projects are listed above; the developer
 architecture guides live under [.claude/skills/](.claude/skills).
 
 ## Structure
@@ -1110,8 +1113,8 @@ architecture guides live under [.claude/skills/](.claude/skills).
 - `vendor/tyra/ps3` — the [PS3 target](docs/ps3-target.md) experiment: the
   PlayStation 3 layer (PSL1GHT) on top of the PC one; `tools/ps3/setup.sh`
   builds its toolchain.
-- `vendor/tyra/xbox360` — the [Xbox 360 target](docs/xbox360-target.md)
-  experiment: the Xbox 360 layer (xsdk) on top of the PC one;
+- `vendor/tyra/xbox360` — the early [Xbox 360 target](docs/xbox360-target.md):
+  the Xbox 360 layer (xsdk) on top of the PC one;
   `tools/xbox360/setup.sh` builds its toolchain.
 - `src/` — editor code: the UI shell (`app`) with the big panels in sibling TUs
   (`props_ui`, `flowgraph_ui`, `hud_ui`, `cutscene_ui`, `mateditor_ui`,

@@ -1,9 +1,10 @@
-# The Xbox 360 target (experiment)
+# The Xbox 360 target (early)
 
 The Xbox 360 target builds the in-tree Tyra engine for the Xbox 360 with
 [xsdk](https://github.com/xenosworks/xsdk), an open-source homebrew kit (MIT)
-with its own shader compiler, and never Microsoft's SDK. It is an
-**experiment**: see [Status](#status) for what has run.
+with its own shader compiler, and never Microsoft's SDK. It is
+**early: tested in the Xenia emulator, not yet on a real console**. See
+[Status](#status) for what has run and [What is missing](#what-is-missing).
 
 The PS2 stays the reference. As with the [PC](pc-target.md),
 [Xbox](xbox-target.md) and [PS3](ps3-target.md) targets, the 360 work must not
@@ -11,7 +12,7 @@ change what the PS2 build produces.
 
 ## Status
 
-Checked on 2026-12-22. "Emulator" means Xenia Canary, drawing on the processor
+Checked on 2026-12-23. "Emulator" means Xenia Canary, drawing on the processor
 because the test machine has no graphics card, so its speed says nothing.
 **Nothing has run on a real Xbox 360 yet.**
 
@@ -29,7 +30,20 @@ because the test machine has no graphics card, so its speed says nothing.
 | Mirrors | yes | mirror-room; render targets |
 | Stencil shadows, two controllers | not tried | written |
 | The Modern look: sun and shadows, land, grass, trees, lamps, stars, snow, wet ground, dark places, mirroring water | yes | `omni-360-wander`, beside the PC's pictures of the same places; see [The Modern look](#the-modern-look) |
-| The Modern look: people, mirrors, crowds, text, open sea | not tried | written |
+| The Modern look: people, mirrors, crowds, text | yes | in a game kept elsewhere, beside the PC's pictures |
+| The Modern look: open sea, fur, mud, rings on water, skies of another world | not tried | written; they come with the PS3's code |
+
+### What is missing
+
+- **A real console.** Nothing is known about speed, heat or the disc drive.
+- Music and a second controller have not been tried.
+- In the Modern look: shadows of lamps (`Scene::lampShadows`) and what lies round
+  shiny things (`Scene::around`) are not drawn. Each draws into a part of a large
+  picture, and here a picture is copied out whole. Far shapes change at once
+  instead of softly (`Scene::fade`).
+- The time the graphics chip takes is not measured, so a game can't lower its
+  picture size by it.
+- Install to the hard drive.
 
 ## Building
 
@@ -37,7 +51,7 @@ because the test machine has no graphics card, so its speed says nothing.
 tools/xbox360/setup.sh      # once; about an hour: it compiles the kit
 ```
 
-Linux (or WSL) only. Then *Build > Build for Xbox 360 (experiment)*, or
+Linux (or WSL) only. Then *Build > Build for Xbox 360 (early)*, or
 without a window:
 
 ```sh
