@@ -186,12 +186,47 @@ vec4 flatThing(vec2 q, float opacity, int look, float seed, vec3 view) {
   return vec4(air(c, vWorld) * a, a);
 }
 
+// One frame of a moving picture and the next, see Card::Sheet: `grid` and
+// `frame` hold what card() put together.
+vec4 sheet(vec2 q, float grid, float hides, float frame, vec3 view) {
+  float whole = floor(grid), opacity = clamp((grid - whole - 0.05) / 0.9, 0.0, 1.0), at = abs(frame) - 1.0;
+  vec2 many = vec2(mod(whole, 64.0), floor(whole / 64.0)), uv = vec2(q.x, -q.y) * 0.5 + 0.5;
+  float first = floor(at + 0.001), next = mod(first + 1.0, many.x * many.y);
+  first = mod(first, many.x * many.y);
+  vec4 t = mix(texture(uTex, (vec2(mod(first, many.x), floor(first / many.x)) + uv) / many),
+               texture(uTex, (vec2(mod(next, many.x), floor(next / many.x)) + uv) / many), clamp(at - floor(at + 0.001), 0.0, 1.0));
+  // Below nought: a colour to use in place of the picture's, whitest where the
+  // green is strongest, which is where fire is hottest.
+  vec3 c = vColor.r < 0.0 ? (linear(max(-vColor.rgb - 0.01, 0.0)) * (0.35 * t.r + 0.9 * t.g) + 0.55 * pow(t.g, 5.0)) * t.r : linear(t.rgb) * linear(vColor.rgb);
+  if (frame > 0.0) {
+    float strong = max(t.r, max(t.g, t.b)) * t.a;
+    c *= t.a;
+    if (strong * opacity < 0.004) discard;
+    // Not so bright that the picture's own colours burn out: by day the eye has
+    // the sun to compare it with, so there it takes more.
+    return vec4(c * opacity * mix(1.25, 2.3, s.world.z), clamp((hides - 0.05) / 0.9, 0.0, 1.0) * smoothstep(0.02, 0.75, strong) * opacity);
+  }
+  float a = t.a * opacity;
+  if (a < 0.004) discard;
+  vec3 n = normalize(view + vec3(0.0, 1.0, 0.0));
+  c = shade(c, n, vWorld, sunlight(vWorld, n), Stuff(0.6, 0.0, 0.0, 0.45));
+  return vec4(air(c, vWorld) * a, a);
+}
+
 // Colour times how much it covers, and how much it covers.
 vec4 haze(vec2 q, float opacity, float which, bool shining, vec3 view) {
   float r = length(q), a = 0.0, light = 1.0, seed;
   // Between a triangle's corners a whole number may come out a hair too small.
   int look = int(which + 0.004);
+  if (look == 9) return sheet(q, opacity, which - 9.0, vNormal.z, view);
   seed = max(which - float(look), 0.0) * 40.0;
+  if (look == 10) {
+    float off = abs(q.x), core = 1.0 - smoothstep(0.05, 0.16, off), glow = pow(max(1.0 - off, 0.0), 3.0) * 0.30;
+    float end = 1.0 - smoothstep(0.90, 1.0, abs(q.y));
+    vec3 c = mix(linear(vColor.rgb), vec3(1.0), core * 0.85) * (core + glow) * end * opacity;
+    if (max(c.r, max(c.g, c.b)) < 0.003) discard;
+    return vec4(c * mix(9.0, 6.0, s.world.z), 0.0);
+  }
   if (look > 4) return flatThing(q, opacity, look, seed, view);
   if (look == 0) {  // a drop: darker at the rim, so it shows in front of white too
     a = (1.0 - smoothstep(0.75, 1.0, r)) * mix(0.95, 0.6, r);

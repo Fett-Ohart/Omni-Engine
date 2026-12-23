@@ -9,6 +9,7 @@
 */
 #pragma once
 
+#include <algorithm>
 #include <functional>
 #include <cstdint>
 #include <string>
@@ -135,12 +136,22 @@ struct Card {
   /** Print is a paw pressed into snow, sand or mud: lay it flat on the ground,
    * up = the way the toes point. Ripple is a ring on water, flat too. Leaf and
    * Wing may be turned any way: a leaf from stem to tip along up, a wing from
-   * the body outwards along right. */
-  enum Look { Drop, Puff, Flame, Spark, Bubble, Print, Ripple, Leaf, Wing } look = Puff;
+   * the body outwards along right. Sheet is a moving picture out of the
+   * Draw's texture, which holds its frames in rows, the first at the top left:
+   * see `frame`. Shining, its colours are light on black; else they are lit
+   * like a puff and its alpha says what is there. Beam is a line of light along
+   * up with a white-hot middle; many end to end make a bolt of lightning. */
+  enum Look { Drop, Puff, Flame, Spark, Bubble, Print, Ripple, Leaf, Wing, Sheet, Beam } look = Puff;
   float at[3], right[3], up[3];
   float color[3] = {1, 1, 1}, opacity = 1;
   float seed = 0;        // 0..1: no two puffs alike
   bool shining = false;  // adds its light instead of covering what is behind
+  // For a Sheet: how many frames across and down (up to 63 each); which one is
+  // to be seen, where 2.5 is half of 2 and half of 3; and how much a shining
+  // one hides of what is behind its brightest parts, 0..1.
+  int across = 1, down = 1;
+  float frame = 0, hides = 0.6F;
+  bool recoloured = false;  // shining in shades of `color` alone: blue fire out of orange
 };
 int makeCard();
 inline Instance card(const Card& c) {
@@ -153,6 +164,14 @@ inline Instance card(const Card& c) {
   i.rows[2] = c.opacity;
   i.rows[6] = static_cast<float>(c.look) + (c.seed < 0 ? 0 : c.seed > 0.99F ? 0.99F : c.seed);
   i.rows[10] = c.shining ? 1.0F : 0.0F;
+  if (c.look == Card::Sheet) {
+    // No seed here, so there is room: the shader takes these apart again.
+    i.rows[2] = static_cast<float>(c.across + 64 * c.down) + 0.05F + 0.9F * std::clamp(c.opacity, 0.0F, 1.0F);
+    i.rows[6] = static_cast<float>(c.look) + 0.05F + 0.9F * std::clamp(c.hides, 0.0F, 1.0F);
+    i.rows[10] = (c.shining ? 1.0F : -1.0F) * (1 + std::max(0.0F, c.frame));
+    if (c.recoloured)
+      for (int k = 0; k < 3; k++) i.tint[k] = -0.01F - c.color[k];
+  }
   i.tint[3] = 1;
   return i;
 }
