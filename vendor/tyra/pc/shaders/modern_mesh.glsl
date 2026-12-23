@@ -89,15 +89,15 @@ vec3 terrain(vec3 w, inout vec3 n, float path, float bare) {
   float soft = mix(0.15, 0.03, drawn());
   float way = smoothstep(0.5 - soft, 0.5 + soft, path + (small - 0.5) * 0.35 + (earth.g - 1.0) * 0.12);
   // Old flagstones along the busier stretches, sunk in and grown over.
-  if (s.hulls.z > 0.0) dirt = mix(dirt, vec3(0.70, 0.61, 0.46) * (0.80 + 0.35 * small) * earth, s.hulls.z * 0.6);  // pale dust
+  if (PARCHED > 0.0) dirt = mix(dirt, vec3(0.70, 0.61, 0.46) * (0.80 + 0.35 * small) * earth, PARCHED * 0.6);  // pale dust
   // Rain that has lain long enough: earth turns to mud, and the grass beside it gives way.
-  float mud = s.hulls.y > 0.0 ? mired(w.xz, path) * (1.0 - steep) * smoothstep(0.1, 0.4, over) : 0.0;
-  if (s.hulls.y > 0.0) {
+  float mud = MUDDY > 0.0 ? mired(w.xz, path) * (1.0 - steep) * smoothstep(0.1, 0.4, over) : 0.0;
+  if (MUDDY > 0.0) {
     // Lumps and hollows that feet and wheels have left.
     vec2 lump = vec2(noise(w.xz * 5.3 + 1.0), noise(w.xz * 5.3 + 19.0)) - 0.5;
     float wheel = noise(w.xz * vec2(2.1, 1.9) + 3.0), deep = mix(0.70, 1.32, wheel * 0.6 + small * 0.4) * mix(earth.g, 1.0, 0.3) * (1.0 + 0.5 * (lump.x + lump.y));
-    n = normalize(n + vec3(lump.x, 0.0, lump.y) * 0.42 * max(mud, way * s.hulls.y));
-    dirt = mix(dirt, vec3(0.375, 0.285, 0.185) * deep, s.hulls.y * 0.85);
+    n = normalize(n + vec3(lump.x, 0.0, lump.y) * 0.42 * max(mud, way * MUDDY));
+    dirt = mix(dirt, vec3(0.375, 0.285, 0.185) * deep, MUDDY * 0.85);
     if (mud > 0.0) c = mix(c, vec3(0.375, 0.290, 0.180) * deep, smoothstep(0.25, 0.80, mud + (small - 0.5) * 0.9) * 0.85);
   }
   float laid = way > 0.0 && away < 140.0 ? smoothstep(0.46, 0.56, noise(w.xz * 0.045 + 5.0)) * smoothstep(0.45, 0.8, path) : 0.0;
@@ -375,7 +375,7 @@ void main() {
     float fade = 1.0 / (1.0 + distance(vWorld, s.eye.xyz) * 0.02);
     // Gusts run over it in patches: rough where one is, smoother beside it.
     float rough = s.mirrorMore.y * mix(1.0, 0.45 + 1.7 * gust(q), s.mirrorMore.w);
-    fade *= 0.16 * rough * mix(1.0, 0.42, s.natural.x);
+    fade *= 0.16 * rough * mix(1.0, 0.42, NATURAL.x);
     vec2 ring = rings(q);
     float away = distance(q, s.eye.xz), open = 0.0;
     vec2 high = vec2(0.0);
@@ -404,7 +404,7 @@ void main() {
     // Water of another world: its own blue, clearer near the shore.
     if (s.deep.w > 0.0) body = mix(body, mix(s.deep.rgb * 2.6, s.deep.rgb, smoothstep(0.2, 2.6, depth)), s.deep.w);
     // As in nature: dark and clear, with only a breath of that blue.
-    if (s.natural.x > 0.0) body = mix(body, mix(mix(vec3(0.045, 0.125, 0.115), vec3(0.008, 0.045, 0.055), smoothstep(0.2, 3.0, depth)), s.deep.rgb * mix(1.3, 0.7, smoothstep(0.3, 3.0, depth)), s.deep.w * 0.8), s.natural.x);
+    if (NATURAL.x > 0.0) body = mix(body, mix(mix(vec3(0.045, 0.125, 0.115), vec3(0.008, 0.045, 0.055), smoothstep(0.2, 3.0, depth)), s.deep.rgb * mix(1.3, 0.7, smoothstep(0.3, 3.0, depth)), s.deep.w * 0.8), NATURAL.x);
     body *= mix(0.05, 0.45, s.world.z) + 0.75 * shadow * min(s.sunColor.g * 0.5, 1.0);
     vec3 r = reflect(-view, n);
     r.y = abs(r.y);
@@ -424,8 +424,8 @@ void main() {
       // Clearer than real water, which shows little from above.
       f = 0.06 + 0.94 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 3.2);
     }
-    f *= 1.0 - 0.55 * s.deep.w * (1.0 - s.natural.x);  // its own colour shows, whatever stands in the sky
-    f *= 1.0 - 0.42 * s.natural.x;
+    f *= 1.0 - 0.55 * s.deep.w * (1.0 - NATURAL.x);  // its own colour shows, whatever stands in the sky
+    f *= 1.0 - 0.42 * NATURAL.x;
     if (s.glow.w > 0.0) {
       // What shines drifts below in threads and clouds, seen shifted by the
       // waves over it, and flares where rings and swimmers stir it.
@@ -453,14 +453,14 @@ void main() {
     else foam *= mix(0.30, 1.0, s.world.z);
     c = mix(c, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), foam * 0.75);
     float thick = clamp(0.35 + depth * 0.8 + foam, 0.0, 0.97);
-    if (s.natural.x > 0.0 && open <= 0.0) {
+    if (NATURAL.x > 0.0 && open <= 0.0) {
       // One sees the ground through it, the less the longer the look goes
       // through water; what the sky throws back lies over that.
       float hides = 1.0 - exp(-depth * 0.62 / clamp(view.y, 0.22, 1.0)), wash = smoothstep(0.10, 0.01, depth + (patchy(q * 2.6 + flow * 0.5) - 0.5) * 0.10) * 0.30;
       float all_ = 1.0 - (1.0 - hides) * (1.0 - f) * (1.0 - wash);
       vec3 lit = body * hides * (1.0 - f) + seen * f + s.sunColor.rgb * pow(max(dot(r, s.sunDir.xyz), 0.0), 350.0) * 3.0 * shadow;
       lit = mix(lit, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), wash) / max(all_, 0.02);
-      c = mix(c, lit, s.natural.x), thick = mix(thick, all_, s.natural.x);
+      c = mix(c, lit, NATURAL.x), thick = mix(thick, all_, NATURAL.x);
     }
     outColor = vec4(air(c, vWorld) * thick, thick);
     return;
@@ -491,7 +491,7 @@ void main() {
     base = texture(uTex, vUV);
   }
   if (flat_ > 0.0 && MATERIAL == 0) base.rgb = mix(base.rgb, texture(uTex, vUV, 3.0).rgb, p.skin < 0 ? flat_ * 0.7 : 0.0);
-  bool dirty = p.skin >= 0 && p.more.z <= -1000.0;
+  bool dirty = !SPOTLESS && p.skin >= 0 && p.more.z <= -1000.0;
   vec3 albedo = linear(base.rgb * (MATERIAL == 10 && dirty ? vec3(1.0) : min(vColor.rgb, 1.0)) * p.tint.rgb);
   // Its roots are dark and its tips as painted. That is all the shade it has of
   // its own: a second one would turn a grey coat black.
@@ -509,7 +509,7 @@ void main() {
   if (MATERIAL == 1) {
     albedo = linear(terrain(vWorld, n, ground(vWorld.xz).z, ground(vWorld.xz).w));
   } else if (MATERIAL == 5) {
-    if (p.more.w > 0.5) albedo = photoLand(vWorld, n, vColor.rgb, m);
+    if (!SPOTLESS && p.more.w > 0.5) albedo = photoLand(vWorld, n, vColor.rgb, m);
     else albedo = linear(terrain(vWorld, n, vColor.r, vColor.g));
   } else if (MATERIAL == 2) {
     vec2 card = floor(vUV);  // each has its own shade
@@ -526,7 +526,7 @@ void main() {
     }
     m.through = 0.45 * leafy;
     albedo *= mix(1.0, mix(0.85 + 0.3 * hash(card), 1.0, flat_ * 0.8), leafy);
-    albedo *= mix(vec3(1.0), vec3(1.02, 1.18, 0.80), s.season.x * leafy);
+    albedo *= mix(vec3(1.0), vec3(1.02, 1.18, 0.80), SEASON.x * leafy);
     if (s.leaves[0].w > 0.0) {
       // Groves of one colour, a tree of another among them, and some stay green.
       float grove = noise(vWorld.xz * 0.021 + 5.0), tree = noise(vWorld.xz * 0.085 + 31.0), pick = grove * 1.5 + (tree - 0.5) * 0.9 - 0.25;
@@ -534,7 +534,7 @@ void main() {
       leaf *= 0.88 + 0.24 * hash(card + 2.2);
       albedo = mix(albedo, leaf * clamp(dot(albedo, vec3(0.25, 0.65, 0.10)) / 0.16, 0.55, 1.5), leafy * smoothstep(0.0, 0.04, tree - mix(0.80, 0.14, s.leaves[0].w)));
     }
-    float year = max(s.season.y, s.season.z);
+    float year = max(SEASON.y, SEASON.z);
     if (year > 0.0) {
       // Trees turn one by one, and on each some leaves before the others.
       float own = noise(vWorld.xz * 0.09 + 11.0), turn = clamp(year * 1.9 - own * 0.6 - hash(card + 5.1) * 0.35, 0.0, 1.0);
@@ -588,7 +588,7 @@ void main() {
       }
       albedo *= 1.0 - 0.48 * wet;
       m = Stuff(mix(m.rough, 0.34, wet * 0.8), m.metal, m.sheen * (1.0 - wet), m.through);
-    } else if (p.skin >= 0 && p.more.z < 0.0) {
+    } else if (!SPOTLESS && p.skin >= 0 && p.more.z < 0.0) {
       float mud = floor(-p.more.z) * 0.01, wet = fract(-p.more.z), spot = patchy(vUV * 34.0 + 3.0), fine = patchy(vUV * 110.0 + 9.0);
       float up = vRest.x + (spot - 0.5) * 0.9 + (fine - 0.5) * 0.35;
       // Thick up to a ragged line, and flecks for some way above it.
@@ -607,7 +607,7 @@ void main() {
       if (damp > 0.0) albedo = mix(albedo, vec3(0.055, 0.085, 0.022), damp * 0.7 * p.more.z);
     }
   }
-  if (p.skin < 0 && s.season.w > 0.0) {
+  if (p.skin < 0 && SEASON.w > 0.0) {
     float lies = snowOn(vWorld, n);
     // Where people walk it is thin and trodden.
     if (MATERIAL == 5) lies *= 1.0 - 0.55 * smoothstep(0.35, 0.75, vColor.r);
@@ -618,16 +618,16 @@ void main() {
   }
   // Rain makes everything darker and smoother, and lies in the hollows.
   // Where the earth is soaked, water stands on after it.
-  float soaked = MATERIAL == 1 || MATERIAL == 5 ? max(s.darkMore.z, min(s.hulls.y * 1.6, 1.0)) : s.darkMore.z;
+  float soaked = MATERIAL == 1 || MATERIAL == 5 ? max(WET, min(MUDDY * 1.6, 1.0)) : WET;
   if (soaked > 0.0 && p.skin < 0 && MATERIAL != 2 && outside(vWorld)) {
-    float bare = (1.0 - darkness(vWorld)) * smoothstep(-0.3, 0.6, n.y) * (1.0 - snowOn(vWorld, n)), open = s.darkMore.z * bare;
+    float bare = (1.0 - darkness(vWorld)) * smoothstep(-0.3, 0.6, n.y) * (1.0 - snowOn(vWorld, n)), open = WET * bare;
     float soaks = MATERIAL == 1 || MATERIAL == 5 ? 0.30 : 0.45;
     if ((MATERIAL == 1 || MATERIAL == 5) && n.y > 0.97) {
       float path = MATERIAL == 5 ? vColor.r : ground(vWorld.xz).z, low = patchy(vWorld.xz * 0.45 + 17.0);
-      float mire = s.hulls.y > 0.0 ? mired(vWorld.xz, path) : 0.0, lies = max(smoothstep(0.25, 0.7, path), smoothstep(0.45, 0.85, mire) * 0.95);
-      float pool = smoothstep(0.56, 0.60, low + 0.10 * path + 0.075 * s.hulls.y) * lies * smoothstep(0.3, 0.9, soaked * bare) * smoothstep(0.97, 0.99, n.y);
+      float mire = MUDDY > 0.0 ? mired(vWorld.xz, path) : 0.0, lies = max(smoothstep(0.25, 0.7, path), smoothstep(0.45, 0.85, mire) * 0.95);
+      float pool = smoothstep(0.56, 0.60, low + 0.10 * path + 0.075 * MUDDY) * lies * smoothstep(0.3, 0.9, soaked * bare) * smoothstep(0.97, 0.99, n.y);
       // Mud itself shines a little, dully.
-      float film = max(smoothstep(0.3, 0.8, path), mire) * s.hulls.y * bare;
+      float film = max(smoothstep(0.3, 0.8, path), mire) * MUDDY * bare;
       m.rough = mix(m.rough, 0.46, film * 0.8);
       if (pool > 0.0) n = normalize(mix(n, vec3(0.0, 1.0, 0.0), pool)), albedo *= 1.0 - 0.45 * pool, m.rough = mix(m.rough, 0.06, pool);
     }

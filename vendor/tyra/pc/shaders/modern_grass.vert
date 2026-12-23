@@ -28,21 +28,21 @@ void main() {
   float grow = smoothstep(1.0, 0.72, away) * (inner > 0.0 ? smoothstep(inner * 0.72, inner * 0.98, off_) : 1.0);
   // In a real meadow each blade begins somewhere else: grown all at the same
   // distance they are a wave that runs ahead of whoever walks.
-  if (s.natural.x > 0.0) {
+  if (NATURAL.x > 0.0) {
     float r4 = hash(cell + 73.1), from = inner > 0.0 ? mix(0.30, 0.98, r4) : mix(0.42, 0.98, r4);
     float own = 1.0 - smoothstep(from * 0.80, from, away);
     if (inner > 0.0) {
       float begins = inner * mix(0.40, 0.92, hash(cell + 88.3));
       own *= smoothstep(begins, begins * 1.25, off_);
     }
-    grow = mix(grow, own, s.natural.x);
+    grow = mix(grow, own, NATURAL.x);
   }
   float size = g.y * grow;
-  if (s.hulls.y > 0.0) size *= 1.0 - 0.75 * mired(xz, g.z);  // trodden into the mud
+  if (MUDDY > 0.0) size *= 1.0 - 0.75 * mired(xz, g.z);  // trodden into the mud
   // None right against the camera, where one blade would fill the view.
   size *= smoothstep(0.8, 2.0, distance(s.eye.xyz, vec3(xz.x, g.x + 0.2, xz.y)));
   // Blades stick out of the snow, fewer and shorter the deeper it lies.
-  float under = s.season.w > 0.0 ? snowOn(vec3(xz.x, g.x + 0.02, xz.y), vec3(0.0, 1.0, 0.0)) : 0.0;
+  float under = SEASON.w > 0.0 ? snowOn(vec3(xz.x, g.x + 0.02, xz.y), vec3(0.0, 1.0, 0.0)) : 0.0;
   if (size < 0.10 || hash(cell + 41.7) > g.y * 1.2 || r1 < under * 0.55) {
     gl_Position = vec4(0, 0, -1, 1);
     vWorld = vNormal = vec3(0);
@@ -52,7 +52,7 @@ void main() {
   float tall = (0.09 + 0.12 * r3) * (0.7 + 0.6 * patches) + meadow * (0.20 + 0.32 * r3);
   tall *= size;
   tall *= mix(1.0, 0.55, under);
-  tall *= 1.0 - 0.25 * s.season.z;
+  tall *= 1.0 - 0.25 * SEASON.z;
   float wide = 0.0075 + 0.005 * r1 + meadow * 0.006 + off_ * 0.0006;
   if (inner > 0.0) {
     wide = 0.035 + off_ * 0.0011;
@@ -74,12 +74,12 @@ void main() {
   // Blades lean away from whoever walks through them.
   vec2 off = xz - s.player.xz;
   // In natural land only right at the feet, so that one stands in it, not on it.
-  float push = smoothstep(mix(0.75, 0.42, s.natural.x), 0.1, length(off)) * mix(1.0, 0.65, s.natural.x);
+  float push = smoothstep(mix(0.75, 0.42, NATURAL.x), 0.1, length(off)) * mix(1.0, 0.65, NATURAL.x);
   bend += normalize(off + 0.001) * push * 1.3;
   vec3 w = vec3(xz.x, g.x - 0.02, xz.y);
   // Flowers grow in company: a thin stem with a small wide head.
   float bloom = smoothstep(0.52, 0.66, noise(xz * 0.23 + 7.0)) * smoothstep(0.30, 0.55, noise(xz * 0.03 + 31.0));
-  bool flower = inner <= 0.0 && r1 > 1.0 - 0.055 * bloom * (1.0 + 2.2 * s.season.x) * (1.0 - s.season.y) * (1.0 - s.season.z);
+  bool flower = inner <= 0.0 && r1 > 1.0 - 0.055 * bloom * (1.0 + 2.2 * SEASON.x) * (1.0 - SEASON.y) * (1.0 - SEASON.z);
   if (flower) {
     wide = c >= 4 ? 0.022 : 0.004;
     tall = max(tall * 1.2, 0.16 + 0.10 * r3);
@@ -88,9 +88,9 @@ void main() {
   }
   // By and by a straight blade with three corners, each at its own distance,
   // before the whole patch has only those.
-  float plain = s.natural.x > 0.0 && inner <= 0.0 && !flower ? s.natural.x * smoothstep(0.8, 1.0, away / mix(0.24, 0.46, hash(cell + 61.9))) : 0.0;
+  float plain = NATURAL.x > 0.0 && inner <= 0.0 && !flower ? NATURAL.x * smoothstep(0.8, 1.0, away / mix(0.24, 0.46, hash(cell + 61.9))) : 0.0;
   if (c != 6) sideways *= mix(1.0, (1.0 - up) / (1.0 - up * 0.6), plain);
-  w.xz += dir * sideways * wide * (p.material >= 1 && inner <= 0.0 ? mix(1.0, 1.2, s.natural.x) : mix(1.0, 1.2, plain)) + bend * mix(up * up, up, plain) * tall;
+  w.xz += dir * sideways * wide * (p.material >= 1 && inner <= 0.0 ? mix(1.0, 1.2, NATURAL.x) : mix(1.0, 1.2, plain)) + bend * mix(up * up, up, plain) * tall;
   w.y += up * tall * (1.0 - 0.45 * push) * (1.0 - 0.22 * wind);
   float e = 0.8;
   vec3 gn = normalize(vec3(g.x - ground(xz + vec2(e, 0)).x, e,
@@ -101,7 +101,7 @@ void main() {
   // The ground's own colour at the root, lighter to the tip.
   float flat_ = drawn();
   vec3 tint = grassTint(xz) * mix(0.90 + 0.22 * r3, 1.0, flat_ * 0.85);
-  vec3 tip = tint * mix(vec3(1.32, 1.26, 1.10), vec3(1.12, 1.08, 1.0), s.natural.x) + (vec3(0.035, 0.03, 0.0) + meadow * vec3(0.05, 0.03, 0.0)) * (1.0 - s.natural.x);
+  vec3 tip = tint * mix(vec3(1.32, 1.26, 1.10), vec3(1.12, 1.08, 1.0), NATURAL.x) + (vec3(0.035, 0.03, 0.0) + meadow * vec3(0.05, 0.03, 0.0)) * (1.0 - NATURAL.x);
   tip = mix(tip, tint * 1.10, flat_ * 0.7);
   vColor = vec4(mix(tint * mix(0.80, 0.96, flat_), tip * (1.0 + 0.14 * mix(wind, smoothstep(0.45, 0.55, wind), flat_)), up), mix(up, 0.7, flat_));
   vColor.rgb = mix(vColor.rgb, kSnow, under * mix(0.75, 0.25, up));

@@ -1,6 +1,6 @@
 // A card of a few painted leaves; clear between them.
 // Or, with Surface::leaf, a photograph: what of it lies behind the point.
-bool photographed() { return p.more.w > 0.5; }
+bool photographed() { return !SPOTLESS && p.more.w > 0.5; }
 vec4 leafPhoto(vec2 uv) {
   vec4 c = textureGrad(uGlow, fract(uv), dFdx(uv), dFdy(uv));
   // Smaller copies of it are clearer on average, and a far crown would thin out.
@@ -9,11 +9,11 @@ vec4 leafPhoto(vec2 uv) {
 }
 bool leafHole(vec2 uv) {
   vec2 cell = floor(uv);          // which card: its whole-number part
-  if (photographed()) return (s.season.z > 0.0 && hash(cell + 3.3) < s.season.z * 1.01) || leafPhoto(uv).a < 0.42;
+  if (photographed()) return (SEASON.z > 0.0 && hash(cell + 3.3) < SEASON.z * 1.01) || leafPhoto(uv).a < 0.42;
   vec2 q = fract(uv) * 2.0 - 1.0;
   float a = atan(q.y, q.x) + hash(cell) * 6.28;
   float r = length(q);
-  if (s.season.z > 0.0 && hash(cell + 3.3) < s.season.z * 1.01) return true;  // fallen
+  if (SEASON.z > 0.0 && hash(cell + 3.3) < SEASON.z * 1.01) return true;  // fallen
   return r > 0.52 + 0.40 * abs(cos(a * 3.5)) * (0.7 + 0.3 * hash(cell + 7.0));
 }
 
@@ -32,7 +32,7 @@ Far farTree(vec2 uv, vec3 turned) {
   Far f;
   f.color = textureGrad(uTex, at, dx, dy);
   vec4 k = textureGrad(uNormal, at, dx, dy);
-  if (k.a > 0.5 && s.season.z > 0.0 && hash(floor(q * 26.0) + side * 31.0) < s.season.z * 1.01) {  // fallen
+  if (k.a > 0.5 && SEASON.z > 0.0 && hash(floor(q * 26.0) + side * 31.0) < SEASON.z * 1.01) {  // fallen
     at.y += 0.5;
     f.color = textureGrad(uTex, at, dx, dy), k = textureGrad(uNormal, at, dx, dy);
   }

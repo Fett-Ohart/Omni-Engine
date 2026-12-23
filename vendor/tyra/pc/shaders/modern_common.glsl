@@ -67,6 +67,18 @@ layout(constant_id = 0) const bool kMirrored = false;
 // Which material a pipeline is for (pc_modern.hpp), or -1 for any: one made for
 // its own leaves out what the others need, and that is most of the shader.
 layout(constant_id = 1) const int kMaterial = -1;
+// What is known to be missing, so that no dot has to ask (trimmed() in
+// pc_modern_vk.cpp): 1 = mud, dust and wet, 2 = seasons, 4 = Scene::natural
+// and airy, 8 = dirt on this body, photographs on this thing, 16 = thin hair;
+// 32 = there is thin hair, for certain.
+layout(constant_id = 2) const int kLeft = 0;
+#define MUDDY ((kLeft & 1) != 0 ? 0.0 : s.hulls.y)
+#define PARCHED ((kLeft & 1) != 0 ? 0.0 : s.hulls.z)
+#define WET ((kLeft & 1) != 0 ? 0.0 : s.darkMore.z)
+#define SEASON ((kLeft & 2) != 0 ? vec4(0.0) : s.season)
+#define NATURAL ((kLeft & 4) != 0 ? vec4(0.0, s.natural.yzw) : s.natural)
+#define AIRY ((kLeft & 4) != 0 ? vec4(0.0) : s.airy)
+#define SPOTLESS ((kLeft & 8) != 0)
 layout(set = SCENE_SET, binding = 1) uniform sampler2DArrayShadow uShadow;
 layout(set = SCENE_SET, binding = 2) uniform sampler2D uGround;
 layout(set = SCENE_SET, binding = 3, std430) readonly buffer Skins { mat4 joint[]; } skins;
@@ -164,15 +176,15 @@ vec3 grassTint(vec2 xz) {
   // Drawn: three greens, in patches with an edge.
   k = mix(k, 0.30 + 0.28 * smoothstep(0.40, 0.42, k) + 0.28 * smoothstep(0.56, 0.58, k), drawn());
   vec3 c = mix(kGrassDeep, kGrassBright, k);
-  c *= mix(vec3(1.0), kSpringGrass, s.season.x);
-  c = mix(c, kStraw * (0.75 + 0.55 * k), max(max(s.season.y * 0.70, s.season.z * 0.62), s.hulls.z * 0.42 * smoothstep(0.25, 0.75, mid + big * 0.4)));
-  return c * s.natural.yzw;
+  c *= mix(vec3(1.0), kSpringGrass, SEASON.x);
+  c = mix(c, kStraw * (0.75 + 0.55 * k), max(max(SEASON.y * 0.70, SEASON.z * 0.62), PARCHED * 0.42 * smoothstep(0.25, 0.75, mid + big * 0.4)));
+  return c * NATURAL.yzw;
 }
 // Where a soaked field gives way under whoever walks there, 0..1: beside paths
 // first, and in patches. Only to be asked while there is mud.
 float mired(vec2 xz, float path) {
   float low = fbm(xz * 0.085 + 41.0);
-  return s.hulls.y * smoothstep(0.66 - 0.10 * s.hulls.y, 0.74, low + 0.30 * smoothstep(0.02, 0.45, path));
+  return MUDDY * smoothstep(0.66 - 0.10 * MUDDY, 0.74, low + 0.30 * smoothstep(0.02, 0.45, path));
 }
 // Out in the open, not under one of the roofs.
 bool outside(vec3 w);
@@ -182,7 +194,7 @@ bool outside(vec3 w);
 float underfoot(vec3 w) {
   vec3 d = w - s.player.xyz;
   float away = dot(d.xz, d.xz), high = max(-d.y - 0.05, 0.0);
-  return 1.0 - s.natural.x * (0.52 * exp(-away * 7.0) + 0.24 * exp(-away * 1.6)) * exp(-high * high * 5.0);
+  return 1.0 - NATURAL.x * (0.52 * exp(-away * 7.0) + 0.24 * exp(-away * 1.6)) * exp(-high * high * 5.0);
 }
 bool outside(vec3 w) {
   for (int i = 0; i < 8 && s.roofMore[i].w > 0.0; i++) {
@@ -195,7 +207,7 @@ bool outside(vec3 w) {
 float darkness(vec3 w);
 // How much snow lies here, 0..1: first on what is flat, later on slopes too.
 float snowOn(vec3 w, vec3 n) {
-  float deep = s.season.w;
+  float deep = SEASON.w;
   if (deep <= 0.0 || n.y < 0.2) return 0.0;
   float uneven = (noise(w.xz * 1.9) - 0.5) * 0.22 + (noise(w.xz * 0.31) - 0.5) * 0.30;
   float from = mix(1.05, 0.42, deep);
@@ -212,6 +224,9 @@ float arrives(int c, vec3 w, vec3 n) {
   for (int k = 0; k < 4; k++) sum += texture(uShadow, vec4(uv + vec2((k & 1) * 2 - 1, (k & 2) - 1) * step_, float(c), z));
   // Where the four corners agree there is no edge of a shadow, and most of a
   // picture is that. Beside one, the five between them too.
+#ifdef HAIR
+  return sum * 0.25;  // so many layers, one behind the other, are soft enough
+#endif
   if (sum < 0.001 || sum > 3.999) return sum * 0.25;
   sum += texture(uShadow, vec4(uv, float(c), z));
   for (int k = -1; k <= 1; k += 2) sum += texture(uShadow, vec4(uv + vec2(k, 0) * step_, float(c), z)) + texture(uShadow, vec4(uv + vec2(0, k) * step_, float(c), z));
@@ -231,10 +246,12 @@ float sunlight(vec3 w, vec3 n) {
   float lit = arrives(c, w, n);
   // From one map to the next without a line, which would run ahead of whoever
   // walks: the coarser one begins well before the finer one ends.
+#ifndef HAIR
   if (!kMirrored && c < 2) {
     float end = c == 0 ? s.cascade.x : s.cascade.y, over = smoothstep(0.84, 0.99, dist / end);
     if (over > 0.0) lit = mix(lit, arrives(c + 1, w, n), over);
   }
+#endif
   if (lit <= 0.0 && dist < s.cascade.z * 0.85) return 0.0;
   return mix(lit, 1.0, smoothstep(s.cascade.z * 0.85, s.cascade.z, dist)) * clouded(w);
 }
@@ -339,7 +356,7 @@ vec3 shade(vec3 albedo, vec3 n, vec3 w, float shadow, Stuff m) {
   up = mix(up, 0.30 + 0.55 * smoothstep(0.38, 0.50, up), cel * 0.6);
   vec3 nightSky = kNightSky * s.night.y, nightGround = kNightGround * s.night.y;
   // The ground gives back its own colour: green, straw or white.
-  vec3 ground = kDayGround * mix(vec3(1.0), mix(mix(vec3(0.94, 1.10, 0.76), vec3(1.16, 1.06, 0.72), s.season.y), vec3(1.45, 1.55, 1.85), s.season.w), open * s.night.z);
+  vec3 ground = kDayGround * mix(vec3(1.0), mix(mix(vec3(0.94, 1.10, 0.76), vec3(1.16, 1.06, 0.72), SEASON.y), vec3(1.45, 1.55, 1.85), SEASON.w), open * s.night.z);
   vec3 ambient = mix(mix(nightGround, ground, day),
                      s.skyTop.rgb * 0.62 + mix(nightSky, kDaySky, day) * s.other.rgb, up);
   if (s.moonLight.w > 1.5) ambient += s.moonLight.rgb * mix(max(dot(n, s.moon[1].xyz), 0.0), smoothstep(0.05, 0.12, dot(n, s.moon[1].xyz)), cel);
@@ -406,14 +423,14 @@ vec3 aired(vec3 c, vec3 w, vec3 dir, float dist, vec3 low) {
   float wide = layer(from, w.y - s.eye.y, dist, 70.0) * 0.00075 * (0.8 + 0.3 * early);
   // Mist on the water and in the hollows, in drifting banks.
   // More of it: first deeper on the water and far away, not before one's nose.
-  float more = max(s.airy.x - 2.0, 0.0) / 3.0;
+  float more = max(AIRY.x - 2.0, 0.0) / 3.0;
   float mist = layer(from, w.y - s.eye.y, dist, mix(3.2, 7.0, more)) * 0.016 * early;
   if (mist > 0.01) mist *= 0.35 + 0.95 * smoothstep(0.30, 0.70, noise(w.xz * 0.013 + vec2(s.eye.w * 0.012, 0.0)));
   float sunward = max(dot(dir, s.sunDir.xyz), 0.0);
   vec3 lightIn = s.sunColor.rgb * s.world.z * (1.0 - 0.8 * s.sunColor.w);
   float s2 = sunward * sunward, s8 = s2 * s2 * s2 * s2;
   vec3 glow = lightIn * (0.05 * s2 + 0.13 * s8 * s2);
-  float a = (1.0 - exp(-s.airy.x * clear * wide)) * mix(0.66, 0.84, more), b = (1.0 - exp(-s.airy.x * clear * mist)) * mix(0.68, 0.88, more);
+  float a = (1.0 - exp(-AIRY.x * clear * wide)) * mix(0.66, 0.84, more), b = (1.0 - exp(-AIRY.x * clear * mist)) * mix(0.68, 0.88, more);
   c = mix(c, low * vec3(0.86, 0.86, 0.96) + glow, a);
   return mix(c, low * 1.02 + glow * 1.3, b);
 }
@@ -423,13 +440,13 @@ vec3 air(vec3 c, vec3 w) {
   vec3 d = w - s.eye.xyz;
   float dist = length(d), clouds = s.sunColor.w;
   vec3 dir = d / max(dist, 0.001);
-  vec3 left = exp(-dist * vec3(0.00062, 0.00078, 0.00100) * (1.0 + 1.6 * clouds) * (1.0 - 0.60 * s.natural.x));
+  vec3 left = exp(-dist * vec3(0.00062, 0.00078, 0.00100) * (1.0 + 1.6 * clouds) * (1.0 - 0.60 * NATURAL.x));
   vec3 low = sky(normalize(vec3(dir.x, 0.04, dir.z)));
   vec3 blue = mix(low, s.skyTop.rgb * 0.95 + low * 0.16, 0.80 * (1.0 - clouds) * s.world.z);
   c = c * left + blue * (1.0 - left);
   float thick = 0.0011 * exp(-max(min(w.y, s.eye.y) - s.sunDir.w, 0.0) / 14.0);
   float mist = 1.0 - exp(-max(dist - 25.0, 0.0) * thick);
   c = mix(c, low, mist * 0.6);
-  if (s.airy.x > 0.0) c = aired(c, w, dir, dist, low);
+  if (AIRY.x > 0.0) c = aired(c, w, dir, dist, low);
   return s.skyHorizon.w > 0.0 ? mix(c, fogColour(dir), fog(dist, d.y)) : c;
 }
