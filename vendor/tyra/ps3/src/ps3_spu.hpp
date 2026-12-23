@@ -39,6 +39,12 @@ Job& blank();
 void post(Kind kind, Work work, Batch& batch);
 void wait(const Batch& batch);
 
+#ifdef TYRA_XBOX360
+/** The 360 has no SPUs: its other processors take the jobs (x360_jobs.cpp), and
+ * this is told what to do for each. */
+void does(Work work, void (*job)(const Job&));
+#endif
+
 /** What the SPUs did since the last call: seconds and jobs a kind, and the part of
  * their time they were busy. */
 struct Report {

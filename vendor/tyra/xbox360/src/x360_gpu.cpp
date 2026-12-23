@@ -42,7 +42,8 @@ const Program* active = nullptr;
 Program filler;  // the sprite program, for clearing
 Image fillerWhite;
 uint32_t usedByTextures = 0;
-double waitedFor = 0;
+double waitedFor = 0, finishedFor = 0;
+uint32_t finishes = 0;
 
 [[noreturn]] void stop(const char* what, NTSTATUS status) {
   std::printf("TyraX 360: %s (0x%08X)\n", what,
@@ -84,7 +85,12 @@ uint32_t spareTile() { return XSDK_EDRAM_TILES - edramFree; }
 uint32_t spareTiles() { return edramFree; }
 uint32_t textureBytes() { return usedByTextures; }
 uint32_t frameNumber() { return frames; }
-double waited() { return waitedFor; }
+double waited() {
+  // What xsdk waits for by itself: room for more orders, while drawing.
+  XsdkGpuStats stats;
+  xsdk_gpu_stats(&stats);
+  return waitedFor + static_cast<double>(stats.waited_us) * 1e-6;
+}
 void forgetProgram() { active = nullptr; }
 
 void openScreen() {
@@ -214,7 +220,17 @@ void present() {
   waitedFor += std::chrono::duration<double>(Clock::now() - before).count();
 }
 
-void finish() { xsdk_gpu_wait(xsdk_gpu_fence(), kWaitMs); }
+void finish() {
+  const auto before = std::chrono::steady_clock::now();
+  xsdk_gpu_wait(xsdk_gpu_fence(), kWaitMs);
+  const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - before).count();
+  waitedFor += took, finishedFor += took, finishes++;
+}
+Waits waits() {
+  XsdkGpuStats stats;
+  xsdk_gpu_stats(&stats);
+  return {waitedFor - finishedFor, finishedFor, static_cast<double>(stats.waited_us) * 1e-6, finishes, stats.dwords};
+}
 
 void* stream(uint32_t bytes, uint32_t* address) {
   // Whole cache lines, so no draw shares one with vertices not written yet.

@@ -1,0 +1,5 @@
+// TyraX Xbox 360 target, the modern look: many of one thing with one order, see
+// ../../ps3/shaders/ps3_modern_vertex.cgh.
+#define MANY
+#define LAMPS 8
+#include "../../ps3/shaders/ps3_modern_vertex.cgh"

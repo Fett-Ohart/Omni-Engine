@@ -211,7 +211,9 @@ struct Draw {
   /** With Material::Mirror: a doorway. Instead of a mirror's picture it shows
    * what one would see from where this takes the eye: 3 rows of 4, turning and
    * moving only, which take a spot at this doorway to the same spot at the one
-   * it leads to. Walking through is up to the game. */
+   * it leads to. Walking through is up to the game. The one that fills most of
+   * the screen shows that place with sun shadows, which cost about as much as
+   * the player's own once more. */
   bool through = false;
   float leads[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
   bool dear = false;   // Material::Fur: the one looked at, whose hair Scene::hairs never thins

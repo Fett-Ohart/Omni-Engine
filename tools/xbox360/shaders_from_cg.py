@@ -8,7 +8,7 @@ puts the includes and #ifdefs of each program in place (with XBOX360 defined) an
 - the values a program asks for (uniform) stand before main(), not among its arguments;
 - TEXUNIT3 is register(s3), WPOS is VPOS, and a constant's own place (C256) is left to the compiler;
 - depth goes from 0 to 1 instead of from -1 to 1 (the shadow maps' does already);
-- the grass program says that it draws one thing many times over: it reads the number of the blade;
+- programs that draw one thing many times over (grass, and all named _many) say so: they read its number;
 - loops are written out;
 - "line" is a word of HLSL's own, a joint's number has to be a whole one, and atan2 is spelled out below.
 
@@ -93,7 +93,7 @@ def turned(source):
     rest = text[end - 1:].rstrip()
     if source.suffix == ".vcg" and "shadow" not in source.stem:
         rest = rest[:-1] + "  oPos.z = (oPos.z + oPos.w) * 0.5;\n}"
-    if source.stem == "ps3_m_grass" and source.suffix == ".vcg":
+    if source.suffix == ".vcg" and (source.stem == "ps3_m_grass" or source.stem.endswith("_many")):
         kept.append("int which : SV_InstanceID")
         rest = rest[:-1] + "  oPos.x += max(-float(which), 0.0);\n}"  # adds nothing: the number itself is not needed
     return before + "\n".join(given) + "\nvoid main(" + ", ".join(kept) + rest + "\n"

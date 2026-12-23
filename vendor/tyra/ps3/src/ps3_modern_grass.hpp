@@ -41,6 +41,8 @@ struct GrassPatch {
   float y = 0, low = 0, high = 0;
   GrassGrowing* growing = nullptr;
   GrassLook look{};  // when it was planted
+  bool stale = false;  // the land under it is another one now
+  u32 born = 0;
 };
 struct GrassRing {
   float radius = 0, inner = 0, step = 0;
@@ -48,7 +50,11 @@ struct GrassRing {
   std::vector<GrassPatch> patches;
 };
 GrassRing grassRings[2];
-int grassWave = 0;  // rises when the land changes: everything grows anew
+int grassWave = 0;  // rises when all of the land is another one: everything grows anew
+struct LandPart {
+  int x, z, w, h;  // of the land's picture
+};
+std::vector<LandPart> landChanged;  // since the last picture: only what grows there does
 GrassLook grassLook{};
 
 // The noise the shaders look up, on this side: the same pictures.
@@ -97,13 +103,23 @@ void growHere(const GrassRing& ring, GrassPatch& p) {
   const OmniSpu::Grown g = OmniSpu::growGrass(askFor(ring, p), land, [](const GrassBlade& v) { out.push_back(v); });
   grew(p, g, out.data());
 }
+#ifdef TYRA_XBOX360
+void growJob(const TyraPs3::Spu::Job& job) {
+  OmniSpu::GrassAsk ask;
+  std::memcpy(&ask, job.a, sizeof(ask));
+  auto* out = reinterpret_cast<GrassBlade*>(ask.out);
+  GrassLand land;
+  *reinterpret_cast<OmniSpu::Grown*>(ask.grown) = OmniSpu::growGrass(ask, land, [&](const GrassBlade& v) { *out++ = v; });
+}
+#endif
 void growPatch(const GrassRing& ring, GrassPatch& p) {
   namespace Spu = TyraPs3::Spu;
   GrassGrowing* free = nullptr;
   if (Spu::takes(OmniSpu::kGrass))
     for (int k = 0; k < 16 && !free; k++)
       if (!growings()[k].taken) free = &growings()[k];
-  const u32 most = static_cast<u32>(ring.cells * ring.cells * (ring.inner > 0 ? 3 : 1)) * sizeof(GrassBlade);
+  // An SPU sends its last piece rounded up to 16 bytes.
+  const u32 most = (static_cast<u32>(ring.cells * ring.cells * (ring.inner > 0 ? 3 : 1)) * sizeof(GrassBlade) + 127) & ~127U;
   if (free && free->bytes < most) {
     std::free(free->place);
     free->place = memalign(128, most), free->bytes = free->place ? most : 0;
@@ -159,6 +175,27 @@ void dropPatch(GrassPatch& p) {
   letGo(p.memory), p = {};
 }
 
+// Patches on land that has changed grow anew, a few with each picture.
+void tellPatches(GrassRing& ring) {
+  const float side = ring.step * static_cast<float>(ring.cells), dot_ = groundSize / static_cast<float>(groundTexels), rim = 1.5F + dot_;
+  // From one place on a round of n to another, both so and so long.
+  const auto meet = [n = groundTexels](int a, int longA, int b, int longB) {
+    const int d = (((b - a) % n) + n) % n;
+    return d < longA || d + longB > n;
+  };
+  for (GrassPatch& p : ring.patches) {
+    const auto from = [&](int at) { return static_cast<int>(std::floor((static_cast<float>(at) * side - rim + groundShift) / dot_)); };
+    const int far = static_cast<int>(std::ceil((side + 2 * rim) / dot_)) + 1, x = from(p.x), z = from(p.z);
+    for (const LandPart& c : landChanged) p.stale = p.stale || (meet(x, far, c.x, c.w) && meet(z, far, c.z, c.h));
+  }
+}
+// Nobody reads the land any more: it can go.
+void stopGrowing() {
+  for (GrassRing& r : grassRings)
+    for (GrassPatch& p : r.patches)
+      if (p.growing) TyraPs3::Spu::wait(p.growing->batch);
+}
+
 // Which patches a ring has now: those near whoever plays. New ones grow, a few
 // with each picture once the first are there.
 void tendRing(GrassRing& ring, const float* mid, float detail, int allowed, bool all) {
@@ -171,12 +208,13 @@ void tendRing(GrassRing& ring, const float* mid, float detail, int allowed, bool
     return d - side * 0.75F < ring.radius && d + side * 0.75F > ring.inner * 0.72F;
   };
   const auto fine = [&](int x, int z) { return ring.inner <= 0 && away(x, z) < ring.radius * 0.45F * detail; };
+  const auto suits = [](const GrassPatch& p) { return !p.stale && p.look == grassLook; };
   // A finer patch takes the place of the plain one once it has grown.
   // So does one that looks as the season and the weather do now.
   const auto finer = [&](const GrassPatch& p) {
-    const bool fresh = p.look == grassLook;
+    const bool fresh = suits(p);
     for (const GrassPatch& q : ring.patches)
-      if (!q.growing && q.x == p.x && q.z == p.z && (q.look == grassLook ? !fresh || (q.full && !p.full) : !fresh && q.full && !p.full)) return true;
+      if (!q.growing && q.x == p.x && q.z == p.z && (suits(q) ? !fresh || (q.full && !p.full) : !fresh && ((q.full && !p.full) || (q.full == p.full && q.born > p.born)))) return true;
     return false;
   };
   for (GrassPatch& p : ring.patches) harvest(ring, p, false);
@@ -199,10 +237,11 @@ void tendRing(GrassRing& ring, const float* mid, float detail, int allowed, bool
         if (!wanted(x, z)) continue;
         const bool full = fine(x, z);
         bool there = false;
-        for (const GrassPatch& p : ring.patches) there |= p.x == x && p.z == z && (p.full || !full) && (!turn || p.look == grassLook);
+        for (const GrassPatch& p : ring.patches) there |= p.x == x && p.z == z && (p.full || !full) && (!turn || suits(p));
         if (there) continue;
         GrassPatch p;
-        p.x = x, p.z = z, p.full = full, p.look = grassLook;
+        static u32 born = 0;
+        p.x = x, p.z = z, p.full = full, p.look = grassLook, p.born = ++born;
         growPatch(ring, p);
         ring.patches.push_back(p);
         allowed--;

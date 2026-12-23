@@ -10,7 +10,22 @@ under it as that release's notes, and the release's own page carries the date.
 
 ## 2.37.0
 
+- **Sun shadows beyond a doorway.** What one sees through a doorway to another place (`Draw::through`) in a Modern game on PC has shadows of its own there; before, everything stood in full sun until one walked through. That is for the doorway that fills most of the screen.
 - **Weather with weight.** In a Modern game on PC heavy rain brings a dark, torn ceiling of clouds with light breaking through (`Scene::storm`, `Scene::gap`), rings on water and puddles (`Scene::rain`), fog in banks that things glow through (`Scene::banks`) and lightning that lights the clouds from inside (`Scene::flash`). In natural land stones get wet in patches and snow lies in caps. Off unless a game asks for it.
+- **No more white patch over far water.** In a Modern game on PC with smoothed edges, a single dot at the far rim of a river could shine without limit and white out a part of the picture.
+
+## 2.36.2
+
+- **PS3: far trees in one go.** All flat stand-ins of far trees that look alike are drawn with one order instead of one each; the mirrors of a village by day went from 6,000 orders to 900 with the same picture.
+- **PS3: fixed a stop when much grass grew at once.** An extra processor writes its last piece rounded up to 16 bytes, which reached past the end of the memory for a patch.
+- **PS3: a table top is no longer taken for a far tree's stand-in**, and corners without weight stay with the body.
+- **PS3 needs less memory.** Letters are painted on a page just large enough for them (a megabyte less for each size of text), what is let go of after a jump goes at once, and memory blocks are given back sooner. On PC and Xbox 360 the letters look the same and take less memory too. `TYRA_PS3_MEMORY=1` prints what the graphics chip's memory holds.
+
+## 2.36.1
+
+- **Xbox 360: far fewer drawing orders.** The Modern look draws many copies of a thing with one order and sends only what changed since the last one. A village picture that took about 11,000 orders takes under 800, and the picture is the same. Grass and people's joints are worked out on the console's other processors. How fast a real console is, is still unknown.
+- **Xbox 360: no more dark, blurry picture** in Modern games whose eyes get used to the dark (`Scene::adjust`), and rings on water are read right.
+- **Xbox 360 and PS3: no more stops when grass burns.** A change to the land lets only the grass in that place grow anew, not all of it.
 
 ## 2.36.0
 

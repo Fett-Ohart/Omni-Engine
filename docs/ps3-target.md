@@ -296,6 +296,15 @@ What is done another way than on the PC, because the graphics chip is of 2005:
 - A far tree's flat picture (`makeStandIn`) has programs of its own
   (`ps3_m_stand*`, `STAND` in `ps3_modern_vertex.cgh`): the vertex program turns
   it to whoever looks and says which of the eight sides that is, once a corner.
+  All of a kind go with one order (`drawStands` in `ps3_modern.cpp`,
+  `ps3_m_stands` and `ps3_m_shadow_stands`): the chip starts the four corners
+  again for each tree and reads its place and tint once for all four.
+- What is let go of stays for three pictures, because the chip may still be
+  reading it. After a jump to another place that can be all of the grass, twice;
+  from 8 MB on the engine waits for the chip once and frees it at once
+  (`sweep`).
+- An SPU sends its last piece rounded up to 16 bytes. Whatever it writes into
+  needs room for that (`growPatch` in `ps3_modern_grass.hpp`).
 - Pictures that are all white and only more or less solid (letters, leaves) are
   kept as one byte a dot, those with only red and green as two. `makeTexture`
   sees that by itself, and nothing is lost.
@@ -424,6 +433,7 @@ the working lines in a header both can use, as `spu/grass.h` and
 | | |
 |---|---|
 | `TYRA_PS3_FPS=1` | Pictures a second in the top right corner, green from 30 up and orange below, in both looks. Leave it out for clean pictures. |
+| `TYRA_PS3_MEMORY=1` | Every ten seconds, what the graphics chip's memory holds: pictures by size, shapes with the largest of them, joints, grass, and what is let go of but may still be read. |
 | `TYRA_PS3_SPUS=0` | Off: the main processor does everything. 1 to 6: so many. |
 | `TYRA_PS3_PROVE=1` | Everything is worked out a second time by the main processor, and what differs is printed. |
 

@@ -65,26 +65,35 @@ int fontPage(int px, bool bold) {
   const auto [at, fresh] = fontPageOf.try_emplace(px * 2 + bold, static_cast<int>(fontPages.size()));
   if (!fresh) return at->second;
   const unsigned char* file = bold ? modern_font_bold : modern_font_plain;
-  const int side = px > FontPage::kExact ? 2048 : 1024;
-  std::vector<unsigned char> gray(static_cast<size_t>(side) * side), rgba(gray.size() * 4, 255);
+  // The smallest page they fit on: with a dozen sizes in use, a megabyte for
+  // each is a lot on a console.
   FontPage p;
-  p.side = side;
-  stbtt_pack_context pack;
-  stbtt_PackBegin(&pack, gray.data(), side, side, 0, 2, nullptr);
-  if (px < 28 && !kWholeDots) stbtt_PackSetOversampling(&pack, 2, 1);
-  for (const auto& l : kLetters) {
-    std::vector<stbtt_packedchar> got(static_cast<size_t>(l.count));
-    stbtt_PackFontRange(&pack, file, 0, static_cast<float>(px), l.from, l.count, got.data());
-    for (int k = 0; k < l.count; k++) p.letters[l.from + k] = got[static_cast<size_t>(k)];
+  const int wide = px < 28 && !kWholeDots ? 2 : 1;
+  int side = 256;
+  while (side < 2048 && static_cast<float>(side) * side < 328 * (0.5F * px * wide + 2) * (0.8F * px + 2)) side *= 2;
+  std::vector<unsigned char> gray;
+  for (bool fits = false; !fits; side *= 2) {
+    p.side = side, fits = true;
+    gray.assign(static_cast<size_t>(side) * side, 0);
+    stbtt_pack_context pack;
+    stbtt_PackBegin(&pack, gray.data(), side, side, 0, 2, nullptr);
+    if (wide > 1) stbtt_PackSetOversampling(&pack, 2, 1);
+    for (const auto& l : kLetters) {
+      std::vector<stbtt_packedchar> got(static_cast<size_t>(l.count));
+      fits = stbtt_PackFontRange(&pack, file, 0, static_cast<float>(px), l.from, l.count, got.data()) && fits;
+      for (int k = 0; k < l.count; k++) p.letters[l.from + k] = got[static_cast<size_t>(k)];
+    }
+    stbtt_PackEnd(&pack);
+    fits = fits || side >= 2048;
   }
-  stbtt_PackEnd(&pack);
   stbtt_fontinfo info;
   stbtt_InitFont(&info, file, 0);
   int up, down, gap;
   stbtt_GetFontVMetrics(&info, &up, &down, &gap);
   p.rise = static_cast<float>(up) * stbtt_ScaleForPixelHeight(&info, static_cast<float>(px));
+  std::vector<unsigned char> rgba(gray.size() * 4, 255);
   for (size_t k = 0; k < gray.size(); k++) rgba[k * 4 + 3] = gray[k];
-  p.texture = makeTexture(side, side, rgba.data());
+  p.texture = makeTexture(p.side, p.side, rgba.data());
   fontPages.push_back(p);
   return at->second;
 }

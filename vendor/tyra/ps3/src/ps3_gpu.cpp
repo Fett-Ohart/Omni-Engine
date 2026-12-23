@@ -538,7 +538,7 @@ void* room(u32 bytes, u32* offset, bool main) {
   return p;
 }
 // A block with nothing left in it goes back to the program, if the others have
-// some room: the next piece would only ask for it again.
+// as much room again: handing one over makes the chip wait, so not to and fro.
 static void giveBack() {
   for (size_t k = 0; k < blocks.size(); k++) {
     const Block& b = blocks[k];
@@ -547,7 +547,7 @@ static void giveBack() {
     for (const Block& c : blocks)
       if (&c != &b)
         for (const auto& [at, bytes] : c.open) other += bytes;
-    if (other < kMegabyte || gcmUnmapEaIoAddress(b.base) != 0) continue;
+    if (other < kBlock || gcmUnmapEaIoAddress(b.base) != 0) continue;
     std::free(b.base), blockBytes -= b.size;
     blocks.erase(blocks.begin() + static_cast<std::ptrdiff_t>(k));
     return;
@@ -576,6 +576,10 @@ void freeRoom(void* p) {
     giveBack();
     return;
   }
+}
+u32 roomBytes(const void* p) {
+  const auto it = given.find(const_cast<void*>(p));
+  return it == given.end() ? 0 : it->second;
 }
 void roomUsed(float* card, float* main, float* held) {
   if (held) *held = static_cast<float>(blockBytes) / kMegabyte;

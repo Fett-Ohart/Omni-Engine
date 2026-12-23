@@ -63,7 +63,7 @@ file(GLOB PC_SOURCES ${PC_DIR}/src/*.cpp)
 list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_(platform|pad|rumble|modern_.*|soak|hw_shadow|.*_vk)\\.cpp$")
 add_library(tyra_xbox360 STATIC ${ENGINE_SOURCES} ${PC_SOURCES}
   src/x360_platform.cpp src/x360_system.cpp src/x360_pad.cpp
-  src/x360_modern_chip.cpp ${TYRA_DIR}/ps3/src/ps3_modern.cpp)
+  src/x360_modern_chip.cpp src/x360_jobs.cpp ${TYRA_DIR}/ps3/src/ps3_modern.cpp)
 target_compile_definitions(tyra_xbox360 PUBLIC TYRA_PC=1 TYRA_XBOX360=1)
 target_include_directories(tyra_xbox360 PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/shim
