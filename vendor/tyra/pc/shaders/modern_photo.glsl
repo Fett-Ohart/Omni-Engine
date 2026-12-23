@@ -17,7 +17,10 @@ vec3 photoLand(vec3 w, inout vec3 n, vec3 paint_, inout Stuff m) {
   float dist = distance(w, s.eye.xyz), away = smoothstep(18.0, 90.0, dist);
   float mid = patchy(w.xz * 0.21), small = patchy(w.xz * 1.1), big = patchy(w.xz * 0.028);
   // How much of each: grass, rock, earth, gravel.
-  float over = w.y - s.sunDir.w;
+  bool zoned = p.more.z < 0.0;  // Surface::zoned: the corners know better
+  float over = zoned ? vUV.x : w.y - s.sunDir.w;
+  vec3 green = grassTint(w.xz);
+  if (zoned) green *= vHair / max(NATURAL.yzw, vec3(0.05));
   float steep = smoothstep(0.84, 0.70, n.y + (small - 0.5) * 0.16 + (mid - 0.5) * 0.10);
   vec4 part;
   part.y = max(steep, smoothstep(0.30, 0.70, paint_.g + (mid - 0.5) * 0.5));
@@ -30,7 +33,7 @@ vec3 photoLand(vec3 w, inout vec3 n, vec3 paint_, inout Stuff m) {
   if (part.x > 0.004) {
     grass = photo(uTex, w.xz * 0.42, away);
     // The blades standing on it have the colour of the meadow, so it has some of it too.
-    vec3 blades = grassTint(w.xz);
+    vec3 blades = green;
     grass.rgb = mix(grass.rgb, blades * dot(grass.rgb, vec3(0.3, 0.6, 0.1)) / 0.36, 0.55 + 0.25 * away) * mix(0.86, 1.12, big);
   }
   if (part.y > 0.004) {
@@ -45,7 +48,7 @@ vec3 photoLand(vec3 w, inout vec3 n, vec3 paint_, inout Stuff m) {
     // Beds of paler and darker stone, and moss where it lies flat or damp.
     rock.rgb *= mix(vec3(0.80, 0.80, 0.82), vec3(1.14, 1.10, 1.03), noise(vec2(w.y * 0.22 + mid, big * 3.0)));
     float moss = smoothstep(0.66, 0.90, n.y + (rock.a - 0.5) * 0.30 + (mid - 0.5) * 0.35);
-    rock.rgb = mix(rock.rgb, grassTint(w.xz) * (0.45 + 0.7 * rock.a), moss * 0.75);
+    rock.rgb = mix(rock.rgb, green * (0.45 + 0.7 * rock.a), moss * 0.75);
   }
   if (part.z > 0.004) {
     earth = photo(uRough, w.xz * 0.46, away);
@@ -81,6 +84,10 @@ vec3 photoLand(vec3 w, inout vec3 n, vec3 paint_, inout Stuff m) {
   // Snow on the heights: it stays off what is steep, and reaches down in gullies.
   if (p.more.z > 0.0) {
     float lies = smoothstep(0.0, 1.0, (w.y - p.more.z) / (0.55 * p.more.z) + (patchy(w.xz * 0.013) - 0.5) * 1.1) * smoothstep(0.56, 0.72, n.y + (noise(w.xz * 0.05) - 0.5) * 0.16);
+    c = mix(c, vec3(0.90, 0.92, 0.97), lies);
+  }
+  if (zoned && vUV.y > 0.0) {
+    float lies = smoothstep(0.25, 0.75, vUV.y + (patchy(w.xz * 0.05) - 0.5) * 0.5 * (1.0 - abs(vUV.y * 2.0 - 1.0))) * smoothstep(0.50, 0.70, n.y + (noise(w.xz * 0.05) - 0.5) * 0.16);
     c = mix(c, vec3(0.90, 0.92, 0.97), lies);
   }
   // Wet where the water reaches, dark and shining.
