@@ -14,6 +14,9 @@ int mirrorPlace[kMirrorPictures];  // which of them each of mirrorViews has
 u32 mirrorDepthAt = 0, mirrorDepthPitch = 0;
 
 bool mirrorDepthRoom() {
+#ifdef TYRA_XBOX360  // stays in the chip's own fast memory
+  mirrorDepthAt = 1;
+#endif
   if (!mirrorDepthAt) {
     const int bigW = TyraPs3::backBuffer().width, bigH = TyraPs3::backBuffer().height;
     mirrorDepthPitch = (static_cast<u32>(bigW) * 4 + 63) & ~63U;

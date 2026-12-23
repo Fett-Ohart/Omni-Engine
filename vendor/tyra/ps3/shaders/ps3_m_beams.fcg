@@ -22,10 +22,15 @@ void march(sampler2D map, float i, inout Beam q) {
   float2 past = step(uTiles.xy, float2(to, to));
   float4 spot = float4(w, 1.0);
   float3 near = float3(dot(uNear0, spot), dot(uNear1, spot), dot(uNear2, spot));
+#ifdef XBOX360
+  float3 at = inMaps(near, past);
+  q.sun += some * (end - q.last) * q.through * step(at.z, tex2D(map, at.xy).x);
+#else
   float3 at = near * float3(0.25, -0.25, 1.0) + float3(0.25, 0.25, -uTiles.w);
   at = lerp(at, float3(near.xy * uSecond.xy + uSecond.zw, near.z * uDeep.x + uDeep.y), past.x);
   at = lerp(at, float3(near.xy * uThird.xy + uThird.zw, near.z * uDeep.z + uDeep.w), past.y);
   q.sun += some * (end - q.last) * q.through * tex2Dproj(map, float4(at, 1.0)).x;
+#endif
   q.through *= exp2(some * (q.last - end) * 1.4427);
   q.last = end;
 }

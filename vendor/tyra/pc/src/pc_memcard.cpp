@@ -31,6 +31,11 @@
 #define O_BINARY 0
 #endif
 
+#if defined(TYRA_XBOX360)
+extern "C" const char* tyraX360SaveFolder(void);  // xbox360/src/x360_save.cpp
+extern "C" void tyraX360SaveWritten(void);
+#endif
+
 namespace {
 
 // The card's own answers (sceMcRes*): 0 ok, -4 no such file or folder.
@@ -46,6 +51,8 @@ std::string root(int port) {
   // The Xbox's disc is read-only: saves live on its hard disk, under the
   // title's folder in E:\UDATA (mounted by xbox_system.cpp).
   std::string r = env && *env ? env : "E:\\UDATA\\54595258";
+#elif defined(TYRA_XBOX360)
+  std::string r = tyraX360SaveFolder();
 #elif defined(TYRA_PS3)
   // Next to the game's files (ps3/src/ps3_system.cpp): the hard disk for an
   // installed game. TODO: the system's own save folders, for a game on a disc.
@@ -55,7 +62,9 @@ std::string root(int port) {
 #else
   std::string r = env && *env ? env : "pc-memcard";
 #endif
+#if !defined(TYRA_XBOX360)  // a drive, there already
   TYRA_PC_MKDIR(r.c_str());
+#endif
   r += "/port" + std::to_string(port);
   TYRA_PC_MKDIR(r.c_str());
   return r;
@@ -102,7 +111,13 @@ int mcOpen(int port, int, const char* name, int mode) {
   return finish(fd >= 0 ? fd : kNoEntry);
 }
 
-int mcClose(int fd) { return finish(close(fd) == 0 ? 0 : kNoEntry); }
+int mcClose(int fd) {
+  const int r = close(fd);
+#if defined(TYRA_XBOX360)
+  tyraX360SaveWritten();
+#endif
+  return finish(r == 0 ? 0 : kNoEntry);
+}
 
 int mcSeek(int fd, int offset, int origin) {
   const long r = lseek(fd, offset, origin);

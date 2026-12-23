@@ -40,6 +40,9 @@ public:
     // Linux only: that is where the open-source kit builds.
     void buildPs3(const Project& p, bool rebuild = false);
     static bool canBuildPs3();
+    // The same for the Xbox 360 (docs/xbox360-target.md, early) through
+    // tools/xbox360/build.sh: <project>/xbox360/<name>/default.xex.
+    void buildXbox360(const Project& p, bool rebuild = false);
     // Network deploy to a PS2 running ps2link at p.ps2LinkIp: reset ps2link,
     // then `ps2client execee host:<name>.elf -ps2link` with cwd = bin/, so the
     // game boots on the console with assets served from this PC. The ps2client
@@ -178,8 +181,10 @@ private:
     bool claimPs2Channel(const Project& p);
     // Closes the PCSX2 instances booting this project's ELF, and only those.
     void killEmulatorsFor(const Project& p, const std::string& exe);
+    // What a build is for. The other consoles only need bin/ filled.
+    enum class Console { Ps2, Ps3, Xbox360 };
     void worker(Project p, bool build, bool run, bool ps2, bool rebuild,
-                int launchScene, bool ps3);
+                int launchScene, Console console);
     void join();
 
     // The game watcher (watchGame / gameStatus). The thread starts on the

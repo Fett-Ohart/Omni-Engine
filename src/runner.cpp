@@ -285,7 +285,7 @@ void Runner::buildAndRun(const Project& p, bool runEmulator, bool rebuild,
     cancelRequested_ = false;
     state_ = State::Running;
     thread_ = std::thread(&Runner::worker, this, p, true, runEmulator, false, rebuild,
-                          launchScene, false);
+                          launchScene, Console::Ps2);
 }
 
 void Runner::runEmulatorOnly(const Project& p, int launchScene) {
@@ -294,7 +294,7 @@ void Runner::runEmulatorOnly(const Project& p, int launchScene) {
     cancelRequested_ = false;
     state_ = State::Running;
     thread_ = std::thread(&Runner::worker, this, p, false, true, false, false,
-                          launchScene, false);
+                          launchScene, Console::Ps2);
 }
 
 void Runner::buildAndRunPs2(const Project& p, bool build, bool rebuild,
@@ -304,7 +304,7 @@ void Runner::buildAndRunPs2(const Project& p, bool build, bool rebuild,
     cancelRequested_ = false;
     state_ = State::Running;
     thread_ = std::thread(&Runner::worker, this, p, build, true, true, rebuild,
-                          launchScene, false);
+                          launchScene, Console::Ps2);
 }
 
 bool Runner::canBuildPs3() {
@@ -325,7 +325,22 @@ void Runner::buildPs3(const Project& p, bool rebuild) {
         return;
     }
     state_ = State::Running;
-    thread_ = std::thread(&Runner::worker, this, p, true, false, false, rebuild, -1, true);
+    thread_ = std::thread(&Runner::worker, this, p, true, false, false, rebuild, -1, Console::Ps3);
+}
+
+void Runner::buildXbox360(const Project& p, bool rebuild) {
+    if (busy()) return;
+    join();
+    cancelRequested_ = false;
+    if (!canBuildPs3()) {  // the same reason: that is where the kit builds
+        appendLine("[editor] Build for Xbox 360 needs the editor on Linux "
+                   "(docs/xbox360-target.md).");
+        state_ = State::Failed;
+        return;
+    }
+    state_ = State::Running;
+    thread_ = std::thread(&Runner::worker, this, p, true, false, false, rebuild, -1,
+                          Console::Xbox360);
 }
 
 void Runner::clean(const Project& p) {
@@ -1498,10 +1513,13 @@ bool Runner::deployToPs2(const Project& p) {
 }
 
 void Runner::worker(Project p, bool build, bool run, bool ps2, bool rebuild,
-                    int launchScene, bool ps3) {
+                    int launchScene, Console console) {
     bool ok = true;
+    // Another console than the PS2.
+    const bool other = console != Console::Ps2;
+    const bool ps3 = console == Console::Ps3;
     // The game's files come out of the native helper; Docker has no such mode.
-    if (ps3) p.buildBackend = "native";
+    if (other) p.buildBackend = "native";
     // exec() reads this to export TYRAX_IMAGE for the compose commands. Latched
     // here rather than passed down: every compose call site would otherwise have
     // to remember, and a new one added later would silently build in the wrong
@@ -1519,7 +1537,7 @@ void Runner::worker(Project p, bool build, bool run, bool ps2, bool rebuild,
     // an editor from before the marker existed, which gets the same treatment;
     // a project that was never built just builds.
     const fs::path editorMarker = fs::path(p.dir) / "obj" / ".tyrax-editor";
-    if (build && !rebuild && !ps3) {
+    if (build && !rebuild && !other) {
         std::error_code ec;
         std::string built;
         {
@@ -1538,6 +1556,7 @@ void Runner::worker(Project p, bool build, bool run, bool ps2, bool rebuild,
 
     if (build) {
         appendLine(ps3 ? "[editor] === Build for PS3 started: " + p.name + " ==="
+                   : other ? "[editor] === Build for Xbox 360 started: " + p.name + " ==="
                    : rebuild ? "[editor] === Rebuild started: " + p.name + " ==="
                            : "[editor] === Build started: " + p.name + " ===");
 
@@ -1677,14 +1696,14 @@ void Runner::worker(Project p, bool build, bool run, bool ps2, bool rebuild,
                                   platform::shellArg(toolchain.string());
                 if (rebuild) cmd += " -Rebuild";
 #else
-                // For the PS3 this step only fills bin/ (native-build.sh).
-                std::string cmd = std::string(ps3 ? "TYRAX_ASSETS_ONLY=1 " : "") +
+                // For another console this step only fills bin/ (native-build.sh).
+                std::string cmd = std::string(other ? "TYRAX_ASSETS_ONLY=1 " : "") +
                                   "bash " + platform::shellArg(script) + " " +
                                   platform::shellArg(projectDir) + " " +
                                   platform::shellArg(engineSource.string()) + " " +
                                   platform::shellArg(cache.string()) + " " +
                                   platform::shellArg(toolchain.string()) +
-                                  (rebuild && !ps3 ? " 1" : " 0");
+                                  (rebuild && !other ? " 1" : " 0");
 #endif
                 ok = exec(cmd, projectDir) == 0;
                 if (!ok)
@@ -2272,17 +2291,18 @@ void Runner::worker(Project p, bool build, bool run, bool ps2, bool rebuild,
         // claim that is never checked rots. This reads the ELF that was just
         // produced and says so in the build log, with the real numbers - see
         // docs/devkit.md and `--audit-release`.
-        if (ok && !ps3 && p.settings.buildProfile == "release") {
+        if (ok && !other && p.settings.buildProfile == "release") {
             const elfsym::Audit audit = elfsym::auditRelease(p.elfPath());
             appendLine("[editor] " + audit.summary());
             for (const elfsym::AuditFinding& f : audit.findings)
                 appendLine("[editor]   leaked: " + f.what + " (" + f.where + ")");
         }
 
-        if (ok && ps3 && !cancelRequested_) {
-            const std::string script = findTool("ps3/build.sh");
+        if (ok && other && !cancelRequested_) {
+            const std::string kit = ps3 ? "ps3" : "xbox360";
+            const std::string script = findTool(kit + "/build.sh");
             if (script.empty()) {
-                appendLine("[editor] tools/ps3/build.sh is missing. Run the editor from a "
+                appendLine("[editor] tools/" + kit + "/build.sh is missing. Run the editor from a "
                            "complete checkout or package.");
                 ok = false;
             } else {
@@ -2291,16 +2311,19 @@ void Runner::worker(Project p, bool build, bool run, bool ps2, bool rebuild,
                               platform::shellArg(absoluteNativePath(p.dir)) + " " +
                               platform::shellArg(name) + " " +
                               platform::shellArg(
-                                  (platform::configDir() / "toolchain" / "ps3").string()) +
+                                  (platform::configDir() / "toolchain" / kit).string()) +
                               (rebuild ? " 1" : " 0"),
                           absoluteNativePath(p.dir)) == 0;
-                if (ok)
+                if (ok && !ps3)
+                    appendLine("[editor] In Xenia: File > Open, then xbox360/" + name +
+                               "/default.xex in the project folder.");
+                if (ok && ps3)
                     appendLine("[editor] In RPCS3: File > Boot (S)ELF, then ps3/" + name +
                                "/" + name + ".self in the project folder.");
             }
         }
 
-        if (ok && !ps3) {
+        if (ok && !other) {
             std::error_code ec;
             fs::create_directories(editorMarker.parent_path(), ec);
             std::ofstream out(editorMarker, std::ios::trunc);

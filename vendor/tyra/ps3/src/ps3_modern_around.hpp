@@ -30,8 +30,12 @@ bool besideRound(const Draw& d) {
 
 /** Draws one side, before the mirrors. `disc`: where the sky has its sun. */
 void drawRound(const Scene& sc, const float* disc, const float* tiles) {
+#ifdef TYRA_XBOX360  // not yet: its sheets can't be drawn into in parts
+  const int side = 0;
+#else
   // Nothing shiny in sight for a while: no work. It fades in again within ten pictures.
   const int side = sc.around <= 0 || pictureNumber > roundAsked + 60 ? 0 : sc.around < 48 ? 32 : sc.around < 96 ? 64 : 128;
+#endif
   static int sideWas = 0;
   if (side != sideWas) allRound = {}, sideWas = side;
   static float at[4], sizes[4];
