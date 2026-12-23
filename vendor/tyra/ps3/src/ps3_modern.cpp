@@ -108,10 +108,14 @@ TYRA_PS3_PROGRAM(ps3_m_planet_fpo)
 TYRA_PS3_PROGRAM(ps3_m_whirl_fpo)
 TYRA_PS3_PROGRAM(ps3_m_pillar_fpo)
 TYRA_PS3_PROGRAM(ps3_m_plates_fpo)
+TYRA_PS3_PROGRAM(ps3_m_storm_fpo)
 TYRA_PS3_PROGRAM(ps3_m_grass_fpo)
 TYRA_PS3_PROGRAM(ps3_m_none_fpo)
 TYRA_PS3_PROGRAM(ps3_m_haze_fpo)
 TYRA_PS3_PROGRAM(ps3_m_sheet_fpo)
+TYRA_PS3_PROGRAM(ps3_m_rain_water_fpo)
+TYRA_PS3_PROGRAM(ps3_m_rain_sea_fpo)
+TYRA_PS3_PROGRAM(ps3_m_rain_land_fpo)
 TYRA_PS3_PROGRAM(ps3_m_holes_fpo)
 TYRA_PS3_PROGRAM(ps3_m_screen_fpo)
 TYRA_PS3_PROGRAM(ps3_m_copy_fpo)
@@ -301,8 +305,8 @@ enum VertexKind { kMesh, kMeshNight, kSkin, kSkinNight, kFurV, kShadow, kShadowS
 // Things, people and plants have programs of their own, because each kind is
 // cel shaded in its own measure (Scene::cel).
 enum FragmentKind {
-  kThings, kPeople, kWood, kAside, kShiny, kShinyPeople, kShinyWood, kDetail, kDetailPeople, kDetailWood, kSpecial, kSpecialPeople, kSpecialWood, kShinyRound, kShinyPeopleRound, kDetailRound, kDetailPeopleRound, kSpecialRound, kSpecialPeopleRound, kCoat, kWorn, kFurF, kFurFine, kLeaves, kSpecialLeaves, kStand, kSpecialStand, kLand, kSpecialLand, kGlow, kWindow, kWater, kSea, kStream, kClear, kMirror, kSky, kSkyDay, kSkyNight, kVeins, kRing, kPlanet, kWhirl, kPillar, kPlates, kGrassF, kSpecialGrass, kLit,
-  kHazeF = kLit, kNone, kHoles, kLeafHoles, kScreenF, kCopy, kCorner, kRays, kBeams, kSoften, kSmall, kFinish, kFinishInk, kBlur, kSmear, kFlare, kHeat, kBounce, kEyes, kLight, kLampShade, kLampAir, kSharp, kEighth, kSheetF, kFragmentKinds
+  kThings, kPeople, kWood, kAside, kShiny, kShinyPeople, kShinyWood, kDetail, kDetailPeople, kDetailWood, kSpecial, kSpecialPeople, kSpecialWood, kShinyRound, kShinyPeopleRound, kDetailRound, kDetailPeopleRound, kSpecialRound, kSpecialPeopleRound, kCoat, kWorn, kFurF, kFurFine, kLeaves, kSpecialLeaves, kStand, kSpecialStand, kLand, kSpecialLand, kGlow, kWindow, kWater, kSea, kStream, kClear, kMirror, kSky, kSkyDay, kSkyNight, kVeins, kRing, kPlanet, kWhirl, kPillar, kPlates, kStorm, kGrassF, kSpecialGrass, kLit,
+  kHazeF = kLit, kNone, kHoles, kLeafHoles, kScreenF, kCopy, kCorner, kRays, kBeams, kSoften, kSmall, kFinish, kFinishInk, kBlur, kSmear, kFlare, kHeat, kBounce, kEyes, kLight, kLampShade, kLampAir, kSharp, kEighth, kSheetF, kRainWater, kRainSea, kRainLand, kFragmentKinds
 };
 VertexSide vertexSide[kVertexKinds];
 FragmentSide fragmentSide[kFragmentKinds];
@@ -786,9 +790,9 @@ void prepare() {
   };
   for (int k = 0; k < kVertexKinds; k++) vertexSide[k].load(v[k]);
   const u8* f[] = {ps3_m_things_fpo, ps3_m_things_fpo, ps3_m_things_fpo, ps3_m_aside_fpo, ps3_m_shiny_fpo, ps3_m_shiny_fpo, ps3_m_shiny_fpo, ps3_m_detail_fpo, ps3_m_detail_fpo, ps3_m_detail_fpo, ps3_m_special_fpo, ps3_m_special_fpo, ps3_m_special_fpo, ps3_m_shiny_round_fpo, ps3_m_shiny_round_fpo, ps3_m_detail_round_fpo, ps3_m_detail_round_fpo, ps3_m_special_round_fpo, ps3_m_special_round_fpo, ps3_m_coat_fpo, ps3_m_worn_fpo, ps3_m_fur_fpo, ps3_m_fur_fine_fpo, ps3_m_leaves_fpo, ps3_m_special_leaves_fpo, ps3_m_stand_fpo, ps3_m_special_stand_fpo, ps3_m_land_fpo, ps3_m_special_land_fpo, ps3_m_glow_fpo, ps3_m_window_fpo,
-                   ps3_m_water_fpo, ps3_m_sea_fpo, ps3_m_stream_fpo, ps3_m_clear_fpo, ps3_m_mirror_fpo, ps3_m_sky_fpo, ps3_m_sky_day_fpo, ps3_m_sky_night_fpo, ps3_m_veins_fpo, ps3_m_ring_fpo, ps3_m_planet_fpo, ps3_m_whirl_fpo, ps3_m_pillar_fpo, ps3_m_plates_fpo, ps3_m_grass_fpo, ps3_m_special_grass_fpo, ps3_m_haze_fpo, ps3_m_none_fpo, ps3_m_holes_fpo, ps3_m_holes_fpo, ps3_m_screen_fpo,
+                   ps3_m_water_fpo, ps3_m_sea_fpo, ps3_m_stream_fpo, ps3_m_clear_fpo, ps3_m_mirror_fpo, ps3_m_sky_fpo, ps3_m_sky_day_fpo, ps3_m_sky_night_fpo, ps3_m_veins_fpo, ps3_m_ring_fpo, ps3_m_planet_fpo, ps3_m_whirl_fpo, ps3_m_pillar_fpo, ps3_m_plates_fpo, ps3_m_storm_fpo, ps3_m_grass_fpo, ps3_m_special_grass_fpo, ps3_m_haze_fpo, ps3_m_none_fpo, ps3_m_holes_fpo, ps3_m_holes_fpo, ps3_m_screen_fpo,
                    ps3_m_copy_fpo, ps3_m_corner_fpo, ps3_m_rays_fpo, ps3_m_beams_fpo, ps3_m_soften_fpo, ps3_m_small_fpo, ps3_m_finish_fpo, ps3_m_finish_ink_fpo,
-                   ps3_m_blur_fpo, ps3_m_smear_fpo, ps3_m_flare_fpo, ps3_m_heat_fpo, ps3_m_bounce_fpo, ps3_m_eyes_fpo, ps3_m_light_fpo, ps3_m_lamp_shade_fpo, ps3_m_lamp_air_fpo, ps3_m_sharp_fpo, ps3_m_eighth_fpo, ps3_m_sheet_fpo};
+                   ps3_m_blur_fpo, ps3_m_smear_fpo, ps3_m_flare_fpo, ps3_m_heat_fpo, ps3_m_bounce_fpo, ps3_m_eyes_fpo, ps3_m_light_fpo, ps3_m_lamp_shade_fpo, ps3_m_lamp_air_fpo, ps3_m_sharp_fpo, ps3_m_eighth_fpo, ps3_m_sheet_fpo, ps3_m_rain_water_fpo, ps3_m_rain_sea_fpo, ps3_m_rain_land_fpo};
   for (int k = 0; k < kFragmentKinds; k++) fragmentSide[k].load(f[k]);
 
   sheetsFor(TyraPs3::backBuffer().width, TyraPs3::backBuffer().height);
@@ -1918,6 +1922,7 @@ void drawShadow(const Scene& sc, int cascade, const Cascade& s, V3 eye) {
 
 #include "ps3_modern_fur.hpp"
 #include "ps3_modern_haze.hpp"
+#include "ps3_modern_rain.hpp"
 #include "ps3_modern_rings.hpp"
 #include "ps3_modern_sea.hpp"
 #include "ps3_modern_sky.hpp"
@@ -2151,6 +2156,7 @@ void render(const Scene& sc) {
     const float blue = part01(sc.vivid) * now.day * (1 - 0.7F * part01(sc.clouds));
     for (int c = 0; c < 3; c++) now.top[c] *= 1 + (kTop[c] - 1) * blue, now.horizon[c] *= 1 + (kLow[c] - 1) * blue, now.cloud[c] *= 1 + (kPuffs[c] - 1) * blue, now.light[c] *= 1 + 0.18F * blue;
   }
+  rainPrograms(sc);
   strangeSky(sc, now);
   const float h24 = std::fmod(std::fmod(sc.hour, 24.0F) + 24.0F, 24.0F);
   const bool isDay = h24 >= kSunrise && h24 <= kSunset;
@@ -2164,6 +2170,7 @@ void render(const Scene& sc) {
     const float full = part01(m.full), up = part01(disc.y / 0.12F + 0.5F), as[3] = {1.0F, 1.03F, 1.07F};
     for (int c = 0; c < 3; c++) now.light[c] *= m.light * full * full * up * m.color[c] / as[c];
   }
+  stormSky(sc, now);
   const float starry = part01(sc.starlight) * now.stars, bright = 1 + 4.5F * starry + 5 * part01(sc.paleNight);
   for (int c = 0; c < 3; c++) now.top[c] *= 1 + 1.2F * starry, now.horizon[c] *= 1 + 1.5F * starry;
   const V3 sun = unit({disc.x, std::max(disc.y, 0.16F), disc.z});
@@ -2231,7 +2238,7 @@ void render(const Scene& sc) {
   const float cels[4] = {part01(sc.cel), part01(sc.celPeople < 0 ? sc.cel : sc.celPeople), part01(sc.celLand < 0 ? sc.cel : sc.celLand), part01(sc.celSky < 0 ? sc.cel : sc.celSky)};
   for (int k = 0; k < kLit; k++) {
     const FragmentSide& f = fragmentSide[k];
-    const int whose = k == kThings || k == kShiny || k == kDetail || k == kSpecial || k == kShinyRound || k == kDetailRound || k == kSpecialRound || k == kGlow || k == kWindow || k == kClear || k == kMirror ? 0 : k == kPeople || k == kShinyPeople || k == kDetailPeople || k == kSpecialPeople || k == kShinyPeopleRound || k == kDetailPeopleRound || k == kSpecialPeopleRound || k == kWorn || k == kCoat || k == kFurF || k == kFurFine ? 1 : k >= kSky && k <= kPlates ? 3 : 2;
+    const int whose = k == kThings || k == kShiny || k == kDetail || k == kSpecial || k == kShinyRound || k == kDetailRound || k == kSpecialRound || k == kGlow || k == kWindow || k == kClear || k == kMirror ? 0 : k == kPeople || k == kShinyPeople || k == kDetailPeople || k == kSpecialPeople || k == kShinyPeopleRound || k == kDetailPeopleRound || k == kSpecialPeopleRound || k == kWorn || k == kCoat || k == kFurF || k == kFurFine ? 1 : k >= kSky && k <= kStorm ? 3 : 2;
     told.horizon[3] = cels[whose], flat[3] = step01(0.55F, 1.0F, cels[whose]);
     f.set("uSun", told.sun), f.set("uSunColor", told.sunColor), f.set("uLow", low), f.set("uHigh", high), f.set("uFlat", flat);
     f.set("uHorizon", told.horizon);
@@ -2252,8 +2259,9 @@ void render(const Scene& sc) {
   const FragmentSide& above = fragmentSide[skyKind];
   above.set("uCloud", cloud), above.set("uDisc", face), above.set("uStars", stars);
   strange.disc = disc;
+  tellStorm(sc, now, sun);
   if (strange.any)
-    for (int k = kVeins; k <= kPlates; k++) fragmentSide[k].set("uCloud", cloud), fragmentSide[k].set("uDisc", face);
+    for (int k = kVeins; k <= kStorm; k++) fragmentSide[k].set("uCloud", cloud), fragmentSide[k].set("uDisc", face);
   if (skyKind != kSky) tellPainted(above, sc, isDay, turn, now.cloud, clouds);
   fragmentSide[kHoles].set("uScale", whole), fragmentSide[kLeafHoles].set("uScale", quarter);
 
@@ -2262,7 +2270,7 @@ void render(const Scene& sc) {
   lampDusk = dusk;
   markDark(sc, eye);
   static bool toldBefore = true;  // the first time, and once more when it ends
-  const bool tell = !shut.empty() || sc.wet > 0 || sc.snow > 0 || sc.mud > 0 || sc.parched > 0;
+  const bool tell = rainTurned || !shut.empty() || sc.wet > 0 || sc.snow > 0 || sc.mud > 0 || sc.parched > 0;
   if (tell || toldBefore) {
     toldBefore = tell;
     float ball[8][4] = {}, how[8] = {1, 1, 1, 1, 1, 1, 1, 1}, roof[4][4] = {}, more[4][4] = {};

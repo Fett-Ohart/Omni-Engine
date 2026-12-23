@@ -16,12 +16,14 @@ struct Strange {
   float whirls = 0, plates = 0, towers = 0, planet = 0, ringWide = 1;
   float shade[3] = {1, 1, 1};
   V3 disc{0, 1, 0};
+  float storm = 0;
 } strange;
 
 /** What the PC's render() does with Scene::other: the hour's colours, and what stands in the sky. */
 void strangeSky(const Scene& sc, Hour& now) {
   const OtherSky& o = sc.other;
   static bool told_ = false;
+  if (rainTurned) told_ = false;
   strange = {};
   if (o.part > 0) {
     const auto to01 = [](float v) { return std::clamp(v, 0.0F, 1.0F); };
@@ -69,6 +71,32 @@ void strangeSky(const Scene& sc, Hour& now) {
   }
   fragmentSide[kVeins].set("uVeins", strange.veins), fragmentSide[kPillar].set("uCharge", strange.charge);
   if (strange.towers > 0) makeHeaps();
+}
+
+/** Torn storm clouds and lightning in them, as render() on PC: a dark ceiling,
+ * brighter only where it lets light in. After the moons have changed `now`. */
+void stormSky(const Scene& sc, Hour& now) {
+  const auto to01 = [](float v) { return std::clamp(v, 0.0F, 1.0F); };
+  const float torn = to01(sc.storm), flash = to01(sc.flash[3]);
+  strange.storm = torn;
+  if (torn <= 0 && flash <= 0) return;
+  constexpr float kFlash[3] = {0.30F, 0.38F, 0.60F};
+  for (int c = 0; c < 3; c++) {
+    now.top[c] = now.top[c] * (1 - 0.62F * torn) + kFlash[c] * 0.5F * flash, now.horizon[c] = now.horizon[c] * (1 - 0.42F * torn) + kFlash[c] * 0.4F * flash;
+    now.cloud[c] *= 1 - 0.15F * torn, now.light[c] *= 1 - 0.35F * torn, strange.mid[c] *= 1 - torn;
+  }
+  if (sc.other.part > 0)
+    for (int k : {kSky, kSkyDay, kSkyNight}) fragmentSide[k].set("uMid", strange.mid);
+}
+void tellStorm(const Scene& sc, const Hour& now, const V3& sun) {
+  if (strange.storm <= 0) return;
+  strange.any = true;
+  const bool blows = sc.wind[0] != 0 || sc.wind[1] != 0;
+  const float gone[2] = {blows ? sc.blown[0] : 6.6F * sc.time, blows ? sc.blown[1] : 3.6F * sc.time}, wide = std::hypot(sc.gap[0], sc.gap[1]);
+  const V3 to = unit(wide > 0.01F ? V3{sc.gap[0] / wide, 0.24F, sc.gap[1] / wide} : V3{sun.x, 0.24F * std::max(0.1F, std::hypot(sun.x, sun.z)), sun.z}), at = unit({sc.flash[0], sc.flash[1] + 1e-4F, sc.flash[2]});
+  const float drift[4] = {std::fmod(gone[0] * 0.0009F + sc.time * 0.004F, 640.0F), std::fmod(gone[1] * 0.0009F + sc.time * 0.002F, 640.0F), std::clamp(sc.mist * 2, 0.0F, 1.0F), strange.storm};
+  const float gap[4] = {to.x, to.y, to.z, strange.storm * now.day}, flash[4] = {at.x, at.y, at.z, std::clamp(sc.flash[3], 0.0F, 1.0F)};
+  fragmentSide[kStorm].set("uStorm", drift), fragmentSide[kStorm].set("uGap", gap), fragmentSide[kStorm].set("uFlash", flash);
 }
 
 /** Over the sky, seen as drawSky() was told. */
@@ -157,13 +185,14 @@ void drawStrange(V3 forward, V3 right, V3 up, float tanX, float tanY) {
     piece({at(-1, -1), at(1, -1), at(1, 1), at(-1, 1)}, first, kNone);
     draw(kPlanet);
   }
-  if (strange.veins[3] > 0) {  // all of the sky, as two triangles
+  const auto all = [&](FragmentKind kind) {  // the whole sky, as two triangles
     for (const auto& [x, y] : {std::pair{-1.0F, -1.0F}, {1.0F, -1.0F}, {1.0F, 1.0F}, {-1.0F, 1.0F}}) {
       const float sx = x * tanX, sy = y * tanY;
       corners.push_back(corner({forward.x + right.x * sx + up.x * sy, forward.y + right.y * sx + up.y * sy, forward.z + right.z * sx + up.z * sy}, kNone, kNone));
     }
-    draw(kVeins);
-  }
+    draw(kind);
+  };
+  if (strange.veins[3] > 0) all(kVeins);
   if (strange.whirls > 0) {
     // Each has a square of the sky to itself: u = d.xz / (d.y + 0.2) * 0.95 + (0.3, 0.1).
     const auto way = [](float ux, float uz) {
@@ -218,6 +247,7 @@ void drawStrange(V3 forward, V3 right, V3 up, float tanX, float tanY) {
     }
     draw(kPlates);
   }
+  if (strange.storm > 0) all(kStorm);
   for (int at : kAll) TyraPs3::unbind(at);
   rsxSetBlendEnable(g, GCM_FALSE);
   rsxSetDepthWriteEnable(g, GCM_TRUE);

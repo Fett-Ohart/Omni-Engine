@@ -3,9 +3,15 @@
 #include "ps3_modern.cgh"
 #include "ps3_modern_mirror.cgh"
 #include "ps3_modern_alive.cgh"
+#ifdef RAIN
+#include "ps3_modern_rain.cgh"
+#endif
 void main(FROM_VERTEX, uniform sampler2D uRingSheet : TEXUNIT0, uniform float4 uRings, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D uPatches : TEXUNIT2,
           uniform sampler2D uGround : TEXUNIT5, uniform sampler2D uWaves : TEXUNIT3, uniform sampler2D uMirror : TEXUNIT4,
           uniform float4 uWorld, uniform float4 uAround,
+#ifdef RAIN
+          uniform sampler2D uRain : TEXUNIT10,
+#endif
           uniform float4 uOwn, uniform float4 uGlows,  // Scene::other: the water's colour, and of the light that lives in it
           uniform float4 uMirrorAt,  // the height it is for, how near that, how rough the water is
           out float4 o : COLOR) {
@@ -17,6 +23,9 @@ void main(FROM_VERTEX, uniform sampler2D uRingSheet : TEXUNIT0, uniform float4 u
   // Rings (ps3_modern_rings.hpp): their slopes.
   float2 rings = (tex2D(uRingSheet, q * uRings.x + uRings.yz).xy - 0.50196) * uRings.w;
   lean += rings;
+#ifdef RAIN
+  lean += rainRings(uRain, q, world.w);
+#endif
   float3 n = normalize(float3(-lean.x, 1.0, -lean.y)), v = (uEye.xyz - world.xyz) / world.w;
   float depth = max(world.y - tex2D(uGround, (q + uWorld.y) * uWorld.x).x, 0.0);
   float2 off = abs(q - uAround.xy);  // past the ground picture the mesh says how deep it is

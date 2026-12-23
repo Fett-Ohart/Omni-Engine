@@ -10,6 +10,12 @@ void main(float4 uv : TEXCOORD0, float4 color : TEXCOORD1, float4 air : TEXCOORD
   // PC has 0.7 to 1.3 of that white from night to day, this 1.
   float3 c = lerp(linear_(t.xyz) * color.xyz, (color.xyz * (0.35 * t.x + 0.9 * t.y) + g2 * g2 * t.y) * t.x, how.w);
   float covers = lerp(how.y * smoothstep(0.02, 0.75, strong), t.w, how.z);
+#ifdef XBOX360
+  if (color.w < 0.0) {
+    c *= t.w * opacity;
+    o = float4(kept(c), hidesMore(c, covers * opacity));
+  } else
+#endif
   // Shining, the picture's edge fades by its own alpha; lit, by what it covers.
   o = float4(kept(c * air.w + air.xyz) * (t.w * opacity), covers * opacity);
 }
