@@ -123,7 +123,7 @@ that only touch the PS2 side are offered back upstream.
 | 112 | 2.32.1: the first-person template hands scripts and weapons `spawnFx` and `playSound`, and weapon sounds count as used when sounds are chosen for memory (`soundResidency()`), so guns are heard and throw sparks | Editor (generated first-person games, every system) |
 | 110 | Modern path: soaked and parched land (`Scene::mud`, `Scene::parched`), and mud, soot and blood joint by joint on people (`addSkin`, `Draw::dirty`); off unless a game asks | PC target |
 | 114 | Modern path: `Surface::fine`, hair as thin as an animal's (`modern_hair.frag`; what it shares with `modern_mesh.frag` is in `modern_mesh.glsl` now), off unless a game asks | PC target |
-| @PR@ | 2.33.0: what 110 and 114 brought, and: `warmUp` (shaders built during a start animation), `Scene::edges` (edge samples changed while playing), skies of another world (`Scene::other`), all in the Modern path and off unless a game asks. `sceSdGetSwitch` on PC says which voices are free (`pc_audio.cpp`), so Classic sounds without a fixed channel are heard | PC target |
+| 115 | 2.33.0: what 110 and 114 brought, and: `warmUp` (shaders built during a start animation), `Scene::edges` (edge samples changed while playing), skies of another world (`Scene::other`), all in the Modern path and off unless a game asks. `sceSdGetSwitch` on PC says which voices are free (`pc_audio.cpp`), so Classic sounds without a fixed channel are heard | PC target |
 
 ## Platform rule
 
