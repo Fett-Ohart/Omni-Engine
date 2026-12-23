@@ -109,7 +109,7 @@ int sbv_patch_enable_lmb(void) { return 0; }
 int sbv_patch_fileio(void) { return 0; }
 u32 sceSdGetAddr(u16 entry) { return 0; }
 u16 sceSdGetParam(u16 entry) { return 0; }
-u32 sceSdGetSwitch(u16 entry) { return 0; }
+// sceSdGetSwitch is in pc_audio.cpp: it knows which voices are free.
 int sceSdInit(int flag) { return 0; }
 void sceSdSetCoreAttr(u16 entry, u16 value) {}
 int sceSdSetEffectAttr(int core, const sceSdEffectAttr *attr) { return 0; }

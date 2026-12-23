@@ -515,9 +515,9 @@ class Wander : public Tyra::Game {
         }
       }
     Shape w;
-    const float white[3] = {1, 1, 1};
+    const float deep[3] = {1, 0, 0};  // red: how deep; green would be a dark patch under it (pc_modern.hpp)
     const uint32_t base = 0;
-    for (int k = 0; k < 4; k++) w.vert({k == 1 || k == 2 ? 512.0F : -512.0F, 0.35F, k > 1 ? 512.0F : -512.0F}, {0, 1, 0}, 0, 0, white);
+    for (int k = 0; k < 4; k++) w.vert({k == 1 || k == 2 ? 512.0F : -512.0F, 0.35F, k > 1 ? 512.0F : -512.0F}, {0, 1, 0}, 0, 0, deep);
     for (uint32_t k : {0u, 1u, 2u, 0u, 2u, 3u}) w.i.push_back(base + k);
     addMesh(w, {place(0, 0, 0, 0, 1)}, M::Material::Water, 0, false);
   }
