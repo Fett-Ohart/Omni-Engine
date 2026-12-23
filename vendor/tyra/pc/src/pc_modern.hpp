@@ -195,6 +195,7 @@ struct Draw {
    * it leads to. Walking through is up to the game. */
   bool through = false;
   float leads[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+  bool dear = false;   // Material::Fur: the one looked at, whose hair Scene::hairs never thins
   bool around = true;  // part of what Scene::around shows; false for the player, who would hide the rest
 };
 
@@ -391,6 +392,10 @@ struct Scene {
     bool falls = true;
   };
   std::vector<Stir> stirs;
+  /** How much hair (Material::Fur) a picture may have, in millions of its dots
+   * times layers, the `dear` ones not counted; when more are near, they get
+   * fewer layers, and then the furthest lose their hair. 0 = any amount. */
+  float hairs = 0.0F;
   /** Water and grass as in nature, 0..1: lakes and rivers one sees the ground
    * through, with finer waves and much of OtherSky::deep in it, blades without bright tips, and air so
    * clear that mountains some kilometres off still stand out.
@@ -401,6 +406,18 @@ struct Scene {
    * lies on low ground and water while the sun is low, and it glows towards
    * the sun. What is near stays clear. */
   float airy = 0.0F;
+  /** Heavy weather, 0..1 each, all 0 by default and then free of cost. storm =
+   * dark torn clouds in place of the even grey one of `clouds`, with a gap over
+   * the horizon that light falls through; rain = it falls right now: rings on
+   * water and puddles, and it runs down steep wet stone (`wet` says how far
+   * things are soaked, first in patches and at 1 all over); banks = the fog of
+   * `mist` drifts in banks, with clouds to be seen over it. */
+  float storm = 0.0F, rain = 0.0F, banks = 0.0F;
+  /** Which way the gap lies, x and z; both 0 = under the sun. */
+  float gap[2] = {0, 0};
+  /** Lightning lights the clouds from inside there (a direction from the eye,
+   * and how bright, 0..1), and the land a little. */
+  float flash[4] = {0, 0.3F, -1, 0};
   /** Says whether land or a wall stands in the water at x, z: rings turn back
    * there instead of running through. Asked once for every spot that comes
    * near the player while the water moves, so what moves by itself doesn't
@@ -449,6 +466,7 @@ struct Stats {
   int edges = 0;                // samples a dot, Scene::edges
   size_t triangles = 0, blades = 0;  // sent to the card, shadows included
   int drawn = 0, skipped = 0;   // things in the main view
+  float hairs = 0;      // millions of dots times layers of Material::Fur, a rough count
   int lamps = 0;        // shining in this picture
   int lampShadows = 0, lampSides = 0;  // of those with shadows, and sixths drawn anew
   int hidden = 0;       // of the skipped, those behind a hill or a wall
