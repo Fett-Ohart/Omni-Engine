@@ -278,6 +278,14 @@ See [player-speeds.md](player-speeds.md).
 top-down, isometric and fixed angle. Distance, height and shoulder offset tune
 the rig; a spring arm keeps it outside collision boxes.
 
+**Use from the body** measures what USE reaches from the avatar instead of from
+the camera: anything usable or pickable up to 1.6 units away that the avatar
+faces, or that it stands right at. Without it the camera has to be within 4 units
+and look at the object, so with a camera further back than that a thing at the
+avatar's feet can't be used. It is off unless you turn it on, for each Player, and
+counts for player 1. `controls.hpp` may define its own `USE_BODY_DISTANCE` and
+`USE_BODY_DOT` (the cosine of how far to the side still counts).
+
 A flow graph or script can temporarily play a one-shot clip such as an attack.
 Locomotion resumes when it finishes.
 

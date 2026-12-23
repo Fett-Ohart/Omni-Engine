@@ -32,8 +32,17 @@ struct StandInPicture {
 };
 
 /** `leaves` as Material::Leaves draws them: cards whose uv runs over one whole
- * step each. The trunk stands at x = z = 0. */
-inline StandInPicture standInPicture(const std::vector<Vertex>& leaves, const std::vector<uint32_t>& leavesI, const std::vector<Vertex>& wood, const std::vector<uint32_t>& woodI) {
+ * step each, or, with `photo`, as Surface::leaf shows them. The trunk stands
+ * at x = z = 0. */
+struct LeafPhoto {
+  const unsigned char* rgba = nullptr;
+  int w = 0, h = 0;
+  const unsigned char* at(float u, float v) const {
+    const int x = std::min(static_cast<int>((u - std::floor(u)) * static_cast<float>(w)), w - 1), y = std::min(static_cast<int>((v - std::floor(v)) * static_cast<float>(h)), h - 1);
+    return rgba + (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4;
+  }
+};
+inline StandInPicture standInPicture(const std::vector<Vertex>& leaves, const std::vector<uint32_t>& leavesI, const std::vector<Vertex>& wood, const std::vector<uint32_t>& woodI, const LeafPhoto& photo = {}) {
   constexpr int kSides = StandInPicture::kSides, kSize = StandInPicture::kSize, kFine = 4, kBig = kSize * kFine;
   StandInPicture out;
   out.low = 1e9F, out.high = -1e9F;
@@ -93,11 +102,14 @@ inline StandInPicture standInPicture(const std::vector<Vertex>& leaves, const st
               const float near = w[0] * z[0] + w[1] * z[1] + w[2] * z[2];
               Spot& at = spots[static_cast<size_t>(j * kBig + i)];
               if (near <= at.near) continue;
-              if (leaf && hole(w[0] * p[0]->uv[0] + w[1] * p[1]->uv[0] + w[2] * p[2]->uv[0], w[0] * p[0]->uv[1] + w[1] * p[1]->uv[1] + w[2] * p[2]->uv[1])) continue;
+              const float u = w[0] * p[0]->uv[0] + w[1] * p[1]->uv[0] + w[2] * p[2]->uv[0], v_ = w[0] * p[0]->uv[1] + w[1] * p[1]->uv[1] + w[2] * p[2]->uv[1];
+              const unsigned char* seen = leaf && photo.rgba ? photo.at(u, v_) : nullptr;
+              if (seen ? seen[3] < 107 : leaf && hole(u, v_)) continue;
               at.near = near, at.leaf = leaf;
               for (int a = 0; a < 3; a++) {
                 at.color[a] = at.face[a] = 0;
                 for (int k = 0; k < 3; k++) at.color[a] += w[k] * p[k]->color[a], at.face[a] += w[k] * p[k]->normal[a];
+                if (seen) at.color[a] *= static_cast<float>(seen[a]) / 255.0F;
               }
               // Wood shows the side it is seen from, whichever way it was wound.
               if (!leaf && at.face[0] * s + at.face[2] * c < 0)
@@ -144,10 +156,12 @@ inline StandInPicture standInPicture(const std::vector<Vertex>& leaves, const st
 struct StandIn {
   int mesh = -1, surface = -1;
 };
-/** From a picture painted before, which standInPicture() may do on any thread. */
-inline StandIn makeStandIn(const StandInPicture& p) {
+/** From a picture painted before, which standInPicture() may do on any thread.
+ * `leaf`: the photograph the leaves near by show, see Surface::leaf. */
+inline StandIn makeStandIn(const StandInPicture& p, int leaf = -1) {
   if (p.color.empty()) return {};
   Surface s;
+  s.leaf = leaf;
   s.color = makeTexture(StandInPicture::kW, StandInPicture::kH, p.color.data());
   s.normal = makeTexture(StandInPicture::kW, StandInPicture::kH, p.facing.data());
   std::vector<Vertex> v(4);

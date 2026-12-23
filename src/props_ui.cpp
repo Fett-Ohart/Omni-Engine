@@ -3045,6 +3045,12 @@ void App::drawPropertiesWindow() {
                 ImGui::SetTooltip("Over-the-shoulder offset: ~0.6 = right, negative = left.");
             ui::DragFloat("Turn rate", &o.playerTurnRate, 0.01f, 0.02f, 1.0f, "%.2f");
             committed |= ImGui::IsItemDeactivatedAfterEdit();
+            committed |= ui::Switch("Use from the body", &o.playerUseFromBody);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("On: the player can use what the avatar stands at and\n"
+                                  "faces. Off: what the camera is close to and looks at,\n"
+                                  "so with a camera far back things at the avatar's feet\n"
+                                  "are out of reach.");
         }
 
         ImGui::SeparatorText("Flashlight");

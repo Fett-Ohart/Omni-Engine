@@ -5,6 +5,7 @@
 #include "modern_common.glsl"
 layout(set = 1, binding = 0) uniform sampler2D uTex;
 layout(set = 1, binding = 1) uniform sampler2D uNormal;
+layout(set = 1, binding = 3) uniform sampler2D uGlow;
 #include "modern_leaf.glsl"
 #include "modern_fade.glsl"
 layout(location = 0) in vec3 vWorld;

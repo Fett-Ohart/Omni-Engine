@@ -109,6 +109,17 @@ struct Surface {
    * seen through; one with u 0 just glows, like a lantern in the same mesh. */
   float room = 0.0F;
   float fur = 0.0F;  // Material::Fur only: metres from the skin to the tips
+  /** Material::Leaves only: a photograph of twigs with clear dots round them,
+   * in place of the painted leaves. A card's uv lies within one whole step, and
+   * the rest behind the point says which part of the picture it shows. The
+   * other pictures stay those of the far stand-in. */
+  int leaf = -1;
+  /** Material::Land only: `color`, `normal`, `rough` and `glow` are photographs
+   * of grass, rock, earth and gravel that repeat, their alpha how high each dot
+   * stands. Vertex red = earth, green = rock, blue = fallen leaves and needles
+   * instead of grass; gravel lies along the water. */
+  bool photographed = false;
+  float snowLine = 0.0F;  // with it: metres up where snow begins to lie, 0 = none
   /** Material::Fur, and the skin below it: thin hairs, 2.3 mm apart, as an animal seen close up
    * has them, instead of broad painted locks. The corners' red must then be the
    * same all over each patch of the picture, or the hairs are pulled out of
@@ -161,6 +172,13 @@ struct Draw {
   int dirty = 0;
   bool shadow = true;
   float wind = 0.0F;
+  /** Material::Fur: the air going past this body as hair feels it, x, y, z, in
+   * the units of Scene::wind (1 = a fresh breeze, 7 metres a second): the wind
+   * there less how fast they go themselves. Long hair gives more, wet hair
+   * hardly. airWaves = how far the waves in it have run, 0 to 2 pi. Without
+   * `aired` it is the scene's wind. */
+  bool aired = false;
+  float air[3] = {0, 0, 0}, airWaves = 0.0F;
   // Simpler stand-ins from these distances on (metres, 0 = none), and the
   // distance past which nothing is drawn, for a thing of size 1: twice the
   // size counts from twice as far. Both come in gradually, over the last fifth
@@ -373,6 +391,16 @@ struct Scene {
     bool falls = true;
   };
   std::vector<Stir> stirs;
+  /** Water and grass as in nature, 0..1: lakes and rivers one sees the ground
+   * through, with finer waves and much of OtherSky::deep in it, blades without bright tips, and air so
+   * clear that mountains some kilometres off still stand out.
+   * `grassTone` multiplies the green of all grass. */
+  float natural = 0.0F, grassTone[3] = {1, 1, 1};
+  /** How much one sees of the air itself in natural land, 0..5, 2 = as on a
+   * fine day: every ridge steps back a little behind the one before it, mist
+   * lies on low ground and water while the sun is low, and it glows towards
+   * the sun. What is near stays clear. */
+  float airy = 0.0F;
   /** Says whether land or a wall stands in the water at x, z: rings turn back
    * there instead of running through. Asked once for every spot that comes
    * near the player while the water moves, so what moves by itself doesn't
@@ -491,7 +519,8 @@ void setGroundRolling(int size, float spacing);
 void updateGround(int x, int z, int w, int h, const std::vector<float>& rgba);
 
 /** Joint matrices (column-major 4x4) for one character this frame. dirt: what is
- * on each joint, 4 numbers of 0..1: mud, soot, blood, and one left free. It
+ * on each joint, 4 numbers of 0..1: mud, soot, blood, and snow, which lies on
+ * what faces up, first in flakes and then as a cover, whatever the pose. It
  * shows on every Draw with this skin that has `dirty` set to the same number of
  * joints, and flows from one joint to the next as the skin does. */
 int addSkin(const float* matrices, int joints, const float* dirt = nullptr);

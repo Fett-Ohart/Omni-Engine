@@ -8,6 +8,17 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.36.0
+
+- **Open land as in nature.** A Modern game on PC can ask for photographed ground, rock, bark and leaves, rivers one sees the bed through, and grass that thins out blade by blade instead of along a line that runs ahead of the player (`Scene::natural`, `Surface::photographed`, `Surface::leaf`). Off unless a game asks for it.
+- **Air one sees.** Ridges step back behind one another, mist lies on low ground while the sun is low, and it glows towards the sun (`Scene::airy`, 0 to 5; a lot of it fills the low and the far land first and leaves what is near clear). Off unless a game asks for it.
+- **No more line where shadows get coarser** in Modern games on PC: the shadow maps blend into one another.
+- **One wind for everything.** In a Modern game on PC fur lies over the way the wind blows, waves with the gusts one sees run over the grass, stays flat when it is wet, and streams when somebody runs (`Draw::air`; without it hair follows `Scene::wind`). Trees and plants bend with the same gusts, and a game can ask for them too (`pc_modern_gust.hpp`), for capes and flags of its own.
+- **Snow on people.** In a Modern game on PC snow can lie on anybody with a skeleton, joint by joint like mud: first a few flakes on what faces up, then a ragged cover over head, shoulders, armour and cape (the fourth number of `addSkin`'s dirt, which was free until now). Nothing changes for a game that leaves it at 0.
+- **No more coloured dots or dark bands at the edge** of a Modern game on PC that draws smaller and scales up. They came and went with whatever lay in the graphics memory beside the picture.
+- **Use what stands at your feet.** A third-person Player has a new switch, "Use from the body": USE then reaches what the avatar stands at and faces, however far back the camera hangs. Off by default, and a project without it generates the same code as before.
+- **Fur that gathers in tufts.** Fine hair (`Surface::fine`) in a Modern game on PC now clumps the longer it is, grey and brown hairs have a pale ring under a dark tip, and close by it is drawn in more layers, so its edge no longer looks dotted.
+
 ## 2.35.0
 
 - **Xbox 360 (early).** Omni builds games for the Xbox 360: *Build > Build for Xbox 360* or `--build-xbox360`, on Linux, with the open-source kit xsdk and nothing of Microsoft's. Tested in the Xenia emulator, not yet on a real console. Editor-made examples run with animation, sound, saved games, split screen and the controller, and most of the Modern look is drawn. Missing for now: any word on speed, music and a second controller (not tried), lamp shadows and what shiny things show around them. The list is in [docs/xbox360-target.md](docs/xbox360-target.md#what-is-missing). Nothing changes for the other systems.
