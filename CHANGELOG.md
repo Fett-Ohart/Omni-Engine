@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.32.1
+
+- **Guns are heard again.** In games made from the first-person template, shots, reloads and hits made no sound and threw no sparks, on every system. Build the game again to get them.
+
 ## 2.32.0
 
 - **The Modern look on PS3 (experiment).** Programs made for the Modern look can be built for PlayStation 3: sun with shadows, day and night, grass, water, a moving sea, mirrors, painted skies, weather, lamps, fog, glow and outlines. It has only been run in an emulator, never on a real PS3; what is still missing is listed in [docs/ps3-target.md](docs/ps3-target.md#the-modern-look).
