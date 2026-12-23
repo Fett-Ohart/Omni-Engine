@@ -12,6 +12,7 @@ under it as that release's notes, and the release's own page carries the date.
 
 - **Simpler shapes for what is made of boards and boxes.** `simplerShape()` for Modern games takes `across`: seams and hard edges may then be crossed. A house built board by board is nothing but such edges and hardly got simpler before.
 - **Soft shade in corners reads less.** In a Modern game on PC it takes the depth of far spots from a small copy instead of the whole picture. It looks the same; how much time that saves is still to be measured on a real card.
+- **Snow that looks like snow.** In a Modern game on PC the snow that lies on photographed land all year (`Surface::zoned`, `snowLine`) has soft drifts and wind ripples, no longer turns pure white in the sun, and covers the stones below it instead of letting dark dots through.
 - **Land with many climates.** In a Modern game on PC photographed land can be told corner by corner how high the water near it stands, how much snow lies there and how green its grass is (`Surface::zoned`), for worlds with lakes high in the mountains and warm and cold regions side by side. Off unless a game asks for it.
 
 ## 2.38.0
