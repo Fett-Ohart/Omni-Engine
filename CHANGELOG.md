@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.36.6
+
+- **Xbox 360 and PS3: clean edges in lit fog.** A dark post in front of fog with lamplight in it had glowing steps along its edges. On Xbox 360 they are gone, on PS3 the glow is; its light and shade are still enlarged without looking for edges, which would cost it time.
+
 ## 2.36.5
 
 - **PS3: games can save again and again.** The console refuses to rename a file onto one that is already there, so a game that keeps its last save as `.old` could save twice and then never again. `rename()` now replaces the old file, as on every other system.

@@ -166,6 +166,10 @@ What is different from the PS3:
   (`x360_jobs.cpp`), where the PS3 uses its SPUs: threads on hardware threads 2,
   3, 5 and 1. The game is on 0 and the sound on 4. A thread a game starts itself
   stays on the processor of the one that started it.
+- **Light and shade at half size stay off the edges of things.** The finish takes
+  the one of the four half-size dots around that is as far away as the dot itself
+  (`beside()` in `ps3_m_finish.fcg`). Passes that read depth at half size nudge
+  the place a little: the middle of their dot is a border between full ones.
 - **Rings on water move there too**, while the main one draws. The picture shows
   the rings of the one before it (`ps3_modern_rings.hpp`).
 - **A game can hand over work of its own**: `TyraPs3::Spu::call(batch, what, with)`

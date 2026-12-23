@@ -9,7 +9,9 @@ float3 spread(float3 c) {
 // picture: its 24 bits are alpha, red and green.
 float nearness(sampler2D depth, float2 uv) {
 #ifdef XBOX360
-  return 1.0 - tex2D(depth, uv).x;
+  // The middle of a dot half as large lies between four of these: the nudge makes
+  // every pass read the same one, whichever way the chip rounds.
+  return 1.0 - tex2D(depth, uv + 0.0001).x;
 #else
   return dot(1.0 - tex2D(depth, uv).wxy, float3(0.99609381, 0.0038909914, 0.000015199185));
 #endif
