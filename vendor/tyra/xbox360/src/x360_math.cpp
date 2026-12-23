@@ -62,6 +62,16 @@ inline unsigned quarter(double x, double* left) {
   return static_cast<unsigned>(bits(k)) & 3;
 }
 
+// Past kFar: slow and rare.
+#ifdef TYRA_PS3
+// There the library's sine of a double runs wild from about 1e9 on.
+inline double farSin(float x) { return sinf(static_cast<float>(fmod(static_cast<double>(x), 6.28318530717958647693))); }
+inline double farCos(float x) { return cosf(static_cast<float>(fmod(static_cast<double>(x), 6.28318530717958647693))); }
+#else
+inline double farSin(float x) { return sin(static_cast<double>(x)); }
+inline double farCos(float x) { return cos(static_cast<double>(x)); }
+#endif
+
 inline double log2Of(double x) {  // x over 0
   uint64_t u = bits(x);
   const uint64_t at = u - 0x3fe6a09e00000000ULL;  // the middle: half of the root of two
@@ -94,7 +104,7 @@ double hypot(double x, double y) { return root(x * x + y * y); }
 float hypotf(float x, float y) { return static_cast<float>(root(static_cast<double>(x) * x + static_cast<double>(y) * y)); }
 
 float sinf(float x) {
-  if (!(__builtin_fabsf(x) < kFar)) return static_cast<float>(sin(static_cast<double>(x)));
+  if (!(__builtin_fabsf(x) < kFar)) return static_cast<float>(farSin(x));
   if (__builtin_fabsf(x) < 1e-4F) return x;
   double r;
   const unsigned q = quarter(x, &r);
@@ -103,7 +113,7 @@ float sinf(float x) {
 }
 
 float cosf(float x) {
-  if (!(__builtin_fabsf(x) < kFar)) return static_cast<float>(cos(static_cast<double>(x)));
+  if (!(__builtin_fabsf(x) < kFar)) return static_cast<float>(farCos(x));
   double r;
   const unsigned q = quarter(x, &r) + 1;
   const double v = q & 1 ? cosPart(r) : sinPart(r);

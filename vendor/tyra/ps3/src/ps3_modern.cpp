@@ -28,6 +28,7 @@
 #include <cstring>
 #include <string>
 #include <map>
+#include <mutex>
 #include <vector>
 
 #include "pc_internal.hpp"
@@ -310,11 +311,56 @@ struct FragmentSide {
   }
   // Written into the program by the card itself, in its turn between two
   // draws. use() afterwards, so that the card reads the program anew.
+#ifdef TYRA_XBOX360
+  static constexpr bool waits = false;
   void set(const char* name, const float* v) const {
     if (const rsxProgramConst* c = rsxFragmentProgramGetConst(fp, name))
       rsxSetFragmentProgramParameter(gpu(), fp, c, v, offset, GCM_LOCATION_RSX);
   }
   void use() const { rsxLoadFragmentProgramLocation(gpu(), fp, offset, GCM_LOCATION_RSX); }
+#else
+  // Light, weather and each mirror's view go to all programs, but a picture is
+  // drawn with a few of them. So set() only keeps the numbers, and use() writes
+  // those that are others than what the program has.
+  struct Number {
+    char name[20];
+    const rsxProgramConst* place;  // null: this program has none of that name
+    float wanted[4], written[4];
+    bool any, waits;  // has it ever been written; is `wanted` still to be
+  };
+  mutable std::vector<Number> numbers;
+  mutable size_t next = 0;  // they are asked for in the same order each time
+  mutable bool waits = false;
+  Number& numberOf(const char* name) const {
+    for (size_t k = 0; k < numbers.size(); k++, next++) {
+      if (next >= numbers.size()) next = 0;
+      if (!std::strcmp(numbers[next].name, name)) return numbers[next++];
+    }
+    Number n{};
+    if (std::strlen(name) >= sizeof(n.name)) std::printf("TyraX PS3: %s is too long a name\n", name), std::exit(1);
+    std::strcpy(n.name, name), n.place = rsxFragmentProgramGetConst(fp, name);
+    numbers.push_back(n), next = numbers.size();
+    return numbers.back();
+  }
+  void set(const char* name, const float* v) const {
+    Number& n = numberOf(name);
+    if (!n.place) return;
+    if (n.place->rows) return rsxSetFragmentProgramParameter(gpu(), fp, n.place, v, offset, GCM_LOCATION_RSX);
+    std::memcpy(n.wanted, v, sizeof(n.wanted));
+    n.waits = !n.any || std::memcmp(n.wanted, n.written, sizeof(n.wanted)) != 0;
+    waits = waits || n.waits;
+  }
+  void use() const {
+    if (waits)
+      for (Number& n : numbers)
+        if (n.waits) {
+          rsxSetFragmentProgramParameter(gpu(), fp, n.place, n.wanted, offset, GCM_LOCATION_RSX);
+          std::memcpy(n.written, n.wanted, sizeof(n.wanted)), n.any = true, n.waits = false;
+        }
+    waits = false;
+    rsxLoadFragmentProgramLocation(gpu(), fp, offset, GCM_LOCATION_RSX);
+  }
+#endif
 };
 
 enum VertexKind { kMesh, kMeshNight, kSkin, kSkinNight, kFurV, kShadow, kShadowSkin, kStandV, kShadowStand, kGrassV, kGrassNight, kSkyV, kStrangeV, kHazeV, kSheetV, kScreenV,
@@ -422,6 +468,12 @@ struct Mesh {
   bool stand = false;  // a far tree's flat stand-in (makeStandIn)
   u32 stiff = 0;    // so many corners, all on the first joint: `skin` is only made when it is drawn on one
   int rest = -1, restFrom = 0;  // with more joints than fit at once: the mesh that goes on, and its first joint
+  // ps3_modern_share.hpp: a simpler shape has only a list of its own.
+  int from = -1;        // whose corners it is drawn with; its `vertices` then stay empty
+  bool lent = false;    // `skin` is that one's too
+  bool jointed = false;  // `skin` came with the shape
+  u32 users = 0, corners = 0;  // who is drawn with its corners, and how many there are
+  u64 key = 0;          // what the corners are; 0: nobody can share them
 };
 // The chip's room for them, three numbers of four each.
 #ifdef TYRA_XBOX360
@@ -450,6 +502,7 @@ void writeOrders(Mesh& m) {
 // do. `first`: each different one, as its place in v; `now`: which of those each
 // corner is. False, and both empty: hardly any.
 bool alikeCorners(const std::vector<Vertex>& v, std::vector<u32>& first, std::vector<u32>& now) {
+  if (v.size() < 16384) return false;
   size_t slots = 1;
   while (slots < v.size() * 3 / 2) slots *= 2;
   std::vector<u32> table(slots, ~0U);
@@ -468,6 +521,7 @@ bool alikeCorners(const std::vector<Vertex>& v, std::vector<u32>& first, std::ve
   first = {}, now = {};
   return false;
 }
+#include "ps3_modern_share.hpp"
 Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   Mesh m;
   if (v.empty() || i.empty()) return m;
@@ -488,8 +542,9 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   m.facing = {v[0].normal[0], v[0].normal[1], v[0].normal[2]}, m.flat = true;
   for (const Vertex& q : v) m.flat = m.flat && dot(m.facing, {q.normal[0], q.normal[1], q.normal[2]}) > 0.9999F * dot(m.facing, m.facing);
   if (m.flat && m.facing.y > 0.99F && m.half.y < 0.01F && m.radius > 4) m.parts = partsOf(m, v, i);
+  if (shareCorners(m, v, i, stiff, skinned)) return m;
   std::vector<u32> first, now;
-  const bool fewer = v.size() >= 16384 && alikeCorners(v, first, now);
+  const bool fewer = alikeCorners(v, first, now);
   const size_t corners = fewer ? first.size() : v.size();
   const auto corner = [&](size_t k) -> const Vertex& { return v[fewer ? first[k] : k]; };
   const auto index = [&](size_t k) { return fewer ? now[i[k]] : i[k]; };
@@ -512,7 +567,7 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
     if (ix) TyraPs3::freeRoom(ix);
     return m;
   }
-  m.vertices = to, m.indices = ix, m.count = static_cast<u32>(i.size());
+  m.vertices = to, m.indices = ix, m.count = static_cast<u32>(i.size()), m.corners = static_cast<u32>(corners);
   for (size_t at = 0; at < corners; at++) {
     const Vertex& q = corner(at);
     CardVertex c;
@@ -544,7 +599,7 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   if (stiff && !skinned) m.stiff = static_cast<u32>(corners);
   if (skinned) {
     auto* s = static_cast<u8*>(cardMemory(static_cast<u32>(corners * 8), &m.skinOffset));
-    m.skin = s;
+    m.skin = s, m.jointed = s != nullptr;
     if (s)
       for (size_t at = 0; at < corners; at++) {
         const Vertex& q = corner(at);
@@ -556,10 +611,15 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   }
   return m;
 }
-void dropMesh(Mesh& m) { letGo(m.vertices), letGo(m.indices), letGo(m.skin), letGo(m.orders), m = {}; }
+void dropMesh(Mesh& m) {
+  handOver(m);
+  letGo(m.vertices), letGo(m.indices), letGo(m.orders);
+  if (!m.lent) letGo(m.skin);
+  m = {};
+}
 #ifndef TYRA_XBOX360
-/** While a game loads, shapes often find the chip's memory full and stay in main
- * memory. Once there is room again they move over, some with each picture. What
+/** While a game loads, shapes and pictures often find the chip's memory full and stay
+ * in main memory. Once there is room again they move over, some with each picture. What
  * can't yet moves up to earlier blocks of main memory, so that the last ones empty
  * and the program gets them back. */
 void moveHome(float frameMs) {
@@ -580,12 +640,30 @@ void moveHome(float frameMs) {
   for (u32 k = 0; k < kLooks && k < meshes.size() && moved < most; k++) {
     next = (next + 1) % meshes.size();
     Mesh& m = meshes[next];
-    move(m.vertices, m.vertexOffset), move(m.skin, m.skinOffset);
+    if (move(m.vertices, m.vertexOffset) && m.users) tellUsers(static_cast<int>(next));
+    if (!m.lent && move(m.skin, m.skinOffset) && m.users) tellUsers(static_cast<int>(next));
     if (move(m.indices, m.indexOffset)) letGo(m.orders), m.orders = nullptr, writeOrders(m);
     else if (m.orders) {
       u32 at = m.ordersAt | 0x80000000U;
       if (void* to = TyraPs3::betterRoom(m.orders, &at, true)) letGo(m.orders), m.orders = to, m.ordersAt = TyraPs3::placeOf(at);
     }
+  }
+  // Pictures are larger than most shapes: one that stayed kept a whole block from going back.
+  static size_t nextPicture = 0;
+  for (size_t k = 0; k < 32 && k < pictures.size() && moved < most; k++) {
+    nextPicture = (nextPicture + 1) % pictures.size();
+    TyraPs3::TextureImage& image = pictures[nextPicture].image;
+    move(image.memory, image.offset);
+  }
+  // Grass comes and goes, and is never drawn from anywhere else.
+  static size_t nextPatch = 0;
+  nextPatch++;
+  for (GrassRing& r : grassRings) {
+    if (r.patches.empty()) continue;
+    GrassPatch& p = r.patches[nextPatch % r.patches.size()];
+    u32 at = 0;
+    if (p.memory && TyraPs3::locationOf(p.offset) != GCM_LOCATION_RSX)
+      if (void* to = TyraPs3::betterRoom(p.memory, &at, true)) letGo(p.memory), p.memory = to, p.offset = at;
   }
 }
 #else
@@ -737,13 +815,14 @@ void tellMemory() {
   for (const auto& [size, s] : sizes) most.push_back({s.second, {s.first, size.first}});
   std::sort(most.rbegin(), most.rend());
   for (size_t k = 0; k < most.size() && k < 8; k++) std::printf("%s%d of %d wide %.1f", k ? ", " : " (", most[k].second.first, most[k].second.second, most[k].first / mega);
-  u32 corners = 0, indices = 0, skins = 0, orders = 0;
+  u32 corners = 0, indices = 0, skins = 0, orders = 0, shared = 0;
   many = 0;
   std::vector<std::pair<u32, size_t>> heavy;
   for (size_t k = 0; k < meshes.size(); k++) {
     const Mesh& m = meshes[k];
-    const u32 v = TyraPs3::roomBytes(m.vertices), i = TyraPs3::roomBytes(m.indices), s = TyraPs3::roomBytes(m.skin);
-    if (v) heavy.push_back({v + i + s, k}), many++;
+    const u32 v = TyraPs3::roomBytes(m.vertices), i = TyraPs3::roomBytes(m.indices), s = m.lent ? 0 : TyraPs3::roomBytes(m.skin);
+    if (i) heavy.push_back({v + i + s, k}), many++;
+    if (m.from >= 0) shared += m.corners * ((m.small ? sizeof(SmallVertex) : sizeof(CardVertex)) + (m.lent ? 8 : 0));
     corners += v, indices += i, skins += s, orders += TyraPs3::roomBytes(m.orders);
   }
   std::sort(heavy.rbegin(), heavy.rend());
@@ -752,7 +831,7 @@ void tellMemory() {
   u32 grass = 0;
   for (const GrassRing& r : grassRings)
     for (const GrassPatch& p : r.patches) grass += TyraPs3::roomBytes(p.memory);
-  std::printf("); grass %.1f MB; on its way out %.1f MB\n", grass / mega, [] {
+  std::printf("); without sharing corners %.1f MB more; grass %.1f MB; on its way out %.1f MB\n", shared / mega, grass / mega, [] {
     u32 n = 0;
     for (const Gone& g : gone) n += TyraPs3::roomBytes(g.memory);
     return n / 1048576.0;
@@ -1029,12 +1108,12 @@ void setMesh(int mesh, const std::vector<Vertex>& v, const std::vector<uint32_t>
   meshes[mesh] = upload(v, i);
 }
 bool simplerShape(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, std::vector<Vertex>& outV, std::vector<uint32_t>& outI) {
-  return simpler(v, i, part, most, outV, outI);
+  return simplerOf(v, i, part, most, outV, outI);
 }
 int makeSimpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most) {
   std::vector<Vertex> fewV;
   std::vector<uint32_t> fewI;
-  return simpler(v, i, part, most, fewV, fewI) ? makeMesh(fewV, fewI) : -1;
+  return simplerOf(v, i, part, most, fewV, fewI) ? makeMesh(fewV, fewI) : -1;
 }
 int makeCard() {
   std::vector<Vertex> v(4);
@@ -1630,7 +1709,7 @@ void useVertex(VertexKind which) {
   v.set(v.wind, told.wind), v.set(v.kind, told.kind), v.set(v.player, told.player), v.set(v.year, told.year), v.set(v.banks, told.banks), v.set(v.bankSize, told.banks + 4), v.set(v.bankMuch, told.banks + 8);
 }
 void useFragment(FragmentKind which) {
-  if (fragmentNow == &fragmentSide[which]) return;
+  if (fragmentNow == &fragmentSide[which] && !fragmentNow->waits) return;
   fragmentNow = &fragmentSide[which];
   fragmentNow->use();
 }
@@ -2491,13 +2570,11 @@ void render(const Scene& sc) {
     const float weather[4] = {part01(sc.snow), part01(sc.wet), dusk, 0}, none[4] = {0, 0, dusk, 0};
     for (int k : {kSpecial, kSpecialPeople, kSpecialWood, kSpecialRound, kSpecialPeopleRound, kWorn, kSpecialLand, kSpecialLeaves, kSpecialStand, kSpecialGrass}) {
       const FragmentSide& f = fragmentSide[k];
-      char name[16];
-      for (int i = 0; i < 8; i++) std::snprintf(name, sizeof(name), "uDark[%d]", i), f.set(name, ball[i]);
+      static const char* const kDarks[8] = {"uDark[0]", "uDark[1]", "uDark[2]", "uDark[3]", "uDark[4]", "uDark[5]", "uDark[6]", "uDark[7]"};
+      static const char* const kRoofs[4] = {"uRoof[0]", "uRoof[1]", "uRoof[2]", "uRoof[3]"}, *const kMore[4] = {"uRoofMore[0]", "uRoofMore[1]", "uRoofMore[2]", "uRoofMore[3]"};
+      for (int i = 0; i < 8; i++) f.set(kDarks[i], ball[i]);
       f.set("uDarkHow[0]", how), f.set("uDarkHow[1]", how + 4), f.set("uWeather", k == kSpecialPeople || k == kSpecialPeopleRound || k == kWorn ? none : weather);
-      for (int i = 0; i < 4; i++) {
-        std::snprintf(name, sizeof(name), "uRoof[%d]", i), f.set(name, roof[i]);
-        std::snprintf(name, sizeof(name), "uRoofMore[%d]", i), f.set(name, more[i]);
-      }
+      for (int i = 0; i < 4; i++) f.set(kRoofs[i], roof[i]), f.set(kMore[i], more[i]);
     }
   }
   if (tell) {

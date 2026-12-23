@@ -159,6 +159,14 @@ stand-in that touches no window, graphics card or thread library is reused.
 - **Fragment constants are slow on the RSX** (they are patched into the
   program), so everything a pixel needs is an interpolant, and each kind of bag
   has a program of its own instead of one program with switches.
+  The Modern look has some eighty of them, and light and weather go to nearly
+  all: `FragmentSide::set()` only keeps the numbers, and `use()` writes the ones
+  that changed when a picture really draws with that program.
+- **The C library's sines, powers and roundings are slow here.** They take
+  numbers apart bit by bit, with a trip through memory each time.
+  `src/ps3_math.cpp` takes in the Xbox 360's own, whose processor is much the
+  same (`xbox360/src/x360_math.cpp`). The kit's sine of a double is only good to
+  about 1e-11 and runs wild from about 1e9 on, so check them against a PC's.
 - **There is no current folder.** `main` is wrapped at link time
   (`--wrap=main`) to read the program's own path; `FileUtils::fromCwd` builds
   on that. Do not open relative paths directly.
@@ -280,12 +288,17 @@ What is done another way than on the PC, because the graphics chip is of 2005:
   too). The normal is one number of three parts (11, 11 and 10 bits). Which joints it hangs on is kept only for shapes that
   are drawn on joints. A shape with more than 60 joints, such as a large flag,
   is drawn in parts (`takeApart`): the chip has room for no more at once.
-- A shape that finds the chip's own memory full stays in main memory, in blocks
-  of 8 MB lent to the chip (`room()`). `moveHome` in `ps3_modern.cpp` looks at
-  some shapes with each picture and moves a megabyte or more of them over while
-  8 MB in a row stay free there. What finds no room yet, and the orders, which the main
-  processor writes, move to earlier blocks, so that the last ones empty and go
-  back to the program.
+- A simpler shape for far away (`simplerShape()`) is drawn with the corners of
+  the shape it came from and only has a list of its own, and shapes with the
+  same corners have them once (`ps3_modern_share.hpp`). A game does nothing for
+  it, except that the full shape comes to `makeMesh()` before the simpler ones.
+- A shape or picture that finds the chip's own memory full stays in main
+  memory, in blocks of 2 MB lent to the chip (`room()`). `moveHome` in
+  `ps3_modern.cpp` looks at some of them with each picture and moves a megabyte
+  or more over while 4 MB in a row stay free there. What finds no room yet, and
+  what is meant for main memory (the orders, which the main processor writes,
+  and grass), moves to earlier blocks, so that the last ones empty and go back
+  to the program.
 - `Material::Haze`: the PC thinks up every dot of a soft card in every picture.
   Here the kinds are painted once into one sheet, puffs in eight versions,
   flames in eight steps and veils (`Card::Wisp`) in four, and the main processor

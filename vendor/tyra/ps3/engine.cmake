@@ -62,7 +62,7 @@ list(FILTER ENGINE_SOURCES EXCLUDE REGEX "/src/renderer/rt/vu0_raytracer\\.cpp$"
 file(GLOB PC_SOURCES ${PC_DIR}/src/*.cpp)
 list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_(platform|pad|rumble|modern_.*|soak|kernel|hw_shadow|.*_vk)\\.cpp$")
 add_library(tyra_ps3 STATIC ${ENGINE_SOURCES} ${PC_SOURCES}
-  src/ps3_platform.cpp src/ps3_modern.cpp src/ps3_kernel.cpp src/ps3_system.cpp src/ps3_large.cpp src/ps3_install.cpp src/ps3_threads.cpp src/ps3_pad.cpp src/ps3_early.c
+  src/ps3_platform.cpp src/ps3_modern.cpp src/ps3_kernel.cpp src/ps3_system.cpp src/ps3_large.cpp src/ps3_math.cpp src/ps3_install.cpp src/ps3_threads.cpp src/ps3_pad.cpp src/ps3_early.c
   # the mixer of a Modern game (docs/modern-sound.md), and its sound card here
   ${PC_DIR}/src/pc_modern_sound.cpp ${PC_DIR}/src/pc_modern_speaker.cpp src/ps3_modern_speaker.cpp)
 target_compile_definitions(tyra_ps3 PUBLIC TYRA_PC=1 TYRA_PS3=1)
