@@ -11,6 +11,7 @@ under it as that release's notes, and the release's own page carries the date.
 ## 2.37.0
 
 - **A wind one can see.** In a Modern game on PC thin veils of mist or loose snow can drift along with the wind (`Card::Wisp`), and in a storm the grass bends right over and stays down between the gusts, instead of being drawn out sideways. In a light wind the grass moves as before, and no veil shows unless a game puts one there.
+- **Weather with weight.** In a Modern game on PC heavy rain brings a dark, torn ceiling of clouds with light breaking through (`Scene::storm`, `Scene::gap`), rings on water and puddles (`Scene::rain`), fog in banks that things glow through (`Scene::banks`) and lightning that lights the clouds from inside (`Scene::flash`). In natural land stones get wet in patches and snow lies in caps. Off unless a game asks for it.
 
 ## 2.36.0
 

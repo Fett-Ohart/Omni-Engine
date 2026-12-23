@@ -12,5 +12,9 @@ void main() {
   vec3 n = normalize(vNormal);
   float shadow = sunlight(vWorld, n);
   vec3 c = shade(linear(vColor.rgb) * underfoot(vWorld), n, vWorld, shadow, 0.3);
+  if (s.darkMore.z > 0.0 && s.natural.x > 0.0) {  // rained on: darker, with a glint at the tips
+    float wet = s.darkMore.z * s.natural.x * (1.0 - s.season.w);
+    c = c * (1.0 - 0.28 * wet) + s.skyHorizon.rgb * 0.16 * wet * vColor.a * vColor.a * vColor.a;
+  }
   outColor = vec4(air(c * (0.84 + 0.22 * vColor.a), vWorld), 0.0);  // alpha 0: no outlines here
 }
