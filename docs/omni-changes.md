@@ -133,6 +133,7 @@ that only touch the PS2 side are offered back upstream.
 | 121 | 2.36.1: Xbox 360: many copies of a thing with one order, grass and joints on the other processors, no dark picture with `Scene::adjust`; also on PS3: only land that changed grows anew | Xbox 360 target |
 | 127 | 2.36.2: Modern path on PS3: far trees in one go (`drawStands`, `ps3_m_stands`), room for grass rounded up to what an SPU writes, a table top is no stand-in, much let go of at once is freed at once, `TYRA_PS3_MEMORY=1`. For PC and Xbox 360 too: letters lie on the smallest page that holds them (`fontPage` in `pc_modern_screen.hpp`), same picture | PS3 target, Modern path |
 | - | Modern path: the eye under water (`Scene::under`; `drowned` and `gathered` in `modern_common.glsl`, the surface from below in `modern_mesh.glsl`), off unless a game asks | PC target |
+| 125 | Modern path: a veil of mist or loose snow (`Card::Wisp` in `modern_mesh.glsl`), and grass that bends over in a storm and keeps its length (`modern_grass.vert`); the PS3 skips the veil | PC target |
 
 ## Platform rule
 
