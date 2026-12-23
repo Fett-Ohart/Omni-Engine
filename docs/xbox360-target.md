@@ -19,14 +19,15 @@ because the test machine has no graphics card, so its speed says nothing.
 |---|---|---|
 | Start-up: C++ library, threads, exceptions, files | yes | `omni-360-basics`, ten checks that print PASS or FAIL |
 | `hello` sample | yes | |
-| Editor-made games: conversations, weapons-arena, showcase, particle-lab, two-players | yes | conversations is within 0.1 of 255 of the PC's picture on average; the others were only looked at |
+| Editor-made games: conversations, weapons-arena, showcase, particle-lab, two-players, mirror-room, night-walk, vehicle-playground | yes | conversations is within 0.1 of 255 of the PC's picture on average; the others were only looked at |
 | Textures, vertex lights, baked light, additive glow, text, menus, water, skeletal animation | yes | |
 | Bloom (showcase) | yes | the PC's list of effects, `pc_postfx.hpp`; the others are written, not tried |
 | Controller: left and right stick, buttons | yes | the emulator's keyboard controller; rumble is written, not tried |
 | Sound effects | yes | the recorded sound matches the game's own files; music not tried |
-| Saves | yes | saved in a package on the hard disk; the texts still say memory card buttons |
+| Saves | saved, restarted, loaded | in a package on the hard disk; the texts still say memory card buttons |
 | Split screen | yes | played with one controller |
-| Mirrors, stencil shadows, two controllers | not tried | written |
+| Mirrors | yes | mirror-room; render targets |
+| Stencil shadows, two controllers | not tried | written |
 | The Modern look | not written | |
 
 ## Building
