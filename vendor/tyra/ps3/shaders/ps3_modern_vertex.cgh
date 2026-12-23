@@ -10,6 +10,9 @@
 #ifndef LAMPS
 #define LAMPS 0
 #endif
+#ifndef JOINT_ROWS  // three for each joint
+#define JOINT_ROWS 180
+#endif
 void main(float4 aPos : POSITION,
 #ifndef SHADOW
           float4 aNormal : NORMAL, float4 aColor : COLOR0,
@@ -17,7 +20,7 @@ void main(float4 aPos : POSITION,
           float4 aUV : TEXCOORD0,
 #ifdef SKIN
           float4 aJoints : TEXCOORD1, float4 aWeights : TEXCOORD2,
-          uniform float4 uJoint[180] : C256,
+          uniform float4 uJoint[JOINT_ROWS] : C256,
 #endif
           uniform float4 uRow[3] : C252, uniform float4 uView[4],
           uniform float4 uWind,  // xz: which way it blows; w: time

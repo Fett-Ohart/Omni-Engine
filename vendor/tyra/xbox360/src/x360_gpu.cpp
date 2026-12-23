@@ -6,6 +6,7 @@
 
 #include "x360_gpu.hpp"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -23,7 +24,9 @@ constexpr int kWidth = 1280, kHeight = 720;
 // Two screens wait their turn while a third is drawn: a frame that runs a
 // little late does not cost a whole refresh.
 constexpr uint32_t kScreens = 3;
-constexpr uint32_t kWaitMs = 5000;  // the system's own menu can hold a frame up
+// The system's own menu can hold a frame up, and an emulator that has to make its
+// programs first or draws without a graphics card is slow.
+constexpr uint32_t kWaitMs = 120000;
 constexpr uint32_t kStreamBytes = 16 * 1024 * 1024;  // each of two frames
 
 Surface frame;
@@ -39,6 +42,7 @@ const Program* active = nullptr;
 Program filler;  // the sprite program, for clearing
 Image fillerWhite;
 uint32_t usedByTextures = 0;
+double waitedFor = 0;
 
 [[noreturn]] void stop(const char* what, NTSTATUS status) {
   std::printf("TyraX 360: %s (0x%08X)\n", what,
@@ -79,6 +83,9 @@ const Surface& backBuffer() { return frame; }
 uint32_t spareTile() { return XSDK_EDRAM_TILES - edramFree; }
 uint32_t spareTiles() { return edramFree; }
 uint32_t textureBytes() { return usedByTextures; }
+uint32_t frameNumber() { return frames; }
+double waited() { return waitedFor; }
+void forgetProgram() { active = nullptr; }
 
 void openScreen() {
   if (frame.width) return;
@@ -108,7 +115,12 @@ void openScreen() {
 }
 
 void setSurface(const Surface& s) {
-  xsdk_gpu_set_target_at(s.width, s.height, s.colorTile, s.depthTile);
+  if (s.format == XSDK_TARGET_8_8_8_8) {
+    xsdk_gpu_set_target_at(s.width, s.height, s.colorTile, s.depthTile);
+  } else {
+    const XsdkColorTarget color = {s.format, s.colorTile};
+    xsdk_gpu_set_targets(s.width, s.height, &color, 1, s.depthTile);
+  }
   current = s;
   active = nullptr;  // a resolve before this replaced the vertex program
   setWindow(s, -1);
@@ -178,6 +190,8 @@ void beginScreen(float r, float g, float b) {
 }
 
 void present() {
+  using Clock = std::chrono::steady_clock;
+  const auto before = Clock::now();
   uint32_t address = 0;
   const NTSTATUS s = xsdk_present_begin(&address, kWaitMs);
   if (!NT_SUCCESS(s)) stop("the screen stopped answering", s);
@@ -197,6 +211,7 @@ void present() {
     if (!NT_SUCCESS(w)) stop("the graphics chip stopped", w);
   }
   streamUsed = 0;
+  waitedFor += std::chrono::duration<double>(Clock::now() - before).count();
 }
 
 void finish() { xsdk_gpu_wait(xsdk_gpu_fence(), kWaitMs); }
@@ -236,6 +251,21 @@ void use(const Program& p) {
   xsdk_built_shader_set_literals(static_cast<const XsdkBuiltShader*>(p.builtPixel));
 }
 
+void halve(const uint8_t* from, int w, int h, std::vector<uint8_t>& to) {
+  const int nw = w > 1 ? w / 2 : 1, nh = h > 1 ? h / 2 : 1;
+  to.resize(static_cast<size_t>(nw) * nh * 4);
+  for (int y = 0; y < nh; y++)
+    for (int x = 0; x < nw; x++) {
+      const int x0 = w > 1 ? x * 2 : 0, x1 = w > 1 ? x0 + 1 : 0;
+      const int y0 = h > 1 ? y * 2 : 0, y1 = h > 1 ? y0 + 1 : 0;
+      for (int c = 0; c < 4; c++)
+        to[(static_cast<size_t>(y) * nw + x) * 4 + c] = static_cast<uint8_t>(
+            (from[(y0 * w + x0) * 4 + c] + from[(y0 * w + x1) * 4 + c] +
+             from[(y1 * w + x0) * 4 + c] + from[(y1 * w + x1) * 4 + c] + 2) /
+            4);
+    }
+}
+
 bool makeTexture(Image& out, const uint8_t* rgba, int width, int height,
                  bool mipmaps) {
   uint32_t levels = 1;
@@ -268,19 +298,7 @@ bool makeTexture(Image& out, const uint8_t* rgba, int width, int height,
     xsdk_texture_upload(&out.texture, l, words.data(), w * 4);
     if (l + 1 == levels) break;
     const int nw = w > 1 ? w / 2 : 1, nh = h > 1 ? h / 2 : 1;
-    smaller.resize(static_cast<size_t>(nw) * nh * 4);
-    for (int y = 0; y < nh; y++)
-      for (int x = 0; x < nw; x++) {
-        const int x0 = w > 1 ? x * 2 : 0, x1 = w > 1 ? x0 + 1 : 0;
-        const int y0 = h > 1 ? y * 2 : 0, y1 = h > 1 ? y0 + 1 : 0;
-        for (int c = 0; c < 4; c++)
-          smaller[(static_cast<size_t>(y) * nw + x) * 4 + c] =
-              static_cast<uint8_t>(
-                  (from[(y0 * w + x0) * 4 + c] + from[(y0 * w + x1) * 4 + c] +
-                   from[(y1 * w + x0) * 4 + c] + from[(y1 * w + x1) * 4 + c] +
-                   2) /
-                  4);
-      }
+    halve(from, w, h, smaller);
     level.swap(smaller);
     from = level.data();
     w = nw;

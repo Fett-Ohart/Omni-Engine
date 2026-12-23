@@ -2,6 +2,10 @@
 #pragma once
 #include <stddef.h>
 #include <sys/types.h>
+#include <time.h>
+#ifndef CLOCK_THREAD_CPUTIME_ID  // src/x360_system.cpp answers it
+#define CLOCK_THREAD_CPUTIME_ID ((clockid_t)3)
+#endif
 #ifdef __cplusplus
 #include <cmath>
 #include <cstdlib>

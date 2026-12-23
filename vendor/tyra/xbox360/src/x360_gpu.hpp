@@ -17,6 +17,8 @@
 
 #include <stdint.h>
 
+#include <vector>
+
 #include "xsdk/gpu.h"
 #include "xsdk/texture.h"
 
@@ -33,6 +35,7 @@ inline float screenAspect() { return 16.0F / 9.0F; }
 struct Surface {
   int width = 0, height = 0;
   uint32_t colorTile = 0, depthTile = 0;
+  uint32_t format = XSDK_TARGET_8_8_8_8;
 };
 /** The frame's place in eDRAM. */
 const Surface& backBuffer();
@@ -56,6 +59,10 @@ void beginScreen(float r, float g, float b);
 void present();
 /** Waits until the chip has done everything asked of it. */
 void finish();
+/** Frames shown so far. */
+uint32_t frameNumber();
+/** Seconds spent in present() waiting for the chip and the screen, in all. */
+double waited();
 
 /** Memory for this frame's vertices: written by the CPU, read by the chip,
  * reused two frames later. nullptr when a frame asks for too much. */
@@ -72,6 +79,9 @@ void loadBag(Program& p, int kind, bool textured);
 void loadSprite(Program& p);
 /** Every draw starts with this; it costs little when `p` is set already. */
 void use(const Program& p);
+/** For whoever gives the chip programs of their own: the next use() sets its
+ * program whatever was set last. */
+void forgetProgram();
 
 struct Image {
   XsdkTexture texture;
@@ -79,6 +89,9 @@ struct Image {
   bool cutout = false;  // clear or solid, with a thin soft edge (leaves)
   int width = 0, height = 0;
 };
+/** A picture of RGBA8 pixels at half the size, for mipmaps. */
+void halve(const uint8_t* from, int width, int height,
+           std::vector<uint8_t>& to);
 /** RGBA8 pixels into the chip's own layout, with mipmaps when asked. */
 /** The picture tools/xbox360/pack_textures.cpp packed beside `png`. False when
  * there is none, or it is not of this size. */

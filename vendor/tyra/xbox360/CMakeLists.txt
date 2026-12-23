@@ -77,6 +77,32 @@ xsdk_add_shaders(x360_gpu ${SHADERS})
 file(WRITE ${SHADER_DIR}/include/x360_shaders.h "#include \"x360_gpu_shaders.h\"\n")
 target_include_directories(x360_gpu PRIVATE ${SHADER_DIR}/include)
 
+# --- the modern look's shaders: the PS3's, turned into the 360's language
+# (docs/xbox360-target.md, "The Modern look") ---
+set(PS3_SHADERS ${TYRA_DIR}/ps3/shaders)
+set(FROM_CG ${TYRAX_DIR}/tools/xbox360/shaders_from_cg.py)
+file(GLOB CG_FILES CONFIGURE_DEPENDS ${PS3_SHADERS}/ps3_m_*.vcg ${PS3_SHADERS}/ps3_m_*.fcg)
+file(GLOB CG_SHARED CONFIGURE_DEPENDS ${PS3_SHADERS}/*.cgh)
+set(HLSL)
+set(_list "")
+foreach(_s ${CG_FILES})
+  get_filename_component(_n ${_s} NAME_WE)
+  if(_s MATCHES "vcg$")
+    list(APPEND HLSL ${SHADER_DIR}/${_n}_vs.hlsl)
+    string(APPEND _list "VERTEX(${_n})\n")
+  else()
+    list(APPEND HLSL ${SHADER_DIR}/${_n}_ps.hlsl)
+    string(APPEND _list "PIXEL(${_n})\n")
+  endif()
+endforeach()
+add_custom_command(OUTPUT ${HLSL}
+  COMMAND python3 ${FROM_CG} --output ${SHADER_DIR} ${CG_FILES}
+  DEPENDS ${CG_FILES} ${CG_SHARED} ${FROM_CG})
+file(CONFIGURE OUTPUT ${SHADER_DIR}/include/x360_modern_list.h CONTENT "${_list}")
+add_library(x360_modern STATIC src/x360_modern_programs.cpp)
+xsdk_add_shaders(x360_modern ${HLSL})
+target_include_directories(x360_modern PRIVATE ${SHADER_DIR}/include)
+
 # --- the engine: needs ps2sdk's headers (types only, as on PC) and libpng +
 # zlib sources ---
 set(TYRA_PS2SDK_SRC "" CACHE PATH "ps2sdk source checkout (headers only)")

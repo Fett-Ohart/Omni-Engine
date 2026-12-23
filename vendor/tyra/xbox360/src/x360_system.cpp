@@ -7,9 +7,11 @@
 #include <malloc.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "platform/cycles.hpp"
+#include "x360_gpu.hpp"
 #include "xsdk/kernel.h"
 
 // The PS2's hardware registers (the PS3 target's cmake/ps2_registers.cmake
@@ -50,6 +52,34 @@ bool pages(u32& total, u32& available) {
 }  // namespace
 
 extern "C" {
+
+// A console has no command line and no environment. environment.txt beside the
+// program, one NAME=value a line, stands in for it, as on PS3.
+int __real_main(int argc, char** argv);
+int __wrap_main(int argc, char** argv) {
+  if (FILE* f = std::fopen("environment.txt", "r")) {
+    char line[512];
+    while (std::fgets(line, sizeof(line), f)) {
+      line[std::strcspn(line, "\r\n")] = 0;
+      if (char* is = std::strchr(line, '=')) *is = 0, setenv(line, is + 1, 1);
+    }
+    std::fclose(f);
+  }
+  return __real_main(argc, argv);
+}
+
+// How long the program worked: all but its waits for the chip and the screen.
+int __real_clock_gettime(clockid_t clock, struct timespec* now);
+int __wrap_clock_gettime(clockid_t clock, struct timespec* now) {
+  if (clock != CLOCK_THREAD_CPUTIME_ID)
+    return __real_clock_gettime(clock, now);
+  const double worked =
+      static_cast<double>(__builtin_ppc_get_timebase()) / 49875000.0 -
+      TyraX360::waited();
+  now->tv_sec = static_cast<time_t>(worked);
+  now->tv_nsec = static_cast<long>((worked - now->tv_sec) * 1e9);
+  return 0;
+}
 
 size_t tyraX360TotalRamBytes(void) {
   u32 total = 0, available = 0;

@@ -42,6 +42,19 @@ target_include_directories(x360_png PUBLIC ${TYRA_X360_PNG} ${PNG_DIR})
 target_compile_options(x360_png PRIVATE -w)
 target_link_libraries(x360_png PUBLIC x360_zlib)
 
+# --- the modern look's fonts (docs/modern-view.md), as bytes in a header, as in
+# pc/CMakeLists.txt ---
+set(_fonts "")
+foreach(_f plain:Geist-Regular bold:Geist-SemiBold)
+  string(REPLACE ":" ";" _f ${_f})
+  list(GET _f 0 _n)
+  list(GET _f 1 _file)
+  file(READ ${TYRAX_DIR}/resources/fonts/${_file}.ttf _hex HEX)
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _hex "${_hex}")
+  string(APPEND _fonts "static const unsigned char modern_font_${_n}[] = {${_hex}};\n")
+endforeach()
+file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/modern/modern_fonts.h CONTENT "${_fonts}")
+
 # --- the engine ---
 file(GLOB_RECURSE ENGINE_SOURCES ${ENGINE_DIR}/src/*.cpp)
 list(FILTER ENGINE_SOURCES EXCLUDE REGEX "/src/file/disc_map\\.cpp$")
@@ -49,7 +62,8 @@ list(FILTER ENGINE_SOURCES EXCLUDE REGEX "/src/renderer/rt/vu0_raytracer\\.cpp$"
 file(GLOB PC_SOURCES ${PC_DIR}/src/*.cpp)
 list(FILTER PC_SOURCES EXCLUDE REGEX "/pc_(platform|pad|rumble|modern_.*|soak|hw_shadow|.*_vk)\\.cpp$")
 add_library(tyra_xbox360 STATIC ${ENGINE_SOURCES} ${PC_SOURCES}
-  src/x360_platform.cpp  src/x360_system.cpp src/x360_pad.cpp)
+  src/x360_platform.cpp src/x360_system.cpp src/x360_pad.cpp
+  src/x360_modern_chip.cpp ${TYRA_DIR}/ps3/src/ps3_modern.cpp)
 target_compile_definitions(tyra_xbox360 PUBLIC TYRA_PC=1 TYRA_XBOX360=1)
 target_include_directories(tyra_xbox360 PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/shim
@@ -64,12 +78,31 @@ endforeach()
 target_include_directories(tyra_xbox360 PRIVATE ${PC_DIR}/src ${TYRAX_DIR}/vendor/stb)
 target_compile_options(tyra_xbox360 PUBLIC -fpermissive -w
   "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/shim/x360_compat.h")
-target_link_libraries(tyra_xbox360 PUBLIC x360_gpu x360_png)
+target_link_libraries(tyra_xbox360 PUBLIC x360_gpu x360_modern x360_png)
+# The program's own settings, read before the game's main, and a clock for the
+# work alone (src/x360_system.cpp).
+target_link_options(tyra_xbox360 INTERFACE -Wl,--wrap=main -Wl,--wrap=clock_gettime)
+# The modern look is the PS3's (src/ps3_modern.cpp there), on this chip:
+# modern/ stands in for the PS3 kit's headers. Simpler shapes for things far
+# away are worked out as on the PC (pc_modern_simpler.hpp).
+target_sources(tyra_xbox360 PRIVATE ${TYRAX_DIR}/vendor/meshoptimizer/src/simplifier.cpp ${TYRAX_DIR}/vendor/meshoptimizer/src/allocator.cpp)
+target_include_directories(tyra_xbox360 PRIVATE ${TYRAX_DIR}/vendor/meshoptimizer/src
+  ${CMAKE_CURRENT_BINARY_DIR}/modern ${TYRA_DIR}/ps3/spu)
+target_include_directories(tyra_xbox360 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/modern ${TYRA_DIR}/ps3/src)
 
 # --- samples: the PC target's hello, unchanged ---
 add_executable(omni-360-hello ${PC_DIR}/samples/hello/src/main.cpp)
 target_link_libraries(omni-360-hello PRIVATE tyra_xbox360)
 x360_program(omni-360-hello ${PC_DIR}/samples/hello/res)
+
+# --- the PC target's walk through a small valley, unchanged, in the modern look.
+# What it asks of a PC is answered by the PS3's stand-ins. ---
+set(PS3_WANDER ${TYRA_DIR}/ps3/samples/wander)
+add_executable(omni-360-wander ${PC_DIR}/samples/wander/main.cpp ${PS3_WANDER}/ps3.cpp)
+target_include_directories(omni-360-wander PRIVATE ${PC_DIR}/src ${TYRAX_DIR}/vendor/stb ${TYRAX_DIR}/vendor/cgltf
+  ${PS3_WANDER} ${TYRA_DIR}/ps3/spu)
+target_link_libraries(omni-360-wander PRIVATE tyra_xbox360)
+x360_program(omni-360-wander "")
 
 # --- a game the editor generated (as on PC and Xbox) ---
 # Build it in the editor (or with --build) first: that bakes bin/.

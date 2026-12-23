@@ -24,7 +24,11 @@ struct Sheet {
     letGo(image.memory);
     const u32 pitch = (static_cast<u32>(bigW) * (wide ? 8 : 4) + 63) & ~63U;
     image = {}, surface = {};
+#ifdef TYRA_XBOX360  // in tiles of 32 x 32 dots
+    image.memory = cardMemory(TyraPs3::tiledBytes(bigW, bigH, wide), &image.offset);
+#else
     image.memory = cardMemory(pitch * static_cast<u32>(bigH), &image.offset);
+#endif
     if (!image.memory) return false;
     image.linear = true, image.pitch = pitch, image.width = w, image.height = h;
     if (wide) image.format = GCM_TEXTURE_FORMAT_W16_Z16_Y16_X16_FLOAT;

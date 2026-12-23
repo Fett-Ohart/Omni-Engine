@@ -16,8 +16,12 @@ u32 mirrorDepthAt = 0, mirrorDepthPitch = 0;
 bool mirrorRoom(int slot, int w, int h) {
   const int bigW = TyraPs3::backBuffer().width, bigH = TyraPs3::backBuffer().height, part = slot ? 2 : 1;
   if (!mirrorDepthAt) {
+#ifdef TYRA_XBOX360  // stays in the chip's own fast memory
+    mirrorDepthAt = 1;
+#else
     mirrorDepthPitch = (static_cast<u32>(bigW) * 4 + 63) & ~63U;
     if (!cardMemory(mirrorDepthPitch * static_cast<u32>(bigH), &mirrorDepthAt)) mirrorDepthAt = 0;
+#endif
   }
   Sheet& s = mirrorSheet[slot];
   if (!mirrorDepthAt || TyraPs3::locationOf(mirrorDepthAt) != GCM_LOCATION_RSX || !s.size(std::min(w, bigW / part) & ~1, std::min(h, bigH / part) & ~1, false, bigW / part, bigH / part)) return false;
