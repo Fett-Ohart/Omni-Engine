@@ -51,13 +51,13 @@ layout(set = SCENE_SET, binding = 0, std140) uniform SceneBlock {
   // Scene::other, a sky of another world. All 0 but the first for the sky of old.
   vec4 other;      // what the light of the shade is multiplied by, w = how much of all this
   vec4 veins;      // bands of a second colour in it, w = how many
-  vec4 odd;        // clouds: whirls, plates, pillars
+  vec4 odd;        // clouds: whirls, plates, pillars; w = the far planet
   vec4 ring;       // its colour, w = how plain
   vec4 deep;       // the water's own colour, w = how much of it
   vec4 glow;       // light that lives in it, w = how bright
   vec4 charge;     // light inside the pillars, w = how much
   vec4 leaves[3];  // colours of leaves; w of the first = how many trees have them
-  vec4 mid;        // what the sky has half way up beside a plain mix
+  vec4 mid;        // what the sky has half way up beside a plain mix; w = how wide the ring is
   vec4 sand;       // its colour, w = how far it has it
 } s;
 // Drawing what a mirror shows, not what the eye sees.

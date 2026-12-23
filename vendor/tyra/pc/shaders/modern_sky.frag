@@ -203,7 +203,7 @@ vec4 pillars(vec3 d, float warm) {
 // The ring stands still, as the stars do: one can find one's way by it.
 vec4 ring(vec3 d) {
   const vec3 kPole = normalize(vec3(0.631, 0.738, -0.181));
-  float off = dot(d, kPole) + 0.10, wide = 0.115;
+  float off = dot(d, kPole) + 0.10, wide = 0.115 * s.mid.w;
   float t = off / wide * 0.5 + 0.5;
   if (t < 0.0 || t > 1.0) return vec4(0.0);
   float fine = max(fwidth(t), 0.0005);
@@ -211,6 +211,28 @@ vec4 ring(vec3 d) {
   bands *= 1.0 - 0.9 * smoothstep(0.022, 0.012, abs(t - 0.63));  // the gap
   float a = smoothstep(0.0, 0.03 + fine, t) * smoothstep(1.0, 0.97 - fine, t) * bands * smoothstep(0.02, 0.35, d.y);
   return vec4(s.ring.rgb * mix(vec3(1.12, 0.92, 0.80), vec3(0.86, 1.0, 1.16), t), a * s.ring.w);
+}
+// A world far off with a ring of its own, pale as the moon is by day.
+vec4 planet(vec3 d) {
+  const vec3 kAt = normalize(vec3(-0.74, 0.40, -0.50));
+  const float kWide = 0.050;  // half, in radians
+  if (dot(d, kAt) < 0.985) return vec4(0.0);
+  vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), kAt)), up = cross(kAt, side);
+  vec2 v = vec2(dot(d, side), dot(d, up)) / kWide;
+  v = mat2(0.94, 0.34, -0.34, 0.94) * v;  // it leans
+  float r = length(v), soft = max(fwidth(r), 0.004) * 1.2;
+  float ball = smoothstep(1.0 + soft, 1.0 - soft, r);
+  vec3 n = vec3(v, sqrt(max(1.0 - r * r, 0.0)));
+  vec2 to = vec2(dot(s.discDir.xyz, side), dot(s.discDir.xyz, up));
+  float lit = 0.35 + 0.65 * smoothstep(-0.35, 0.65, dot(n, normalize(vec3(to, 0.45))));
+  float bands = 0.86 + 0.14 * sin(v.y * 9.0 + 1.5 * noise(v * vec2(1.5, 5.0)));
+  vec3 c = s.ring.rgb * lit * bands;
+  // Its ring, seen from a little above: before the ball below, behind it above.
+  float q = length(v * vec2(1.0, 4.2));
+  float a = smoothstep(1.32, 1.32 + soft * 3.0, q) * smoothstep(2.25, 2.25 - soft * 3.0, q) * (1.0 - 0.8 * smoothstep(0.07, 0.03, abs(q - 1.88))) * 0.9;
+  a *= v.y > 0.0 ? 1.0 - ball : 1.0;
+  float part = ball * (0.35 + 0.65 * lit);
+  return vec4(mix(c, s.ring.rgb * 1.1, a), max(part, a)) * vec4(1.0, 1.0, 1.0, s.odd.w * smoothstep(0.02, 0.2, d.y));
 }
 vec4 over(vec4 c, vec3 with_, float a) { return vec4(mix(c.rgb, with_, a), c.w * (1.0 - a)); }
 // Clouds and northern lights: what they add, and how much of the sky behind
@@ -242,7 +264,7 @@ vec4 drift(vec3 d) {
     c = over(c, w.rgb, w.a * 0.95);
   }
   // Where the sky has clouds of its own kind, few of the usual ones.
-  float usual = max(1.0 - 2.6 * max(max(s.odd.x, s.odd.y), max(s.odd.z, s.ring.w * 0.45)), 0.0);
+  float usual = max(1.0 - 2.6 * max(max(s.odd.x, s.odd.y), max(s.odd.z, s.ring.w * s.mid.w * 0.45)), 0.0);
   if (d.y > 0.01 && usual > 0.02) {
     vec2 u = d.xz / (d.y + 0.12) * 1.5 + s.eye.w * vec2(0.006, 0.003);
     float bent = 0.35 * fbm(u * 2.0);
@@ -292,6 +314,10 @@ void main() {
   if (s.ring.w > 0.0 && d.y > 0.0) {
     vec4 band = ring(d);
     c = mix(c, c * 0.35 + band.rgb, band.a);
+  }
+  if (s.odd.w > 0.0 && d.y > 0.0) {
+    vec4 far = planet(d);
+    c = mix(c, far.rgb, far.a);
   }
   if (s.discDir.w > 0.5) {  // the moons, with grey seas and their dark side
     for (int k = int(s.moonLight.w) - 1; k >= 0; k--) {

@@ -201,6 +201,8 @@ struct OtherSky {
   float spirals = 0.0F, plates = 0.0F, towers = 0.0F;
   float charged = 0.0F, charge[3] = {0.8F, 0.55F, 1.0F};  // light flickering inside the pillars, as before a storm
   float ring = 0.0F, ringColor[3] = {1.0F, 0.85F, 0.6F};  // a planet's ring from one end of the sky to the other
+  float ringWide = 1.0F;  // 1 = a great band, 0.1 = a thin line
+  float planet = 0.0F;    // a small far world with a ring of its own, how plain, 0..1; in ringColor
   float water = 0.0F, deep[3] = {0.01F, 0.05F, 0.25F};    // how much water has this colour of its own
   float glow = 0.0F, glowing[3] = {0.1F, 0.6F, 1.0F};     // light that lives in the water, brighter where it is stirred
   float sandy = 0.0F, sand[3] = {0.80F, 0.50F, 0.50F};  // sand of another colour, 0..1 of the way

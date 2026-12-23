@@ -2758,6 +2758,7 @@ void render(const Scene& sc) {
       b.charge[c] = o.charge[c], b.sand[c] = o.sand[c];
       for (int k = 0; k < 3; k++) b.leaves[k][c] = o.leaves[k][c];
     }
+    b.mid[3] = std::clamp(o.ringWide, 0.03F, 1.0F), b.odd[3] = to01(o.planet) * to01(o.part) * (1 - to01(sc.clouds));
     b.charge[3] = to01(o.charged) * to01(o.part), b.leaves[0][3] = to01(o.leafy) * to01(o.part), b.sand[3] = to01(o.sandy) * to01(o.part);
     b.deep[3] = to01(o.water) * to01(o.part), b.glow[3] = to01(o.glow) * to01(o.part) * (1.0F - 0.35F * now.day);
   }
