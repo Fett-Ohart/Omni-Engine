@@ -9,4 +9,10 @@ void main(float2 uv : TEXCOORD0, float4 color : TEXCOORD1, float4 air : TEXCOORD
   float a = t.y * abs(color.w);
   float3 c = kept(color.xyz * (t.x * 2.0) * air.w + air.xyz) * a;
   o = float4(c, color.w < 0.0 ? 0.02 : a);
+#ifdef XBOX360
+  if (color.w < 0.0) {
+    c = color.xyz * (t.x * 2.0) * a;
+    o = float4(kept(c), hidesMore(c, 0.02));
+  }
+#endif
 }

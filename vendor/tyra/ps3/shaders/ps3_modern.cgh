@@ -18,6 +18,16 @@ float3 kept(float3 c) {
   c = max(c, 0.0);
   return sqrt(c / (1.0 + c));
 }
+#ifdef XBOX360
+// Squeezed light doesn't add up: a flame before bright grass came near all that
+// fits, which spreads out again a hundred times too bright. So something that
+// shines hides more of what is behind it, just enough for the right sum before
+// grass in the sun; in the dark there is nothing much to hide.
+float hidesMore(float3 light, float covers) {
+  float most = max(light.x, max(light.y, light.z)), all = most + (1.0 - covers) * 0.35;
+  return 1.0 - (sqrt(all / (1.0 + all)) - sqrt(most / (1.0 + most))) * 1.9640;
+}
+#endif
 float3 skyAt(float3 d) {
   float h = max(d.y, 0.0), sun = max(dot(d, uSun.xyz), 0.0);
   float p = pow(sun, 8.0);

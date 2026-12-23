@@ -5621,7 +5621,9 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 37
-#define TYRAX_VERSION_PATCH 0
+#define TYRAX_VERSION_PATCH 1
+// 2.37.1 (Omni): the Modern path on Xbox 360 - flames and lightning on cards no
+// longer melt into a bright glow in daylight. No format change.
 // 2.37.0 (Omni): the Modern path on PC gets storms, the eye under water, a wind
 // one can see and shadows beyond doorways, and land that costs less to draw; on
 // PS3 pictures and beams on cards. All of it off unless a game asks. No format change.

@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.37.1
+
+- **Xbox 360: fire, lightning and mist too.** Moving pictures on cards (`Card::Sheet`), bolts of light (`Card::Beam`) and veils that drift with the wind (`Card::Wisp`) show there as on PS3. Flames and lightning in daylight keep their colour and fine tongues instead of melting into a bright glow.
+
 ## 2.37.0
 
 - **Under water.** A Modern game on PC can say that the eye is under water (`Scene::under`, `surface`, `clearness`): the water swallows what is far, red first, light comes down in shafts and wanders over the ground in bright threads, and from below the surface is a round window to the sky with a mirror round it. Free of cost unless a game asks for it.
