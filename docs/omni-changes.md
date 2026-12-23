@@ -146,6 +146,7 @@ that only touch the PS2 side are offered back upstream.
 | - | Modern path: clear water fades out over its last few centimetres, and trusts a rolling ground picture only as far as it surely reaches (`modern_mesh.glsl`, water) | PC target |
 | - | Modern path: water in tubs and pools, still, running, bubbling or glowing, of any colour (`Surface::basin`; `basin` in `modern_mesh.glsl`), off unless a game asks; the PS3 and Xbox 360 draw plain water | PC target |
 | - | Modern path: with `Scene::reflections` 0 only as many doorways are drawn as there are pictures for (`chooseMirrors`), and tubs (`Surface::basin`) ask for no reflection | - |
+| - | Modern path: a sheet of water with several heights gets a mirror picture for each level part (`partsOf`, `chooseMirrors` in `pc_modern_mirror.hpp`; the PS3 upload that shares it follows) | PC and PS3 target |
 
 ## Platform rule
 
