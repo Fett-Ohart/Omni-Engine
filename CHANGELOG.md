@@ -8,6 +8,12 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.40.0
+
+- **A project's own VU programs work on every system.** What a project writes for the PS2's vector units (`src/vu/`, `src/vu0/`, *Tools > VU Programs*) now runs on PC, Xbox, Xbox 360 and PS3 too, from the same C++. Before, such a project could be built for the PS2 only. On a PS3 the SPUs do the work.
+- **VU0 kernels: `runAll()`.** Takes any number of elements and goes through them batch by batch; `run()` is as it was.
+- **Example vu-lab** builds for PC and PS3, with all four looks.
+
 ## 2.39.1
 
 - **PS3 and Xbox 360: lanterns light the grass.** Blades of grass had no light from lamps and stood dark on lit ground by night. Now they shine as on PC. Grass that no lamp reaches costs what it did.

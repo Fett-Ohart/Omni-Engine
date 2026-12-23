@@ -12,6 +12,8 @@
 // register file is the one COP2 macro mode uses - the engine's own Vec4/M4x4
 // math - so nothing may have vector arithmetic in flight. A few dozen elements
 // is microseconds; a big batch is not free.
+#include <vector>
+
 #include "scripts/script.hpp"
 #include "scripts/vu0_kernels.gen.hpp"
 #include "vu0_points.gen.hpp"
@@ -33,6 +35,7 @@ class Vu0Compute : public Script {
     TYRA_LOG("VU0 kernel: point 0 in (", in[0].x, ", ", in[0].y, ") out (",
              out[0].x, ", ", out[0].y, ")");
     checkRanges(ctx);
+    checkMany();
   }
 
   void update(ScriptContext& ctx) override {
@@ -160,6 +163,30 @@ class Vu0Compute : public Script {
       if (d > worst) worst = d;
     }
     TYRA_LOG("VU0 Ranges: ", n, " objects, worst disagreement with the EE ",
+             worst, " units");
+  }
+
+  // The same kernel over MORE elements than fit in VU0's memory at once:
+  // runAll() sends them batch by batch. This is where another system's helpers
+  // come in - a PS3 shares a number like this among its SPUs, a PC works
+  // through the same C++ itself (docs/vu-authoring.md, "On other systems") -
+  // so it is checked against plain arithmetic, once, wherever the game runs.
+  void checkMany() {
+    constexpr int kMany = 2048;
+    std::vector<Tyra::Vec4> from(kMany), to(kMany);
+    for (int i = 0; i < kMany; ++i)
+      from[i].set((float)(i % 64), (float)(i / 64), (float)(i % 7), (float)i);
+    ranges.setParams(3.0F, 4.0F, 5.0F, 1.0F / 12.0F);
+    ranges.runAll(from.data(), to.data(), kMany);
+    float worst = 0.0F;
+    for (int i = 0; i < kMany; ++i) {
+      const float dx = from[i].x - 3.0F, dy = from[i].y - 4.0F,
+                  dz = from[i].z - 5.0F;
+      const float d = fabsf(sqrtf(dx * dx + dy * dy + dz * dz) - to[i].x);
+      if (d > worst) worst = d;
+      if ((int)to[i].w != i) worst = 1e9F;  // it came back in the wrong place
+    }
+    TYRA_LOG("VU0 Ranges: ", kMany, " elements at once, worst disagreement ",
              worst, " units");
   }
 

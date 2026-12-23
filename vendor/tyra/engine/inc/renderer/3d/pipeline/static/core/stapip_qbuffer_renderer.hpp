@@ -989,6 +989,12 @@ class StaPipQBufferRenderer {
    * WRAP the value: the microprogram's range reduction folds through a 2^23
    * add and loses precision long before a float would. */
   void setVuTime(const float& seconds);
+#if defined(TYRA_PC)
+  /** Added by TyraX: for stapip_look.hpp. */
+  const float* vuParameters() const { return vuParams; }
+  const float* vuClock() const { return vuTime; }
+  StaPipProgramsRepository& programs() { return repository; }
+#endif
 
   /**
    * Modified by TyraX: particle billboards. setProgramsCache appends the two

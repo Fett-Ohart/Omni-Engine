@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 
 #include "vusim.hpp"
 
@@ -3672,6 +3673,268 @@ std::string emitBodyText(const Program& p) {
     return out;
 }
 
+/** The same program as a C++ function, one line for each instruction, made of the
+ * pieces in vendor/tyra/engine/inc/platform/vu0_elsewhere.hpp: what a PC, an
+ * Xbox, an Xbox 360 and a PS3's SPUs run in VU0's place. "" when an instruction
+ * has no twin there (the MAC and STATUS flags, which `vusim` doesn't know
+ * either). */
+std::string emitElsewhere(const std::string& name, const Program& p) {
+    const auto plain = [](const std::vector<std::string>& names, int16_t r,
+                          const char* before) {
+        std::string out = before;
+        for (const char ch : names[(size_t)r])
+            out += isalnum((unsigned char)ch) ? ch : '_';
+        return out;
+    };
+    const auto vf = [&](int16_t r) {
+        return r == kAcc ? std::string("acc") : plain(p.vfNames, r, "f_");
+    };
+    const auto vi = [&](int16_t r) { return plain(p.viNames, r, "i_"); };
+    const auto num = [](int v) { return std::to_string(v); };
+    const auto number = [](float f) {
+        char buf[48];
+        std::snprintf(buf, sizeof(buf), "%.9g", f);
+        std::string s = buf;
+        if (s.find_first_of(".en") == std::string::npos) s += ".0";
+        return s + "F";
+    };
+    std::set<std::string> regs, ints;
+    std::string code;
+    bool known = true, clips = false;
+    for (const Instr& in : p.code) {
+        // Operands, read whole or one field in every place.
+        const auto s1 = [&] {
+            const std::string r = vf(in.s1);
+            regs.insert(r);
+            return in.bc1 == kNoBc ? r : "one<" + num(in.bc1) + ">(" + r + ")";
+        };
+        const auto s2 = [&] {
+            if (in.s2kind == Src::I) return std::string("all(number)");
+            if (in.s2kind == Src::Q) return std::string("all(q)");
+            const std::string r = vf(in.s2);
+            regs.insert(r);
+            return in.bc2 == kNoBc ? r : "one<" + num(in.bc2) + ">(" + r + ")";
+        };
+        const auto f1 = [&] {
+            regs.insert(vf(in.s1));
+            return vf(in.s1) + "[" + num(in.bc1 == kNoBc ? 0 : in.bc1) + "]";
+        };
+        const auto f2 = [&] {
+            regs.insert(vf(in.s2));
+            return vf(in.s2) + "[" + num(in.bc2 == kNoBc ? 0 : in.bc2) + "]";
+        };
+        const auto i = [&](int16_t r) {
+            ints.insert(vi(r));
+            return vi(r);
+        };
+        const auto put = [&](const std::string& what, bool acc = false) {
+            const std::string to = acc ? "acc" : vf(in.dst);
+            regs.insert(to);
+            return "put<" + num(in.mask) + ">(" + to + ", " + what + ");";
+        };
+        const auto place = [&] {
+            return "at(memory, " + i(in.base) + " + " + num(in.imm) + ")";
+        };
+        const auto field = [&] {
+            return num(in.mask & MX ? 0 : in.mask & MY ? 1 : in.mask & MZ ? 2 : 3);
+        };
+        const auto jump = [&](const std::string& when) {
+            const std::string to =
+                in.target >= 0 && in.target < (int)p.code.size()
+                    ? "goto l_" + num(in.target) + ";"
+                    : "return;";
+            return when.empty() ? to : "if (" + when + ") " + to;
+        };
+        std::string s;
+        switch (in.op) {
+            case Op::Nop: case Op::Barrier: case Op::Cont: continue;
+            case Op::Label:
+                code += " l_" + num((int)(&in - p.code.data())) + ":  // " +
+                        in.comment + "\n";
+                continue;
+            case Op::Add: s = put(s1() + " + " + s2()); break;
+            case Op::Sub: s = put(s1() + " - " + s2()); break;
+            case Op::Mul: s = put(s1() + " * " + s2()); break;
+            case Op::Mula: s = put(s1() + " * " + s2(), true); break;
+            case Op::Madd: s = put("acc + " + s1() + " * " + s2()); break;
+            case Op::Madda: s = put("acc + " + s1() + " * " + s2(), true); break;
+            case Op::Msub: s = put("acc - " + s1() + " * " + s2()); break;
+            case Op::Msuba: s = put("acc - " + s1() + " * " + s2(), true); break;
+            case Op::Mini: s = put("least(" + s1() + ", " + s2() + ")"); break;
+            case Op::Max: s = put("largest(" + s1() + ", " + s2() + ")"); break;
+            case Op::Move: s = put(s2()); break;
+            case Op::Mr32: s = put("turned(" + s2() + ")"); break;
+            case Op::Abs: s = put("positive(" + s2() + ")"); break;
+            case Op::Ftoi0: s = put("toWhole(" + s2() + ")"); break;
+            case Op::Ftoi4: s = put("toWhole(" + s2() + ", 16)"); break;
+            case Op::Itof0: s = put("fromWhole(" + s2() + ")"); break;
+            case Op::Clipw:
+                clips = true, regs.insert(vf(in.s1)), regs.insert(vf(in.s2));
+                s = "clips = clip(clips, " + vf(in.s1) + ", " + vf(in.s2) + "[3]);";
+                break;
+            case Op::Fcset: clips = true; s = "clips = " + num(in.imm & 0xFFFFFF) + ";"; break;
+            case Op::Fcget: clips = true; s = i(in.dst) + " = static_cast<int32_t>(clips & 0xFFF);"; break;
+            case Op::Fcand: clips = true; s = i(in.dst) + " = (clips & " + num(in.imm) + "U) != 0;"; break;
+            case Op::Fcor: clips = true; s = i(in.dst) + " = ((clips | " + num(in.imm) + "U) & 0xFFFFFF) == 0xFFFFFF;"; break;
+            case Op::Fceq: clips = true; s = i(in.dst) + " = clips == " + num(in.imm) + "U;"; break;
+            case Op::Div: s = "q = divide(" + f1() + ", " + f2() + ");"; break;
+            case Op::Rsqrt: s = "q = overRoot(" + f1() + ", " + f2() + ");"; break;
+            case Op::Sqrt: s = "q = root(" + f2() + ");"; break;
+            case Op::Loi: s = "number = " + number(in.fimm) + ";"; break;
+            case Op::Mtir:
+                regs.insert(vf(in.s1));
+                s = i(in.dst) + " = field(" + vf(in.s1) + ", " + num(in.bc1 == kNoBc ? 0 : in.bc1) + ");";
+                break;
+            case Op::Mfir: s = put("spread(" + i(in.s1) + ")"); break;
+            case Op::Lq: s = put(place()); break;
+            case Op::Sq:
+                regs.insert(vf(in.s1));
+                s = "put<" + num(in.mask) + ">(" + place() + ", " + vf(in.s1) + ");";
+                break;
+            case Op::Ilw: s = i(in.dst) + " = field(" + place() + ", " + field() + ");"; break;
+            case Op::Isw: s = "setField(" + place() + ", " + field() + ", " + i(in.s1) + ");"; break;
+            case Op::Iadd: s = i(in.dst) + " = small(" + i(in.s1) + " + " + i(in.s2) + ");"; break;
+            case Op::Isub: s = i(in.dst) + " = small(" + i(in.s1) + " - " + i(in.s2) + ");"; break;
+            case Op::Iand: s = i(in.dst) + " = small(" + i(in.s1) + " & " + i(in.s2) + ");"; break;
+            case Op::Ior: s = i(in.dst) + " = small(" + i(in.s1) + " | " + i(in.s2) + ");"; break;
+            case Op::Iaddi:
+            case Op::Iaddiu: s = i(in.dst) + " = small(" + i(in.s1) + " + " + num(in.imm) + ");"; break;
+            case Op::B: s = jump(""); break;
+            case Op::Ibeq: s = jump(i(in.s1) + " == " + i(in.s2)); break;
+            case Op::Ibne: s = jump(i(in.s1) + " != " + i(in.s2)); break;
+            case Op::Iblez: s = jump(i(in.s1) + " <= 0"); break;
+            case Op::Ibgez: s = jump(i(in.s1) + " >= 0"); break;
+            case Op::Ibgtz: s = jump(i(in.s1) + " > 0"); break;
+            case Op::Ibltz: s = jump(i(in.s1) + " < 0"); break;
+            case Op::End: s = "return;"; break;
+            default: known = false; break;
+        }
+        code += "  " + s + "\n";
+    }
+    if (!known) return "";
+    std::string out;
+    out += "void " + name + "_Body(Reg* memory) {\n";
+    // Declared before the first label: a jump may not cross a declaration.
+    for (const std::string& r : regs)
+        if (r != "f_vf00") out += "  Reg " + r + " = {};\n";
+    if (regs.count("f_vf00")) out += "  const Reg f_vf00 = {0, 0, 0, 1};\n";
+    for (const std::string& r : ints)
+        if (r != "i_vi00") out += "  int32_t " + r + " = 0;\n";
+    if (ints.count("i_vi00")) out += "  constexpr int32_t i_vi00 = 0;\n";
+    if (code.find("number") != std::string::npos) out += "  float number = 0;\n";
+    if (code.find("(q)") != std::string::npos || code.find("  q = ") != std::string::npos)
+        out += "  float q = 0;\n";
+    if (clips) out += "  uint32_t clips = 0;\n";
+    return out + code + "}\n";
+}
+
+
+/** What a project's program does to a corner at one of its slots, on its own: a
+ * loop over corners in memory, position, colour, texture place and normal, as
+ * Vu0::kCorners in platform/vu0_elsewhere.hpp has them. Empty when nothing is
+ * asked for there. Only for systems without a VU1. */
+Program buildLookPart(const Desc& d, Slot slot) {
+    Program prog;
+    StagePlan plan = planStages(d.stages, d);
+    const bool script = d.script && d.scriptSlot == slot;
+    bool any = script;
+    for (const Resolved& r : plan.stages) any = any || r.def->slot == slot;
+    if (!any) return prog;
+    if (script) {
+        plan.needsParams = plan.needsTime = true;
+        if (plan.scratch < d.scriptScratch) plan.scratch = d.scriptScratch;
+    }
+    Vu b(prog);
+    const auto load = [&](Val dst, IVal base, int at) {
+        Instr in;
+        in.op = Op::Lq;
+        in.dst = dst.reg;
+        in.base = base.reg;
+        in.imm = at;
+        prog.code.push_back(in);
+    };
+    StageCtx sc;
+    sc.b = &b;
+    sc.p = &prog;
+    const IVal count = b.inamed("count");
+    ilwInto(prog, count, b.izero(), 0, 0);
+    if (plan.needsParams) load(sc.params = b.named("params"), b.izero(), 1);
+    if (plan.needsTime) load(sc.timeV = b.named("time"), b.izero(), 2);
+    b.onesInto(sc.one = b.named("one"));
+    if (plan.needsSine)
+        b.constants(sc.kc = b.named("sinK"), 0.15915494f, 0.5f, 8388608.0f, 0.225f);
+    if (plan.needsLuma)
+        b.constants(sc.lumaW = b.named("luma"), 0.299f, 0.587f, 0.114f, 0.0f);
+    plan.lits.emit(b);
+    bindOperands(plan, sc.params);
+    sc.lits = &plan.lits;
+    for (int i = 0; i < plan.scratch && i < 6; ++i)
+        sc.s[i] = b.named("s" + std::to_string(i));
+    if (plan.needsSine)
+        for (int i = 0; i < 3; ++i) sc.sinS[i] = b.named("sin" + std::to_string(i));
+    const IVal inAddr = b.inamed("inAddr"), outAddr = b.inamed("outAddr");
+    b.iaddiuInto(inAddr, b.izero(), 8);
+    b.iaddiuInto(outAddr, b.izero(), 104);
+    sc.scriptPreambleAt = b.mark();
+    if (script && d.scriptPrepare) {
+        ScriptCtx ps;
+        ps.b = &b;
+        ps.params = sc.params;
+        ps.time = sc.timeV;
+        ps.one = sc.one;
+        ps.preambleAt = sc.scriptPreambleAt;
+        d.scriptPrepare(ps);
+        sc.scriptPreambleAt = ps.preambleAt;
+    }
+    const Lbl loop = b.label("cornerLoop");
+    b.bind(loop);
+    sc.vertex = b.named("vertex");
+    sc.color = b.named("color");
+    const Val st = b.named("st");
+    load(sc.vertex, inAddr, 0);
+    load(sc.color, inAddr, 1);
+    load(st, inAddr, 2);
+    if (d.dirLights) load(sc.normal = b.named("normal"), inAddr, 3);
+    if (d.texture) sc.st = st;
+    sc.hasColor = true;
+    sc.hasSt = d.texture;
+    applyStages(sc, plan, slot);
+    if (script) runScriptBody(sc, d.script);
+    b.sq(sc.vertex, outAddr, 0);
+    b.sq(sc.color, outAddr, 1);
+    b.sq(st, outAddr, 2);
+    b.iaddiuInto(inAddr, inAddr, 4);
+    b.iaddiuInto(outAddr, outAddr, 4);
+    b.iaddiuInto(count, count, -1);
+    b.branchIfNotEq(count, b.izero(), loop);
+    b.finish();
+    return prog;
+}
+
+/** The five parts of a project's look as C++ functions, and the table that
+ * names them in the order of Vu0::Look. Only the cull program carries them:
+ * without a VU1 there is one path for every mesh. */
+struct LookSource {
+    std::string bodies, table;
+};
+LookSource emitLook(const Desc& d) {
+    static const std::pair<Slot, const char*> kPlaces[] = {
+        {Slot::ObjectSpace, "Object"}, {Slot::ClipSpace, "Clip"},
+        {Slot::Ndc, "Ndc"}, {Slot::Color, "Colour"}, {Slot::Texture, "Texture"}};
+    LookSource out;
+    if (!d.custom || !d.cull) return out;
+    for (const auto& [slot, title] : kPlaces) {
+        const Program p = buildLookPart(d, slot);
+        const std::string name = d.asmName + "_" + title;
+        const std::string body = p.code.empty() ? "" : emitElsewhere(name, p);
+        out.bodies += body;
+        out.table += body.empty() ? "{nullptr, nullptr}, "
+                                  : "{\"" + name + "\", &Vu0::" + name + "_Body}, ";
+    }
+    if (out.bodies.empty()) out.table.clear();
+    return out;
+}
+
 std::string emitEeHeader(const Desc& d) {
     std::string s;
     s += "// Generated by TyraX (src/vugen.cpp). Do not edit - regenerate from\n";
@@ -3686,6 +3949,11 @@ std::string emitEeHeader(const Desc& d) {
     s += "  std::string getStringName() const;\n";
     s += "  void addProgramQBufferDataToPacket(packet2_t* packet,\n";
     s += "                                     StaPipQBuffer* qbuffer) const;\n";
+    if (d.custom && d.cull) {
+        s += "#if defined(TYRA_PC)  // the same, where there is no VU1\n";
+        s += "  const Vu0::Look* elsewhere() const override;\n";
+        s += "#endif\n";
+    }
     s += "};\n\n";
     s += "}  // namespace Tyra\n";
     return s;
@@ -3716,6 +3984,14 @@ std::string emitEeSource(const Desc& d) {
     s += "// The unpack layout below and the microprogram's addressing come from\n";
     s += "// ONE description, so they cannot drift apart - which is the whole\n";
     s += "// reason this file is generated (docs/vu-framework.md).\n\n";
+    const LookSource look = emitLook(d);
+    if (!look.bodies.empty()) {
+        s += "#if defined(TYRA_PC)  // no VU1 there: the same in C++\n";
+        s += "#include \"platform/vu0_elsewhere.hpp\"\n\n";
+        s += "namespace Tyra {\nnamespace Vu0 {\n" + look.bodies;
+        s += "}  // namespace Vu0\n}  // namespace Tyra\n#endif\n\n";
+        s += "#if !defined(TYRA_VU0_BODY_ONLY)  // an SPU wants no more than that\n\n";
+    }
     s += "#include \"debug/debug.hpp\"\n";
     // A project's own program lives in the GAME tree, next to this file - a
     // quoted include searches the includer's own directory first, which is why
@@ -3733,8 +4009,15 @@ std::string emitEeSource(const Desc& d) {
         s += "// only as the reference --vu-check compares the shared image's\n";
         s += "// peer path against, and nothing points at its symbols.\n";
     }
+    if (d.custom) s += "#if !defined(TYRA_PC)\n";
     s += "extern u32 " + image + "_CodeStart __attribute__((section(\".vudata\")));\n";
-    s += "extern u32 " + image + "_CodeEnd __attribute__((section(\".vudata\")));\n\n";
+    s += "extern u32 " + image + "_CodeEnd __attribute__((section(\".vudata\")));\n";
+    if (d.custom) {
+        s += "#else  // no VU1 there: nothing to upload\n";
+        s += "static u32 " + image + "_CodeStart, " + image + "_CodeEnd;\n";
+        s += "#endif\n";
+    }
+    s += "\n";
     s += "namespace Tyra {\n\n";
     s += d.className + "::" + d.className + "()\n";
     s += "    : StaPipVU1Program(" + d.programEnum + ", &" + image +
@@ -3769,7 +4052,19 @@ std::string emitEeSource(const Desc& d) {
         if (blk.singleColorOpt) s += "  }\n";
     }
     s += "}\n\n";
+    if (d.custom && d.cull) {
+        s += "\n#if defined(TYRA_PC)\n";
+        s += "const Vu0::Look* " + d.className + "::elsewhere() const {\n";
+        if (look.table.empty()) {
+            s += "  return nullptr;\n";
+        } else {
+            s += "  static constexpr Vu0::Look kLook = {{" + look.table + "}};\n";
+            s += "  return &kLook;\n";
+        }
+        s += "}\n#endif\n\n";
+    }
     s += "}  // namespace Tyra\n";
+    if (!look.bodies.empty()) s += "\n#endif  // TYRA_VU0_BODY_ONLY\n";
     return s;
 }
 
@@ -4081,7 +4376,10 @@ std::string emitKernelHeader(const KernelDesc& k) {
     s += "   * before a float would. */\n";
     s += "  void setTime(float seconds);\n";
     s += "  /** count elements in, count elements out. Blocks. */\n";
-    s += "  void run(const Vec4* in, Vec4* out, int count);\n\n";
+    s += "  void run(const Vec4* in, Vec4* out, int count);\n";
+    s += "  /** Any number of them, a batch after the other. Blocks. A PS3 shares\n";
+    s += "   * a large number among its SPUs (docs/vu-authoring.md). */\n";
+    s += "  void runAll(const Vec4* in, Vec4* out, int count);\n\n";
     s += " private:\n";
     s += "  bool uploaded = false;\n";
     s += "  float params[4] = {0.0F, 0.0F, 0.0F, 0.0F};\n";
@@ -4091,17 +4389,32 @@ std::string emitKernelHeader(const KernelDesc& k) {
     return s;
 }
 
-std::string emitKernelSource(const KernelDesc& k) {
+std::string emitKernelSource(const KernelDesc& k, const Program& p) {
+    const std::string elsewhere = emitElsewhere(k.asmName, p);
     std::string s;
     s += "// Generated by TyraX (src/vugen.cpp). Do not edit.\n\n";
+    s += "#if defined(TYRA_PC)  // not a PS2: the same kernel in C++\n";
+    if (elsewhere.empty()) {
+        s += "#error This VU0 kernel reads the MAC or STATUS flags: PS2 only\n";
+    } else {
+        s += "#include \"platform/vu0_elsewhere.hpp\"\n\n";
+        s += "namespace Tyra {\nnamespace Vu0 {\n";
+        s += elsewhere;
+        s += "}  // namespace Vu0\n}  // namespace Tyra\n";
+    }
+    s += "#endif\n\n";
+    s += "#if !defined(TYRA_VU0_BODY_ONLY)  // an SPU wants no more than that\n\n";
     s += "#include <math.h>\n";
     s += "#include \"" + k.headerName + "\"\n";
     s += "#include \"debug/debug.hpp\"\n\n";
+    s += "#if !defined(TYRA_PC)\n";
     s += "extern u32 " + k.asmName +
          "_CodeStart __attribute__((section(\".vudata\")));\n";
     s += "extern u32 " + k.asmName +
-         "_CodeEnd __attribute__((section(\".vudata\")));\n\n";
+         "_CodeEnd __attribute__((section(\".vudata\")));\n";
+    s += "#endif\n\n";
     s += "namespace Tyra {\n\n";
+    s += "#if !defined(TYRA_PC)\n";
     s += "namespace {\n";
     s += "// VU0 micro/data memory as the EE sees it (identity-mapped,\n";
     s += "// uncached). Only legal to touch while VU0 is idle.\n";
@@ -4139,7 +4452,10 @@ std::string emitKernelSource(const KernelDesc& k) {
     s += "  for (u32 i = 0; i < words; i++) kMicro[i] = src[i];\n";
     s += "  asm volatile(\"sync.l\");\n";
     s += "  uploaded = true;\n";
-    s += "}\n\n";
+    s += "}\n";
+    s += "#else\n";
+    s += "void " + k.className + "::init() { uploaded = true; }\n";
+    s += "#endif\n\n";
     s += "void " + k.className +
          "::setParams(float x, float y, float z, float w) {\n";
     s += "  params[0] = x; params[1] = y; params[2] = z; params[3] = w;\n";
@@ -4152,8 +4468,21 @@ std::string emitKernelSource(const KernelDesc& k) {
     s += "}\n\n";
     s += "void " + k.className +
          "::run(const Vec4* in, Vec4* out, int count) {\n";
-    s += "  if (count <= 0) return;\n";
     s += "  if (count > MaxElements) count = MaxElements;\n";
+    s += "  runAll(in, out, count);\n";
+    s += "}\n\n";
+    s += "void " + k.className +
+         "::runAll(const Vec4* in, Vec4* out, int count) {\n";
+    s += "#if defined(TYRA_PC)\n";
+    s += "  static constexpr Vu0::Layout kLayout = {" + std::to_string(k.controlAddr) + ", " +
+         std::to_string(k.paramAddr) + ", " + std::to_string(k.inputAddr) + ", " +
+         std::to_string(k.outputAddr) + ", MaxElements};\n";
+    s += "  Vu0::run(\"" + k.asmName + "\", &Vu0::" + k.asmName +
+         "_Body, kLayout, params, timeQ, in, out, count);\n";
+    s += "#else\n";
+    s += "  for (; count > MaxElements; count -= MaxElements, in += MaxElements, out += MaxElements)\n";
+    s += "    runAll(in, out, MaxElements);\n";
+    s += "  if (count <= 0) return;\n";
     s += "  init();\n";
     s += "  waitIdle();\n";
     s += "  storeQ(" + std::to_string(k.paramAddr) + ", params);\n";
@@ -4171,8 +4500,10 @@ std::string emitKernelSource(const KernelDesc& k) {
     s += "  for (int i = 0; i < count; i++)\n";
     s += "    loadQ(" + std::to_string(k.outputAddr) +
          " + i, reinterpret_cast<float*>(&out[i]));\n";
+    s += "#endif\n";
     s += "}\n\n";
-    s += "}  // namespace Tyra\n";
+    s += "}  // namespace Tyra\n\n";
+    s += "#endif  // TYRA_VU0_BODY_ONLY\n";
     return s;
 }
 
@@ -4225,7 +4556,7 @@ BuiltKernel buildKernel(const KernelDesc& k) {
             "VU1 script, where the perspective divide owns it");
     out.vclpp = emitKernelVclpp(k, out.program);
     out.eeHeader = emitKernelHeader(k);
-    out.eeSource = emitKernelSource(k);
+    out.eeSource = emitKernelSource(k, out.program);
     // The loop body, measured against the same kernel with no stages and no
     // C++ body. The preamble's parameter and clock loads are held CONSTANT
     // across the two so the difference is the per-element cost and not the

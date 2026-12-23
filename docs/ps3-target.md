@@ -35,7 +35,7 @@ PS3 yet**.
 | Hardware shadow, two controllers | not tried | |
 | A `.pkg` to install | installed and run in RPCS3, never on a real console | made by PSL1GHT's own tools |
 | A project's own IOP jobs ([iop-compute.md](iop-compute.md)) | yes | on an SPU, from the same `iop/user_jobs.c`; example iop-compute |
-| vu-lab | does not build | it is about programs for the PS2's vector units |
+| A project's own VU0 and VU1 programs ([vu-authoring.md](vu-authoring.md#on-other-systems)) | yes | on the SPUs, from the same C++; example vu-lab |
 | The Modern look ([below](#the-modern-look)) | yes | drawn like the PC's; the list below says what is missing |
 | The SPUs ([below](#the-spus)) | yes | grass and moving people; Modern only so far |
 
@@ -457,7 +457,7 @@ Spu::wait(batch);
 |---|---|
 | `kGrow` | Grows one patch of grass into a place of its own; it then moves into memory of just its size. |
 | `kPose` | Moves the joints of up to 16 bodies. |
-| `kOwn` | One of the game's own jobs (`spu/own.cpp`). |
+| `kOwn` | One of the game's own jobs, or a share of the work of its VU0 and VU1 programs (`spu/own.cpp`). |
 
 **A project's own jobs.** With *IOP compute* on ([iop-compute.md](iop-compute.md))
 a project has jobs in C in `iop/user_jobs.c`, for the PS2's second processor.
@@ -466,6 +466,15 @@ a project has jobs in C in `iop/user_jobs.c`, for the PS2's second processor.
 `submit()` and `poll()` work as they do there. `available()` is
 false without SPUs, and the game does the work itself. `info()` gives the SPU's
 times under the IOP's names; floats are no trouble here.
+
+**Its VU0 and VU1 programs.** What a project has in `src/vu/` and `src/vu0/`
+([vu-authoring.md](vu-authoring.md#on-other-systems)) runs on the SPUs as well.
+`vu0_jobs.cmake` finds the C++ functions the generator wrote, compiles their
+files for the SPUs and lists them in two small files, `vu0_bodies.cpp` for the
+SPUs and `ps3_vu0_jobs.cpp` for the game, which shares the elements out.
+Each SPU works through its share a batch at a time, fetching the next while it
+works. Those files are compiled without `-ffast-math`, which would undo the VU's
+way to round down.
 
 To add one: a name in `Work` (`spu/omni_spu.h`), a function in `spu/*.cpp`, its
 line in `kRuns` (`spu/main.cpp`), and the same work for the main processor. Keep
