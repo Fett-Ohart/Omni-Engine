@@ -461,7 +461,8 @@ void main() {
     if (NATURAL.x > 0.0 && open <= 0.0) {
       // One sees the ground through it, the less the longer the look goes
       // through water; what the sky throws back lies over that.
-      float hides = 1.0 - exp(-depth * 0.62 / clamp(view.y, 0.22, 1.0)), wash = smoothstep(0.10, 0.01, depth + (patchy(q * 2.6 + flow * 0.5) - 0.5) * 0.10) * 0.30;
+      // At a dot whose middle lies on the bank already, `depth` is below 0, and the sum would run off to a blinding white.
+      float hides = 1.0 - exp(-max(depth, 0.0) * 0.62 / clamp(view.y, 0.22, 1.0)), wash = smoothstep(0.10, 0.01, depth + (patchy(q * 2.6 + flow * 0.5) - 0.5) * 0.10) * 0.30;
       float all_ = 1.0 - (1.0 - hides) * (1.0 - f) * (1.0 - wash);
       vec3 lit = body * hides * (1.0 - f) + seen * f + s.sunColor.rgb * pow(max(dot(r, s.sunDir.xyz), 0.0), 350.0) * 3.0 * shadow;
       lit = mix(lit, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), wash) / max(all_, 0.02);

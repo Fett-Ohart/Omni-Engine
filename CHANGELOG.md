@@ -12,6 +12,7 @@ under it as that release's notes, and the release's own page carries the date.
 
 - **Sun shadows beyond a doorway.** What one sees through a doorway to another place (`Draw::through`) in a Modern game on PC has shadows of its own there; before, everything stood in full sun until one walked through. That is for the doorway that fills most of the screen.
 - **Weather with weight.** In a Modern game on PC heavy rain brings a dark, torn ceiling of clouds with light breaking through (`Scene::storm`, `Scene::gap`), rings on water and puddles (`Scene::rain`), fog in banks that things glow through (`Scene::banks`) and lightning that lights the clouds from inside (`Scene::flash`). In natural land stones get wet in patches and snow lies in caps. Off unless a game asks for it.
+- **No more white patch over far water.** In a Modern game on PC with smoothed edges, a single dot at the far rim of a river could shine without limit and white out a part of the picture.
 
 ## 2.36.2
 
