@@ -107,6 +107,17 @@ void drawStrange(V3 forward, V3 right, V3 up, float tanX, float tanY) {
     float at[4], way[4], first[4], second[4];
   };
   static std::vector<Corner> corners;
+  // What stands in the sky only changes with the sky, so where its corners are
+  // is worked out once and not for every picture and mirror.
+  struct Piece {
+    V3 at[4];
+    float first[4], second[4];
+  };
+  struct Kept {
+    float of = -1;  // what it was made for
+    std::vector<Piece> pieces;
+  };
+  static std::vector<Piece>* making;
   const auto corner = [&](V3 w, const float* first, const float* second) {
     Corner c;
     const float ahead = dot(w, forward);
@@ -142,6 +153,15 @@ void drawStrange(V3 forward, V3 right, V3 up, float tanX, float tanY) {
     }
     corners.clear();
   };
+  const auto keep = [](const V3 (&w)[4], const float* first, const float* second) {
+    Piece& p = making->emplace_back();
+    std::copy_n(w, 4, p.at), std::memcpy(p.first, first, 16), std::memcpy(p.second, second, 16);
+  };
+  const auto standing = [&](FragmentKind kind, Kept& kept, float of, const auto& make) {
+    if (kept.of != of) kept.of = of, kept.pieces.clear(), making = &kept.pieces, make();
+    for (const Piece& p : kept.pieces) piece(p.at, p.first, p.second);
+    draw(kind);
+  };
   const auto round = [](float turn, float y) {  // the way round the horizon as atan2(x, z) / 2 pi + 0.5
     const float a = (turn - 0.5F) * 6.2831853F, h = std::sqrt(std::max(1 - y * y, 0.0F));
     return V3{std::sin(a) * h, y, std::cos(a) * h};
@@ -150,7 +170,7 @@ void drawStrange(V3 forward, V3 right, V3 up, float tanX, float tanY) {
     for (int x = 0; x < across; x++)
       for (int y = 0; y < tall; y++) {
         const auto at = [&](int i, int j) { return round(from + (to - from) * static_cast<float>(i) / static_cast<float>(across), low + (high - low) * static_cast<float>(j) / static_cast<float>(tall)); };
-        piece({at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)}, first, second);
+        keep({at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)}, first, second);
       }
   };
   constexpr float kNone[4] = {};
@@ -163,7 +183,8 @@ void drawStrange(V3 forward, V3 right, V3 up, float tanX, float tanY) {
   rsxSetBlendEquation(g, GCM_FUNC_ADD, GCM_FUNC_ADD);
   rsxSetDepthWriteEnable(g, GCM_FALSE);
 
-  if (strange.ring[3] > 0) {
+  static Kept ring, whirls, towers, plates;
+  if (strange.ring[3] > 0) standing(kRing, ring, strange.ringWide, [&] {
     constexpr V3 kPole{0.63885F, 0.74718F, -0.18325F};
     const V3 a = unit(cross(kPole, {0, 1, 0})), b = cross(kPole, a);
     const float wide = 0.115F * strange.ringWide, first[4] = {0.5F / wide, 0, 0, 0};
@@ -173,10 +194,9 @@ void drawStrange(V3 forward, V3 right, V3 up, float tanX, float tanY) {
     };
     for (int k = 0; k < 64; k++) {
       const V3 w[4] = {at(k, -0.10F - wide - 0.002F), at(k + 1, -0.10F - wide - 0.002F), at(k + 1, -0.10F + wide + 0.002F), at(k, -0.10F + wide + 0.002F)};
-      if (std::max({w[0].y, w[1].y, w[2].y, w[3].y}) > 0) piece(w, first, kNone);
+      if (std::max({w[0].y, w[1].y, w[2].y, w[3].y}) > 0) keep(w, first, kNone);
     }
-    draw(kRing);
-  }
+  });
   if (strange.planet > 0) {
     constexpr V3 kAt{-0.75621F, 0.40876F, -0.51095F}, kSide{-0.55986F, 0, 0.82859F};
     const V3 high = cross(kAt, kSide);
@@ -193,7 +213,7 @@ void drawStrange(V3 forward, V3 right, V3 up, float tanX, float tanY) {
     draw(kind);
   };
   if (strange.veins[3] > 0) all(kVeins);
-  if (strange.whirls > 0) {
+  if (strange.whirls > 0) standing(kWhirl, whirls, strange.whirls, [&] {
     // Each has a square of the sky to itself: u = d.xz / (d.y + 0.2) * 0.95 + (0.3, 0.1).
     const auto way = [](float ux, float uz) {
       const float px = (ux - 0.3F) / 0.95F, pz = (uz - 0.1F) / 0.95F, q = px * px + pz * pz;
@@ -216,13 +236,11 @@ void drawStrange(V3 forward, V3 right, V3 up, float tanX, float tanY) {
         for (int k = 0; k < kRound; k++)
           for (int out = 0; out < kOut; out++) {
             const V3 w[4] = {at(k, out), at(k + 1, out), at(k + 1, out + 1), at(k, out + 1)};
-            if (std::max({w[0].y, w[1].y, w[2].y, w[3].y}) > 0.05F) piece(w, first, second);
+            if (std::max({w[0].y, w[1].y, w[2].y, w[3].y}) > 0.05F) keep(w, first, second);
           }
       }
-    draw(kWhirl);
-  }
-  if (strange.towers > 0) {
-    TyraPs3::bindTexture(3, heapSheet, false, true);
+  });
+  if (strange.towers > 0) TyraPs3::bindTexture(3, heapSheet, false, true), standing(kPillar, towers, strange.towers, [&] {
     for (int k = 0; k < 5; k++) {
       const float cell = static_cast<float>(k), r1 = hashAt(cell, 43), r2 = hashAt(cell, 47);
       if (r1 > 0.35F + 0.65F * strange.towers) continue;
@@ -230,9 +248,8 @@ void drawStrange(V3 forward, V3 right, V3 up, float tanX, float tanY) {
       const float first[4] = {middle, tall, wide, 0}, second[4] = {r1, r2, 0, 0};
       wall((middle - reach) / 40, (middle + reach) / 40, -0.004F, tall * 1.2F / 11, 8, 3, first, second);
     }
-    draw(kPillar);
-  }
-  if (strange.plates > 0) {
+  });
+  if (strange.plates > 0) standing(kPlates, plates, strange.plates, [&] {
     for (int k = 0; k < 17; k++) {
       const float cell = static_cast<float>(k), r1 = hashAt(cell, 3), r2 = hashAt(cell, 11);
       if (r1 > 0.35F + 0.60F * strange.plates) continue;
@@ -245,8 +262,7 @@ void drawStrange(V3 forward, V3 right, V3 up, float tanX, float tanY) {
       }
       wall((middle - 0.95F) / 17, (middle + 0.95F) / 17, low - 0.045F, top, 4, 1, first, second);
     }
-    draw(kPlates);
-  }
+  });
   if (strange.storm > 0) all(kStorm);
   for (int at : kAll) TyraPs3::unbind(at);
   rsxSetBlendEnable(g, GCM_FALSE);

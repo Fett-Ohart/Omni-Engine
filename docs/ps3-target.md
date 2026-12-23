@@ -326,6 +326,9 @@ What is done another way than on the PC, because the graphics chip is of 2005:
   out is written there, a small file for each shape. Put those files in
   `simpler/` beside the PS3 program and it reads them; a shape without a file is
   still worked out on the console.
+- A thing has at most eight lamps: the nearest ones, and of those it lies among,
+  as land does, the ones nearest to the eye. Patches of grass that lamps reach
+  have a program of their own (`ps3_m_night_grass.vcg`).
 - People and animals (whatever is drawn on joints) take their simpler shapes at
   half the PC's distances, because the picture has half the lines, and in the
   last shadow map a shape two steps simpler (`choose` in `ps3_modern.cpp`).

@@ -5625,6 +5625,8 @@
 // 2.40.0 (Omni): a project's own VU0 and VU1 programs run on PC, Xbox, Xbox 360
 // and PS3 (there on the SPUs), from the C++ the generator writes beside each
 // microprogram. No format change.
+// 2.39.1 (Omni): the Modern path on PS3 and Xbox 360 - lamps light the grass and the
+// ground nearest to the eye; a Modern game's own mixer on Xbox 360. No format change.
 // 2.39.0 (Omni): the Modern path on PS3 keeps a corner of a shape in 20 bytes
 // instead of 28; there and on Xbox 360 large shapes keep equal corners once.
 // No format change.
