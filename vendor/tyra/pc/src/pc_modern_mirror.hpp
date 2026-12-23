@@ -168,6 +168,7 @@ void chooseMirrors(const Scene& sc, const M4& viewProj, const Eye& seen) {
       if (!inside(seen.sides, m, at) || (seen.hidden && behind(*seen.hidden, at, m, 0))) continue;
       const V3 centre = placed(at.rows, m.centre);
       if (q.material == Material::Water) {
+        if (q.surface >= 0 && paints[static_cast<size_t>(q.surface)].s.basin != Surface::Basin::None) continue;  // a tub has no picture of its own
         if (q.mesh == seaMesh[1] && q.mesh >= 0) continue;  // from far inland the sky's colours do
         if (m.half.y >= 0.01F || m.radius < 2) continue;  // the shade of a fish is no water
         if (seen.at.y <= centre.y + 0.02F) continue;
@@ -198,7 +199,8 @@ void chooseMirrors(const Scene& sc, const M4& viewProj, const Eye& seen) {
       if (v.worth > (q.through ? 0.0F : 0.002F)) mirrorViews.push_back(v), doors += q.through;
     }
   }
-  if (doors) room = std::max(room, 1);
+  // As many as sizeMirrors() makes: with reflections off, one for a doorway.
+  if (!reflects) room = doors ? 1 : 0;
   for (MirrorView& w : waters) {
     if (w.rect[2] <= w.rect[0]) continue;
     w.plane[1] = 1, w.plane[3] = -w.high;

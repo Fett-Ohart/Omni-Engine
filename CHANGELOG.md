@@ -16,6 +16,7 @@ under it as that release's notes, and the release's own page carries the date.
 - **Snow that looks like snow.** In a Modern game on PC the snow that lies on photographed land all year (`Surface::zoned`, `snowLine`) has soft drifts and wind ripples, no longer turns pure white in the sun, and covers the stones below it instead of letting dark dots through.
 - **Land with many climates.** In a Modern game on PC photographed land can be told corner by corner how high the water near it stands, how much snow lies there and how green its grass is (`Surface::zoned`), for worlds with lakes high in the mountains and warm and cold regions side by side. Off unless a game asks for it.
 - **Water in tubs and pools.** In a Modern game on PC, `Surface::basin` makes a sheet of `Material::Water` into still, running, bubbling or glowing water of any colour, lit by the lamps round it. How fast it runs, how high its waves go and how much one sees through it can be set. Rivers and the sea are as they were.
+- **Two doorways with reflections off.** A Modern game on PC no longer crashes when `Scene::reflections` is 0 and two or more doorways that show what lies behind them are in view; the largest one shows it.
 
 ## 2.38.0
 
