@@ -43,6 +43,9 @@ void wait(const Batch& batch);
 /** The 360 has no SPUs: its other processors take the jobs (x360_jobs.cpp), and
  * this is told what to do for each. */
 void does(Work work, void (*job)(const Job&));
+/** Anything else that can be done beside the rest: `what` with `with`. Without
+ * other processors it is done here and now. */
+void call(Batch& batch, void (*what)(void*), void* with);
 #endif
 
 /** What the SPUs did since the last call: seconds and jobs a kind, and the part of

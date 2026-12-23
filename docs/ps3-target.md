@@ -164,6 +164,10 @@ stand-in that touches no window, graphics card or thread library is reused.
   on that. Do not open relative paths directly.
 - **Memory** is 256 MB for the program and 256 MB for the graphics chip, and
   the main thread's stack is 1 MB at most.
+- **`rename()` onto a file that is there** is refused by the console, so a game
+  that keeps its last save as `.old` could save twice and never again.
+  `renameHere` in `src/ps3_early.c` removes the file in the way first, as C
+  programs expect. For a moment only the new file is there, under its old name.
 - **`printf` knows no `%zu`.** The kit's C library is older than it, and what
   follows is read from the wrong place. `engine.cmake` wraps `printf` and its
   relatives so that `z`, `t` and `j` work.
@@ -299,6 +303,9 @@ What is done another way than on the PC, because the graphics chip is of 2005:
   All of a kind go with one order (`drawStands` in `ps3_modern.cpp`,
   `ps3_m_stands` and `ps3_m_shadow_stands`): the chip starts the four corners
   again for each tree and reads its place and tint once for all four.
+- `stream()` always gives out main memory and its offsets don't say so; those of
+  `room()` do (`locationOf`). What reads from `stream()` must name
+  `GCM_LOCATION_CELL`, or the chip reads its own memory at that place.
 - What is let go of stays for three pictures, because the chip may still be
   reading it. After a jump to another place that can be all of the grass, twice;
   from 8 MB on the engine waits for the chip once and frees it at once

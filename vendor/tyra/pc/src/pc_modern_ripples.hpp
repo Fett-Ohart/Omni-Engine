@@ -20,8 +20,8 @@ namespace {
 
 class Ripples {
  public:
-#ifdef TYRA_PS3
-  static constexpr int kSide = 128;  // its one processor has less time
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
+  static constexpr int kSide = 128;  // their processors have less time
 #else
   static constexpr int kSide = 256;
 #endif
@@ -31,17 +31,25 @@ class Ripples {
   std::vector<float> out = {0, 0, kCell, 0};
 
   void pass(float time, const float* player, const std::vector<Scene::Stir>& stirs, const std::function<bool(float, float)>& shore = {}) {
+    if (ready(time, player, stirs, shore)) move(stirs);
+  }
+  // Both halves of it: the first asks the game, the second is the long work and
+  // may be done on another processor. False: nothing to do.
+  bool ready(float time, const float* player, const std::vector<Scene::Stir>& stirs, const std::function<bool(float, float)>& shore) {
     const float dt = std::clamp(time - then, 0.0F, 0.1F);
     then = time;
-    if (stirs.empty() && !moving) return;
+    if (stirs.empty() && !moving) return false;
     // What drops in leaves the water bobbing there: that makes ring after ring.
     for (const Scene::Stir& s : stirs)
       if (s.falls && bobs.size() < 200) bobs.push_back({s, 0});
     if (now.empty()) now.assign(kSide * kSide, 0), was = now;
     follow(player);
     ashore(shore);
-    // The push is spread over the steps of this picture.
     left += dt;
+    return true;
+  }
+  void move(const std::vector<Scene::Stir>& stirs) {
+    // The push is spread over the steps of this picture.
     int steps = static_cast<int>(left / kStep);
     left -= static_cast<float>(steps) * kStep;
     if (!steps && !stirs.empty()) steps = 1;

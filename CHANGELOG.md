@@ -15,6 +15,19 @@ under it as that release's notes, and the release's own page carries the date.
 - **Sun shadows beyond a doorway.** What one sees through a doorway to another place (`Draw::through`) in a Modern game on PC has shadows of its own there; before, everything stood in full sun until one walked through. That is for the doorway that fills most of the screen.
 - **Weather with weight.** In a Modern game on PC heavy rain brings a dark, torn ceiling of clouds with light breaking through (`Scene::storm`, `Scene::gap`), rings on water and puddles (`Scene::rain`), fog in banks that things glow through (`Scene::banks`) and lightning that lights the clouds from inside (`Scene::flash`). In natural land stones get wet in patches and snow lies in caps. Off unless a game asks for it.
 - **No more white patch over far water.** In a Modern game on PC with smoothed edges, a single dot at the far rim of a river could shine without limit and white out a part of the picture.
+## 2.36.5
+
+- **PS3: games can save again and again.** The console refuses to rename a file onto one that is already there, so a game that keeps its last save as `.old` could save twice and then never again. `rename()` now replaces the old file, as on every other system.
+
+## 2.36.4
+
+- **Xbox 360: less work for the main processor.** Rings on water are worked out on another processor, one picture late, on a grid of 128 by 128 as on PS3. Square roots use the console's own instruction instead of a long way round.
+- **Xbox 360 and PS3: copies too far away or too small to see are passed over sooner.** The picture stays the same.
+- **Xbox 360: a game can hand work of its own to the other processors** (`TyraPs3::Spu::call`), and an add-on folder can take over drawing steps (`-DTYRA_360_ADDON=<folder>`), as on PS3. Nothing in the engine needs one.
+
+## 2.36.3
+
+- **PS3: far trees are all there again.** 2.36.2 read the places of far trees' flat stand-ins from the graphics chip's own memory instead of main memory: many were missing, and now and then coloured noise filled the sky. Speeds measured with 2.36.2 leave out what those trees cost. Only the Modern look on PS3 was affected.
 
 ## 2.36.2
 

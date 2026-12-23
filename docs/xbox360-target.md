@@ -123,6 +123,10 @@ calls the same seam (`platform/pc.hpp`).
   package on the hard disk, mounted as `save:`, the same for every profile.
 - **A pixel program has no cheap branches**, so each kind of bag has a program
   of its own.
+- **The C library is built for a processor without a square root.** The engine
+  compiles with `-mpowerpc-gpopt -fno-math-errno`, and `x360_math.cpp` has
+  `sqrt`, `floor`, `ceil` and `hypot` again for this one. `hypot` is meant for
+  the lengths of a world: it does not guard against squares too large to hold.
 
 ## The Modern look
 
@@ -162,6 +166,12 @@ What is different from the PS3:
   (`x360_jobs.cpp`), where the PS3 uses its SPUs: threads on hardware threads 2,
   3, 5 and 1. The game is on 0 and the sound on 4. A thread a game starts itself
   stays on the processor of the one that started it.
+- **Rings on water move there too**, while the main one draws. The picture shows
+  the rings of the one before it (`ps3_modern_rings.hpp`).
+- **A game can hand over work of its own**: `TyraPs3::Spu::call(batch, what, with)`
+  from `ps3_spu.hpp`, then `wait(batch)`, which helps while it waits. The work
+  must not draw, and asking for memory in it makes the processors wait for each
+  other.
 
 To compare, in `environment.txt`: `TYRA_360_ONE_BY_ONE=1` draws each copy with an
 order of its own, `TYRA_360_JOBS=0` to `4` sets how many other processors help.
@@ -183,6 +193,10 @@ each: `WANDER_AT=0,6,0,0` (x, z, turn, tilt), `WANDER_HOUR=22`, `WANDER_SNOW=0.8
 A program kept elsewhere builds against the engine with
 `-DTYRA_X360_APP=<folder>`, as `TYRA_PC_APP` does on PC: its `CMakeLists.txt`
 links `tyra_pc` and calls `x360_program(<target> <files or "">)`.
+
+**An add-on.** `-DTYRA_360_ADDON=<folder>` reads `addon_draws.hpp` from a folder
+kept elsewhere in the place of `ps3_modern_addon.hpp`. Nothing in the engine
+needs one.
 
 **Check xsdk's shader compiler before the program.** Two of its faults looked
 like ours: a purple sky and a night without stars. `setup.sh` applies the fixes
