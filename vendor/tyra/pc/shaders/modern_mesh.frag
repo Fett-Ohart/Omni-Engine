@@ -71,6 +71,7 @@ vec3 terrain(vec3 w, inout vec3 n, float path, float bare) {
   vec3 earth = paint(uRough, w.xz * 0.5, blend * 0.5);
   vec3 dirt = mix(vec3(0.47, 0.37, 0.24), vec3(0.60, 0.50, 0.35), small) * earth;
   vec3 sand = mix(vec3(0.64, 0.57, 0.41), vec3(0.74, 0.67, 0.50), small) * mix(earth, vec3(1.0), 0.5);
+  if (s.sand.w > 0.0) sand = mix(sand, s.sand.rgb * dot(sand, vec3(0.45, 0.50, 0.33)) / 0.80 * mix(1.0, 0.90 + 0.22 * big, 0.8), s.sand.w);
   vec3 c = mix(grass, rock, steep);
   c = mix(c, vec3(0.86, 0.89, 0.93),
           smoothstep(88.0, 104.0, w.y + small * 14.0) * smoothstep(0.55, 0.75, n.y));
@@ -356,6 +357,8 @@ void main() {
       // Light falls through a wave's back.
       body = mix(body, vec3(0.08, 0.44, 0.40), clamp(high.x / max(s.seaMore.x, 0.1) * 1.1, 0.0, 0.55) * open);
     }
+    // Water of another world: its own blue, clearer near the shore.
+    if (s.deep.w > 0.0) body = mix(body, mix(s.deep.rgb * 2.6, s.deep.rgb, smoothstep(0.2, 2.6, depth)), s.deep.w);
     body *= mix(0.05, 0.45, s.world.z) + 0.75 * shadow * min(s.sunColor.g * 0.5, 1.0);
     vec3 r = reflect(-view, n);
     r.y = abs(r.y);
@@ -374,6 +377,16 @@ void main() {
       seen /= 9.0;
       // Clearer than real water, which shows little from above.
       f = 0.06 + 0.94 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 3.2);
+    }
+    f *= 1.0 - 0.55 * s.deep.w;  // its own colour shows, whatever stands in the sky
+    if (s.glow.w > 0.0) {
+      // What shines drifts below in threads and clouds, seen shifted by the
+      // waves over it, and flares where rings and swimmers stir it.
+      vec2 under = q + n.xz * 2.2;
+      float wide = patchy(under * 0.55 + flow * 0.15), threads = 1.0 - abs(patchy(under * 1.7 - flow * 0.2 + wide * 2.0) * 2.0 - 1.0);
+      float lives = smoothstep(0.40, 0.75, wide) * 0.55 + smoothstep(0.80, 0.98, threads) * smoothstep(0.30, 0.60, wide);
+      lives = mix(lives, 0.30 * smoothstep(0.22, 0.26, lives) + 0.70 * smoothstep(0.62, 0.68, lives), drawn());
+      body += s.glow.rgb * s.glow.w * smoothstep(0.15, 1.6, depth) * (0.10 + lives + min(length(ring) * 2.5, 1.6) * smoothstep(24.0, 10.0, away));
     }
     vec3 c = mix(body, seen, f);
     c += s.sunColor.rgb * pow(max(dot(r, s.sunDir.xyz), 0.0), 350.0) * 3.0 * shadow;
@@ -433,6 +446,13 @@ void main() {
     m.through = 0.45 * leafy;
     albedo *= mix(1.0, mix(0.85 + 0.3 * hash(card), 1.0, flat_ * 0.8), leafy);
     albedo *= mix(vec3(1.0), vec3(1.02, 1.18, 0.80), s.season.x * leafy);
+    if (s.leaves[0].w > 0.0) {
+      // Groves of one colour, a tree of another among them, and some stay green.
+      float grove = noise(vWorld.xz * 0.021 + 5.0), tree = noise(vWorld.xz * 0.085 + 31.0), pick = grove * 1.5 + (tree - 0.5) * 0.9 - 0.25;
+      vec3 leaf = mix(mix(s.leaves[0].rgb, s.leaves[1].rgb, smoothstep(0.36, 0.42, pick)), s.leaves[2].rgb, smoothstep(0.62, 0.68, pick));
+      leaf *= 0.88 + 0.24 * hash(card + 2.2);
+      albedo = mix(albedo, leaf * clamp(dot(albedo, vec3(0.25, 0.65, 0.10)) / 0.16, 0.55, 1.5), leafy * s.leaves[0].w * smoothstep(0.17, 0.21, tree));
+    }
     float year = max(s.season.y, s.season.z);
     if (year > 0.0) {
       // Trees turn one by one, and on each some leaves before the others.

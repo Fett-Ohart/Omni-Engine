@@ -181,6 +181,30 @@ struct Moon {
   float light = 1.0F;   // 1 = as the one moon; it shrinks with `full` by itself
 };
 
+/** The sky of another world, over the hours and the weather of this one: it is
+ * as bright as the sky of old would be, so night falls and rain comes as ever.
+ * Colours are light, 1 = as bright as white paper in the sun. */
+struct OtherSky {
+  float part = 0.0F;   // 0 = the sky of old, and then none of this costs anything
+  float nights = 0.6F; // how much of it is left at night
+  float top[3] = {0.045F, 0.18F, 0.58F}, low[3] = {0.39F, 0.62F, 0.85F}, cloud[3] = {1.25F, 1.18F, 1.06F};  // of a fine afternoon
+  /** Half way up. Top and horizon of far apart colours meet in a grey unless
+   * something else stands between them. Below 0 = what lies between the two. */
+  float mid[3] = {-1, -1, -1};
+  float sun[3] = {1, 1, 1}, shade[3] = {1, 1, 1};  // what sunlight and shade are multiplied by: stay near 1, or colours can't be told
+  float veins = 0.0F, vein[3] = {0.1F, 0.3F, 0.9F};  // bands of a second colour through the sky, 0..1
+  /** Clouds, 0..1 each: whirls that turn slowly, flat ones like stacked
+   * plates, and pillars with a spreading head, both over the horizon. */
+  float spirals = 0.0F, plates = 0.0F, towers = 0.0F;
+  float charged = 0.0F, charge[3] = {0.8F, 0.55F, 1.0F};  // light flickering inside the pillars, as before a storm
+  float ring = 0.0F, ringColor[3] = {1.0F, 0.85F, 0.6F};  // a planet's ring from one end of the sky to the other
+  float water = 0.0F, deep[3] = {0.01F, 0.05F, 0.25F};    // how much water has this colour of its own
+  float glow = 0.0F, glowing[3] = {0.1F, 0.6F, 1.0F};     // light that lives in the water, brighter where it is stirred
+  float sandy = 0.0F, sand[3] = {0.80F, 0.50F, 0.50F};  // sand of another colour, 0..1 of the way
+  /** Leaves of three colours, by groves, with a green tree now and then. */
+  float leafy = 0.0F, leaves[3][3] = {{0.1F, 0.5F, 0.5F}, {0.4F, 0.15F, 0.4F}, {0.8F, 0.6F, 0.15F}};
+};
+
 struct Scene {
   float eye[3], look[3];
   float fovY = 0.9F;
@@ -202,6 +226,7 @@ struct Scene {
    * sun, so only while that is low enough; aurora = curtains of light over the
    * north (-z) of a night. */
   float heaps = 0.0F, streaks = 0.0F, rainbow = 0.0F, aurora = 0.0F;
+  OtherSky other;
   /** Fog lying on the land: 0 = none, 1 = one sees some 25 metres. It thins out
    * going up, so from a mountain one looks over it. */
   float mist = 0.0F;

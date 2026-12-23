@@ -207,6 +207,7 @@ struct SceneBlock {
       roof[8][4], roofMore[8][4], clip[4], mirrorSize[3][4], mirrorMore[4],
       moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4], around[4], paint[4], waterAt[4],
       hulls[4], hull[32][4];  // eight to a boat: M::Hull
+  float other[4], veins[4], odd[4], ring[4], deep[4], glow[4], charge[4], leaves[3][4], mid[4], sand[4];  // Scene::other
 };
 struct Push {
   int skin, cascade, material;
@@ -2728,6 +2729,37 @@ void render(const Scene& sc) {
   {
     constexpr float kTop[3] = {0.50F, 0.70F, 0.98F}, kLow[3] = {0.52F, 0.70F, 0.92F}, kPuffs[3] = {0.86F, 0.90F, 0.97F};
     for (int c = 0; c < 3; c++) now.top[c] *= 1 + (kTop[c] - 1) * blue, now.horizon[c] *= 1 + (kLow[c] - 1) * blue, now.cloud[c] *= 1 + (kPuffs[c] - 1) * blue, now.light[c] *= 1 + 0.18F * blue;
+  }
+  const OtherSky& o = sc.other;
+  const auto to01 = [](float v) { return std::clamp(v, 0.0F, 1.0F); };
+  for (float& v : b.other) v = 1;
+  if (o.part > 0) {
+    // As bright as this hour is beside a fine afternoon; dusk keeps some of its red.
+    static const Hour kFine = skyAt(15.5F, 0);
+    const auto grey = [](const float* c) { return 0.25F * c[0] + 0.55F * c[1] + 0.20F * c[2]; };
+    const float how = to01(o.part) * (now.day > 0 ? 0.60F + 0.40F * now.day : 1.0F) * (1 - 0.35F * to01(sc.clouds)), much = how * (now.day + (1 - now.day) * to01(o.nights));
+    const float bright = grey(now.horizon) / grey(kFine.horizon);
+    const auto turns = [&](float* c, const float* to, const float* fine) {
+      const float k = grey(c) / grey(fine);
+      for (int e = 0; e < 3; e++) c[e] += (to[e] * k - c[e]) * much;
+    };
+    if (o.mid[0] >= 0)
+      for (int c = 0; c < 3; c++) b.mid[c] = (o.mid[c] - 0.5F * (o.top[c] + o.low[c])) * bright * much;
+    turns(now.top, o.top, kFine.top), turns(now.horizon, o.low, kFine.horizon), turns(now.cloud, o.cloud, kFine.cloud);
+    for (int c = 0; c < 3; c++) {
+      now.light[c] *= 1 + (o.sun[c] - 1) * much;
+      b.other[c] = 1 + (o.shade[c] - 1) * much;
+      b.veins[c] = o.vein[c] * bright, b.ring[c] = o.ringColor[c] * (0.12F + 1.15F * bright);
+      b.deep[c] = o.deep[c], b.glow[c] = o.glowing[c];
+    }
+    b.other[3] = to01(o.part), b.veins[3] = to01(o.veins) * how * (1 - to01(sc.clouds)), b.ring[3] = to01(o.ring) * to01(o.part) * (1 - to01(sc.clouds));
+    for (int c = 0; c < 3; c++) b.odd[c] = to01(c == 0 ? o.spirals : c == 1 ? o.plates : o.towers) * to01(o.part) * (1 - to01(sc.clouds));
+    for (int c = 0; c < 3; c++) {
+      b.charge[c] = o.charge[c], b.sand[c] = o.sand[c];
+      for (int k = 0; k < 3; k++) b.leaves[k][c] = o.leaves[k][c];
+    }
+    b.charge[3] = to01(o.charged) * to01(o.part), b.leaves[0][3] = to01(o.leafy) * to01(o.part), b.sand[3] = to01(o.sandy) * to01(o.part);
+    b.deep[3] = to01(o.water) * to01(o.part), b.glow[3] = to01(o.glow) * to01(o.part) * (1.0F - 0.35F * now.day);
   }
   const float h24 = std::fmod(std::fmod(sc.hour, 24.0F) + 24.0F, 24.0F);
   const bool isDay = h24 >= kSunrise && h24 <= kSunset;

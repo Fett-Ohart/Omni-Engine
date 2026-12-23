@@ -99,6 +99,119 @@ vec3 aurora(vec3 d) {
   }
   return c * 0.62 * side;
 }
+// ---- Scene::other ----
+// What a cloud is lit like: three tones when it is drawn, soft otherwise.
+vec3 puffed(float tone, float warm) {
+  tone = clamp(tone, 0.0, 1.0);
+  tone = mix(tone, 0.34 * smoothstep(0.24, 0.28, tone) + 0.36 * smoothstep(0.50, 0.54, tone) + 0.30 * smoothstep(0.78, 0.81, tone), drawn() * 0.85);
+  return mix(mix(s.skyHorizon.rgb * 0.75, s.cloudColor.rgb * vec3(0.52, 0.56, 0.74), 0.5), s.cloudColor.rgb * (1.0 + vec3(0.30, 0.10, -0.05) * warm), tone);
+}
+// Bands of another colour, folded into each other like marble.
+float veined(vec3 d) {
+  vec2 u = d.xz / (d.y + 0.55) * 1.7;
+  vec2 bent = vec2(fbm(u * 0.8 + s.eye.w * 0.0015), fbm(u * 0.8 + 17.0));
+  float n = fbm(u * vec2(0.9, 1.5) + bent * 2.6);
+  float bands = 0.5 + 0.5 * sin(n * 13.0 + u.x * 1.6);
+  bands = mix(smoothstep(0.35, 0.95, bands), 0.55 * smoothstep(0.52, 0.56, bands) + 0.45 * smoothstep(0.82, 0.86, bands), drawn() * 0.7);
+  return bands * smoothstep(0.02, 0.30, d.y);
+}
+// Whirls: each has a square of the sky to itself, and turns in it. No two are
+// alike: how wide, how tightly wound, how many arms, how round.
+vec4 whirls(vec3 d, float warm) {
+  vec2 u = d.xz / (d.y + 0.20) * 0.95 + vec2(0.3, 0.1);
+  u += 0.10 * (vec2(noise(u * 3.0), noise(u * 3.0 + 40.0)) - 0.5);
+  vec2 i = floor(u);
+  vec4 c = vec4(0.0);
+  for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++) {
+      vec2 cell = i + vec2(x, y);
+      float r1 = hash(cell + 2.3), r2 = hash(cell + 8.1), r3 = hash(cell + 15.9), r4 = hash(cell + 27.1);
+      if (r1 > 0.08 + 0.52 * s.odd.x) continue;
+      vec2 at = u - cell - 0.5 - 0.36 * (vec2(r2, r3) - 0.5);
+      at = mat2(cos(r4 * 6.0), sin(r4 * 6.0), -sin(r4 * 6.0), cos(r4 * 6.0)) * at * vec2(1.0, 1.0 + 0.7 * r3);
+      float big = 0.34 + 0.52 * r2 * r2 + 0.10 * r4, r = length(at) / big;
+      if (r > 1.3) continue;
+      float arms = r4 < 0.45 ? 2.0 : r4 < 0.8 ? 3.0 : 1.0;
+      float turn = (r3 < 0.5 ? 1.0 : -1.0) * arms * atan(at.y, at.x) + mix(5.0, 9.0, r3) * log(r + 0.07) - s.eye.w * 0.018 + r2 * 30.0;
+      float rough = fbm(at * 6.0 / big * 0.6 + cell * 3.0) - 0.5, fine = fbm(at * 19.0 + cell) - 0.5;
+      float wave = sin(turn + rough * 3.6);
+      float in_ = wave * 0.42 + 0.46 - r * 0.66 + rough * 1.5 + fine * 0.5 + 0.7 * smoothstep(0.20, 0.04, r);
+      float a = smoothstep(mix(0.05, 0.205, drawn()), mix(0.75, 0.235, drawn()), in_) * smoothstep(1.25, 0.70, r);
+      // Lit on the side of an arm that faces outwards.
+      float tone = 0.42 + 0.50 * cos(turn + rough * 3.6) + 0.5 * fine + 0.4 * smoothstep(0.4, 0.0, r);
+      c = mix(c, vec4(puffed(tone, warm), 1.0), a);
+    }
+  return vec4(c.rgb / max(c.a, 0.001), c.a * smoothstep(0.05, 0.22, d.y));
+}
+// Plates: stacks of flat lenses, standing still while the wind goes by.
+vec4 plates(vec3 d, float warm) {
+  const float kMany = 17.0;
+  float round_ = (atan(d.x, d.z) / 6.2831853 + 0.5) * kMany, i = floor(round_);
+  vec4 c = vec4(0.0);
+  for (int x = -1; x <= 1; x++) {
+    float cell = mod(i + float(x), kMany), r1 = hash(vec2(cell, 3.0)), r2 = hash(vec2(cell, 11.0));
+    if (r1 > 0.35 + 0.60 * s.odd.y) continue;
+    float mid = i + float(x) + 0.5 + 0.35 * (r2 - 0.5), low = 0.09 + 0.20 * hash(vec2(cell, 21.0));
+    for (int k = 0; k < 4; k++) {
+      float n = float(k), q = hash(vec2(cell, 31.0 + n));
+      if (n > 1.5 + 2.6 * r2) break;
+      vec2 at = vec2((round_ - mid - 0.16 * (q - 0.5)) / (0.62 - 0.12 * n + 0.22 * q), (d.y - low - 0.046 * n) / 0.027);
+      at.y += at.x * at.x * 0.35 + 0.45 * (ringNoise(vec2(round_ * 9.0, n + cell), kMany * 9.0) - 0.5);
+      float r = length(vec2(at.x, at.y > 0.0 ? at.y * 0.62 : at.y * 1.6));  // round above, flat below
+      float a = smoothstep(1.0, mix(0.70, 0.95, drawn()), r);
+      c = mix(c, vec4(puffed(0.62 + 0.55 * at.y - 0.12 * abs(at.x), warm), 1.0), a);
+    }
+  }
+  return vec4(c.rgb / max(c.a, 0.001), c.a * smoothstep(0.0, 0.05, d.y));
+}
+// Pillars with a head that spreads, far off over the land.
+float pillar(vec2 v, float tall, float wide) {
+  const float many = 1.0e4;  // they never go all the way round
+  float up = v.y / tall;
+  float w = wide * (0.48 + 0.40 * smoothstep(0.35, 0.0, up) + 1.75 * smoothstep(0.62, 0.86, up));
+  float round_ = 0.62 * puffs(v * 1.6, many * 1.6) + 0.28 * puffs(v * 4.0 + vec2(0, 9), many * 4.0);
+  return min(1.0 - abs(v.x) / w, (1.0 - up) * tall * 1.6) + (round_ - 0.42) * 0.95;
+}
+vec4 pillars(vec3 d, float warm) {
+  const float kMany = 40.0;  // five places to stand in, eight wide each
+  float round_ = (atan(d.x, d.z) / 6.2831853 + 0.5) * kMany;
+  vec4 c = vec4(0.0);
+  float i = floor(round_ / 8.0);
+  for (int x = -1; x <= 1; x++) {
+    float cell = mod(i + float(x), kMany / 8.0), r1 = hash(vec2(cell, 43.0)), r2 = hash(vec2(cell, 47.0));
+    if (r1 > 0.35 + 0.65 * s.odd.z) continue;
+    float tall = 3.2 + 1.9 * r2, wide = 0.95 + 0.5 * r1;
+    vec2 v = vec2(round_ - (i + float(x) + 0.5) * 8.0 - 3.0 * (r1 - 0.5), d.y * 11.0);
+    v.x += 0.30 * sin(v.y * 0.7 + r2 * 20.0);  // none stands quite straight
+    if (abs(v.x) > wide * 3.4 || v.y > tall * 1.2) continue;
+    float in_ = pillar(v, tall, wide);
+    if (in_ < -0.05) continue;
+    float to = sign(s.sunDir.x * d.z - s.sunDir.z * d.x);
+    float lit = in_ - pillar(v + normalize(vec2(to, 0.5)) * 0.26, tall, wide);
+    float a = smoothstep(mix(-0.05, -0.012, drawn()), mix(0.12, 0.015, drawn()), in_);
+    vec3 own = puffed(0.40 + lit * 2.4 + 0.05 * v.y, warm);
+    if (s.charge.w > 0.0) {
+      // Light wanders about inside: brightest deep in, where the cloud is thick.
+      float where = fbm(vec2(v.x * 1.1 + r1 * 9.0, v.y * 0.9 - s.eye.w * 0.12)), pulse = 0.72 + 0.28 * sin(s.eye.w * 1.3 + r2 * 40.0 + v.y);
+      own = mix(own * (1.0 - 0.45 * s.charge.w), s.charge.rgb * 1.5, s.charge.w * pulse * smoothstep(0.36, 0.66, where) * smoothstep(0.05, 0.75, in_));
+    }
+    c = mix(c, vec4(own, 1.0), a);
+  }
+  vec3 seen = c.rgb / max(c.a, 0.001);
+  return vec4(mix(seen, s.skyHorizon.rgb, 0.75 * exp(-max(d.y, 0.0) * 13.0)), c.a * smoothstep(0.0, 0.03, d.y));
+}
+// The ring stands still, as the stars do: one can find one's way by it.
+vec4 ring(vec3 d) {
+  const vec3 kPole = normalize(vec3(0.631, 0.738, -0.181));
+  float off = dot(d, kPole) + 0.10, wide = 0.115;
+  float t = off / wide * 0.5 + 0.5;
+  if (t < 0.0 || t > 1.0) return vec4(0.0);
+  float fine = max(fwidth(t), 0.0005);
+  float bands = 0.25 + 0.75 * noise(vec2(t * 17.0, 3.0)) * mix(0.6 + 0.8 * noise(vec2(t * 61.0, 9.0)), 1.0, smoothstep(0.004, 0.02, fine));
+  bands *= 1.0 - 0.9 * smoothstep(0.022, 0.012, abs(t - 0.63));  // the gap
+  float a = smoothstep(0.0, 0.03 + fine, t) * smoothstep(1.0, 0.97 - fine, t) * bands * smoothstep(0.02, 0.35, d.y);
+  return vec4(s.ring.rgb * mix(vec3(1.12, 0.92, 0.80), vec3(0.86, 1.0, 1.16), t), a * s.ring.w);
+}
 vec4 over(vec4 c, vec3 with_, float a) { return vec4(mix(c.rgb, with_, a), c.w * (1.0 - a)); }
 // Clouds and northern lights: what they add, and how much of the sky behind
 // them is left (w).
@@ -107,6 +220,7 @@ vec4 drift(vec3 d) {
   // Low light colours the clouds on its side of the sky.
   float warm = pow(max(dot(normalize(vec3(d.x, 0.0, d.z) + 1e-5), normalize(vec3(s.discDir.x, 0.0, s.discDir.z) + 1e-5)) * 0.5 + 0.5, 0.0), 3.0) * smoothstep(0.42, 0.06, s.discDir.y) * (1.0 - s.discDir.w) * (1.0 - 0.8 * s.sunColor.w);
   if (s.paint.w > 0.0) c.rgb += aurora(d) * s.paint.w * (1.0 - s.sunColor.w);
+  if (s.veins.w > 0.0 && d.y > 0.0) c = over(c, s.veins.rgb, veined(d) * s.veins.w);
   if (s.paint.y > 0.0 && d.y > 0.03) {
     vec4 high = streaks(d, warm);
     c = over(c, high.rgb, high.a * (1.0 - s.sunColor.w));
@@ -115,7 +229,21 @@ vec4 drift(vec3 d) {
     vec4 tall = heaps(d, warm);
     c = over(c, tall.rgb, tall.a);
   }
-  if (d.y > 0.01) {
+  if (s.odd.x > 0.0 && d.y > 0.04) {
+    vec4 w = whirls(d, warm);
+    c = over(c, w.rgb, w.a * 0.92);
+  }
+  if (s.odd.z > 0.0 && d.y > 0.0 && d.y < 0.72) {
+    vec4 w = pillars(d, warm);
+    c = over(c, w.rgb, w.a);
+  }
+  if (s.odd.y > 0.0 && d.y > 0.0 && d.y < 0.5) {
+    vec4 w = plates(d, warm);
+    c = over(c, w.rgb, w.a * 0.95);
+  }
+  // Where the sky has clouds of its own kind, few of the usual ones.
+  float usual = max(1.0 - 1.9 * max(max(s.odd.x, s.odd.y), max(s.odd.z, s.ring.w * 0.45)), 0.0);
+  if (d.y > 0.01 && usual > 0.02) {
     vec2 u = d.xz / (d.y + 0.12) * 1.5 + s.eye.w * vec2(0.006, 0.003);
     float bent = 0.35 * fbm(u * 2.0);
     float a = fbm(u + bent), b = fbm(u + s.sunDir.xz * 0.16 + bent);
@@ -127,7 +255,7 @@ vec4 drift(vec3 d) {
     float k = drawn();
     cover = mix(cover, smoothstep(0.30, 0.36, cover) * (0.72 + 0.28 * smoothstep(0.62, 0.68, cover)), k);
     cloud = mix(cloud, mix(s.cloudColor.rgb * vec3(0.70, 0.78, 0.93), s.cloudColor.rgb, smoothstep(-0.012, -0.004, a - b)), k);
-    c = over(c, cloud, cover * 0.9);
+    c = over(c, cloud, cover * 0.9 * usual);
   }
   return c;
 }
@@ -160,6 +288,10 @@ void main() {
     float twinkle = 0.75 + 0.25 * sin(s.eye.w * (1.0 + 3.0 * r) + r * 40.0);
     c += vec3(0.85, 0.92, 1.1) * step(0.86 - 0.34 * full * (0.5 + 0.5 * exp(-across * across * 10.0)), r) * smoothstep(0.16, 0.02, distance(fract(q), at)) *
          twinkle * (max(r - 0.80, 0.0) * 5.0 * (1.0 + 1.6 * full) + 0.28 * full) * s.world.w * smoothstep(0.02, 0.3, d.y);
+  }
+  if (s.ring.w > 0.0 && d.y > 0.0) {
+    vec4 band = ring(d);
+    c = mix(c, c * 0.35 + band.rgb, band.a);
   }
   if (s.discDir.w > 0.5) {  // the moons, with grey seas and their dark side
     for (int k = int(s.moonLight.w) - 1; k >= 0; k--) {
