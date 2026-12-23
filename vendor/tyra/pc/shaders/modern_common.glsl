@@ -59,6 +59,8 @@ layout(set = SCENE_SET, binding = 0, std140) uniform SceneBlock {
   vec4 leaves[3];  // colours of leaves; w of the first = how many trees have them
   vec4 mid;        // what the sky has half way up beside a plain mix; w = how wide the ring is
   vec4 sand;       // its colour, w = how far it has it
+  vec4 natural;    // Scene::natural, and what grass is multiplied by
+  vec4 airy;       // x = Scene::airy
 } s;
 // Drawing what a mirror shows, not what the eye sees.
 layout(constant_id = 0) const bool kMirrored = false;
@@ -96,6 +98,7 @@ layout(push_constant) uniform P {
   vec4 look;  // roughness, metal, sheen, light through
   vec4 more;  // bumps, brush, moss, glowing
   vec4 tint;  // w: 1 = has a normal picture, + 2 = makes way for the player (Draw::aside)
+  vec4 air;   // Material::Fur: Draw::air, w = how far through its waves
 } p;
 #define MATERIAL (kMaterial >= 0 ? kMaterial : p.material)
 #endif
@@ -150,6 +153,8 @@ float gust(vec2 xz) {
   float wide = noise(at * 0.045), fine = noise(at * vec2(0.16, 0.13));
   return smoothstep(0.35, 0.85, wide * 0.65 + fine * 0.35);
 }
+// The same without its fine half, for what stands high over the ground.
+float gustHigh(vec2 xz) { return smoothstep(0.30, 0.80, noise((xz - s.wind.zw) * 0.045)); }
 // How far the cel shading is past soft: flat colour, tones with an edge.
 float celNow = s.cel.z;  // land and plants, unless a shader says otherwise
 float drawn() { return smoothstep(0.55, 1.0, celNow); }
@@ -161,7 +166,7 @@ vec3 grassTint(vec2 xz) {
   vec3 c = mix(kGrassDeep, kGrassBright, k);
   c *= mix(vec3(1.0), kSpringGrass, s.season.x);
   c = mix(c, kStraw * (0.75 + 0.55 * k), max(max(s.season.y * 0.70, s.season.z * 0.62), s.hulls.z * 0.42 * smoothstep(0.25, 0.75, mid + big * 0.4)));
-  return c;
+  return c * s.natural.yzw;
 }
 // Where a soaked field gives way under whoever walks there, 0..1: beside paths
 // first, and in patches. Only to be asked while there is mud.
@@ -170,6 +175,15 @@ float mired(vec2 xz, float path) {
   return s.hulls.y * smoothstep(0.66 - 0.10 * s.hulls.y, 0.74, low + 0.30 * smoothstep(0.02, 0.45, path));
 }
 // Out in the open, not under one of the roofs.
+bool outside(vec3 w);
+// What the one who walks here takes from the light that comes from all over:
+// darkest at the feet, gone an arm's length away or when jumping. Without it
+// a body in open land looks pasted on. Only for land and grass.
+float underfoot(vec3 w) {
+  vec3 d = w - s.player.xyz;
+  float away = dot(d.xz, d.xz), high = max(-d.y - 0.05, 0.0);
+  return 1.0 - s.natural.x * (0.52 * exp(-away * 7.0) + 0.24 * exp(-away * 1.6)) * exp(-high * high * 5.0);
+}
 bool outside(vec3 w) {
   for (int i = 0; i < 8 && s.roofMore[i].w > 0.0; i++) {
     vec2 d = w.xz - s.roof[i].xy, t = s.roofMore[i].xy;
@@ -190,6 +204,19 @@ float snowOn(vec3 w, vec3 n) {
   return lies * (1.0 - darkness(w));
 }
 
+// How much of the sun arrives here, 0..1, by the shadow map `c`.
+float arrives(int c, vec3 w, vec3 n) {
+  vec4 q = s.shadow[c] * vec4(w + n * (0.04 + 0.12 * float(c)), 1.0);
+  vec2 uv = q.xy * 0.5 + 0.5;
+  float z = q.z - 0.0006 * float(c + 1), step_ = 1.2 / 2048.0, sum = 0.0;
+  for (int k = 0; k < 4; k++) sum += texture(uShadow, vec4(uv + vec2((k & 1) * 2 - 1, (k & 2) - 1) * step_, float(c), z));
+  // Where the four corners agree there is no edge of a shadow, and most of a
+  // picture is that. Beside one, the five between them too.
+  if (sum < 0.001 || sum > 3.999) return sum * 0.25;
+  sum += texture(uShadow, vec4(uv, float(c), z));
+  for (int k = -1; k <= 1; k += 2) sum += texture(uShadow, vec4(uv + vec2(k, 0) * step_, float(c), z)) + texture(uShadow, vec4(uv + vec2(0, k) * step_, float(c), z));
+  return sum / 9.0;
+}
 float sunlight(vec3 w, vec3 n) {
   float dist = distance(w, s.eye.xyz);
   int c = dist < s.cascade.x ? 0 : dist < s.cascade.y ? 1 : 2;
@@ -201,20 +228,13 @@ float sunlight(vec3 w, vec3 n) {
       if (max(at.x, at.y) < 0.97) break;
     }
   if (dist > s.cascade.z || c > 2) return clouded(w);
-  vec4 q = s.shadow[c] * vec4(w + n * (0.04 + 0.12 * float(c)), 1.0);
-  vec2 uv = q.xy * 0.5 + 0.5;
-  float z = q.z - 0.0006 * float(c + 1), step_ = 1.2 / 2048.0, sum = 0.0;
-  for (int k = 0; k < 4; k++) sum += texture(uShadow, vec4(uv + vec2((k & 1) * 2 - 1, (k & 2) - 1) * step_, float(c), z));
-  // Where the four corners agree there is no edge of a shadow, and most of a
-  // picture is that. Beside one, the five between them too.
-  if (sum > 0.001 && sum < 3.999) {
-    sum += texture(uShadow, vec4(uv, float(c), z));
-    for (int k = -1; k <= 1; k += 2) sum += texture(uShadow, vec4(uv + vec2(k, 0) * step_, float(c), z)) + texture(uShadow, vec4(uv + vec2(0, k) * step_, float(c), z));
-    sum /= 9.0;
-  } else {
-    sum *= 0.25;
+  float lit = arrives(c, w, n);
+  // From one map to the next without a line, which would run ahead of whoever
+  // walks: the coarser one begins well before the finer one ends.
+  if (!kMirrored && c < 2) {
+    float end = c == 0 ? s.cascade.x : s.cascade.y, over = smoothstep(0.84, 0.99, dist / end);
+    if (over > 0.0) lit = mix(lit, arrives(c + 1, w, n), over);
   }
-  float lit = sum;
   if (lit <= 0.0 && dist < s.cascade.z * 0.85) return 0.0;
   return mix(lit, 1.0, smoothstep(s.cascade.z * 0.85, s.cascade.z, dist)) * clouded(w);
 }
@@ -372,18 +392,44 @@ vec3 fogColour(vec3 dir) {
   c = mix(c, vec3(dot(c, vec3(0.30, 0.59, 0.11))) * vec3(1.03, 1.0, 0.98), 0.55);
   return c + s.sunColor.rgb * 0.10 * pow(max(dot(dir, s.sunDir.xyz), 0.0), 6.0);
 }
+// How much of a layer that thins out upwards, `high` metres to a third, lies
+// on the way: metres of it as thick as at the water.
+float layer(float from, float rise, float dist, float high) {
+  float up = clamp(rise / high, -max(from, 0.0) / high, 60.0);
+  return exp(-max(from, 0.0) / high) * (abs(up) < 0.001 ? 1.0 : (1.0 - exp(-up)) / up) * dist;
+}
+// The air one sees (Scene::airy): not one even veil but depth, thicker low down.
+vec3 aired(vec3 c, vec3 w, vec3 dir, float dist, vec3 low) {
+  if (dist < 22.0) return c;
+  float from = s.eye.y - s.sunDir.w, clear = 1.0 - 22.0 / dist;
+  float early = mix(0.35, 1.0, smoothstep(0.62, 0.22, s.sunDir.y));  // dawn and evening
+  float wide = layer(from, w.y - s.eye.y, dist, 70.0) * 0.00075 * (0.8 + 0.3 * early);
+  // Mist on the water and in the hollows, in drifting banks.
+  // More of it: first deeper on the water and far away, not before one's nose.
+  float more = max(s.airy.x - 2.0, 0.0) / 3.0;
+  float mist = layer(from, w.y - s.eye.y, dist, mix(3.2, 7.0, more)) * 0.016 * early;
+  if (mist > 0.01) mist *= 0.35 + 0.95 * smoothstep(0.30, 0.70, noise(w.xz * 0.013 + vec2(s.eye.w * 0.012, 0.0)));
+  float sunward = max(dot(dir, s.sunDir.xyz), 0.0);
+  vec3 lightIn = s.sunColor.rgb * s.world.z * (1.0 - 0.8 * s.sunColor.w);
+  float s2 = sunward * sunward, s8 = s2 * s2 * s2 * s2;
+  vec3 glow = lightIn * (0.05 * s2 + 0.13 * s8 * s2);
+  float a = (1.0 - exp(-s.airy.x * clear * wide)) * mix(0.66, 0.84, more), b = (1.0 - exp(-s.airy.x * clear * mist)) * mix(0.68, 0.88, more);
+  c = mix(c, low * vec3(0.86, 0.86, 0.96) + glow, a);
+  return mix(c, low * 1.02 + glow * 1.3, b);
+}
 // Air between the eye and a thing: it takes the red out first, so far hills
 // turn blue, and glows towards the sun. A thin mist lies in the low places.
 vec3 air(vec3 c, vec3 w) {
   vec3 d = w - s.eye.xyz;
   float dist = length(d), clouds = s.sunColor.w;
   vec3 dir = d / max(dist, 0.001);
-  vec3 left = exp(-dist * vec3(0.00062, 0.00078, 0.00100) * (1.0 + 1.6 * clouds));
+  vec3 left = exp(-dist * vec3(0.00062, 0.00078, 0.00100) * (1.0 + 1.6 * clouds) * (1.0 - 0.60 * s.natural.x));
   vec3 low = sky(normalize(vec3(dir.x, 0.04, dir.z)));
   vec3 blue = mix(low, s.skyTop.rgb * 0.95 + low * 0.16, 0.80 * (1.0 - clouds) * s.world.z);
   c = c * left + blue * (1.0 - left);
   float thick = 0.0011 * exp(-max(min(w.y, s.eye.y) - s.sunDir.w, 0.0) / 14.0);
   float mist = 1.0 - exp(-max(dist - 25.0, 0.0) * thick);
   c = mix(c, low, mist * 0.6);
+  if (s.airy.x > 0.0) c = aired(c, w, dir, dist, low);
   return s.skyHorizon.w > 0.0 ? mix(c, fogColour(dir), fog(dist, d.y)) : c;
 }

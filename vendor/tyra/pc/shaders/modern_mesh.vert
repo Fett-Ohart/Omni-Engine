@@ -20,7 +20,7 @@ layout(location = 1) out vec3 vNormal;
 layout(location = 2) out vec2 vUV;
 layout(location = 3) out vec4 vColor;
 layout(location = 5) out vec3 vHair;  // Material::Fur: how far out this layer is (0..1), hairs to a width of the picture, how long they are here (0..1)
-layout(location = 4) out vec2 vRest;  // how high up the body, however it stands; how thin it is there
+layout(location = 4) out vec3 vRest;  // how high up the body, however it stands; how thin it is there; snow on it
 // One of the six sides of a lamp's box (src/pc_modern_lamp_shade.hpp).
 vec4 lampSide(int which, vec3 w) {
   vec3 d = w - all.lamp[which / 6].at.xyz;
@@ -55,13 +55,13 @@ void main() {
     vec2 own = vec2(-iRow2.x, iRow0.x) / max(size, 1e-4);  // sine and cosine of its turn
     turned = vec3(fract((atan(d.x, d.y) - atan(own.x, own.y)) / 6.2831853 + 1.0) * 8.0, own);
   }
-  if (p.wind > 0.0) {
-    float t = s.eye.w;
+  if (p.wind > 1e-4) {  // below that it only says: too thin for an outline
+    float t = s.eye.w, hard = length(s.wind.xy), gusts = gustHigh(w.xz);
     float amount = p.wind * aPos.y * 0.012;
     w.xz += amount * vec2(sin(t * 1.3 + w.x * 0.15) + 0.5 * sin(t * 3.1 + w.z),
-                          cos(t * 1.1 + w.z * 0.17) + 0.5 * sin(t * 2.7 + w.x)) * (0.5 + 0.5 * length(s.wind.xy));
-    // Hard wind holds it over to one side.
-    w.xz += amount * 2.0 * s.wind.xy * max(length(s.wind.xy) - 1.0, 0.0);
+                          cos(t * 1.1 + w.z * 0.17) + 0.5 * sin(t * 2.7 + w.x)) * (0.10 + hard * (0.45 + 0.75 * gusts));
+    // The wind holds it over to one side, more with every gust.
+    w.xz += amount * s.wind.xy * hard * (0.35 + 1.5 * gusts);
   }
   if (p.material == 3 && seaHere() && seaOut(w.xz) > 0.0) {
     float deep = seaDeep(w.xz);
@@ -73,21 +73,22 @@ void main() {
   if (p.material == 10) {
     // The outermost first: what it covers needn't be coloured.
     float h = 1.0 - float(gl_InstanceIndex) / p.more.y, len = p.more.w * aColor.a;
-    w = furAt(w, normalize(vNormal), normalize(vec3(dot(iRow0.xyz, comb), dot(iRow1.xyz, comb), dot(iRow2.xyz, comb))), h, len, p.skin < 0 ? 0.0 : p.more.z, fine);
+    w = furAt(w, normalize(vNormal), normalize(vec3(dot(iRow0.xyz, comb), dot(iRow1.xyz, comb), dot(iRow2.xyz, comb))), h, len, p.skin < 0 ? 0.0 : p.more.z, fine, vec3(iRow0.w, iRow1.w, iRow2.w), p.air);
     vHair = vec3(h, max(aColor.r * 4.0, 0.02) / (fine ? kHairThin : kHairWide), aColor.a);
   }
   vWorld = w;
   vUV = aUV;
-  vRest = vec2(aPos.y, p.skin >= 0 ? 1.0 - aColor.a : 0.0);
+  vRest = vec3(aPos.y, p.skin >= 0 ? 1.0 - aColor.a : 0.0, 0.0);
   vColor = vec4((p.material == 10 ? vec3(1.0) : aColor.rgb) * iTint.rgb, iTint.a);  // a: see modern_fade.glsl
   if (p.skin >= 0 && p.more.z <= -1000.0) {
     // Dirt, joint by joint: four to a matrix, behind those of the skin.
     int from = p.skin + int(-p.more.z) - 1000;
-    vec3 dirt = vec3(0.0);
-    for (int k = 0; k < 4; k++) dirt += skins.joint[from + int(aJoints[k] >> 2)][aJoints[k] & 3u].xyz * aWeights[k];
+    vec4 dirt = vec4(0.0);
+    for (int k = 0; k < 4; k++) dirt += skins.joint[from + int(aJoints[k] >> 2)][aJoints[k] & 3u] * aWeights[k];
+    vRest.z = dirt.w;
     // A layer of hair needs vHair for itself, and has no colour of its own.
-    if (p.material == 10) vColor.rgb = dirt;
-    else vHair = dirt;
+    if (p.material == 10) vColor.rgb = dirt.xyz;
+    else vHair = dirt.xyz;
   }
   gl_Position = p.cascade >= 3 ? lampSide(p.cascade - 3, w) : (p.cascade >= 0 ? s.shadow[p.cascade] : s.viewProj) * vec4(w, 1.0);
 }

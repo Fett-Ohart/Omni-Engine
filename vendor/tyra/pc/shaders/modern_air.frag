@@ -26,7 +26,7 @@ vec2 caught(vec2 uv, float d, float turn) {
   // Drops of mist throw light on, more than back or aside.
   float c = dot(way, s.sunDir.xyz), on = 0.16 / pow(1.36 - 1.2 * c, 1.5) + 0.05;
   // Even clear air holds a little mist, close to the ground and at a low sun.
-  float thick = s.skyHorizon.w * s.skyHorizon.w * 0.12, haze = 0.007 * smoothstep(0.75, 0.15, s.sunDir.y);
+  float thick = s.skyHorizon.w * s.skyHorizon.w * 0.12, haze = 0.007 * smoothstep(0.75, 0.15, s.sunDir.y) * (1.0 + 0.7 * min(s.airy.x, 2.0) + 0.2 * max(s.airy.x - 2.0, 0.0));
   if (thick + haze < 1e-6) return vec2(0.0);
   float through = 1.0, sun = 0.0, warm = 0.0, last = 0.0;
   const int kSteps = 12;
@@ -55,7 +55,7 @@ vec2 caught(vec2 uv, float d, float turn) {
   return sqrt(clamp(vec2(sun * on, warm * 0.5) * p.sun.w * 0.25, 0.0, 1.0));
 }
 void main() {
-  float d = textureLod(uDepth, clamp(vUV, vec2(0.0), vec2(1.0)) * p.size.xy / p.size.zw, 0.0).r;
+  float d = textureLod(uDepth, clamp(vUV * p.size.xy, vec2(0.5), p.size.xy - 0.5) / p.size.zw, 0.0).r;
   // One of sixteen turns, the same in every 4x4 square.
   vec2 cell = mod(floor(gl_FragCoord.xy), 4.0);
   float turn = fract((cell.x * 4.0 + cell.y) * 0.4375 + cell.y * 0.1875);

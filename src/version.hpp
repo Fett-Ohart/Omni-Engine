@@ -5620,12 +5620,16 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 35
+#define TYRAX_VERSION_MINOR 36
 #define TYRAX_VERSION_PATCH 1
-// 2.35.1 (Omni): the Modern path on Xbox 360 draws many copies of a thing with
+// 2.36.1 (Omni): the Modern path on Xbox 360 draws many copies of a thing with
 // one order, grows grass and moves joints on the other processors, and is no
 // longer dark in games with Scene::adjust; on PS3 too, burnt or trodden land
 // grows anew only where it changed. No format change.
+// 2.36.0 (Omni): the Modern path on PC - photographed land, mist and haze, one
+// wind for all, snow on people, tufted fur, clean edges when scaled up; off
+// unless a game asks. A third-person Player may use things from the body
+// (thirdPerson.useFromBody, written only when set). No other format change.
 // 2.35.0 (Omni): the Xbox 360 target, early: tested in the Xenia emulator, not
 // yet on a real console (docs/xbox360-target.md). No format change.
 // 2.34.0 (Omni): the Modern path on PS3 has nearly all that the PC's has: lamp

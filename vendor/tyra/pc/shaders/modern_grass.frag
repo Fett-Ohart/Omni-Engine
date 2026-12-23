@@ -11,6 +11,6 @@ void main() {
   if (kMirrored && dot(s.clip, vec4(vWorld, 1.0)) < 0.0) discard;
   vec3 n = normalize(vNormal);
   float shadow = sunlight(vWorld, n);
-  vec3 c = shade(linear(vColor.rgb), n, vWorld, shadow, 0.3);
+  vec3 c = shade(linear(vColor.rgb) * underfoot(vWorld), n, vWorld, shadow, 0.3);
   outColor = vec4(air(c * (0.84 + 0.22 * vColor.a), vWorld), 0.0);  // alpha 0: no outlines here
 }

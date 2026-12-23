@@ -12,7 +12,7 @@ vec4 near(vec4 q, float d) { return max(1.0 - abs(q - d) / max(d, 1e-6) * 14.0, 
 void main() {
   vec2 part = p.size.xy / p.size.zw, at = vUV * part;
   float d = textureLod(uDepth, at, 0.0).r;
-  vec2 px = 1.0 / vec2(textureSize(uCorner, 0)), top = part - px;
+  vec2 px = 1.0 / vec2(textureSize(uCorner, 0)), top = (floor(p.size.xy / 2.0) - 1.0) * px;  // beyond may be anything at all
   float shut = 0.0, w = 0.0, rays = 0.0;
   for (int k = 0; k < 4; k++) {
     // Between four dots.
@@ -22,7 +22,7 @@ void main() {
   }
   vec2 air = vec2(0.0);
   if (p.sun.w > 0.0) {
-    px = 1.0 / vec2(textureSize(uAir, 0)), top = part - px;
+    px = 1.0 / vec2(textureSize(uAir, 0)), top = (floor(p.size.xy / 4.0) - 1.0) * px;
     vec2 mid = (floor(at / px - 0.5) + 1.0) * px;  // the corner of four dots nearest to here
     float all = 0.0, here = max(d, p.lens.z / 80.0);  // as modern_air.frag has it
     for (int k = 0; k < 4; k++) {

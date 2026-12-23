@@ -57,6 +57,7 @@
 #include "modern_upscale_frag.h"
 #include "pc_vk_internal.hpp"
 #include "pc_modern_crew.hpp"
+#include "pc_modern_gust.hpp"
 #include "pc_modern_hide.hpp"
 #include "pc_modern_holes.hpp"
 #include "pc_modern_lamps.hpp"
@@ -209,6 +210,7 @@ struct SceneBlock {
       moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4], around[4], paint[4], waterAt[4],
       hulls[4], hull[32][4];  // eight to a boat: M::Hull
   float other[4], veins[4], odd[4], ring[4], deep[4], glow[4], charge[4], leaves[3][4], mid[4], sand[4];  // Scene::other
+  float natural[4], airy[4];
 };
 struct Push {
   int skin, cascade, material;
@@ -216,6 +218,7 @@ struct Push {
   float look[4];  // roughness, metal, sheen, light through
   float more[4];  // bumps, brush, moss, glowing
   float tint[4];  // w: 1 = has a normal picture
+  float air[4] = {};  // hair: Draw::air and airWaves
 };
 struct Went {  // modern_ways.vert
   int skin, was;
@@ -313,6 +316,9 @@ struct Mover {
   size_t at;  // in this picture's stream
 };
 std::vector<Mover> movers;
+struct {
+  float wind[2], blown[2], time;
+} airNow;  // of the picture being made, for hair nobody gave a wind of its own
 struct Stood {
   int skin;
   Instance at;
@@ -741,14 +747,7 @@ Img uploadImage(int w, int h, int mips, VkFormat format, const void* data,
 Img makeHashes() {
   constexpr int kSide = 256;
   std::vector<float> at(kSide * kSide);
-  const auto part = [](float v) { return v - std::floor(v); };
-  for (int k = 0; k < kSide * kSide; k++) {
-    const auto place = [](int i) { return static_cast<float>(i < kSide / 2 ? i : i - kSide); };
-    float x = part(place(k % kSide) * 0.1031F), y = part(place(k / kSide) * 0.1031F), z = x;
-    const float more = x * (y + 33.33F) + y * (z + 33.33F) + z * (x + 33.33F);
-    x += more, y += more, z += more;
-    at[static_cast<size_t>(k)] = part((x + y) * z);
-  }
+  for (int k = 0; k < kSide * kSide; k++) at[static_cast<size_t>(k)] = hashAt(k % kSide, k / kSide);
   return uploadImage(kSide, kSide, 1, VK_FORMAT_R32_SFLOAT, at.data(), at.size() * sizeof(float));
 }
 
@@ -1549,7 +1548,7 @@ bool inside(const Sides& s, const Mesh& m, const Instance& at) {
   float grow = 0;
   for (int k = 0; k < 3; k++)
     grow = std::max(grow, r[k] * r[k] + r[k + 4] * r[k + 4] + r[k + 8] * r[k + 8]);
-  const float radius = m.radius * std::sqrt(grow) + 0.5F;  // room for wind
+  const float radius = m.radius * std::sqrt(grow) + 0.9F;  // room for wind
   for (const auto& p : s.p)
     if (p[0] * x + p[1] * y + p[2] * z + p[3] < -radius) return false;
   return true;
@@ -1759,8 +1758,8 @@ void chooseAll() {
 }
 
 // Hair: the nearer, the more layers.
-constexpr int kFurLayers = 18;
-int furLayers(float far) { return std::clamp(static_cast<int>(std::lround(static_cast<float>(kFurLayers) - 1.6F * far)), 5, kFurLayers); }
+constexpr int kFurLayers = 40;
+int furLayers(float far) { return std::clamp(static_cast<int>(std::lround(std::max(46 - 14 * far, 30 - 3.2F * far))), 5, kFurLayers); }
 
 // `grass` is called where it costs the least: once the depth of everything else
 // is known (Scene::depthFirst), and before the ground it covers is coloured.
@@ -1819,13 +1818,22 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
           const int layers = furLayers(k.far);
           Push q = j.push;
           q.more[0] = static_cast<float>(msaa), q.more[1] = static_cast<float>(layers), q.more[3] = length;
+          std::copy(d.air, d.air + 3, q.air), q.air[3] = d.airWaves;
+          if (!d.aired) {  // whatever the scene has there
+            const float* r = k.at->rows;
+            float g = 0.45F + 1.1F * gust(r[3], r[11], airNow.blown);
+            q.air[0] = airNow.wind[0] * g, q.air[1] = 0, q.air[2] = airNow.wind[1] * g;
+            q.air[3] = std::fmod(airNow.time * 6.0F, 6.2831853F);
+          }
+          for (int e = 0; e < 3; e++) q.air[e] = std::clamp(q.air[e], -5.0F, 5.0F);
           vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(q), &q);
           const size_t begin = streamUsed;
           for (int i = 0; i <= layers; i++) out[streamUsed] = *k.at, out[streamUsed++].tint[3] = k.shown;
           draw({&m, begin, static_cast<size_t>(layers)});
           counted.triangles += m.count / 3 * static_cast<size_t>(layers);
           // One more, for modern_ways.vert: it sets out the tips' layer alone.
-          out[streamUsed - 1].tint[0] = -length, out[streamUsed - 1].tint[1] = d.surface >= 0 && paints[d.surface].s.fine ? 1.0F : 0.0F;
+          out[streamUsed - 1].tint[0] = -length, out[streamUsed - 1].tint[1] = (10 + q.air[1]) * (d.surface >= 0 && paints[d.surface].s.fine ? 1.0F : -1.0F);
+          out[streamUsed - 1].tint[2] = q.air[0], out[streamUsed - 1].tint[3] = q.air[2];
           if (!water && d.skin >= 0 && groups[d.instances].list.size() == 1) movers.push_back({j.from, mesh, streamUsed - 1});
         }
       }
@@ -1890,7 +1898,7 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
     const float worn = d.skin >= 0 && d.dirty > 0 ? -(1000.0F + static_cast<float>(d.dirty) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F) : d.skin >= 0 && (d.mud > 0.005F || d.wet > 0.005F) ? -(std::floor(std::clamp(d.mud, 0.0F, 1.0F) * 100) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F) : 0;
     const Push p{d.skin, cascade, static_cast<int>(d.material), d.wind,
                  {look.roughness, look.metal, look.sheen, d.material == Material::Glow ? look.room : look.through},
-                 {look.bumps, look.brush, worn < 0 ? worn : look.moss, look.glowing},
+                 {look.bumps, look.brush, worn < 0 ? worn : d.material == Material::Land ? look.snowLine : look.moss, d.material == Material::Leaves ? (look.leaf >= 0 ? 1.0F : 0.0F) : d.material == Material::Land ? (look.photographed ? 1.0F : 0.0F) : look.glowing},
                  {look.tint[0], look.tint[1], look.tint[2], (look.normal >= 0 ? 1.0F : 0.0F) + (d.aside ? 2.0F : 0.0F) + (look.fine && d.skin >= 0 ? 4.0F : 0.0F)}};
     if (d.material == Material::Fur) {
       furs.push_back({want, {sets[0], sets[1]}, p, n, 0});
@@ -2028,7 +2036,7 @@ void drawGrass(VkCommandBuffer cmd, const Scene& sc, const Ring& ring, const Eye
                -(patch * 0.75F + 1.0F + std::fabs(p[1]) * 20.0F);
       }
       if (!seen) continue;
-      if (ring.inner <= 0) simple = away > ring.radius * 0.45F * eye.detail;
+      if (ring.inner <= 0) simple = away > ring.radius * (sc.natural > 0 ? 0.62F : 0.45F) * eye.detail;
     }
     if (ring.inner > 0) simple = 2;
     if (simple != bound) {
@@ -2230,7 +2238,7 @@ VkDescriptorSet paintSet(const Surface& p) {
   if (freeSets.empty()) set = newSet(paintLayout);
   else set = freeSets.back(), freeSets.pop_back();
   const int pictures[4] = {p.color < 0 ? whiteTex : p.color, p.normal < 0 ? whiteTex : p.normal,
-                           p.rough < 0 ? whiteTex : p.rough, p.glow < 0 ? whiteTex : p.glow};
+                           p.rough < 0 ? whiteTex : p.rough, p.leaf >= 0 ? p.leaf : p.glow < 0 ? whiteTex : p.glow};
   for (uint32_t k = 0; k < 4; k++)
     bindImage(set, k, texSampler, texs[static_cast<size_t>(pictures[k])].img.view,
               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -2375,7 +2383,7 @@ void inItsPlace(int texture, const Tex& now) {
   own.color = texture;
   was.paint = paintSet(own);
   for (Paint& p : paints) {
-    if (!p.set || (p.s.color != texture && p.s.normal != texture && p.s.rough != texture && p.s.glow != texture)) continue;
+    if (!p.set || (p.s.color != texture && p.s.normal != texture && p.s.rough != texture && p.s.glow != texture && p.s.leaf != texture)) continue;
     going.push_back({pictureNo + kFrameSlots, {}, p.set});
     p.set = paintSet(p.s);
   }
@@ -2901,6 +2909,7 @@ void render(const Scene& sc) {
   }
   if (sc.wind[0] == 0 && sc.wind[1] == 0) set4(b.wind, 0.87F, 0.49F, 6.6F * sc.time, 3.6F * sc.time);
   else set4(b.wind, sc.wind[0], sc.wind[1], sc.blown[0], sc.blown[1]);
+  airNow = {{b.wind[0], b.wind[1]}, {b.wind[2], b.wind[3]}, sc.time};
   set4(b.sea, sc.sea.x, sc.sea.z, sc.sea.out[0], sc.sea.out[1]);
   float runs[2];
   seaWays(sc.sea, runs);
@@ -2952,6 +2961,8 @@ void render(const Scene& sc) {
     for (const Hull& h : sc.hulls) near.push_back({std::hypot(h.at.rows[3] - eye.x, h.at.rows[7] - eye.y, h.at.rows[11] - eye.z), &h});
     std::sort(near.begin(), near.end());
     const size_t many = std::min<size_t>(near.size(), 4);
+    set4(b.natural, std::clamp(sc.natural, 0.0F, 1.0F), sc.grassTone[0], sc.grassTone[1], sc.grassTone[2]);
+    set4(b.airy, sc.natural > 0 ? std::clamp(sc.airy, 0.0F, 5.0F) : 0, 0, 0, 0);
     set4(b.hulls, static_cast<float>(many), std::clamp(sc.mud, 0.0F, 1.0F), std::clamp(sc.parched, 0.0F, 1.0F), 0);
     for (size_t k = 0; k < many; k++) {
       const Hull& h = *near[k].second;
@@ -3219,7 +3230,7 @@ void render(const Scene& sc) {
   if (apart) {
     const int allH = driftHigh(height), allW = std::max(width * allH / height, 1);
     const auto wide = static_cast<float>(allW), high = static_cast<float>(allH);
-    const Push from{-1, -1, 2, 0, {static_cast<float>(driftW) / wide, static_cast<float>(driftH) / high, (static_cast<float>(driftW) - 0.5F) / wide, (static_cast<float>(driftH) - 0.5F) / high}, {}, {}};
+    const Push from{-1, -1, 2, 0, {static_cast<float>(driftW) / wide, static_cast<float>(driftH) / high, (static_cast<float>(driftW) - 0.52F) / wide, (static_cast<float>(driftH) - 0.52F) / high}, {}, {}};  // 0.52: lastOf() in modern_tone.frag
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &driftSet, 0, nullptr);
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(from), &from);
   }
