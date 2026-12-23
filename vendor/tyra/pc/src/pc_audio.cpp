@@ -51,6 +51,7 @@ static inline void ma_device_uninit(ma_device*) { TyraX360::closeSound(); }
 #endif
 
 #include <audsrv.h>
+#include <libsd.h>
 #include "platform/file_order.hpp"
 
 #include <algorithm>
@@ -531,6 +532,18 @@ int audsrv_free_adpcm(audsrv_adpcm_t* adpcm) {
     if (v.sample == &it->second) v.sample = nullptr;
   samples.erase(it);
   return AUDSRV_ERR_NOERROR;
+}
+
+// The SPU2's "this voice has ended" bits, which a game reads to find a free
+// voice for a sound (AudioAdpcm::endedMask). Without them every voice looks
+// busy and a sound of the lowest priority is never played.
+u32 sceSdGetSwitch(u16 entry) {
+  if ((entry & 0xFF00) != SD_SWITCH_ENDX) return 0;
+  std::lock_guard<std::mutex> lock(mixMutex);
+  u32 ended = 0;
+  for (int ch = 0; ch < kVoices; ++ch)
+    if (AUDSRV_ADPCM_CH_CORE(ch) == (entry & 1) && !voices[ch].sample) ended |= 1U << AUDSRV_ADPCM_CH_VOICE(ch);
+  return ended;
 }
 
 }  // extern "C"

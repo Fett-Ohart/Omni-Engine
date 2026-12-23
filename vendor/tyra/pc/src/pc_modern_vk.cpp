@@ -12,6 +12,12 @@
 #include "pc_modern.hpp"
 #include "pc_modern_pace.hpp"
 
+#ifdef __linux__
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
@@ -30,6 +36,7 @@
 #include "modern_glow_frag.h"
 #include "modern_grass_frag.h"
 #include "modern_grass_vert.h"
+#include "modern_hair_frag.h"
 #include "modern_mesh_frag.h"
 #include "modern_mesh_vert.h"
 #include "modern_screen_frag.h"
@@ -201,6 +208,7 @@ struct SceneBlock {
       roof[8][4], roofMore[8][4], clip[4], mirrorSize[3][4], mirrorMore[4],
       moon[2][4], moonColor[2][4], moonLight[4], night[4], wind[4], sea[4], seaMore[4], around[4], paint[4], waterAt[4],
       hulls[4], hull[32][4];  // eight to a boat: M::Hull
+  float other[4], veins[4], odd[4], ring[4], deep[4], glow[4], charge[4], leaves[3][4], mid[4], sand[4];  // Scene::other
 };
 struct Push {
   int skin, cascade, material;
@@ -350,6 +358,8 @@ int whiteTex = -1;
 VkDescriptorSet landPaint;
 VkDescriptorSet paintSet(const Surface& p);
 int msaa = 4;
+bool edgesTold = false;  // TYRA_PC_MSAA says it, and Scene::edges doesn't count
+VkSampleCountFlags samplesThere = VK_SAMPLE_COUNT_1_BIT;
 bool standardCorners = false;  // the samples of a dot lie where Vulkan says they usually do
 
 Img makeImg(uint32_t w, uint32_t h, uint32_t mips, uint32_t layers,
@@ -745,8 +755,9 @@ Img makeHashes() {
 // fbm() in modern_common.glsl made up beforehand: kPatchCells of its cells a
 // side, repeating. Each finer layer is turned and scaled so that whole cells
 // stay whole and the picture's edges meet.
-Img makePatches() {
-  constexpr int kSide = 2048, kPatchCells = 64;
+constexpr int kPatchSide = 2048;
+std::vector<unsigned char> paintPatches() {
+  constexpr int kSide = kPatchSide, kPatchCells = 64;
   static const int turn[4][2] = {{1, 0}, {2, 1}, {4, 2}, {8, 4}};
   std::vector<float> hash(kPatchCells * kPatchCells * 4);
   uint32_t roll = 0x9E3779B9;
@@ -772,7 +783,7 @@ Img makePatches() {
   std::vector<std::thread> hands;
   for (int k = 0; k < 4; k++) hands.emplace_back(rows, kSide / 4 * k, kSide / 4 * (k + 1));
   for (std::thread& t : hands) t.join();
-  return uploadImage(kSide, kSide, 12, VK_FORMAT_R8_UNORM, at.data(), at.size());
+  return at;
 }
 
 VkDescriptorPool makePool() {
@@ -866,6 +877,8 @@ struct Recipe {
   bool ways = false;      // where things went, for what is seen of them
   bool unseen = false;    // only the depth is kept
   VkPipelineLayout layout = VK_NULL_HANDLE;
+  int samples = 1;        // of a dot's edges; begin() fills it in
+  bool smooth() const { return into == SceneTarget && !mirrored && !ways; }
 };
 
 VkPipeline build(const Recipe& r) {
@@ -938,9 +951,7 @@ VkPipeline build(const Recipe& r) {
   }
   VkPipelineMultisampleStateCreateInfo ms{
       VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-  ms.rasterizationSamples = r.into == Recipe::SceneTarget && !r.mirrored && !r.ways
-                                ? static_cast<VkSampleCountFlagBits>(msaa)
-                                : VK_SAMPLE_COUNT_1_BIT;
+  ms.rasterizationSamples = static_cast<VkSampleCountFlagBits>(r.samples);
   VkPipelineDepthStencilStateCreateInfo ds{
       VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
   ds.depthTestEnable =
@@ -1023,22 +1034,65 @@ VkSampler makeSampler(VkFilter filter, VkSamplerAddressMode mode, float aniso,
   return s;
 }
 
+constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kPatchesAt = kHashAt + 1, kSceneBindings = kAroundAt + 1;
+static_assert(kLampShadeAt == kPatchesAt + 1 && kAroundAt == kLampShadeAt + 1);
+// The shaders being built on the other cores, from begin() until settle().
+std::vector<std::future<void>> making;
+// And what is painted there meanwhile: patches, turf, rock, earth.
+std::future<std::vector<unsigned char>> patchDots, landDots[3];
+VkSampler rolling, nearest;
+void finishBegin();
+
+void settle() {
+  if (making.empty()) return;
+  for (auto& m : making) m.get();
+  making.clear();
+  shaderCache.keep();
+  finishBegin();
+}
+// How many samples a dot's edges get when so many are asked for: what this
+// card can do, and no more than that.
+int samplesFor(int asked) {
+  for (int n = 8; n > 1; n /= 2)
+    if (n <= asked && samplesThere & static_cast<VkSampleCountFlags>(n)) return n;
+  return 1;
+}
+// Everything whose edges are smoothed, and the same again for another number
+// of samples: built on the other cores while the game goes on with the old.
+struct Smoothed {
+  VkPipeline* used;
+  Recipe recipe;
+  std::future<VkPipeline> next{};
+};
+std::vector<Smoothed> smoothed;
+int nextSamples = 0;  // 0 = nothing is being built
+void begin(bool quietly);
 void prepare() {
+  if (!ready) begin(false);
+  settle();
+}
+// Lets everybody else go first, from one of the threads that begin() starts.
+void stepBack(bool quietly) {
+#ifdef __linux__
+  if (quietly) setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 10);  // this thread alone
+#else
+  (void)quietly;
+#endif
+}
+// quietly: something moves on the screen meanwhile, and goes first.
+void begin(bool quietly) {
   if (ready) return;
   ready = true;
   VkPhysicalDeviceProperties props;
   VkPhysicalDeviceFeatures features;
   vkGetPhysicalDeviceProperties(physicalDevice(), &props);
   vkGetPhysicalDeviceFeatures(physicalDevice(), &features);
-  if (const char* v = std::getenv("TYRA_PC_MSAA")) msaa = std::atoi(v);
-  const VkSampleCountFlags can = props.limits.framebufferColorSampleCounts &
-                                 props.limits.framebufferDepthSampleCounts;
-  if ((msaa != 2 && msaa != 4 && msaa != 8) || !(can & msaa)) msaa = 1;
+  samplesThere = props.limits.framebufferColorSampleCounts & props.limits.framebufferDepthSampleCounts;
+  if (const char* v = std::getenv("TYRA_PC_MSAA")) msaa = std::atoi(v), edgesTold = true;
+  msaa = samplesFor(msaa);
   standardCorners = props.limits.standardSampleLocations;
 
   pool = makePool();
-  constexpr uint32_t kHashAt = kFirstMirror + kMirrorPictures, kPatchesAt = kHashAt + 1, kSceneBindings = kAroundAt + 1;
-  static_assert(kLampShadeAt == kPatchesAt + 1 && kAroundAt == kLampShadeAt + 1);
   VkDescriptorSetLayoutBinding b[kSceneBindings]{};
   for (uint32_t i = 0; i < kSceneBindings; i++) {
     b[i].binding = i;
@@ -1114,9 +1168,11 @@ void prepare() {
     vi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, i, 1};
     check(vkCreateImageView(device(), &vi, nullptr, &shadowLayer[i]), "view");
   }
-  hashes = makeHashes(), patches = makePatches();
-  const VkSampler rolling = makeSampler(VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, 1, false, true);
-  const VkSampler nearest = makeSampler(VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT, 1, false, false);
+  hashes = makeHashes();
+  const auto aside = [quietly](std::vector<unsigned char> (*paint)()) { return std::async(std::launch::async, [paint, quietly] { return stepBack(quietly), paint(); }); };
+  patchDots = aside(paintPatches), landDots[0] = aside(Painted::turf), landDots[1] = aside(Painted::rock), landDots[2] = aside(Painted::earth);
+  rolling = makeSampler(VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, 1, false, true);
+  nearest = makeSampler(VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_REPEAT, 1, false, false);
   for (int i = 0; i < kFrameSlots; i++) {
     sceneBuf[i] = hostBuf(sizeof(SceneBlock), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
     sceneSet[i] = newSet(sceneLayout);
@@ -1124,7 +1180,6 @@ void prepare() {
     bindImage(sceneSet[i], 1, shadowSampler, shadowMap.view,
               VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     bindImage(sceneSet[i], kHashAt, nearest, hashes.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    bindImage(sceneSet[i], kPatchesAt, rolling, patches.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     give(jointBuf[i], sceneSet[i], 3, nullptr, 0), give(lampBuf[i], sceneSet[i], 4, nullptr, 0), give(lampMap[i], sceneSet[i], 5, nullptr, 0), give(rippleBuf[i], sceneSet[i], 6, nullptr, 0);
   }
   toneSet = newSet(texLayout);
@@ -1155,6 +1210,7 @@ void prepare() {
 
   const VkShaderModule meshV = shader(modern_mesh_vert),
                        meshF = shader(modern_mesh_frag),
+                       hairF = shader(modern_hair_frag),
                        shadowF = shader(modern_shadow_frag),
                        grassV = shader(modern_grass_vert),
                        grassF = shader(modern_grass_frag),
@@ -1164,10 +1220,13 @@ void prepare() {
   Tyra::Platform::Pc::doing("building the shaders: ground, houses, people");
   shaderCache.open(props);
   // On every core at once: this is most of the start.
-  std::vector<std::future<void>> making;
   const auto make = [&](VkPipeline& to, Recipe r) {
     r.layout = layout;
-    making.push_back(std::async(std::launch::async, [&to, r] { to = build(r); }));
+    if (r.smooth()) r.samples = msaa, smoothed.push_back({&to, r});
+    making.push_back(std::async(std::launch::async, [&to, r, quietly] {
+      stepBack(quietly);
+      to = build(r);
+    }));
   };
   Recipe door{meshV, meshF, true};
   door.close = true, door.material = static_cast<int>(Material::Mirror);
@@ -1175,7 +1234,7 @@ void prepare() {
   const auto seen = [](Recipe r) { return r.mirrored = true, r; };
   for (int i = 0; i < kMaterials; i++) {
     const bool clear = i == static_cast<int>(Material::Water) || i == static_cast<int>(Material::Haze) || sheer(static_cast<Material>(i));
-    Recipe r{meshV, meshF, true, !clear, clear};
+    Recipe r{meshV, i == static_cast<int>(Material::Fur) ? hairF : meshF, true, !clear, clear};
     r.material = i;
     make(pMesh[i], r), make(pMeshSeen[i], seen(r));
   }
@@ -1244,10 +1303,36 @@ void prepare() {
        VK_CULL_MODE_NONE, Recipe::FrameTarget});
   make(pScreen, {shader(modern_screen_vert), shader(modern_screen_frag), false,
        false, true, VK_CULL_MODE_NONE, Recipe::FrameTarget, true});
-  for (auto& m : making) m.get();
   layout = keep;
-  shaderCache.keep();
+}
 
+// Scene::edges. True once everything uses the new number.
+bool changeEdges(int asked) {
+  if (nextSamples == 0) {
+    if (edgesTold || asked <= 0) return false;
+    const int to = samplesFor(asked);
+    if (to == msaa) return false;
+    nextSamples = to;
+    for (Smoothed& s : smoothed) {
+      s.recipe.samples = to;
+      s.next = std::async(std::launch::async, [r = s.recipe] { return stepBack(true), build(r); });
+    }
+    return false;
+  }
+  for (const Smoothed& s : smoothed)
+    if (s.next.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+  vkDeviceWaitIdle(device());
+  for (Smoothed& s : smoothed) vkDestroyPipeline(device(), std::exchange(*s.used, s.next.get()), nullptr);
+  msaa = std::exchange(nextSamples, 0);
+  shaderCache.keep();
+  return true;
+}
+
+// What needs the card and nothing of it before the first picture.
+void finishBegin() {
+  const std::vector<unsigned char> dots = patchDots.get();
+  patches = uploadImage(kPatchSide, kPatchSide, 12, VK_FORMAT_R8_UNORM, dots.data(), dots.size());
+  for (int i = 0; i < kFrameSlots; i++) bindImage(sceneSet[i], kPatchesAt, rolling, patches.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   const unsigned char white[4] = {255, 255, 255, 255};
   whiteTex = makeTexture(1, 1, white);
   noCube = makeImg(1, 1, 1, 6, VK_SAMPLE_COUNT_1_BIT, kHdr, VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, true);
@@ -1268,9 +1353,9 @@ void prepare() {
       }
     }
   // What the land is painted with: turf, rock and earth in one set.
-  const auto painted = [](const std::vector<unsigned char>& p) { return makeTexture(Painted::kSide, Painted::kSide, p.data()); };
+  const auto painted = [](int k) { return makeTexture(Painted::kSide, Painted::kSide, landDots[k].get().data()); };
   Surface land;
-  land.color = painted(Painted::turf()), land.normal = painted(Painted::rock()), land.rough = painted(Painted::earth());
+  land.color = painted(0), land.normal = painted(1), land.rough = painted(2);
   landPaint = paintSet(land);
   const unsigned char black[4] = {0, 0, 0, 255};
   blackTex = makeTexture(1, 1, black);
@@ -1733,14 +1818,14 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
           if (!m.count) continue;
           const int layers = furLayers(k.far);
           Push q = j.push;
-          q.more[1] = static_cast<float>(layers), q.more[3] = length;
+          q.more[0] = static_cast<float>(msaa), q.more[1] = static_cast<float>(layers), q.more[3] = length;
           vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(q), &q);
           const size_t begin = streamUsed;
           for (int i = 0; i <= layers; i++) out[streamUsed] = *k.at, out[streamUsed++].tint[3] = k.shown;
           draw({&m, begin, static_cast<size_t>(layers)});
           counted.triangles += m.count / 3 * static_cast<size_t>(layers);
           // One more, for modern_ways.vert: it sets out the tips' layer alone.
-          out[streamUsed - 1].tint[0] = -length;
+          out[streamUsed - 1].tint[0] = -length, out[streamUsed - 1].tint[1] = d.surface >= 0 && paints[d.surface].s.fine ? 1.0F : 0.0F;
           if (!water && d.skin >= 0 && groups[d.instances].list.size() == 1) movers.push_back({j.from, mesh, streamUsed - 1});
         }
       }
@@ -1801,11 +1886,12 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
                         : d.surface >= 0 ? paints[d.surface].set
                                        : texs[d.texture < 0 ? whiteTex : d.texture].paint};
     // For whoever has a skin, moss has no meaning: below 0 it is mud (hundredths) and wetness.
-    const float worn = d.skin >= 0 && (d.mud > 0.005F || d.wet > 0.005F) ? -(std::floor(std::clamp(d.mud, 0.0F, 1.0F) * 100) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F) : 0;
+    // With dirt joint by joint it is 1000 and how many joints there are.
+    const float worn = d.skin >= 0 && d.dirty > 0 ? -(1000.0F + static_cast<float>(d.dirty) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F) : d.skin >= 0 && (d.mud > 0.005F || d.wet > 0.005F) ? -(std::floor(std::clamp(d.mud, 0.0F, 1.0F) * 100) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F) : 0;
     const Push p{d.skin, cascade, static_cast<int>(d.material), d.wind,
                  {look.roughness, look.metal, look.sheen, d.material == Material::Glow ? look.room : look.through},
                  {look.bumps, look.brush, worn < 0 ? worn : look.moss, look.glowing},
-                 {look.tint[0], look.tint[1], look.tint[2], (look.normal >= 0 ? 1.0F : 0.0F) + (d.aside ? 2.0F : 0.0F)}};
+                 {look.tint[0], look.tint[1], look.tint[2], (look.normal >= 0 ? 1.0F : 0.0F) + (d.aside ? 2.0F : 0.0F) + (look.fine && d.skin >= 0 ? 4.0F : 0.0F)}};
     if (d.material == Material::Fur) {
       furs.push_back({want, {sets[0], sets[1]}, p, n, 0});
       continue;
@@ -2449,9 +2535,13 @@ void updateGround(int x, int z, int w, int h, const std::vector<float>& rgba) {
   sendIfMuch();
 }
 
-int addSkin(const float* matrices, int count) {
+int addSkin(const float* matrices, int count, const float* dirt) {
   const int first = static_cast<int>(joints.size() / 16);
   joints.insert(joints.end(), matrices, matrices + count * 16);
+  if (dirt) {  // four joints to a matrix, behind the skin's own
+    joints.insert(joints.end(), dirt, dirt + count * 4);
+    joints.resize((joints.size() + 15) / 16 * 16);
+  }
   return first;
 }
 
@@ -2585,6 +2675,8 @@ void drawEverythingOnce(const Scene& sc) {
   }
 }
 
+void warmUp() { begin(true); }
+
 void render(const Scene& sc) {
   prepare();
   addSea(sc);
@@ -2592,6 +2684,7 @@ void render(const Scene& sc) {
   if (early == 0) drawEverythingOnce(sc);
   if (early < 4) Tyra::Platform::Pc::doing(early == 0 ? "sending the world to the card" : "drawing the first pictures"), early++;
   if (!sceneSetsReady) setGround(1, 1.0F, {0, 0, 0, 0});
+  if (changeEdges(sc.edges)) width = height = 0;  // sizeTargets() makes the pictures anew
   VkCommandBuffer cmd = outsidePass();
   const int slot = frameSlot();
   sizeTargets();
@@ -2624,7 +2717,7 @@ void render(const Scene& sc) {
   if (scale > 0.97F) scale = 1.0F;
   const int drawW = std::max(static_cast<int>(static_cast<float>(width) * scale), 16);
   const int drawH = std::max(static_cast<int>(static_cast<float>(height) * scale), 16);
-  counted.scale = scale, counted.width = drawW, counted.height = drawH;
+  counted.scale = scale, counted.width = drawW, counted.height = drawH, counted.edges = msaa;
 
   // --- this frame's constants
   SceneBlock b{};
@@ -2638,6 +2731,38 @@ void render(const Scene& sc) {
   {
     constexpr float kTop[3] = {0.50F, 0.70F, 0.98F}, kLow[3] = {0.52F, 0.70F, 0.92F}, kPuffs[3] = {0.86F, 0.90F, 0.97F};
     for (int c = 0; c < 3; c++) now.top[c] *= 1 + (kTop[c] - 1) * blue, now.horizon[c] *= 1 + (kLow[c] - 1) * blue, now.cloud[c] *= 1 + (kPuffs[c] - 1) * blue, now.light[c] *= 1 + 0.18F * blue;
+  }
+  const OtherSky& o = sc.other;
+  const auto to01 = [](float v) { return std::clamp(v, 0.0F, 1.0F); };
+  for (float& v : b.other) v = 1;
+  if (o.part > 0) {
+    // As bright as this hour is beside a fine afternoon; dusk keeps some of its red.
+    static const Hour kFine = skyAt(15.5F, 0);
+    const auto grey = [](const float* c) { return 0.25F * c[0] + 0.55F * c[1] + 0.20F * c[2]; };
+    const float how = to01(o.part) * (now.day > 0 ? 0.60F + 0.40F * now.day : 1.0F) * (1 - 0.35F * to01(sc.clouds)), much = how * (now.day + (1 - now.day) * to01(o.nights));
+    const float bright = grey(now.horizon) / grey(kFine.horizon);
+    const auto turns = [&](float* c, const float* to, const float* fine) {
+      const float k = grey(c) / grey(fine);
+      for (int e = 0; e < 3; e++) c[e] += (to[e] * k - c[e]) * much;
+    };
+    if (o.mid[0] >= 0)
+      for (int c = 0; c < 3; c++) b.mid[c] = (o.mid[c] - 0.5F * (o.top[c] + o.low[c])) * bright * much;
+    turns(now.top, o.top, kFine.top), turns(now.horizon, o.low, kFine.horizon), turns(now.cloud, o.cloud, kFine.cloud);
+    for (int c = 0; c < 3; c++) {
+      now.light[c] *= 1 + (o.sun[c] - 1) * much;
+      b.other[c] = 1 + (o.shade[c] - 1) * much;
+      b.veins[c] = o.vein[c] * bright, b.ring[c] = o.ringColor[c] * (0.12F + 1.15F * bright);
+      b.deep[c] = o.deep[c], b.glow[c] = o.glowing[c];
+    }
+    b.other[3] = to01(o.part), b.veins[3] = to01(o.veins) * how * (1 - to01(sc.clouds)), b.ring[3] = to01(o.ring) * to01(o.part) * (1 - to01(sc.clouds));
+    for (int c = 0; c < 3; c++) b.odd[c] = to01(c == 0 ? o.spirals : c == 1 ? o.plates : o.towers) * to01(o.part) * (1 - to01(sc.clouds));
+    for (int c = 0; c < 3; c++) {
+      b.charge[c] = o.charge[c], b.sand[c] = o.sand[c];
+      for (int k = 0; k < 3; k++) b.leaves[k][c] = o.leaves[k][c];
+    }
+    b.mid[3] = std::clamp(o.ringWide, 0.03F, 1.0F), b.odd[3] = to01(o.planet) * to01(o.part) * (1 - to01(sc.clouds));
+    b.charge[3] = to01(o.charged) * to01(o.part), b.leaves[0][3] = to01(o.leafy) * to01(o.part), b.sand[3] = to01(o.sandy) * to01(o.part);
+    b.deep[3] = to01(o.water) * to01(o.part), b.glow[3] = to01(o.glow) * to01(o.part) * (1.0F - 0.35F * now.day);
   }
   const float h24 = std::fmod(std::fmod(sc.hour, 24.0F) + 24.0F, 24.0F);
   const bool isDay = h24 >= kSunrise && h24 <= kSunset;
@@ -2763,7 +2888,7 @@ void render(const Scene& sc) {
   set4(b.cel, cel(sc.cel), cel(sc.celPeople), cel(sc.celLand), cel(sc.celSky));
   const auto part01 = [](float v) { return std::clamp(v, 0.0F, 1.0F); };
   set4(b.season, part01(sc.spring), part01(sc.autumn), part01(sc.bare), part01(sc.snow));
-  if (sc.snow > 0 || sc.wet > 0) {
+  if (sc.snow > 0 || sc.wet > 0 || sc.mud > 0) {
     std::vector<std::pair<float, size_t>> near;
     for (size_t k = 0; k + 5 < sc.roofs.size(); k += 6)
       near.push_back({std::hypot(sc.roofs[k] - sc.player[0], sc.roofs[k + 1] - sc.player[2]), k});
@@ -2827,7 +2952,7 @@ void render(const Scene& sc) {
     for (const Hull& h : sc.hulls) near.push_back({std::hypot(h.at.rows[3] - eye.x, h.at.rows[7] - eye.y, h.at.rows[11] - eye.z), &h});
     std::sort(near.begin(), near.end());
     const size_t many = std::min<size_t>(near.size(), 4);
-    set4(b.hulls, static_cast<float>(many), 0, 0, 0);
+    set4(b.hulls, static_cast<float>(many), std::clamp(sc.mud, 0.0F, 1.0F), std::clamp(sc.parched, 0.0F, 1.0F), 0);
     for (size_t k = 0; k < many; k++) {
       const Hull& h = *near[k].second;
       float(*to)[4] = b.hull + k * 8;

@@ -5620,8 +5620,12 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 32
-#define TYRAX_VERSION_PATCH 1
+#define TYRAX_VERSION_MINOR 33
+#define TYRAX_VERSION_PATCH 0
+// 2.33.0 (Omni): the Modern path on PC - skies of another world, mud and dust,
+// fine hair, edges that can change while playing, shaders built during a start
+// animation; off unless a game asks. Classic games on PC and Xbox: sounds
+// without a fixed channel are heard (sceSdGetSwitch). No format change.
 // 2.32.1 (Omni): games made from the first-person template play their weapons'
 // sounds and particle bursts again: the template never handed scripts and
 // weapons the calls for them. No format change.

@@ -527,11 +527,11 @@ class Wander : public Tyra::Game {
         }
       }
     Shape w;
-    const float white[3] = {1, 1, 1};
+    const float deep[3] = {1, 0, 0};  // red: how deep; green would be a dark patch under it (pc_modern.hpp)
     // In pieces of 32 metres: a console works out the air for each corner.
     constexpr uint32_t kSide = 32;
     for (uint32_t k = 0; k < (kSide + 1) * (kSide + 1); k++)
-      w.vert({static_cast<float>(k % (kSide + 1)) * 32 - 512, 0.35F, static_cast<float>(k / (kSide + 1)) * 32 - 512}, {0, 1, 0}, 0, 0, white);
+      w.vert({static_cast<float>(k % (kSide + 1)) * 32 - 512, 0.35F, static_cast<float>(k / (kSide + 1)) * 32 - 512}, {0, 1, 0}, 0, 0, deep);
     for (uint32_t z = 0; z < kSide; z++)
       for (uint32_t x = 0; x < kSide; x++)
         for (uint32_t q : {0u, 1u, kSide + 2, 0u, kSide + 2, kSide + 1}) w.i.push_back(z * (kSide + 1) + x + q);
