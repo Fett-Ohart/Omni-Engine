@@ -135,8 +135,9 @@ struct Card {
   /** Print is a paw pressed into snow, sand or mud: lay it flat on the ground,
    * up = the way the toes point. Ripple is a ring on water, flat too. Leaf and
    * Wing may be turned any way: a leaf from stem to tip along up, a wing from
-   * the body outwards along right. */
-  enum Look { Drop, Puff, Flame, Spark, Bubble, Print, Ripple, Leaf, Wing } look = Puff;
+   * the body outwards along right. Wisp is a veil of mist or loose snow, drawn
+   * out along right, which is the way it goes. */
+  enum Look { Drop, Puff, Flame, Spark, Bubble, Print, Ripple, Leaf, Wing, Wisp = 20 } look = Puff;
   float at[3], right[3], up[3];
   float color[3] = {1, 1, 1}, opacity = 1;
   float seed = 0;        // 0..1: no two puffs alike

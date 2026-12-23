@@ -91,7 +91,7 @@ void main() {
   float plain = s.natural.x > 0.0 && inner <= 0.0 && !flower ? s.natural.x * smoothstep(0.8, 1.0, away / mix(0.24, 0.46, hash(cell + 61.9))) : 0.0;
   if (c != 6) sideways *= mix(1.0, (1.0 - up) / (1.0 - up * 0.6), plain);
   w.xz += dir * sideways * wide * (p.material >= 1 && inner <= 0.0 ? mix(1.0, 1.2, s.natural.x) : mix(1.0, 1.2, plain)) + bend * mix(up * up, up, plain) * tall;
-  w.y += up * tall * (1.0 - 0.45 * push) * (1.0 - 0.22 * wind);
+  w.y += up * tall * (1.0 - 0.45 * push) * (1.0 - 0.22 * wind) / sqrt(1.0 + 0.9 * dot(lean, lean) * up);  // bent over, not drawn out
   float e = 0.8;
   vec3 gn = normalize(vec3(g.x - ground(xz + vec2(e, 0)).x, e,
                            g.x - ground(xz + vec2(0, e)).x));
