@@ -362,7 +362,9 @@ What is done another way than on the PC, because the graphics chip is of 2005:
 - What is let go of stays for three pictures, because the chip may still be
   reading it. After a jump to another place that can be all of the grass, twice;
   from 8 MB on the engine waits for the chip once and frees it at once
-  (`sweep`).
+  (`sweep`). A shape that finds no room does the same and tries again
+  (`cardMemory`), and `room()` borrows 1 MB of main memory where 2 MB in a row
+  can't be had.
 - An SPU sends its last piece rounded up to 16 bytes. Whatever it writes into
   needs room for that (`growPatch` in `ps3_modern_grass.hpp`).
 - Pictures that are all white and only more or less solid (letters, leaves) are

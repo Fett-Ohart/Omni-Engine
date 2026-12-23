@@ -5624,6 +5624,8 @@
 #define TYRAX_VERSION_PATCH 0
 // 2.42.0 (Omni): worlds with many climates, water in tubs and pools (PC, PS3 and Xbox
 // 360) and the other new Modern pieces of the changelog. All off unless asked for.
+// 2.41.4 (Omni): a shape of the Modern path that finds no memory on PS3 frees what
+// waits to be freed and tries again. Engine only, PATCH.
 // 2.41.3 (Omni): the Modern path on PS3 and Xbox 360 takes a body's joints over in one
 // piece. Engine only, PATCH.
 // 2.41.2 (Omni): the PS3 target shares out the graphics chip's memory by itself, with

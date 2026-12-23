@@ -19,6 +19,10 @@ under it as that release's notes, and the release's own page carries the date.
 - **Water in tubs and pools.** In a Modern game on PC, PS3 and Xbox 360, `Surface::basin` makes a sheet of `Material::Water` into still, running, bubbling or glowing water of any colour, lit by the lamps round it. How fast it runs, how high its waves go and how much one sees through it can be set. Rivers and the sea are as they were.
 - **Two doorways with reflections off.** A Modern game on PC no longer crashes when `Scene::reflections` is 0 and two or more doorways that show what lies behind them are in view; the largest one shows it.
 
+## 2.41.4
+
+- **PS3: shapes no longer stay away when memory is short for a moment.** After a jump to another place, what was let go of still waits for the graphics chip while the new shapes come. A shape that found no room then was missing for good. Now the engine frees what waits and tries again, and makes do with a smaller piece of main memory when that is all there is.
+
 ## 2.41.3
 
 - **PS3 and Xbox 360: many people at once cost the processor less.** The joints of each body are taken over in one piece (`addSkin()`), not number by number.
