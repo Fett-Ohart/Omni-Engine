@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "pc_postfx.hpp"
+#include "ps3_spu.hpp"
 #include "x360_gpu.hpp"
 
 #include "renderer/core/renderer_core.hpp"
@@ -307,6 +308,17 @@ void countFrame() {
               "%.1f MB of textures, %.0f MB of memory free (least %.0f)\n",
               frames / all, slowest, TyraX360::textureBytes() / 1048576.0,
               memory / 1048576.0, least / 1048576.0);
+  static TyraX360::Waits told = {};
+  const TyraX360::Waits w = TyraX360::waits();
+  std::printf("TyraX 360: each picture: %.1f ms waiting for its turn, %.1f ms in %.1f "
+              "stops for the chip, %.1f ms for room for orders; %.0f KB of orders\n",
+              (w.turn - told.turn) * 1000 / frames,
+              (w.finish - told.finish) * 1000 / frames,
+              static_cast<double>(w.finishes - told.finishes) / frames,
+              (w.room - told.room) * 1000 / frames,
+              static_cast<double>(w.words - told.words) / 256 / frames);
+  told = w;
+  TyraPs3::Spu::tellReport(frames);
   std::fflush(stdout);
   since = now;
   frames = 0;

@@ -12,6 +12,7 @@ namespace TyraX360 {
 struct ModernProgram {
   const uint32_t* container;  // for xsdk_shader_load()
   uint32_t bytes;
-  void (*literals)();  // sets the numbers written in the program's text
+  // Tells the numbers written in the program's text, each with its register.
+  void (*literals)(void (*tell)(uint32_t at, const float* four));
 };
 }  // namespace TyraX360
