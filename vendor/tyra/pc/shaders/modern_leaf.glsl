@@ -1,6 +1,15 @@
 // A card of a few painted leaves; clear between them.
+// Or, with Surface::leaf, a photograph: what of it lies behind the point.
+bool photographed() { return p.more.w > 0.5; }
+vec4 leafPhoto(vec2 uv) {
+  vec4 c = textureGrad(uGlow, fract(uv), dFdx(uv), dFdy(uv));
+  // Smaller copies of it are clearer on average, and a far crown would thin out.
+  c.a *= 1.0 + 0.28 * max(textureQueryLod(uGlow, uv).x, 0.0);
+  return c;
+}
 bool leafHole(vec2 uv) {
   vec2 cell = floor(uv);          // which card: its whole-number part
+  if (photographed()) return (s.season.z > 0.0 && hash(cell + 3.3) < s.season.z * 1.01) || leafPhoto(uv).a < 0.42;
   vec2 q = fract(uv) * 2.0 - 1.0;
   float a = atan(q.y, q.x) + hash(cell) * 6.28;
   float r = length(q);
