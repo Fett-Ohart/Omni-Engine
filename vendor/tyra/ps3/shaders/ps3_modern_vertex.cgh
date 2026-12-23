@@ -35,6 +35,10 @@ void main(float4 aPos : POSITION,
 #else
           uniform float4 uRow[3] : C252,
 #endif
+#ifndef XBOX360
+          uniform float4 uBox : C250,  // where the middle of its numbers is, w: how long a step of them (bindMesh() in ps3_modern.cpp)
+          uniform float4 uSheet : C251,  // x: the same for its place in the picture
+#endif
           uniform float4 uView[4],
           uniform float4 uWind,  // xz: which way it blows; w: time
 #ifdef FUR
@@ -69,6 +73,10 @@ void main(float4 aPos : POSITION,
           out float2 oUV : TEXCOORD2,
 #endif
           out float4 oPos : POSITION) {
+#ifndef XBOX360
+  aPos.xyz = aPos.xyz * uBox.w + uBox.xyz;
+  aUV.xy *= uSheet.x;
+#endif
   float4 q = float4(aPos.xyz, 1.0);
 #ifdef MANY
   float4 uRow[3];
@@ -117,9 +125,11 @@ void main(float4 aPos : POSITION,
   part = part < 0.0 ? part + 1.0 : part;
 #endif
   float t = uWind.w;
+#if !defined(FUR) || !defined(BANKS)  // bodies don't sway, and there is no room for the numbers
   float amount = uKind.x * aPos.y * 0.012;
   w.x += amount * (sin(t * 1.3 + w.x * 0.15) + 0.5 * sin(t * 3.1 + w.z));
   w.z += amount * (cos(t * 1.1 + w.z * 0.17) + 0.5 * sin(t * 2.7 + w.x));
+#endif
 #ifdef STAND
   oUV = float2(-aUV.x - 1.0, aUV.y);  // below 0 in the mesh: that marks it
 #ifdef SHADOW

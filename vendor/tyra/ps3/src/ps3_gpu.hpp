@@ -75,6 +75,18 @@ void* streamAt(u32 offset);
  * apart. nullptr when both are full. */
 void* room(u32 bytes, u32* offset, bool main = false);
 void freeRoom(void* memory);
+/** Room in the GPU's own memory or nowhere, for what the chip draws into. The
+ * engine holds all of that memory, so the kit's rsxMemalign has none to give:
+ * a program with drawing of its own asks here. */
+void* cardRoom(u32 bytes);
+void freeCardRoom(void* memory);
+#ifndef TYRA_XBOX360
+/** A better place for what found no room in the GPU's own memory: there, now
+ * that it has some again, or (`stays`) further ahead in main memory, so that the
+ * last block of it empties. The copy, or nullptr when there is none; the piece
+ * itself stays as it is, for the GPU may still read it. */
+void* betterRoom(const void* memory, u32* offset, bool stays = false);
+#endif
 inline u32 placeOf(u32 offset) { return offset & 0x7fffffffU; }
 inline u32 locationOf(u32 offset) {
   return offset >> 31 ? GCM_LOCATION_CELL : GCM_LOCATION_RSX;

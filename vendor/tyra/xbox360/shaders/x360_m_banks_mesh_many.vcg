@@ -1,0 +1,3 @@
+// TyraX Xbox 360 target, the modern look: with fog in banks (Scene::banks).
+#define BANKS
+#include "x360_m_mesh_many.vcg"

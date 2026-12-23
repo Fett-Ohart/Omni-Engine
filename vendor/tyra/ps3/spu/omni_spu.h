@@ -48,6 +48,15 @@ struct OwnPacket {
 };
 static_assert(sizeof(OwnPacket) == 384);
 
+/** A kernel written for the PS2's VU0 (engine/inc/platform/vu0_elsewhere.hpp), a
+ * kOwn job too: a[0] this, a[1] one, a[2] and a[3] the elements in and out, `wide`
+ * quadwords each, a[4] how many. */
+struct Vu0Ask {
+  uint32_t kernel, control, paramsAt, in, out, most, wide, pad;
+  float params[4], time[4], more[16];
+};
+static_assert(sizeof(Vu0Ask) == 128, "one line");
+
 struct Start {
   uint32_t board, lines, diary, spu;
 };

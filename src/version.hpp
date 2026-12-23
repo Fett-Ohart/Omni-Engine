@@ -5620,8 +5620,35 @@
 // host-baked albedo map (REFL_GROUND_*): -2 ms a turning frame on the Motor
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
-#define TYRAX_VERSION_MINOR 38
+#define TYRAX_VERSION_MINOR 42
 #define TYRAX_VERSION_PATCH 0
+// 2.42.0 (Omni): worlds with many climates, water in tubs and pools (PC, PS3 and Xbox
+// 360) and the other new Modern pieces of the changelog. All off unless asked for.
+// 2.41.4 (Omni): a shape of the Modern path that finds no memory on PS3 frees what
+// waits to be freed and tries again. Engine only, PATCH.
+// 2.41.3 (Omni): the Modern path on PS3 and Xbox 360 takes a body's joints over in one
+// piece. Engine only, PATCH.
+// 2.41.2 (Omni): the PS3 target shares out the graphics chip's memory by itself, with
+// the list of what is free in main memory (room(), cardRoom() in ps3_gpu.cpp), and a
+// render target that changes its size gives its memory back; the Modern path finds its
+// mirrors before it draws the shadows. Engine only, PATCH.
+// 2.41.1 (Omni): less work for the processor in the Modern path, on Xbox 360 most of
+// all. No format change.
+// 2.41.0 (Omni): the Modern path on PS3 draws simpler shapes with the corners of the
+// shape they came from. No format change.
+// 2.40.1 (Omni): quicker arithmetic on Xbox 360, and the sea of the Modern path shared
+// out there. No format change.
+// 2.40.0 (Omni): a project's own VU0 and VU1 programs run on PC, Xbox, Xbox 360
+// and PS3 (there on the SPUs), from the C++ the generator writes beside each
+// microprogram. No format change.
+// 2.39.1 (Omni): the Modern path on PS3 and Xbox 360 - lamps light the grass and the
+// ground nearest to the eye; a Modern game's own mixer on Xbox 360. No format change.
+// 2.39.0 (Omni): the Modern path on PS3 keeps a corner of a shape in 20 bytes
+// instead of 28; there and on Xbox 360 large shapes keep equal corners once.
+// No format change.
+// 2.38.2 (Omni): the Modern path on PS3 and Xbox 360 gets fog in banks. No format change.
+// 2.38.1 (Omni): the Modern path on PS3 and Xbox 360 - water no longer mirrors
+// more than on PC. No format change.
 // 2.38.0 (Omni): the Modern path on PS3 gets storm skies, lightning in the clouds and
 // rings of rain; denser veils of mist there and on Xbox 360. No format change.
 // 2.37.1 (Omni): the Modern path on Xbox 360 - flames and lightning on cards no

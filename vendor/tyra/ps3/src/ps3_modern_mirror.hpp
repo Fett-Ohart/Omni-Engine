@@ -76,9 +76,13 @@ void tellMirrors(const Scene& sc, const M4& viewProj) {
 }
 
 void drawGrass(const Scene& sc, const Eye& eye);
-/** Draws the pictures, before the scene itself. */
-void drawReflections(const Scene& sc, const Eye& seen, const M4& viewProj, const TyraPs3::Surface& to, V3 forward, V3 right, V3 up, float tanX, float tanY, const float* tiles) {
-  gcmContextData* g = gpu();
+// What would be two or three dots of it stays away: a far tree's leaves, a cup.
+Eye mirrorEye(const Scene& sc, size_t k, float tanY) {
+  return {sidesOf(mirrorViews[k]), mirrorViews[k].eye, sc.detail * 0.6F, sc.cull, nullptr, 0, 2.5F * tanY / static_cast<float>(mirrorSheet[mirrorPlace[k]].surface.height)};
+}
+/** Finds which pictures there will be, and tells an add-on. As early as can be:
+ * it may work out what they show while something else is drawn. */
+void findReflections(const Scene& sc, const Eye& seen, const M4& viewProj, const TyraPs3::Surface& to, float tanY) {
   if (!addonMirrors()) chooseMirrors(sc, viewProj, seen);
   // One water a picture; the first of the others gets the large sheet.
   bool water = false, taken[kMirrorPictures] = {};
@@ -95,11 +99,13 @@ void drawReflections(const Scene& sc, const Eye& seen, const M4& viewProj, const
   }
   mirrorViews.resize(kept);
   counted.mirrors = static_cast<int>(kept);
+  for (size_t k = 0; k < kept; k++) addonView(4 + static_cast<int>(k), mirrorEye(sc, k, tanY));
+}
+/** Draws the pictures, before the scene itself. */
+void drawReflections(const Scene& sc, const M4& viewProj, V3 forward, V3 right, V3 up, float tanX, float tanY, const float* tiles) {
+  gcmContextData* g = gpu();
+  const size_t kept = mirrorViews.size();
   if (!kept) return tellMirrors(sc, viewProj);
-
-  // What would be two or three dots of it stays away: a far tree's leaves, a cup.
-  const auto eyeOf = [&](size_t k) { return Eye{sidesOf(mirrorViews[k]), mirrorViews[k].eye, sc.detail * 0.6F, sc.cull, nullptr, 0, 2.5F * tanY / static_cast<float>(mirrorSheet[mirrorPlace[k]].surface.height)}; };
-  for (size_t k = 0; k < kept; k++) addonView(4 + static_cast<int>(k), eyeOf(k));
 
   float eyeWas[4];
   std::memcpy(eyeWas, told.eye, sizeof(eyeWas));
@@ -143,7 +149,7 @@ void drawReflections(const Scene& sc, const Eye& seen, const M4& viewProj, const
     // Behind the player only the widest of the three shadow maps knows anything.
     const float wide[4] = {0, 0, tiles[2], tiles[3]};
     tellAll("uTiles", v.water ? tiles : wide);
-    const Eye there = eyeOf(k);
+    const Eye there = mirrorEye(sc, k, tanY);
     viewNow = 4 + static_cast<int>(k);
     drawThings(sc, there, false);
     if (sc.mirrorGrass && !v.door) drawGrass(sc, there);

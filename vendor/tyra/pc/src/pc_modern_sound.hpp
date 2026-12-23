@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-#ifdef TYRA_PS3
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
 #include <condition_variable>
 #include <thread>
 #endif
@@ -56,7 +56,7 @@ class OggReader {
   short some[2048];
 };
 
-#ifdef TYRA_PS3
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
 /** One recording. That console has little memory: what takeOf() made stays
  * packed until it is to be heard, and those heard last stay unpacked. A long
  * one is only ever unpacked a second ahead of where it is heard. */
@@ -104,7 +104,7 @@ struct Way {
 class Mixer {
  public:
   Mixer();
-#ifdef TYRA_PS3
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
   ~Mixer();
   size_t mostOpen = 4 * 1024 * 1024;  // bytes of short sounds that stay unpacked
 #endif
@@ -165,7 +165,7 @@ class Mixer {
   std::function<void(const std::string& name, float loud)> heard;
 
  private:
-#ifdef TYRA_PS3
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
   // The next part of a long sound. Places count on through all rounds of a loop.
   struct Flow {
     Flow(std::shared_ptr<Take::Inside> t, size_t from) : take(std::move(t)), next(kRoom), got(from), heard(from) {}
@@ -180,7 +180,7 @@ class Mixer {
   struct Voice {
     const Kind* kind = nullptr;
     const Take* take = nullptr;
-#ifdef TYRA_PS3
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
     std::shared_ptr<const std::vector<int16_t>> data;  // once it is unpacked
     std::shared_ptr<Flow> flow;                        // or a long one, as it goes
     size_t size() const { return words ? words->size() : take->size(); }
@@ -228,7 +228,7 @@ class Mixer {
   std::array<std::vector<float>, 4> lines_;
   std::array<size_t, 4> head_{}, long_{};  // where each delay is, and how long it is for this room
   std::array<float, 4> damp_{};
-#ifdef TYRA_PS3
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
   bool opened(Voice& v);  // asks for it if it isn't
   void unpacking();
   void pour(std::unique_lock<std::mutex>& lock);

@@ -1680,6 +1680,8 @@ bool behind(const HidePicture& h, const Instance& at, const Mesh& m, float wind)
   const float half[3] = {m.half.x + room, m.half.y + room, m.half.z + room};
   return h.hides(&m.centre.x, half, r);
 }
+// Water in a tub or a pool, see Surface::basin.
+bool inTub(int surface) { return surface >= 0 && paints[static_cast<size_t>(surface)].s.basin != Surface::Basin::None; }
 }  // namespace
 }  // namespace Modern
 }  // namespace Platform
@@ -2507,7 +2509,7 @@ int makeMesh(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
 }
 
 bool simplerShape(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, std::vector<Vertex>& outV, std::vector<uint32_t>& outI, bool across) {
-  return simpler(v, i, part, most, outV, outI, across);
+  return simpler(v, i, part, most, outV, outI, nullptr, across);
 }
 
 int makeSimpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most) {

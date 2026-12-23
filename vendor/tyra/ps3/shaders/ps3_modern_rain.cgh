@@ -2,7 +2,7 @@
 // after rainRings() in vendor/tyra/pc/shaders/modern_common.glsl. The PC works
 // them out for every dot; here 32 steps of a square of them lie in one picture
 // (src/ps3_modern_rain.hpp), looked at in three sizes that run at their own pace.
-// Steeper than there: this water reflects more and would hide them.
+// Steeper than there: in the picture they are softer.
 uniform float4 uRainStep;   // where the first two are in the picture
 uniform float4 uRainStep3;  // xy: where the third is, z: how much it rains
 float2 rainRings(sampler2D sheet, float2 q, float away) {

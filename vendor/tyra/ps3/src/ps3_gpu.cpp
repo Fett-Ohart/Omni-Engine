@@ -166,6 +166,67 @@ s32 nextPiece(gcmContextData* g, u32) {
 }
 }  // namespace
 
+namespace {
+// A stretch of memory that is shared out in pieces.
+struct Block {
+  u8* base;
+  u32 size, offset;
+  std::map<u32, u32> open;  // where nothing is yet, and how much
+};
+u8* takeFrom(Block& b, u32 bytes) {
+  for (auto it = b.open.begin(); it != b.open.end(); ++it) {
+    if (it->second < bytes) continue;
+    const u32 at = it->first, left = it->second - bytes;
+    b.open.erase(it);
+    if (left) b.open[at + bytes] = left;
+    return b.base + at;
+  }
+  return nullptr;
+}
+void putBack(Block& b, const void* p, u32 bytes) {
+  auto at = b.open.emplace(static_cast<u32>(static_cast<const u8*>(p) - b.base), bytes).first;
+  const auto next = std::next(at);
+  if (next != b.open.end() && at->first + at->second == next->first) at->second += next->second, b.open.erase(next);
+  if (at == b.open.begin()) return;
+  const auto before = std::prev(at);
+  if (before->first + before->second == at->first) before->second += at->second, b.open.erase(at);
+}
+// The chip's own memory. The kit's rsxMemalign keeps its list of what is free
+// inside that memory, and the main processor reads there at some 16 MB a second:
+// so all of it is taken once, and who has what is written down here.
+Block card = {nullptr, 0, 0, {}};
+u32 cardFull = ~0U;  // so much was asked for in vain, and nothing has come back since
+std::unordered_map<void*, u32> fixedRooms;
+u8* takeCard(u32 bytes) {
+  if (!card.base) {
+    gcmConfiguration has;
+    gcmGetConfiguration(&has);
+    u32 all = has.localSize & ~127U;
+    while (all && !(card.base = static_cast<u8*>(rsxMemalign(128, all)))) all -= 4096;
+    if (!card.base) return nullptr;
+    rsxAddressToOffset(card.base, &card.offset);
+    card.size = all, card.open = {{0, all}};
+  }
+  if (bytes >= cardFull) return nullptr;
+  u8* p = takeFrom(card, bytes);
+  if (!p) cardFull = bytes;
+  return p;
+}
+void putBackCard(void* p, u32 bytes) { putBack(card, p, bytes), cardFull = ~0U; }
+}  // namespace
+
+void* cardRoom(u32 bytes) {
+  bytes = (bytes + 127) & ~127U;
+  void* p = takeCard(bytes);
+  if (p) fixedRooms[p] = bytes;
+  return p;
+}
+void freeCardRoom(void* p) {
+  const auto it = fixedRooms.find(p);
+  if (it == fixedRooms.end()) return;
+  putBackCard(p, it->second), fixedRooms.erase(it);
+}
+
 void openScreen() {
   if (context) return;
   // What a picture gives back it wants again in the next one: asking the system
@@ -185,11 +246,11 @@ void openScreen() {
 
   const int w = screens[0].width, h = screens[0].height;
   const u32 pitch = w * 4;
-  void* depth = rsxMemalign(64, pitch * h);
+  void* depth = cardRoom(pitch * h);
   u32 depthOffset = 0;
   rsxAddressToOffset(depth, &depthOffset);
   for (int i = 0; i < 2; i++) {
-    void* color = rsxMemalign(64, pitch * h);
+    void* color = cardRoom(pitch * h);
     std::memset(color, 0, pitch * h);
     rsxAddressToOffset(color, &screens[i].colorOffset);
     screens[i].depthOffset = depthOffset;
@@ -205,10 +266,10 @@ bool smoothEdges() {
   if (smooth.width) return true;
   const Surface& one = screens[0];
   const u32 pitch = one.width * 2 * 4, bytes = pitch * one.height;
-  void* color = rsxMemalign(64, bytes);
-  void* depth = color ? rsxMemalign(64, bytes) : nullptr;
+  void* color = cardRoom(bytes);
+  void* depth = color ? cardRoom(bytes) : nullptr;
   if (!depth) {
-    if (color) rsxFree(color);
+    if (color) freeCardRoom(color);
     return false;
   }
   rsxAddressToOffset(color, &smooth.colorOffset);
@@ -479,16 +540,12 @@ void* streamAt(u32 offset) {
 // --- room() ---
 namespace {
 // Main memory is handed to the GPU in pieces of a megabyte, so it is taken in
-// large blocks and shared out from them.
-constexpr u32 kBlock = 8 * 1024 * 1024, kMegabyte = 1024 * 1024;
+// blocks and shared out from them. Small ones: a block goes back to the program
+// only when nothing is left in it.
+constexpr u32 kBlock = 2 * 1024 * 1024, kMegabyte = 1024 * 1024;
 #ifndef TYRA_PS3_SHARED_MB
 #define TYRA_PS3_SHARED_MB 88
 #endif
-struct Block {
-  u8* base;
-  u32 size, offset;
-  std::map<u32, u32> open;  // where nothing is yet, and how much
-};
 std::vector<Block> blocks;
 std::unordered_map<void*, u32> given;  // how large each piece is
 u32 usedCard = 0, usedMain = 0, blockBytes = 0;
@@ -500,17 +557,15 @@ bool inMain(const void* p) {
 void* fromMain(u32 bytes, u32* offset) {
   for (int again = 0; again < 2; again++) {
     for (Block& b : blocks)
-      for (auto it = b.open.begin(); it != b.open.end(); ++it) {
-        if (it->second < bytes) continue;
-        const u32 at = it->first, left = it->second - bytes;
-        b.open.erase(it);
-        if (left) b.open[at + bytes] = left;
-        *offset = (b.offset + at) | 0x80000000U;
-        return b.base + at;
+      if (u8* p = takeFrom(b, bytes)) {
+        *offset = (b.offset + static_cast<u32>(p - b.base)) | 0x80000000U;
+        return p;
       }
-    const u32 size = bytes > kBlock ? (bytes + kMegabyte - 1) & ~(kMegabyte - 1) : kBlock;
+    u32 size = bytes > kBlock ? (bytes + kMegabyte - 1) & ~(kMegabyte - 1) : kBlock;
     if (blockBytes + size > TYRA_PS3_SHARED_MB * kMegabyte) return nullptr;
     void* base = memalign(kMegabyte, size);
+    // Nearly full, there may still be half a block in a row.
+    if (!base && size == kBlock && bytes <= kMegabyte) size = kMegabyte, base = memalign(kMegabyte, size);
     u32 io = 0;
     if (!base) return nullptr;
     if (gcmMapMainMemory(base, size, &io) != 0) {
@@ -528,7 +583,7 @@ void* room(u32 bytes, u32* offset, bool main) {
   bytes = (bytes + 127) & ~127U;
   void* p = main ? fromMain(bytes, offset) : nullptr;
   if (!p) {
-    p = rsxMemalign(128, bytes);
+    p = takeCard(bytes);
     if (p) rsxAddressToOffset(p, offset), usedCard += bytes;
     else if (!main) p = fromMain(bytes, offset);
   }
@@ -547,7 +602,7 @@ static void giveBack() {
     for (const Block& c : blocks)
       if (&c != &b)
         for (const auto& [at, bytes] : c.open) other += bytes;
-    if (other < kBlock || gcmUnmapEaIoAddress(b.base) != 0) continue;
+    if (other < kBlock / 4 || gcmUnmapEaIoAddress(b.base) != 0) continue;
     std::free(b.base), blockBytes -= b.size;
     blocks.erase(blocks.begin() + static_cast<std::ptrdiff_t>(k));
     return;
@@ -555,27 +610,48 @@ static void giveBack() {
 }
 void freeRoom(void* p) {
   const auto it = given.find(p);
-  if (it == given.end()) return;
+  if (it == given.end()) return freeCardRoom(p);
   const u32 bytes = it->second;
   given.erase(it);
   if (!inMain(p)) {
     usedCard -= bytes;
-    rsxFree(p);
+    putBackCard(p, bytes);
     return;
   }
   usedMain -= bytes;
   for (Block& b : blocks) {
     if (p < b.base || p >= b.base + b.size) continue;
-    auto at = b.open.emplace(static_cast<u32>(static_cast<u8*>(p) - b.base), bytes).first;
-    const auto next = std::next(at);
-    if (next != b.open.end() && at->first + at->second == next->first) at->second += next->second, b.open.erase(next);
-    if (at != b.open.begin()) {
-      const auto before = std::prev(at);
-      if (before->first + before->second == at->first) before->second += at->second, b.open.erase(at);
-    }
+    putBack(b, p, bytes);
     giveBack();
     return;
   }
+}
+void* betterRoom(const void* p, u32* offset, bool stays) {
+  const auto it = given.find(const_cast<void*>(p));
+  if (it == given.end() || !inMain(p)) return nullptr;
+  const u32 bytes = it->second;
+  void* to = nullptr;
+  if (!stays) {
+    // Some stays free there for what comes next: a jump brings a lot at once.
+    constexpr u32 kSpare = 4 * kMegabyte;
+    u8* spare = takeCard(kSpare);
+    if (!spare) return nullptr;
+    to = takeCard(bytes);
+    putBackCard(spare, kSpare);
+    if (!to) return nullptr;
+    rsxAddressToOffset(to, offset), usedCard += bytes;
+  } else {
+    for (Block& b : blocks) {
+      if (p >= b.base && p < b.base + b.size) return nullptr;
+      if (!(to = takeFrom(b, bytes))) continue;
+      *offset = (b.offset + static_cast<u32>(static_cast<u8*>(to) - b.base)) | 0x80000000U, usedMain += bytes;
+      break;
+    }
+    if (!to) return nullptr;
+  }
+  std::memcpy(to, p, bytes);
+  given[to] = bytes;
+  return to;
 }
 u32 roomBytes(const void* p) {
   const auto it = given.find(const_cast<void*>(p));
@@ -593,7 +669,7 @@ void Program::load(const u8* vpo, const u8* fpo) {
   rsxVertexProgramGetUCode(vp, &vpCode, &size);
   void* code = nullptr;
   rsxFragmentProgramGetUCode(fp, &code, &size);
-  void* placed = rsxMemalign(64, size);
+  void* placed = cardRoom(size);
   std::memcpy(placed, code, size);
   rsxAddressToOffset(placed, &fpOffset);
 }

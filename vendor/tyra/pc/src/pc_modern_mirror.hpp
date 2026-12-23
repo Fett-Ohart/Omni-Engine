@@ -144,10 +144,14 @@ Sides sidesOf(const MirrorView& v) {
 void coverSeen(float* rect, const M4& vp, const Eye& seen, const Instance& at, V3 middle, V3 half) {
   Mesh piece;
   piece.centre = middle, piece.half = half, piece.radius = std::sqrt(dot(half, half));
-  if (!inside(seen.sides, piece, at) || (seen.hidden && behind(*seen.hidden, at, piece, 0))) return;
+  if (!inside(seen.sides, piece, at)) return;
+  float grown[4] = {rect[0], rect[1], rect[2], rect[3]};
+  coverSheet(grown, vp, piece, at);
+  if (std::equal(grown, grown + 4, rect)) return;  // it lies in what is known to be seen
+  if (seen.hidden && behind(*seen.hidden, at, piece, 0)) return;
   const V3 from = sub(placed(at.rows, middle), seen.at);
   const float wide = std::max(half.x, half.z);
-  if (!seen.hidden || wide < 0.6F || wide < 0.03F * std::sqrt(dot(from, from))) return coverSheet(rect, vp, piece, at);
+  if (!seen.hidden || wide < 0.6F || wide < 0.03F * std::sqrt(dot(from, from))) return void(std::copy(grown, grown + 4, rect));
   for (int k = 0; k < 4; k++)
     coverSeen(rect, vp, seen, at, {middle.x + (k & 1 ? 0.5F : -0.5F) * half.x, middle.y, middle.z + (k & 2 ? 0.5F : -0.5F) * half.z}, {half.x / 2, half.y, half.z / 2});
 }
@@ -172,7 +176,7 @@ void chooseMirrors(const Scene& sc, const M4& viewProj, const Eye& seen) {
       if (!inside(seen.sides, m, at) || (seen.hidden && behind(*seen.hidden, at, m, 0))) continue;
       const V3 centre = placed(at.rows, m.centre);
       if (q.material == Material::Water) {
-        if (q.surface >= 0 && paints[static_cast<size_t>(q.surface)].s.basin != Surface::Basin::None) continue;  // a tub has no picture of its own
+        if (inTub(q.surface)) continue;  // a tub has no picture of its own
         if (q.mesh == seaMesh[1] && q.mesh >= 0) continue;  // from far inland the sky's colours do
         if (m.radius < 2 || (m.parts.empty() && m.half.y >= 0.01F)) continue;  // the shade of a fish is no water
         const auto at_ = [&](float high) -> MirrorView* {

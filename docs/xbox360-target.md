@@ -23,15 +23,17 @@ because the test machine has no graphics card, so its speed says nothing.
 | Editor-made games: conversations, weapons-arena, showcase, particle-lab, two-players, mirror-room, night-walk, vehicle-playground | yes | conversations is within 0.1 of 255 of the PC's picture on average; the others were only looked at |
 | Textures, vertex lights, baked light, additive glow, text, menus, water, skeletal animation | yes | |
 | Bloom (showcase) | yes | the PC's list of effects, `pc_postfx.hpp`; the others are written, not tried |
-| Controller: left and right stick, buttons | yes | the emulator's keyboard controller; rumble is written, not tried |
+| Controller: left and right stick, buttons | yes | the emulator's keyboard controller; rumble is written, also for a Modern game, not tried |
 | Sound effects | yes | the recorded sound matches the game's own files; music not tried |
+| A Modern game's own mixer ([modern-sound.md](modern-sound.md)) | its checks pass | `omni-360-test-sound`; its sounds are mixed on top of the engine's own and stay packed in memory until they are heard, as on PS3 |
 | Saves | saved, restarted, loaded | in a package on the hard disk; the texts still say memory card buttons |
 | Split screen | yes | played with one controller |
 | Mirrors | yes | mirror-room; render targets |
 | Stencil shadows, two controllers | not tried | written |
 | The Modern look: sun and shadows, land, grass, trees, lamps, stars, snow, wet ground, dark places, mirroring water | yes | `omni-360-wander`, beside the PC's pictures of the same places; see [The Modern look](#the-modern-look) |
 | The Modern look: people, mirrors, crowds, text | yes | in a game kept elsewhere, beside the PC's pictures |
-| The Modern look: open sea, fur, mud, rings on water, skies of another world | not tried | written; they come with the PS3's code |
+| The Modern look: open sea, storm, fur, fog in banks, skies of another world | yes | in a game kept elsewhere, 22 places, ten of them beside the PC's pictures |
+| The Modern look: mud | not tried | written; it comes with the PS3's code |
 
 ### What is missing
 
@@ -41,6 +43,10 @@ because the test machine has no graphics card, so its speed says nothing.
   shiny things (`Scene::around`) are not drawn. Each draws into a part of a large
   picture, and here a picture is copied out whole. Far shapes change at once
   instead of softly (`Scene::fade`).
+- Far shapes are best made on the PC: run the game there with
+  `TYRA_PC_SIMPLER=<folder>` and put that folder as `simpler/` beside the program,
+  as on [PS3](ps3-target.md). A shape without a file is worked out on the console,
+  which takes seconds in a large game.
 - The time the graphics chip takes is not measured, so a game can't lower its
   picture size by it.
 - Install to the hard drive.
@@ -97,7 +103,7 @@ calls the same seam (`platform/pc.hpp`).
 | `vendor/tyra/xbox360/CMakeLists.txt`, `engine.cmake` | The samples and the engine (`tyra_xbox360`). `x360_program()` turns a program into a folder with its `default.xex`. |
 | `src/x360_gpu.*` | The graphics chip in a few calls, on xsdk's `gpu.h`. Knows nothing of the engine. |
 | `src/x360_platform.cpp` | The seam's hooks, step by step as `pc_platform.cpp` does them. |
-| `src/x360_pad.cpp`, `x360_sound.*`, `x360_save.cpp`, `x360_system.cpp` | Controllers, the sound port, saved games, clock and memory. |
+| `src/x360_pad.cpp`, `x360_sound.*`, `x360_modern_speaker.cpp`, `x360_save.cpp`, `x360_system.cpp` | Controllers, the sound port, saved games, clock and memory. |
 | `src/x360_modern_chip.cpp`, `x360_modern_programs.*`, `modern/` | The Modern look's side of the chip, below. |
 | `shaders/` | GLSL, compiled at build time by xsdk's `xost`. |
 | `shim/` | What a 32-bit PowerPC compiler lacks for the engine's headers: a 128-bit number and a few names. |
@@ -127,6 +133,10 @@ calls the same seam (`platform/pc.hpp`).
   compiles with `-mpowerpc-gpopt -fno-math-errno`, and `x360_math.cpp` has
   `sqrt`, `floor`, `ceil` and `hypot` again for this one. `hypot` is meant for
   the lengths of a world: it does not guard against squares too large to hold.
+  `sinf`, `cosf`, `powf`, `expf`, `logf`, `fmodf` and `remainderf` are there too:
+  the kit's take several single numbers for each step where one double does, and a
+  sine of a number over 200 took hundreds of steps. `omni-360-test-math` checks
+  them against the C library's double ones.
 
 ## The Modern look
 
@@ -173,8 +183,14 @@ What is different from the PS3:
 - **What shines hides a little more of what is behind it** (`hidesMore()` in
   `ps3_modern.cgh`): light is stored squeezed, and squeezed light doesn't add up.
   Without it a flame before bright grass was a yellow blaze.
+- **A program has 256 constants, and each number written in its text takes one.**
+  Bodies with joints and lamps come close: `ps3_m_fur.vcg` uses all of them, and
+  "does not fit in 8 unsigned bits" from the shader compiler means too many. Use
+  a number twice, or send four of them as one constant (`ps3_modern_banks.cgh`).
 - **Rings on water move there too**, while the main one draws. The picture shows
   the rings of the one before it (`ps3_modern_rings.hpp`).
+- **The open sea's corners are lifted there too**, in eight shares, while the main
+  one takes shares as well (`seaShare()` in `ps3_modern_sea.hpp`).
 - **A game can hand over work of its own**: `TyraPs3::Spu::call(batch, what, with)`
   from `ps3_spu.hpp`, then `wait(batch)`, which helps while it waits. The work
   must not draw, and asking for memory in it makes the processors wait for each

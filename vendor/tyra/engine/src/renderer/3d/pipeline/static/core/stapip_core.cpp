@@ -35,6 +35,7 @@
 #include "renderer/3d/pipeline/static/core/stapip_stamp_verify.hpp"  // Modified by TyraX
 #include <malloc.h>  // Modified by TyraX: memalign (crossing records)
 #include "renderer/3d/pipeline/static/core/stapip_crossing.hpp"  // Modified by TyraX
+#include "renderer/3d/pipeline/static/core/stapip_look.hpp"  // Modified by TyraX
 
 // #define TYRA_RENDERER_VERBOSE_LOG 1
 
@@ -1565,6 +1566,7 @@ void StaPipCore::pcRender(StaPipBag* bag, StaPipLightReception reception) {
       ++extras;
     }
   }
+  const StaPipLook look(rendererCore, qbufferRenderer, bag);
   Platform::Pc::drawStaticBag(rendererCore, bag, lights, count);
 }
 #endif

@@ -678,6 +678,15 @@ A C++ body has no such list — that is the whole point of writing one. Both can
 be present in the same kernel description, in which case the stages run first
 and the body sees what they left in the element.
 
+### More than one batch
+
+`run()` takes at most `maxElements()`. `runAll()` takes any number and goes
+through them batch by batch; it too waits until all are done.
+
+```cpp
+ranges.runAll(from, to, 2048);
+```
+
 ### Where the files land
 
 The game build compiles and runs `src/vu0/*.cpp` (natively, or in the container
@@ -696,6 +705,37 @@ swept by the editor when it stops being generated. Two owners writing under one
 prefix into one directory is how one of them ends up deleting the other's work.
 Kernels join the generator's own emitted-file ledger instead, so a deleted
 `src/vu0/*.cpp` takes its microprogram with it.
+
+## On other systems
+
+A PC, an Xbox, an Xbox 360 and a PS3 have no VU0 or VU1, and a project's
+programs for them run there all the same. The generator writes each one twice:
+as a microprogram, and as a C++ function with one line for each instruction,
+behind `#if defined(TYRA_PC)` in the same generated file. The pieces those lines
+are made of are in `vendor/tyra/engine/inc/platform/vu0_elsewhere.hpp`. Digits
+are cut off instead of rounded there, as the VU does it, and dividing by nothing
+gives the largest number.
+
+- **A kernel** is the same class with the same `run()` and `runAll()`.
+- **A script or a stage list** runs over a mesh's corners before the graphics
+  card draws it (`StaPipLook`, `stapip_look.cpp`). The scripts are turned on and
+  off as on the PS2, and `c.params`, `c.time`, `c.normal` and all five slots hold
+  what they hold there.
+
+**On a PS3 the SPUs do it.** *Build for PS3* compiles the same C++ files for them
+too, and more than 256 quadwords at once (a corner is four of them) are shared
+among them; fewer are quicker where the game stands. `TYRA_PS3_SPUS=0`
+in `environment.txt` leaves everything to the main processor, to compare.
+
+What is different:
+
+- A script of the Colour slot sees the lights a mesh brings along, but not yet
+  the dynamic lights (spot and point): the graphics card adds them after it.
+- What a script does to the depth (`z`) in the clip-space and NDC slots moves
+  the corner in the mesh's own space instead, so it can shift it sideways too.
+- A program that reads the MAC or STATUS flags has no twin: a kernel then stops
+  the build with a message, a script does nothing there.
+- The micro memory's limits don't apply, but the PS2's build still checks them.
 
 ---
 

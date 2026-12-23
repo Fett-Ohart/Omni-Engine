@@ -1,0 +1,59 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): water in a tub, a basin or a pool
+// (Surface::basin), after basin() in vendor/tyra/pc/shaders/modern_mesh.glsl. Its noise
+// comes from the picture of the clouds' patches: red: four layers of it, green: one.
+#include "ps3_modern.cgh"
+#include "ps3_modern_special.cgh"
+uniform float4 uPool;      // how high its waves go, how fast it runs, how clear it is, how far lamps shine outside the dark
+uniform float4 uPoolKind;  // 1 = the one it is: river, bubbling, glowing
+float four(sampler2D p, float2 at) { return tex2D(p, at * 0.015625).x; }
+float one(sampler2D p, float2 at) { return tex2D(p, at * 0.015625).y; }
+float dice(float2 cell) { return frac(sin(dot(cell, float2(12.9898, 78.233))) * 437.585453); }
+// How high it stands, in metres that go with uv.
+float highAt(sampler2D p, float2 q, float run) {
+  float river = four(p, float2(q.x * 5.5, (q.y - run) * 2.6) + 3.0) + 0.45 * four(p, float2(q.x * 13.0, (q.y - run * 1.5) * 6.0) + 9.0);
+  float2 along = run * float2(0.35, 0.22);
+  float still = 0.34 * (four(p, q * 3.2 + along) + 0.5 * four(p, q * 7.5 - along * 1.4));
+  still += uPoolKind.y * (0.9 * four(p, q * 9.0 + float2(0.0, run * 1.8)) + 0.4 * one(p, q * 26.0 - float2(run * 3.0, 0.0)));
+  return lerp(still, river, uPoolKind.x);
+}
+// Bubbles come up, grow, and burst.
+float bubbles(float2 g, float t) {
+  float2 cell = floor(g);
+  float chance = dice(cell + 11.0), life = frac(t * (0.5 + 0.7 * chance) * max(uPool.y, 0.05) + chance * 7.0);
+  float2 mid = 0.3 + 0.4 * float2(dice(cell + 3.7), dice(cell + 27.1));
+  float r = length(g - cell - mid), size = 0.27 * sqrt(life);
+  return step(0.35, dice(cell + 51.0)) * smoothstep(1.0, 0.93, life) * (0.80 * smoothstep(0.05, 0.0, abs(r - size)) + 0.22 * step(r, size));
+}
+void main(FROM_VERTEX, uniform sampler2D uRingSheet : TEXUNIT0, uniform float4 uRings, uniform sampler2D uShadow : TEXUNIT1,
+          uniform sampler2D uPatches : TEXUNIT2, out float4 o : COLOR) {
+  float day = daylight(world.xyz), open = 0.03 + 0.97 * day;
+  float t = uTop.w, run = t * 0.42 * uPool.y, e = 0.02;
+  float2 q = uv;
+  float h = highAt(uPatches, q, run);
+  float2 slope = float2(highAt(uPatches, q + float2(e, 0.0), run) - h, highAt(uPatches, q + float2(0.0, e), run) - h) / e;
+  slope *= 0.075 * uPool.x / (1.0 + world.w * 0.05);
+  float3 v = (uEye.xyz - world.xyz) / world.w, n = normalize(normal);
+  n *= dot(n, v) < 0.0 ? -1.0 : 1.0;
+  float3 across = normalize(abs(n.y) > 0.99 ? float3(0.0, -0.001, 1.0) : float3(n.z, 0.0, -n.x)), down = cross(n, across);
+  float2 rings = (tex2D(uRingSheet, world.xz * uRings.x + uRings.yz).xy - 0.50196) * uRings.w;
+  n = normalize(n - across * slope.x - down * slope.y - float3(rings.x, 0.0, rings.y));
+  // Deeper in the troughs, and light comes through the crests.
+  float rests = 0.25 + 0.47 * uPoolKind.x + 0.70 * uPoolKind.y;
+  float lift = clamp((h - rests) * (1.1 + 0.4 * uPoolKind.x) * min(uPool.x, 1.5), -0.5, 0.7);
+  float3 own = tint.xyz, body = own * (1.0 + 0.75 * lift) + 0.02 * max(lift, 0.0);
+  // Threads of foam that are drawn out along a river, bubbles in what boils.
+  float thread = 1.0 - abs(four(uPatches, float2(q.x * 7.0 + 0.8 * h, (q.y - run) * 2.2)) * 2.0 - 0.95);
+  float foam = uPoolKind.x * smoothstep(0.90, 0.99, thread) * smoothstep(0.55, 0.95, h) * 0.55 * min(uPool.x, 1.6);
+  foam = max(foam, uPoolKind.y * max(bubbles(q * 9.0, t), bubbles(q * 17.0 + 5.3, t)));
+  float shadow = sunlight(uShadow, uPatches, near, drift, world.w) * open;
+  float3 c = shade(lerp(body, float3(0.86, 0.92, 0.93), foam), n, v, shadow, 0.0, 0.0, lamps * lerp(1.0, uPool.w, day), open);
+  float3 r = reflect(-v, n);
+  float f = 0.03 + 0.97 * pow(1.0 - saturate(dot(n, v)), 5.0);
+  c = lerp(c, skyAt(float3(r.x, abs(r.y), r.z)) * lerp(0.12, 1.0, day), f * 0.6 * (1.0 - foam));
+  c += uSunColor.xyz * (pow(max(dot(r, uSun.xyz), 0.0), 350.0) * 3.0 * shadow * (1.0 - foam));
+  // Shines from below, in clouds and threads that drift.
+  float2 under = q * 3.0 + n.xz * 0.8, slow = t * float2(0.10, 0.16) * uPool.y;
+  float wide = four(uPatches, under * 0.9 + slow), threads = 1.0 - abs(four(uPatches, under * 2.1 - slow + wide * 2.0) * 2.0 - 0.95);
+  c += own * (uPoolKind.z * (0.35 + 1.5 * smoothstep(0.35, 0.75, wide) + 1.9 * smoothstep(0.80, 0.98, threads)) * lerp(1.5, 1.0, uSun.w));
+  o = float4(kept(c * air.w + air.xyz), clamp(lerp(0.98, 0.25, uPool.z) + 0.5 * f + foam, 0.0, 0.98) * tint.w);
+}

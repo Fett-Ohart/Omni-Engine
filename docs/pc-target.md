@@ -202,7 +202,8 @@ validation layers.
   the land's rivers. `flow` and `waves` are 1 as is usual for the kind, `clear`
   is how much one sees through it. The mesh: u, v in metres, v the way it runs;
   white vertex colours, alpha lets it fade. It casts no good shadow, so leave
-  that off. The consoles' Modern renderers draw it as plain water for now.
+  that off. PS3 and Xbox 360 draw it with a program of their own
+  (`vendor/tyra/ps3/shaders/ps3_m_basin.fcg`); change the look in both places.
 - **Running water.** `Material::Stream` is a sheet of water that goes somewhere:
   a brook, rapids, a waterfall. The game makes the mesh; u = metres across, v =
   seconds since the water set out, so where it runs faster its pattern is drawn

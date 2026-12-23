@@ -14,7 +14,7 @@ void main(FROM_VERTEX, uniform sampler2D uShadow : TEXUNIT1, uniform sampler2D u
   strands = lerp(strands, 0.5 + (strands - 0.5) * 1.9 + bunch * 0.42, wild);
   float bx = tex2D(uPatches, (along + float2(0.06 * lerp(3.0, 5.5, wild), 0.0)) * 0.015625).x - thin;
   float bz = tex2D(uPatches, (along + float2(0.0, 0.138)) * 0.015625).x - thin;
-  float3 v = (uEye.xyz - world.xyz) / world.w, n = normalize(normal);
+  float3 v = normalize(uEye.xyz - world.xyz), n = normalize(normal);
   n *= dot(n, v) < 0.0 ? -1.0 : 1.0;
   float3 across = normalize(float3(n.z + 0.001, 0.0, -n.x)), down = cross(n, across);
   n = normalize(n - (across * bx + down * bz) * lerp(1.6, 3.2, wild));
