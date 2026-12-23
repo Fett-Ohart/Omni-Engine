@@ -172,6 +172,13 @@ struct Draw {
   int dirty = 0;
   bool shadow = true;
   float wind = 0.0F;
+  /** Material::Fur: the air going past this body as hair feels it, x, y, z, in
+   * the units of Scene::wind (1 = a fresh breeze, 7 metres a second): the wind
+   * there less how fast they go themselves. Long hair gives more, wet hair
+   * hardly. airWaves = how far the waves in it have run, 0 to 2 pi. Without
+   * `aired` it is the scene's wind. */
+  bool aired = false;
+  float air[3] = {0, 0, 0}, airWaves = 0.0F;
   // Simpler stand-ins from these distances on (metres, 0 = none), and the
   // distance past which nothing is drawn, for a thing of size 1: twice the
   // size counts from twice as far. Both come in gradually, over the last fifth
