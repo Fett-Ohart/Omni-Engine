@@ -325,7 +325,7 @@ validation layers.
   large the picture is there (red, metres to one width / 4). Give it a simpler
   mesh than the body and a `Draw::gone` of some 9 m, and `Draw::lod` for further
   off, since every layer has all its triangles. `Scene::hairs` limits what many
-  furry folk close by may cost together; `Draw::dear` spares the one looked at.
+  furry folk close by may cost together; `Draw::dear` gives the one looked at a share of their own, so a crowd never thins them.
   `TYRA_PC_WHOLE_HAIR=1` draws all layers, to compare. It throws no shadow, isn't
   shown in mirrors, lies flat when wet and is followed by `Scene::steady`. Seen
   in software drawing only, not timed on a card.
