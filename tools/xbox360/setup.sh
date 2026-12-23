@@ -54,7 +54,10 @@ git -C "$ROOT/xsdk" submodule update --init --depth 1 xenos-toolchain
 #   its result in x alone, though lerp(a, b, pow(x, y)) reads y and z too; and
 #   length(), distance(), normalize(), reflect() and refract() of a float2 added
 #   up all four lanes, whatever the other two held.
-for p in xsdk-show-in-xenia xsdk-shader-lanes; do
+# xsdk-once-by-itself: pthread_once() held one lock for the whole program while
+#   the routine ran. std::async runs its function in one, so a worker waiting
+#   for the game kept everybody else out of std::call_once, for good.
+for p in xsdk-show-in-xenia xsdk-shader-lanes xsdk-once-by-itself; do
   if git -C "$ROOT/xsdk" apply --check "$HERE/$p.patch" 2>/dev/null; then
     git -C "$ROOT/xsdk" apply "$HERE/$p.patch"
   fi

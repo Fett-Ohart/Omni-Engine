@@ -1,0 +1,40 @@
+diff --git a/src/pthread.c b/src/pthread.c
+index 572f6b2..21a995e 100644
+--- a/src/pthread.c
++++ b/src/pthread.c
+@@ -22,6 +22,7 @@ enum {
+ 	THREAD_DETACHED = 1,
+ 	THREAD_ENDED = 2,
+ 	ONCE_DONE = 1,
++	ONCE_RUNNING = 2,
+ 	// glibc's PTHREAD_STACK_MIN; newlib defines one only for Xilinx's kernel.
+ 	STACK_MIN_BYTES = 16 * 1024,
+ };
+@@ -404,12 +405,22 @@ int pthread_once(pthread_once_t *once, void (*routine)(void))
+ {
+ 	if (__atomic_load_n(&once->init_executed, __ATOMIC_ACQUIRE) == ONCE_DONE)
+ 		return 0;
+-	RtlEnterCriticalSection(&once_lock);
+-	if (once->init_executed != ONCE_DONE) {
+-		routine();
+-		__atomic_store_n(&once->init_executed, ONCE_DONE, __ATOMIC_RELEASE);
++	// The lock covers the state alone. A routine may run as long as its thread does (std::async runs its whole function in
++	// one), and may itself wait for a thread that needs another control.
++	while (true) {
++		RtlEnterCriticalSection(&once_lock);
++		const int state = once->init_executed;
++		if (state != ONCE_DONE && state != ONCE_RUNNING)
++			once->init_executed = ONCE_RUNNING;
++		RtlLeaveCriticalSection(&once_lock);
++		if (state == ONCE_DONE)
++			return 0;
++		if (state != ONCE_RUNNING)
++			break;
++		(void)KeDelayExecutionThread(USER_MODE, 0, &POLL_INTERVAL);
+ 	}
+-	RtlLeaveCriticalSection(&once_lock);
++	routine();
++	__atomic_store_n(&once->init_executed, ONCE_DONE, __ATOMIC_RELEASE);
+ 	return 0;
+ }
+ 

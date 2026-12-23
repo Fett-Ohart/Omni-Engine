@@ -159,6 +159,13 @@ runs each function we may use, with one to four numbers, on xsdk's simulator and
 compares it with the right answer. `fmod` of a negative number is wrong in
 glslang itself; none of our programs use it.
 
+**A game that loads and then waits for good** was a fault in xsdk's threads:
+`pthread_once` held one lock for the whole program while its routine ran, and
+`std::async` runs its whole function in one. `setup.sh` applies the fix
+(`xsdk-once-by-itself.patch`). To find such a wait, build with GCC's
+`-finstrument-functions` and let another thread print the functions the main one
+is in: addresses read from the stack are mostly leftovers.
+
 ## Licences
 
 xsdk is MIT and carries parts of libxenon and Xenia (BSD), which ask that their
