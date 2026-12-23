@@ -45,7 +45,7 @@ layout(set = SCENE_SET, binding = 0, std140) uniform SceneBlock {
                    // 0..1, or -1 while drawing that picture
   vec4 paint;      // of the sky: clouds in heaps, in streaks, a rainbow, northern lights
   vec4 waterAt;    // how high the water of each of the pictures in mirrorSize stands
-  vec4 hulls;      // x = boats in use
+  vec4 hulls;      // x = boats in use; y = how muddy the ground is, z = how parched, 0..1 each
   vec4 hull[32];   // eight to a boat: three rows from the world to its own place; stern, bow,
                    // its widest, ribs a metre; how wide at eight ribs, and how high its rim is there
 } s;
@@ -148,8 +148,14 @@ vec3 grassTint(vec2 xz) {
   k = mix(k, 0.30 + 0.28 * smoothstep(0.40, 0.42, k) + 0.28 * smoothstep(0.56, 0.58, k), drawn());
   vec3 c = mix(kGrassDeep, kGrassBright, k);
   c *= mix(vec3(1.0), kSpringGrass, s.season.x);
-  c = mix(c, kStraw * (0.75 + 0.55 * k), max(s.season.y * 0.70, s.season.z * 0.62));
+  c = mix(c, kStraw * (0.75 + 0.55 * k), max(max(s.season.y * 0.70, s.season.z * 0.62), s.hulls.z * 0.42 * smoothstep(0.25, 0.75, mid + big * 0.4)));
   return c;
+}
+// Where a soaked field gives way under whoever walks there, 0..1: beside paths
+// first, and in patches. Only to be asked while there is mud.
+float mired(vec2 xz, float path) {
+  float low = fbm(xz * 0.085 + 41.0);
+  return s.hulls.y * smoothstep(0.66 - 0.10 * s.hulls.y, 0.74, low + 0.30 * smoothstep(0.02, 0.45, path));
 }
 // Out in the open, not under one of the roofs.
 bool outside(vec3 w) {
