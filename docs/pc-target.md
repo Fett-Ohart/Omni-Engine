@@ -329,8 +329,7 @@ validation layers.
   `TYRA_PC_WHOLE_HAIR=1` draws all layers, to compare. It is
   drawn in two goes: first which layer is seen where, then only that is coloured
   (1.7 to 3.2 ms less close by, RX 6800 at 4K); `TYRA_PC_HAIR_ONCE=1` goes back. It throws no shadow, isn't
-  shown in mirrors, lies flat when wet and is followed by `Scene::steady`. Seen
-  in software drawing only, not timed on a card.
+  shown in mirrors, lies flat when wet and is followed by `Scene::steady`.
   With `Surface::fine`, on this surface and on the skin's, the hairs are thin
   and close together (2.3 mm apart) and end in points, for bodies whose coat
   should look real and not painted. Long ones gather in tufts, and those that
