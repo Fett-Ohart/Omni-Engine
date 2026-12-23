@@ -345,6 +345,7 @@ struct Scene {
    * only so many get a picture of their own (0..3, the largest on the screen
    * first); the rest show the sky's colours. */
   int mirrors = 3;
+  bool throughShadows = true;  // sun shadows in what a doorway shows (Draw::through)
   /** Size of the water's picture beside the 3D's, 0 = off. Mirrors, which are
    * seen sharply and fill less of the screen, get twice as much, up to 1. */
   float reflections = 0.5F;

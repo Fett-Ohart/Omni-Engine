@@ -71,12 +71,12 @@ layout(constant_id = 0) const bool kMirrored = false;
 // its own leaves out what the others need, and that is most of the shader.
 layout(constant_id = 1) const int kMaterial = -1;
 // What is known to be missing, so that no dot has to ask (trimmed() in
-// pc_modern_vk.cpp): 1 = mud, dust and wet, 2 = seasons, 4 = Scene::natural
+// pc_modern_vk.cpp): 1 = mud and wet, 64 = dust, 2 = seasons, 4 = Scene::natural
 // and airy, 8 = dirt on this body, photographs on this thing, 16 = thin hair;
 // 32 = there is thin hair, for certain.
 layout(constant_id = 2) const int kLeft = 0;
 #define MUDDY ((kLeft & 1) != 0 ? 0.0 : s.hulls.y)
-#define PARCHED ((kLeft & 1) != 0 ? 0.0 : s.hulls.z)
+#define PARCHED ((kLeft & 64) != 0 ? 0.0 : s.hulls.z)
 #define WET ((kLeft & 1) != 0 ? 0.0 : s.darkMore.z)
 #define SEASON ((kLeft & 2) != 0 ? vec4(0.0) : s.season)
 #define NATURAL ((kLeft & 4) != 0 ? vec4(0.0, s.natural.yzw) : s.natural)

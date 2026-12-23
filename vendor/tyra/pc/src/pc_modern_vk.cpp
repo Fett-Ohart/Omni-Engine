@@ -1081,8 +1081,13 @@ int samplesFor(int asked) {
 Recipe recipes[kMaterials];
 struct Trimmed {
   VkPipeline used = VK_NULL_HANDLE;
+  bool waits = false;  // for its turn to be built
+  Recipe recipe{};
   std::future<VkPipeline> next{};
 };
+// Weather and seasons fade out and never quite arrive at 0: too little to be
+// seen is none, or the whole shaders would stay on for it.
+float some(float v) { return v < 0.004F ? 0.0F : std::min(v, 1.0F); }
 std::map<int, Trimmed> trims;  // by what is left out, material and which eye
 int leftNow = 0;               // the scene's part of kLeft
 // Everything whose edges are smoothed, and the same again for another number
@@ -1352,14 +1357,22 @@ bool changeEdges(int asked) {
 }
 
 bool trimming() {
-  return std::any_of(trims.begin(), trims.end(), [](const auto& t) { return t.second.next.valid(); });
+  return std::any_of(trims.begin(), trims.end(), [](const auto& t) { return t.second.waits || t.second.next.valid(); });
 }
 // Once a picture: those that are done are used from now on.
 void trimsDone() {
-  bool some = false;
+  // New weather wants many at once. A few at a time leave the game its cores.
+  static const int most = std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 4, 1, 4);
+  bool done = false;
+  int busy = 0;
+  for (auto& [key, t] : trims) {
+    if (!t.next.valid()) continue;
+    if (t.next.wait_for(std::chrono::seconds(0)) == std::future_status::ready) t.used = t.next.get(), done = true;
+    else busy++;
+  }
   for (auto& [key, t] : trims)
-    if (t.next.valid() && t.next.wait_for(std::chrono::seconds(0)) == std::future_status::ready) t.used = t.next.get(), some = true;
-  if (some && !trimming()) shaderCache.keep();
+    if (t.waits && busy < most) t.waits = false, busy++, t.next = std::async(std::launch::async, [r = t.recipe] { return stepBack(true), build(r); });
+  if (done && !trimming()) shaderCache.keep();
 }
 VkPipeline meshPipe(int material, bool seen, int left) {
   const VkPipeline whole = (seen ? pMeshSeen : pMesh)[material];
@@ -1373,7 +1386,7 @@ VkPipeline meshPipe(int material, bool seen, int left) {
   r.left = left, r.mirrored = seen;
   r.samples = r.smooth() ? msaa : 1;
   Trimmed& t = trims[key];
-  t.next = std::async(std::launch::async, [r] { return stepBack(true), build(r); });
+  t.recipe = r, t.waits = true;
   if (r.smooth()) smoothed.push_back({&t.used, r});
   return whole;
 }
@@ -2021,8 +2034,10 @@ void drawList(VkCommandBuffer cmd, int slot, int cascade, bool water,
                  {look.bumps, look.brush, worn < 0 ? worn : d.material == Material::Land ? look.snowLine : look.moss, d.material == Material::Leaves ? (look.leaf >= 0 ? 1.0F : 0.0F) : d.material == Material::Land ? (look.photographed ? 1.0F : 0.0F) : look.glowing},
                  {look.tint[0], look.tint[1], look.tint[2], (look.normal >= 0 ? 1.0F : 0.0F) + (d.aside ? 2.0F : 0.0F) + (look.fine && d.skin >= 0 ? 4.0F : 0.0F)}};
     const bool fine = look.fine && d.skin >= 0;
+    // Dust lies on land alone, and nearly always in dry weather.
+    const bool grows = d.material == Material::Land || d.material == Material::Terrain;
     const bool spotless = worn >= 0 && !(d.material == Material::Leaves && look.leaf >= 0) && !(d.material == Material::Land && look.photographed);
-    const VkPipeline want = cascade >= 0 ? pShadow : meshPipe(static_cast<int>(d.material), eye.set != VK_NULL_HANDLE, leftNow | (spotless ? 8 : 0) | (d.material == Material::Fur && fine ? 32 : fine ? 0 : 16));
+    const VkPipeline want = cascade >= 0 ? pShadow : meshPipe(static_cast<int>(d.material), eye.set != VK_NULL_HANDLE, leftNow | (grows ? 0 : 64) | (spotless ? 8 : 0) | (d.material == Material::Fur && fine ? 32 : fine ? 0 : 16));
     if (d.material == Material::Fur) {
       furs.push_back({want, {sets[0], sets[1]}, p, n, 0});
       continue;
@@ -3062,11 +3077,10 @@ void render(const Scene& sc) {
     }
   }
   const float dusk = std::max(0.0F, 1.0F - now.day / 0.7F);
-  set4(b.darkMore, static_cast<float>(shut), dusk, std::clamp(sc.wet, 0.0F, 1.0F), 0.32F * blue * bold);
+  set4(b.darkMore, static_cast<float>(shut), dusk, some(sc.wet), 0.32F * blue * bold);
   const auto cel = [&](float own) { return std::clamp(own < 0 ? sc.cel : own, 0.0F, 1.0F); };
   set4(b.cel, cel(sc.cel), cel(sc.celPeople), cel(sc.celLand), cel(sc.celSky));
-  const auto part01 = [](float v) { return std::clamp(v, 0.0F, 1.0F); };
-  set4(b.season, part01(sc.spring), part01(sc.autumn), part01(sc.bare), part01(sc.snow));
+  set4(b.season, some(sc.spring), some(sc.autumn), some(sc.bare), some(sc.snow));
   if (sc.snow > 0 || sc.wet > 0 || sc.mud > 0) {
     std::vector<std::pair<float, size_t>> near;
     for (size_t k = 0; k + 5 < sc.roofs.size(); k += 6)
@@ -3132,20 +3146,21 @@ void render(const Scene& sc) {
     for (const Hull& h : sc.hulls) near.push_back({std::hypot(h.at.rows[3] - eye.x, h.at.rows[7] - eye.y, h.at.rows[11] - eye.z), &h});
     std::sort(near.begin(), near.end());
     const size_t many = std::min<size_t>(near.size(), 4);
-    set4(b.natural, std::clamp(sc.natural, 0.0F, 1.0F), sc.grassTone[0], sc.grassTone[1], sc.grassTone[2]);
+    set4(b.natural, some(sc.natural), sc.grassTone[0], sc.grassTone[1], sc.grassTone[2]);
     {
       const auto part = [](float v) { return std::clamp(v, 0.0F, 1.0F); };
       const float torn = part(sc.storm) * now.day, wide = std::hypot(sc.gap[0], sc.gap[1]);
-      set4(b.storm, part(sc.storm), part(sc.rain), part(sc.banks), part(sc.flash[3]));
+      set4(b.storm, some(sc.storm), some(sc.rain), some(sc.banks), part(sc.flash[3]));
       const V3 to = unit(wide > 0.01F ? V3{sc.gap[0] / wide, 0.24F, sc.gap[1] / wide} : V3{b.sunDir[0], 0.24F * std::max(0.1F, std::hypot(b.sunDir[0], b.sunDir[2])), b.sunDir[2]});
       set4(b.gap, to.x, to.y, to.z, torn);
       const V3 at = unit({sc.flash[0], sc.flash[1] + 1e-4F, sc.flash[2]});
       set4(b.flash, at.x, at.y, at.z, 0);
     }
-    set4(b.airy, sc.natural > 0 ? std::clamp(sc.airy, 0.0F, 5.0F) : 0, 0, 0, 0);
-    set4(b.hulls, static_cast<float>(many), std::clamp(sc.mud, 0.0F, 1.0F), std::clamp(sc.parched, 0.0F, 1.0F), 0);
+    set4(b.airy, some(sc.natural) > 0 ? std::clamp(sc.airy, 0.0F, 5.0F) : 0, 0, 0, 0);
+    set4(b.hulls, static_cast<float>(many), some(sc.mud), some(sc.parched), 0);
     trimsDone();
-    leftNow = (sc.mud <= 0 && sc.parched <= 0 && sc.wet <= 0 && sc.storm <= 0 && sc.rain <= 0 && sc.banks <= 0 ? 1 : 0) | (sc.spring <= 0 && sc.autumn <= 0 && sc.bare <= 0 && sc.snow <= 0 ? 2 : 0) | (sc.natural <= 0 ? 4 : 0);
+    const auto none = [](std::initializer_list<float> all) { return std::all_of(all.begin(), all.end(), [](float v) { return some(v) <= 0; }); };
+    leftNow = (none({sc.mud, sc.wet, sc.storm, sc.rain, sc.banks}) ? 1 : 0) | (none({sc.parched}) ? 64 : 0) | (none({sc.spring, sc.autumn, sc.bare, sc.snow}) ? 2 : 0) | (none({sc.natural}) ? 4 : 0);
     for (size_t k = 0; k < many; k++) {
       const Hull& h = *near[k].second;
       float(*to)[4] = b.hull + k * 8;
@@ -3155,7 +3170,7 @@ void render(const Scene& sc) {
       std::copy(h.wide, h.wide + 8, to[4]), std::copy(h.rim, h.rim + 8, to[6]);
     }
   }
-  const DoorShade beyond = shadeDoor(forward, sun, nearAt, tanY, aspect, sunMoved, every);
+  const DoorShade beyond = sc.throughShadows ? shadeDoor(forward, sun, nearAt, tanY, aspect, sunMoved, every) : DoorShade{};
   set4(b.mirrorMore, -1, std::clamp(sc.waves, 0.0F, 3.0F), static_cast<float>(mirrorMips - 1), std::clamp(std::hypot(sc.wind[0], sc.wind[1]) * 1.4F - 0.14F, 0.0F, 1.0F));
   for (size_t k = 0; k < mirrorViews.size(); k++) {
     SceneBlock m = b;
