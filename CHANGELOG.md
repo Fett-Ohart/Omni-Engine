@@ -15,6 +15,7 @@ under it as that release's notes, and the release's own page carries the date.
 - **No more line where shadows get coarser** in Modern games on PC: the shadow maps blend into one another.
 - **One wind for everything.** In a Modern game on PC fur lies over the way the wind blows, waves with the gusts one sees run over the grass, stays flat when it is wet, and streams when somebody runs (`Draw::air`; without it hair follows `Scene::wind`). Trees and plants bend with the same gusts, and a game can ask for them too (`pc_modern_gust.hpp`), for capes and flags of its own.
 - **No more coloured dots or dark bands at the edge** of a Modern game on PC that draws smaller and scales up. They came and went with whatever lay in the graphics memory beside the picture.
+- **Use what stands at your feet.** A third-person Player has a new switch, "Use from the body": USE then reaches what the avatar stands at and faces, however far back the camera hangs. Off by default, and a project without it generates the same code as before.
 - **Fur that gathers in tufts.** Fine hair (`Surface::fine`) in a Modern game on PC now clumps the longer it is, grey and brown hairs have a pale ring under a dark tip, and close by it is drawn in more layers, so its edge no longer looks dotted.
 
 ## 2.35.0

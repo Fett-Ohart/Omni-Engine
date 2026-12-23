@@ -725,6 +725,9 @@ struct SceneObject {
     float playerCamPitch = 55.0f;     // fixed styles: elevation above horizon, deg (10..85)
     float playerCamYaw = 45.0f;       // fixed styles: world heading the camera looks along, deg
     bool playerCamYawRotate = false;  // fixed styles: right stick still orbits the yaw
+    // What USE reaches is measured from the avatar and the way it faces rather
+    // than from the camera, which hangs meters behind it (docs/animated-models.md).
+    bool playerUseFromBody = false;
 
     // Camera-attached spot light carried by the player (used when type ==
     // Player). Additive cone + distance falloff computed per vertex on VU1, on
@@ -1897,6 +1900,7 @@ inline bool operator==(const SceneObject& a, const SceneObject& b) {
            a.playerCamPitch == b.playerCamPitch &&
            a.playerCamYaw == b.playerCamYaw &&
            a.playerCamYawRotate == b.playerCamYawRotate &&
+           a.playerUseFromBody == b.playerUseFromBody &&
            a.flashlightEnabled == b.flashlightEnabled &&
            eq3(a.flashlightColor, b.flashlightColor) &&
            a.flashlightRange == b.flashlightRange &&
