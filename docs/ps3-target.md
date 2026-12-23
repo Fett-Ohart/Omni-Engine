@@ -299,6 +299,11 @@ What is done another way than on the PC, because the graphics chip is of 2005:
   what is meant for main memory (the orders, which the main processor writes,
   and grass), moves to earlier blocks, so that the last ones empty and go back
   to the program.
+- The engine takes the chip's own memory whole and shares it out by itself
+  (`room()`, and `cardRoom()` for what the chip draws into, in `ps3_gpu.cpp`).
+  The kit's `rsxMemalign` keeps its list of what is free inside that memory,
+  which the main processor reads at some 16 MB a second on a console; an
+  emulator doesn't show it. After the first of them it has none left to give.
 - `Material::Haze`: the PC thinks up every dot of a soft card in every picture.
   Here the kinds are painted once into one sheet, puffs in eight versions,
   flames in eight steps and veils (`Card::Wisp`) in four, and the main processor

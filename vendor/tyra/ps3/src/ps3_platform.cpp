@@ -357,7 +357,7 @@ void beginTarget(Texture* target, unsigned int address,
     TyraPs3::freeTexture(t.image);
     const u32 pitch = static_cast<u32>(size) * 4;
     // Colour, then depth and stencil behind it, in one piece.
-    void* memory = rsxMemalign(128, pitch * size * 2);
+    void* memory = TyraPs3::cardRoom(pitch * size * 2);
     if (!memory) {
       std::printf("TyraX PS3: no memory for a %d render target\n", size);
       renderTargets.erase(address);
@@ -739,10 +739,10 @@ class PostDevice {
     if (p.memory && p.surface.width == w && p.surface.height == h) return true;
     if (p.memory) {
       TyraPs3::finish();
-      rsxFree(p.memory);
+      TyraPs3::freeCardRoom(p.memory);
     }
     const u32 pitch = (static_cast<u32>(w) * 4 + 63) & ~63U;
-    p.memory = rsxMemalign(128, pitch * h);
+    p.memory = TyraPs3::cardRoom(pitch * h);
     if (!p.memory) return false;
     u32 offset = 0;
     rsxAddressToOffset(p.memory, &offset);
