@@ -522,8 +522,11 @@ void freeMesh(int mesh);
  * or in a build without vendor/meshoptimizer. */
 int makeSimpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most = 0.05F);
 /** The work of makeSimpler() without its mesh, which may be done on any thread;
- * give what comes out to makeMesh(). False when little would be saved. */
-bool simplerShape(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, std::vector<Vertex>& outV, std::vector<uint32_t>& outI);
+ * give what comes out to makeMesh(). False when little would be saved. With
+ * `across` seams and hard edges may be crossed, as they always may with less
+ * than 0.15 of the triangles: things put together from boxes and boards are
+ * nothing but such edges, and hardly get simpler without it. */
+bool simplerShape(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, std::vector<Vertex>& outV, std::vector<uint32_t>& outI, bool across = false);
 /** Nothing waits for the card: the picture travels with the next render(). */
 int makeTexture(int w, int h, const unsigned char* rgba);
 /** A picture already packed into blocks of 4 x 4 dots, as .dds files hold it:

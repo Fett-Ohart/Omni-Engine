@@ -37,10 +37,11 @@ namespace Modern {
 // places out a hair differently, and round ones must not lie on the edge of two.
 // Now and then one does all the same: each file is there a second time under a
 // name without the places, and that one is tried next.
-inline std::string simplerFile(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, bool places = true) {
+inline std::string simplerFile(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, bool across, bool places = true) {
   uint32_t h = 2166136261U;
   const auto add = [&h](uint32_t k) { h = (h ^ k) * 16777619U, h ^= h >> 15; };
   add(static_cast<uint32_t>(v.size())), add(static_cast<uint32_t>(part * 10000 + 0.5F)), add(static_cast<uint32_t>(most * 10000 + 0.5F));
+  if (across) add(1);
   for (const uint32_t k : i) add(k);
   for (size_t k = 0; k < 8 && places && !v.empty(); k++)
     for (const float at : v[k * (v.size() - 1) / 7].pos) add(static_cast<uint32_t>(static_cast<int>(at * 8 + 4000.4137F)));
@@ -73,15 +74,15 @@ inline bool readSimpler(const std::string& file, size_t corners, size_t most, st
 
 // False when it would save less than a quarter.
 inline bool simpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most,
-                    std::vector<Vertex>& outV, std::vector<uint32_t>& outI) {
+                    std::vector<Vertex>& outV, std::vector<uint32_t>& outI, bool across = false) {
 #ifdef TYRA_PC_SIMPLER
   if (i.size() < 192) return false;
 #ifdef TYRA_PS3
-  if (!readSimpler("simpler" + simplerFile(v, i, part, most), v.size(), i.size(), outI) && !readSimpler("simpler" + simplerFile(v, i, part, most, false), v.size(), i.size(), outI))
+  if (!readSimpler("simpler" + simplerFile(v, i, part, most, across), v.size(), i.size(), outI) && !readSimpler("simpler" + simplerFile(v, i, part, most, across, false), v.size(), i.size(), outI))
 #endif
   {
 #ifdef TYRA_PS3
-    std::printf("TyraX PS3: no simpler%s: working out a shape of %d triangles here\n", simplerFile(v, i, part, most).c_str(), static_cast<int>(i.size() / 3));
+    std::printf("TyraX PS3: no simpler%s: working out a shape of %d triangles here\n", simplerFile(v, i, part, most, across).c_str(), static_cast<int>(i.size() / 3));
 #endif
     // What else has to stay in place besides the corners, and how much it matters.
     constexpr size_t kMore = 8;
@@ -94,13 +95,13 @@ inline bool simpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i
     const float matters[kMore] = {0.5F, 0.5F, 0.5F, 1, 1, 0.5F, 0.5F, 0.5F};
     const size_t want = std::max<size_t>(static_cast<size_t>(static_cast<float>(i.size() / 3) * part), 32) * 3;
     // Loose bits may vanish; far away, seams of a picture may be crossed.
-    const unsigned how = meshopt_SimplifyPrune | (part < 0.15F ? static_cast<unsigned>(meshopt_SimplifyPermissive) : 0U);
+    const unsigned how = meshopt_SimplifyPrune | (across || part < 0.15F ? static_cast<unsigned>(meshopt_SimplifyPermissive) : 0U);
     outI.resize(i.size());
     outI.resize(meshopt_simplifyWithAttributes(outI.data(), i.data(), i.size(), v[0].pos, v.size(), sizeof(Vertex), more.data(), kMore * 4, matters, kMore,
                                                nullptr, want, most, how, nullptr));
 #ifndef TYRA_PS3
     static const char* const folder = std::getenv("TYRA_PC_SIMPLER");
-    if (folder) keepSimpler(folder + simplerFile(v, i, part, most), outI), keepSimpler(folder + simplerFile(v, i, part, most, false), outI);
+    if (folder) keepSimpler(folder + simplerFile(v, i, part, most, across), outI), keepSimpler(folder + simplerFile(v, i, part, most, across, false), outI);
 #endif
   }
   if (outI.empty() || outI.size() * 4 > i.size() * 3) return false;

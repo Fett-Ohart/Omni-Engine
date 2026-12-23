@@ -2494,8 +2494,8 @@ int makeMesh(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   return static_cast<int>(meshes.size()) - 1;
 }
 
-bool simplerShape(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, std::vector<Vertex>& outV, std::vector<uint32_t>& outI) {
-  return simpler(v, i, part, most, outV, outI);
+bool simplerShape(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, std::vector<Vertex>& outV, std::vector<uint32_t>& outI, bool across) {
+  return simpler(v, i, part, most, outV, outI, across);
 }
 
 int makeSimpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most) {

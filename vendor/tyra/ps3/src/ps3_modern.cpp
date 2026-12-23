@@ -881,8 +881,8 @@ void setMesh(int mesh, const std::vector<Vertex>& v, const std::vector<uint32_t>
   dropMesh(meshes[mesh]);
   meshes[mesh] = upload(v, i);
 }
-bool simplerShape(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, std::vector<Vertex>& outV, std::vector<uint32_t>& outI) {
-  return simpler(v, i, part, most, outV, outI);
+bool simplerShape(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, std::vector<Vertex>& outV, std::vector<uint32_t>& outI, bool across) {
+  return simpler(v, i, part, most, outV, outI, across);
 }
 int makeSimpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most) {
   std::vector<Vertex> fewV;
