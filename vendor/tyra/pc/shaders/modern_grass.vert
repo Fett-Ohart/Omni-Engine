@@ -69,8 +69,10 @@ void main() {
   float angle = r2 * 6.283;
   vec2 dir = vec2(cos(angle), sin(angle));
   float t = s.eye.w, wind = gust(xz);
-  vec2 lean = s.wind.xy * (0.12 + 0.75 * wind + 0.10 * sin(t * 4.0 + r1 * 20.0) * wind);
-  vec2 bend = dir.yx * (0.25 + 0.45 * r3) + lean;
+  // In a storm nothing stands up any more, not even between two gusts.
+  float storm = smoothstep(0.9, 1.8, length(s.wind.xy));
+  vec2 lean = s.wind.xy * (0.12 + 0.36 * storm + 0.75 * wind + 0.10 * sin(t * 4.0 + r1 * 20.0) * wind);
+  vec2 bend = dir.yx * (0.25 + 0.45 * r3) * (1.0 - 0.6 * storm) + lean;
   // Blades lean away from whoever walks through them.
   vec2 off = xz - s.player.xz;
   // In natural land only right at the feet, so that one stands in it, not on it.
@@ -91,7 +93,7 @@ void main() {
   float plain = NATURAL.x > 0.0 && inner <= 0.0 && !flower ? NATURAL.x * smoothstep(0.8, 1.0, away / mix(0.24, 0.46, hash(cell + 61.9))) : 0.0;
   if (c != 6) sideways *= mix(1.0, (1.0 - up) / (1.0 - up * 0.6), plain);
   w.xz += dir * sideways * wide * (p.material >= 1 && inner <= 0.0 ? mix(1.0, 1.2, NATURAL.x) : mix(1.0, 1.2, plain)) + bend * mix(up * up, up, plain) * tall;
-  w.y += up * tall * (1.0 - 0.45 * push) * (1.0 - 0.22 * wind);
+  w.y += up * tall * (1.0 - 0.45 * push) * (1.0 - 0.22 * wind) / sqrt(1.0 + 0.9 * dot(lean, lean) * up);  // bent over, not drawn out
   float e = 0.8;
   vec3 gn = normalize(vec3(g.x - ground(xz + vec2(e, 0)).x, e,
                            g.x - ground(xz + vec2(0, e)).x));
