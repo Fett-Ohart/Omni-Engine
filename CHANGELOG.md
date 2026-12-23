@@ -8,8 +8,9 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
-## Unreleased
+## 2.33.0
 
+- **No stop after the start animation.** A Modern game can build its shaders while the animation plays (`warmUp`), so the first picture no longer stands still.
 - **Mud, dust and dirt.** In a Modern game long rain can turn paths to mud with puddles that stay, and a dry spell can leave pale dust (`Scene::mud`, `Scene::parched`). People can carry mud, soot and blood on each part of the body (`addSkin`, `Draw::dirty`). Off unless a game asks for it.
 
 ## 2.31.0

@@ -387,6 +387,9 @@ validation layers.
   in a picture, and counts as one of `mirrors`. `Scene::water` is only the one
   that is tried first. Sheets under 2 metres round, or less than 5 cm apart,
   don't count as another water.
+- **A start without a stop.** `warmUp()` builds the shaders and paints the
+  land's textures on the other cores while a logo or start animation plays; otherwise the first picture stands
+  still for it (0.2 s, and 0.7 s the very first time, on a Ryzen 7 5800X3D).
 - **Leaves that would hide the player.** `Scene::clearView` = metres round the
   player's middle that are kept clear (1.1 fits a person, 0 = off, the
   default): leaves between the eye and the player, and those right before the

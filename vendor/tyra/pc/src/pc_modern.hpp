@@ -507,6 +507,12 @@ std::string paceWords();
  * takes the same words. What it learned is forgotten: learnBraces after it. */
 void tunePace(const std::string& settings);
 
+/** Starts building the shaders and painting the land's textures now, on the
+ * other cores and out of the way of whatever is on the screen; the first picture waits for what is left of it.
+ * Call it once there is a window (and after keepShaders), before a logo or a
+ * start animation. Without it the first picture does all of it. */
+void warmUp();
+
 /** Draws everything added since the last call, under the engine's 2D. */
 void render(const Scene& scene);
 
