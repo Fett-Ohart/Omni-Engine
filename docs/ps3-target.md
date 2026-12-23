@@ -299,6 +299,9 @@ What is done another way than on the PC, because the graphics chip is of 2005:
   All of a kind go with one order (`drawStands` in `ps3_modern.cpp`,
   `ps3_m_stands` and `ps3_m_shadow_stands`): the chip starts the four corners
   again for each tree and reads its place and tint once for all four.
+- `stream()` always gives out main memory and its offsets don't say so; those of
+  `room()` do (`locationOf`). What reads from `stream()` must name
+  `GCM_LOCATION_CELL`, or the chip reads its own memory at that place.
 - What is let go of stays for three pictures, because the chip may still be
   reading it. After a jump to another place that can be all of the grass, twice;
   from 8 MB on the engine waits for the chip once and frees it at once

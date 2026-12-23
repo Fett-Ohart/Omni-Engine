@@ -1500,7 +1500,9 @@ void drawStands(const Mesh& m, u32 rows, u32 wide, int many, bool shadow) {
     }
     rsxSetFrequencyDividerOperation(gpu(), 1 << GCM_VERTEX_ATTRIB_POS | 1 << GCM_VERTEX_ATTRIB_TEX0 | 1 << GCM_VERTEX_ATTRIB_NORMAL | 1 << GCM_VERTEX_ATTRIB_COLOR0);
   }
-  for (u32 k = 0; k < (shadow ? 3 : 4); k++) bind(kRowAttribute + static_cast<int>(k), rows + k * 16, wide, 4, kFloats, corners);
+  // stream() gives main memory out, and its offsets don't say so as those of room() do.
+  for (u32 k = 0; k < (shadow ? 3 : 4); k++)
+    rsxBindVertexArrayAttrib(gpu(), kRowAttribute + static_cast<int>(k), static_cast<u16>(corners), rows + k * 16, wide, 4, kFloats, GCM_LOCATION_CELL);
   rsxDrawVertexArray(gpu(), GCM_TYPE_QUADS, 0, static_cast<u32>(many) * corners);
   counted.triangles += static_cast<u32>(many) * 2, ordersSent++;
 }
