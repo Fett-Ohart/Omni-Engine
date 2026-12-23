@@ -20,7 +20,7 @@ float bankNoise(float2 q) {
 float bankAt(float3 w, float water) {
   float high = 2.0 * (w.y - water);
   float2 q = (w.xz + float2(high, -high)) * uBankSize.x + uBanks.xy;
-#if defined(FUR) && !defined(XBOX360)  // the PS3 takes 512 steps at most, and fur is only near
+#if (defined(FUR) || defined(PLAIN_BANKS)) && !defined(XBOX360)  // the PS3 takes 512 steps at most; fur and grass are only near
   return bankNoise(q) * 1.5 * uBanks.z;
 #else
   return (bankNoise(q) + bankNoise(q * uBankSize.y + uBankSize.w) * 0.5) * uBanks.z;
