@@ -73,13 +73,18 @@ void hazeDot(int cell, float x, float y, float& light, float& a) {
   } else if (cell >= kWispAt && cell < kWispAt + kWisps) {
     // Threads side by side that swing together and are drawn together at one end.
     const float seed = static_cast<float>(cell - kWispAt) * 9.7F, along = x * 1.5F, scale = static_cast<float>(kPatchSide) / kPatchCells;
-    const auto noise = [&](float u, float v) {
+    const auto lumps = [&](float u, float v) {  // fbm()
       const auto at = [&](float w) { return static_cast<size_t>(static_cast<int>((w + 64) * scale) & (kPatchSide - 1)); };
       return static_cast<float>(patchesRed[at(v) * kPatchSide + at(u)]) / 255;
     };
-    const float swing = (y + 0.34F * std::sin(along * 1.7F + seed) + 0.5F * (noise(along * 0.8F, seed) - 0.5F)) * mixed(1.0F, 1.9F, between01(-0.2F, 0.9F, x * std::sin(seed * 3)));
-    const float wavy = swing + 0.10F * std::sin(along * 3.1F + swing * 4 + seed), broad = noise(along * 0.7F + seed, wavy * 5), fine = noise(along * 0.5F - seed, wavy * 21);
-    a = (0.10F + broad * broad * 0.75F + fine * fine * fine * (0.35F + broad)) * between01(1.0F, 0.35F, std::fabs(x)) * between01(0.85F, 0.05F, std::fabs(swing)) * between01(1.0F, 0.75F, std::fabs(y));
+    const auto noise = [](float u, float v) {  // of one size: it goes all the way from none to full
+      const float i = std::floor(u), j = std::floor(v), f = between01(0, 1, u - i), g = between01(0, 1, v - j);
+      const auto h = [&](int p, int q) { return hashes[static_cast<size_t>(((static_cast<int>(j) + q) & 255) * 256 + ((static_cast<int>(i) + p) & 255))]; };
+      return mixed(mixed(h(0, 0), h(1, 0), f), mixed(h(0, 1), h(1, 1), f), g);
+    };
+    const float swing = (y + 0.34F * std::sin(along * 1.7F + seed) + 0.5F * (lumps(along * 0.8F, seed) - 0.5F)) * mixed(1.0F, 1.9F, between01(-0.2F, 0.9F, x * std::sin(seed * 3)));
+    const float wavy = swing + 0.10F * std::sin(along * 3.1F + swing * 4 + seed), broad = noise(along * 0.7F + seed, wavy * 5), fine = noise(along * 0.5F - seed, wavy * 21), finest = noise(along * 0.4F, wavy * 47 + seed);
+    a = (0.10F + broad * broad * 0.75F + fine * fine * fine * (0.35F + broad) + finest * finest * finest * finest * 0.8F) * between01(1.0F, 0.35F, std::fabs(x)) * between01(0.85F, 0.05F, std::fabs(swing)) * between01(1.0F, 0.75F, std::fabs(y));
   }
   a = std::clamp(a, 0.0F, 1.0F);
 }

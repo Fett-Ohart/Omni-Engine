@@ -212,7 +212,9 @@ water shows (`Scene::mirrors`), leaves that make way for the player (one by one)
 shade in corners, sun rays, beams, glow, outlines, places without daylight,
 snow, wet ground and moss, old flagstones on paths, soft cards
 (`Material::Haze`: smoke, sparks, drops, prints, leaves, moving pictures of
-fire or splashes, bolts of lightning, veils of mist), grading, text and
+fire or splashes, bolts of lightning, veils of mist), the torn clouds of a storm
+and lightning in them (`Scene::storm`, `flash`), rings where rain falls
+(`Scene::rain`), grading, text and
 flat pictures, windows that are glass by day (`Surface::room`), blur, the sun in
 the lens, hot air and smear (`Scene::blur`, `flare`, `hot`, `heat`, `motion`),
 light that comes back from lit things and eyes that get used to the light
@@ -256,7 +258,8 @@ What is done another way than on the PC, because the graphics chip is of 2005:
 - What lies round the player (`Scene::around`, `ps3_modern_around.hpp`): six
   small pictures in one sheet instead of a cube, one of them new with every
   third picture and none while nothing shiny is in sight, and a second sheet an eighth as large for what is a little rough. At
-  most 128 dots a side. Only shiny things within 20 metres use the longer
+  most 128 dots a side. Each reaches half a dot of the second sheet past its own
+  edge, so that two neighbours know the same there and no seam shows. Only shiny things within 20 metres use the longer
   programs that look it up. The six views are drawn with the shapes meant for
   further away, and what would be a few dots wide stays out of them and of
   mirrors (`Eye::small`): in a village this work was four times that of the
@@ -278,6 +281,11 @@ What is done another way than on the PC, because the graphics chip is of 2005:
   own (`ps3_m_sheet`), two frames of it mixed; one order draws all that follow
   one another out of the same picture. Pack a large one beforehand
   (`makePacked`, DXT1 or DXT5): 4096 x 4096 dots are 11 MB then, not 85.
+- A storm's ceiling (`ps3_m_storm`) is laid over the usual sky, only while there
+  is one. The PC works out the rings of rain for every dot; here 32 steps of
+  them lie in one picture (`ps3_modern_rain.hpp`), and water, the sea and wet
+  land each have a second program that looks there while it rains. Not here:
+  water running down steep stone, and `Scene::banks` (fog stays even).
 - Mirrors, doorways and water (`ps3_modern_mirror.hpp`): the PC's own code
   chooses which get a picture. What lies in front of a mirror isn't drawn
   because the surface takes the place of the near edge of the view; the PC's

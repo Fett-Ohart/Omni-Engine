@@ -279,6 +279,10 @@ class Wander : public Tyra::Game {
     s.cull = cull;
     s.around = std::getenv("WANDER_BALLS") ? 128 : 0;
     s.snow = snow, s.wet = wet, s.mud = mud, s.parched = parched;
+    if (const char* v = std::getenv("WANDER_STORM")) {  // torn clouds, rain, fog in banks, lightning
+      std::sscanf(v, "%f,%f,%f,%f", &s.storm, &s.rain, &s.banks, &s.flash[3]);
+      s.clouds = std::max(s.storm, s.rain);
+    }
     if (const char* v = std::getenv("WANDER_OTHER")) {  // the sky of another world: bands, whirls, plates, pillars, a ring and its width, a planet
       M::OtherSky& o = s.other;
       o.part = 1, o.ringWide = 0.3F;
@@ -378,7 +382,7 @@ class Wander : public Tyra::Game {
             const float wide = 0.62F * std::sqrt(std::min(v * 6, 1.0F)) * std::pow(1 - v, 0.7F) * (1 + 0.2F * std::sin(t + v * 5));
             const float hot = std::clamp((1 - std::fabs(u) / std::max(wide, 0.001F)) * 1.6F, 0.0F, 1.0F) * std::min(v * 12, 1.0F);
             unsigned char* q = &dots[(static_cast<size_t>(k / kAcross * kSide + j) * kAcross * kSide + static_cast<size_t>(k % kAcross * kSide + i)) * 4];
-            q[0] = static_cast<unsigned char>(255 * std::min(hot * 1.8F, 1.0F)), q[1] = static_cast<unsigned char>(235 * hot * hot), q[2] = static_cast<unsigned char>(130 * hot * hot * hot * hot);
+            q[0] = static_cast<unsigned char>(255 * std::min(hot * 1.8F, 1.0F)), q[1] = static_cast<unsigned char>(235 * hot * hot), q[2] = static_cast<unsigned char>(130 * hot * hot * hot * hot), q[3] = static_cast<unsigned char>(255 * std::min(hot * 3, 1.0F));
           }
       return M::makeTexture(kAcross * kSide, kDown * kSide, dots.data());
     }();
@@ -391,8 +395,8 @@ class Wander : public Tyra::Game {
     };
     std::vector<M::Instance> all;  // the furthest first
     M::Card veil, bolt, fire;
-    veil.look = M::Card::Wisp, veil.opacity = 0.8F;
-    for (int k = 0; k < 2; k++) veil.seed = 0.3F + 0.4F * static_cast<float>(k), all.push_back(put(veil, 1.5F - 3 * static_cast<float>(k), 1.0F + static_cast<float>(k), 6, 2.6F, 0.8F));
+    veil.look = M::Card::Wisp, veil.opacity = 1;
+    for (int k = 0; k < 2; k++) veil.seed = 0.3F + 0.4F * static_cast<float>(k), all.push_back(put(veil, 1.5F - 3 * static_cast<float>(k), 2.0F + static_cast<float>(k), 3.5F, 2.6F, 0.8F));
     bolt.look = M::Card::Beam, bolt.shining = true, bolt.color[0] = 0.55F, bolt.color[1] = 0.70F;
     const float way[6] = {0, 0.25F, -0.1F, 0.3F, 0.05F, 0.2F};
     for (int k = 0; k < 5; k++) {
@@ -405,11 +409,11 @@ class Wander : public Tyra::Game {
     }
     fire.look = M::Card::Sheet, fire.across = 8, fire.down = 4, fire.shining = true;
     fire.frame = std::fmod(time * 16, 32.0F);
-    all.push_back(put(fire, -1.2F, 0.7F, 3, 0.5F, 0.75F));
+    all.push_back(put(fire, -2.0F, 0.7F, 3, 0.5F, 0.75F));
     fire.recoloured = true, fire.color[0] = 0.25F, fire.color[1] = 0.45F;
-    all.push_back(put(fire, 0.1F, 0.7F, 3, 0.5F, 0.75F));
+    all.push_back(put(fire, -0.9F, 0.7F, 3, 0.5F, 0.75F));
     fire.recoloured = fire.shining = false, fire.color[0] = fire.color[1] = 1;
-    all.push_back(put(fire, 1.4F, 0.7F, 3, 0.5F, 0.75F));
+    all.push_back(put(fire, 1.2F, 0.7F, 3, 0.5F, 0.75F));
     M::setInstances(cards, all);
     static const int card = M::makeCard();
     M::Draw d;
