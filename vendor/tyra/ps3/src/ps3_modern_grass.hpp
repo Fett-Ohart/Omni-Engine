@@ -118,7 +118,8 @@ void growPatch(const GrassRing& ring, GrassPatch& p) {
   if (Spu::takes(OmniSpu::kGrass))
     for (int k = 0; k < 16 && !free; k++)
       if (!growings()[k].taken) free = &growings()[k];
-  const u32 most = static_cast<u32>(ring.cells * ring.cells * (ring.inner > 0 ? 3 : 1)) * sizeof(GrassBlade);
+  // An SPU sends its last piece rounded up to 16 bytes.
+  const u32 most = (static_cast<u32>(ring.cells * ring.cells * (ring.inner > 0 ? 3 : 1)) * sizeof(GrassBlade) + 127) & ~127U;
   if (free && free->bytes < most) {
     std::free(free->place);
     free->place = memalign(128, most), free->bytes = free->place ? most : 0;

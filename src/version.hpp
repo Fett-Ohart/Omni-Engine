@@ -5621,7 +5621,10 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 36
-#define TYRAX_VERSION_PATCH 1
+#define TYRAX_VERSION_PATCH 2
+// 2.36.2 (Omni): the Modern path on PS3 draws far trees in one go, no longer
+// writes past the end of a grass patch, and needs less memory; letters lie on
+// pages just large enough for them, on PC and Xbox 360 too. No format change.
 // 2.36.1 (Omni): the Modern path on Xbox 360 draws many copies of a thing with
 // one order, grows grass and moves joints on the other processors, and is no
 // longer dark in games with Scene::adjust; on PS3 too, burnt or trodden land

@@ -61,6 +61,8 @@ TYRA_PS3_PROGRAM(ps3_m_shadow_vpo)
 TYRA_PS3_PROGRAM(ps3_m_shadow_skin_vpo)
 TYRA_PS3_PROGRAM(ps3_m_stand_vpo)
 TYRA_PS3_PROGRAM(ps3_m_shadow_stand_vpo)
+TYRA_PS3_PROGRAM(ps3_m_stands_vpo)
+TYRA_PS3_PROGRAM(ps3_m_shadow_stands_vpo)
 TYRA_PS3_PROGRAM(ps3_m_grass_vpo)
 TYRA_PS3_PROGRAM(ps3_m_sky_vpo)
 TYRA_PS3_PROGRAM(ps3_m_haze_vpo)
@@ -231,8 +233,14 @@ void* sheetMemory(u32 bytes, u32* offset) {
   return m;
 }
 void sweep() {
+  // All the grass let go of twice in a row, after a jump, is more than there is
+  // room for: rather wait once until the chip has read it.
+  u32 held = 0;
+  for (const Gone& g : gone) held += TyraPs3::roomBytes(g.memory);
+  const bool now = held > (8U << 20);
+  if (now) TyraPs3::finish();
   for (size_t k = 0; k < gone.size();)
-    if (pictureNumber - gone[k].when > 3) TyraPs3::freeRoom(gone[k].memory), gone[k] = gone.back(), gone.pop_back();
+    if (now || pictureNumber - gone[k].when > 3) TyraPs3::freeRoom(gone[k].memory), gone[k] = gone.back(), gone.pop_back();
     else k++;
 }
 
@@ -283,8 +291,9 @@ struct FragmentSide {
 };
 
 enum VertexKind { kMesh, kMeshNight, kSkin, kSkinNight, kFurV, kShadow, kShadowSkin, kStandV, kShadowStand, kGrassV, kSkyV, kStrangeV, kHazeV, kScreenV,
-#ifdef TYRA_XBOX360  // many of one thing with one order
-                  kMeshMany, kMeshNightMany, kStandMany, kShadowMany, kShadowStandMany,
+                  kStandMany, kShadowStandMany,  // many of one thing with one order
+#ifdef TYRA_XBOX360
+                  kMeshMany, kMeshNightMany, kShadowMany,
 #endif
                   kVertexKinds };
 // Things, people and plants have programs of their own, because each kind is
@@ -395,7 +404,9 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   m.facing = {v[0].normal[0], v[0].normal[1], v[0].normal[2]}, m.flat = true;
   for (const Vertex& q : v) m.flat = m.flat && dot(m.facing, {q.normal[0], q.normal[1], q.normal[2]}) > 0.9999F * dot(m.facing, m.facing);
   if (m.flat && m.facing.y > 0.99F && m.half.y < 0.01F && m.radius > 4) m.parts = partsOf(m, v, i);
-  m.wide = v.size() > 65535, m.stand = v.size() == 4 && v[0].uv[0] < 0;
+  m.wide = v.size() > 65535;
+  // As makeStandIn() makes them, and nothing else: a table top is four corners too.
+  m.stand = v.size() == 4 && v[0].uv[0] == -1 && v[1].uv[0] == -2 && v[2].uv[0] == -2 && v[3].uv[0] == -1;
   auto* to = static_cast<CardVertex*>(cardMemory(static_cast<u32>(v.size() * sizeof(CardVertex)), &m.vertexOffset));
   void* ix = cardMemory(static_cast<u32>(i.size() * (m.wide ? 4 : 2)), &m.indexOffset);
   if (!to || !ix) {
@@ -436,7 +447,12 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
     auto* s = static_cast<u8*>(cardMemory(static_cast<u32>(v.size() * 8), &m.skinOffset));
     m.skin = s;
     if (s)
-      for (const Vertex& q : v) std::memcpy(s, q.joints, 4), std::memcpy(s + 4, q.weights, 4), s += 8;
+      for (const Vertex& q : v) {
+        // A joint without weight may be any number, also one past the last the
+        // chip has room for: what it reads there times 0 is not always 0.
+        for (int k = 0; k < 4; k++) s[k] = q.weights[k] ? q.joints[k] : 0, s[k + 4] = q.weights[k];
+        s += 8;
+      }
   }
   return m;
 }
@@ -561,7 +577,51 @@ void stage(const char* name) {
   for (int k = 0; k < kStages && stageNow < 0; k++)
     if (!stages[k].name || stages[k].name == name) stages[k].name = name, stageNow = k;
 }
+// TYRA_PS3_MEMORY=1: what the graphics chip's memory holds, every ten seconds.
+void tellMemory() {
+  static const bool on = std::getenv("TYRA_PS3_MEMORY") != nullptr;
+  static u64 next = 0;
+  if (!on || sysGetSystemTime() < next) return;
+  next = sysGetSystemTime() + 10000000;
+  constexpr double mega = 1048576;
+  u32 all = 0;
+  int many = 0;
+  std::map<std::pair<int, u32>, std::pair<int, u32>> sizes;  // width and format: how many, and their bytes
+  for (const Picture& p : pictures) {
+    const u32 bytes = TyraPs3::roomBytes(p.image.memory);
+    if (!bytes) continue;
+    all += bytes, many++;
+    auto& s = sizes[{p.image.width, bytes}];
+    s.first++, s.second += bytes;
+  }
+  std::printf("graphics memory: %d pictures %.1f MB", many, all / mega);
+  std::vector<std::pair<u32, std::pair<int, int>>> most;
+  for (const auto& [size, s] : sizes) most.push_back({s.second, {s.first, size.first}});
+  std::sort(most.rbegin(), most.rend());
+  for (size_t k = 0; k < most.size() && k < 8; k++) std::printf("%s%d of %d wide %.1f", k ? ", " : " (", most[k].second.first, most[k].second.second, most[k].first / mega);
+  u32 corners = 0, indices = 0, skins = 0, orders = 0;
+  many = 0;
+  std::vector<std::pair<u32, size_t>> heavy;
+  for (size_t k = 0; k < meshes.size(); k++) {
+    const Mesh& m = meshes[k];
+    const u32 v = TyraPs3::roomBytes(m.vertices), i = TyraPs3::roomBytes(m.indices), s = TyraPs3::roomBytes(m.skin);
+    if (v) heavy.push_back({v + i + s, k}), many++;
+    corners += v, indices += i, skins += s, orders += TyraPs3::roomBytes(m.orders);
+  }
+  std::sort(heavy.rbegin(), heavy.rend());
+  std::printf("); %d shapes: corners %.1f MB, indices %.1f, joints %.1f, orders %.1f (", many, corners / mega, indices / mega, skins / mega, orders / mega);
+  for (size_t k = 0; k < heavy.size() && k < 12; k++) std::printf("%s%.2f", k ? " " : "", heavy[k].first / mega);
+  u32 grass = 0;
+  for (const GrassRing& r : grassRings)
+    for (const GrassPatch& p : r.patches) grass += TyraPs3::roomBytes(p.memory);
+  std::printf("); grass %.1f MB; on its way out %.1f MB\n", grass / mega, [] {
+    u32 n = 0;
+    for (const Gone& g : gone) n += TyraPs3::roomBytes(g.memory);
+    return n / 1048576.0;
+  }());
+}
 void tellStages() {
+  tellMemory();
   static u64 since = sysGetSystemTime();
   stagePictures++;
   if (sysGetSystemTime() - since < 5000000) return;
@@ -717,7 +777,9 @@ void prepare() {
 #endif
   const u8* v[] = {ps3_m_mesh_vpo, ps3_m_mesh_night_vpo, ps3_m_skin_vpo, ps3_m_skin_night_vpo, ps3_m_fur_vpo, ps3_m_shadow_vpo, ps3_m_shadow_skin_vpo, ps3_m_stand_vpo, ps3_m_shadow_stand_vpo, ps3_m_grass_vpo, ps3_m_sky_vpo, ps3_m_strange_vpo, ps3_m_haze_vpo, ps3_m_screen_vpo,
 #ifdef TYRA_XBOX360
-                   x360_m_mesh_many_vpo, x360_m_mesh_night_many_vpo, x360_m_stand_many_vpo, x360_m_shadow_many_vpo, x360_m_shadow_stand_many_vpo,
+                   x360_m_stand_many_vpo, x360_m_shadow_stand_many_vpo, x360_m_mesh_many_vpo, x360_m_mesh_night_many_vpo, x360_m_shadow_many_vpo,
+#else
+                   ps3_m_stands_vpo, ps3_m_shadow_stands_vpo,
 #endif
   };
   for (int k = 0; k < kVertexKinds; k++) vertexSide[k].load(v[k]);
@@ -1383,6 +1445,8 @@ void bind(int attribute, u32 offset, u32 stride, u32 size, u32 type, u32 each = 
 constexpr u32 kShorts = 1, kFloats = GCM_VERTEX_DATA_TYPE_F32, kBytes = 4, kThree = 6;  // 6: three signed parts of one number
 constexpr int kAll[] = {GCM_VERTEX_ATTRIB_POS, GCM_VERTEX_ATTRIB_NORMAL, GCM_VERTEX_ATTRIB_COLOR0, GCM_VERTEX_ATTRIB_TEX0, GCM_VERTEX_ATTRIB_TEX1, GCM_VERTEX_ATTRIB_TEX2};
 
+constexpr int kRowAttribute = GCM_VERTEX_ATTRIB_TEX1;  // and the three after it: drawStands()
+
 const Mesh* meshNow = nullptr;
 void bindMesh(const Mesh& m, bool skinned, bool shadow) {
   if (meshNow == &m) return;
@@ -1406,6 +1470,35 @@ void drawMesh(const Mesh& m) {
   counted.triangles += m.count / 3, ordersSent++;
   if (m.orders) return rsxSetCallCommand(gpu(), m.ordersAt);
   rsxDrawIndexArray(gpu(), GCM_TYPE_TRIANGLES, TyraPs3::placeOf(m.indexOffset), m.count, m.wide ? GCM_INDEX_TYPE_32B : GCM_INDEX_TYPE_16B, TyraPs3::locationOf(m.indexOffset));
+}
+/** A tree's place and tint for drawStands(). */
+struct StandRow {
+  float rows[12], tint[4];
+};
+/** Far trees' flat stand-ins, many of a kind in one go: the chip starts the four
+ * corners again for each tree and reads its StandRow once for all four. The rows
+ * lie `wide` bytes apart. standsDone() after the last of them. */
+void drawStands(const Mesh& m, u32 rows, u32 wide, int many, bool shadow) {
+  constexpr u32 corners = 4;
+  if (meshNow) {
+    meshNow = nullptr;
+    constexpr u32 step = sizeof(CardVertex);
+    bind(GCM_VERTEX_ATTRIB_POS, m.vertexOffset, step, 3, kFloats, corners);
+    bind(GCM_VERTEX_ATTRIB_TEX0, m.vertexOffset + 16, step, 2, kFloats, corners);
+    if (!shadow) {
+      bind(GCM_VERTEX_ATTRIB_NORMAL, m.vertexOffset + 12, step, 1, kThree, corners);
+      bind(GCM_VERTEX_ATTRIB_COLOR0, m.vertexOffset + 24, step, 4, kBytes, corners);
+    }
+    rsxSetFrequencyDividerOperation(gpu(), 1 << GCM_VERTEX_ATTRIB_POS | 1 << GCM_VERTEX_ATTRIB_TEX0 | 1 << GCM_VERTEX_ATTRIB_NORMAL | 1 << GCM_VERTEX_ATTRIB_COLOR0);
+  }
+  for (u32 k = 0; k < (shadow ? 3 : 4); k++) bind(kRowAttribute + static_cast<int>(k), rows + k * 16, wide, 4, kFloats, corners);
+  rsxDrawVertexArray(gpu(), GCM_TYPE_QUADS, 0, static_cast<u32>(many) * corners);
+  counted.triangles += static_cast<u32>(many) * 2, ordersSent++;
+}
+void standsDone() {
+  for (int k = 0; k < 4; k++) TyraPs3::unbind(kRowAttribute + k);
+  rsxSetFrequencyDividerOperation(gpu(), 0);
+  meshNow = nullptr;
 }
 #include "ps3_modern_finish.hpp"
 
@@ -1432,11 +1525,21 @@ void leaveOut(bool on) {
   g->current[0] = Ps3Orders::kPatternOn, g->current[1] = on, g->current += 2;
   if (on) wayNow = -1, giveWay(0);
 }
-#ifdef TYRA_PS3_ADDON
-#include "addon_draws.hpp"
-#else
-#include "ps3_modern_addon.hpp"
+/** The kept ones as rows for drawStands(), where the chip finds them; 0: too few to bother, or no room. */
+u32 standRows(const std::vector<Kept>& kept, const float* tint) {
+#ifdef TYRA_XBOX360  // drawAtOnce() does it there
+  return 0;
 #endif
+  u32 offset = 0;
+  auto* to = kept.size() > 1 ? static_cast<StandRow*>(TyraPs3::stream(static_cast<u32>(kept.size() * sizeof(StandRow)), &offset)) : nullptr;
+  if (!to) return 0;
+  for (const Kept& k : kept) {
+    std::memcpy(to->rows, k.at->rows, sizeof(to->rows));
+    for (int c = 0; c < 3; c++) to->tint[c] = tint ? k.at->tint[c] * tint[c] : 1;
+    (to++)->tint[3] = 1;
+  }
+  return offset;
+}
 
 // The lamps that matter most to one thing.
 struct Lamp {
@@ -1489,12 +1592,29 @@ const Surface& bare(bool plain) {
   return plain ? painted : pictured;
 }
 const TyraPs3::TextureImage& pictureOf(int texture) { return pictures[static_cast<size_t>(texture >= 0 ? texture : white)].image; }
+/** Does rain, snow, mud or drought show on it? */
+bool weathered(const Scene& sc, const Draw& d, bool skinned) {
+  const bool land = d.material == Material::Terrain || d.material == Material::Land;
+  return !skinned && (sc.wet > 0 || (sc.snow > 0 && !land) || (land && (sc.mud > 0 || sc.parched > 0)));
+}
+/** Does the draw need the programs that know all of that, and the dark? */
+bool weatherOn(const Scene& sc, const Draw& d, size_t n) {
+  const bool skinned = d.skin >= 0 && meshes[d.mesh].skin, land = d.material == Material::Terrain || d.material == Material::Land;
+  const float moss = d.surface >= 0 ? surfaces[d.surface].moss : bare(d.texture < 0).moss;
+  return inTheDark[n] || weathered(sc, d, skinned) || (moss > 0 && groundSheet.memory && !skinned && !land);
+}
+
+#ifdef TYRA_PS3_ADDON
+#include "addon_draws.hpp"
+#else
+#include "ps3_modern_addon.hpp"
+#endif
 
 #ifdef TYRA_XBOX360
 #include "x360_modern_many.hpp"
 #else
 constexpr bool atOnce(const Draw&, const Mesh&) { return false; }
-constexpr VertexKind kMeshMany = kMesh, kMeshNightMany = kMeshNight, kStandMany = kStandV, kShadowMany = kShadow, kShadowStandMany = kShadowStand;
+constexpr VertexKind kMeshMany = kMesh, kMeshNightMany = kMeshNight, kShadowMany = kShadow;
 void drawAtOnce(const VertexSide&, const Mesh&, const std::vector<Kept>&, const float*, bool, bool) {}
 #endif
 
@@ -1545,7 +1665,7 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
       return s;
     }();
     const bool detail = own.normal >= 0 || own.rough >= 0 || own.glow >= 0, land = d.material == Material::Terrain || d.material == Material::Land;
-    const bool weather = !skinned && (sc.wet > 0 || (sc.snow > 0 && !land) || (land && (sc.mud > 0 || sc.parched > 0))), special = inTheDark[n] || weather || (own.moss > 0 && groundSheet.memory && !skinned && !land);
+    const bool weather = weathered(sc, d, skinned), special = weatherOn(sc, d, n);
     // As on the PC: mud in hundredths, and how wet.
     const float worn = skinned && (d.mud > 0.005F || d.wet > 0.005F) ? std::floor(std::clamp(d.mud, 0.0F, 1.0F) * 100) + std::clamp(d.wet, 0.0F, 1.0F) * 0.99F : 0;
     const bool shines = worn > 0 || special || detail || own.roughness < 0.97F || own.metal > 0;
@@ -1610,8 +1730,9 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
       if (!many[level]) continue;
       const Mesh& m = level ? meshes[d.lod[level - 1].mesh] : whole;
       if (!m.count) continue;
+      const u32 rows = m.stand && !ready ? standRows(kept[level], own.tint) : 0;
       if (m.stand) {
-        const VertexKind flat = together ? kStandMany : kStandV;
+        const VertexKind flat = together || rows || (ready && addonStands()) ? kStandMany : kStandV;
         useVertex(flat);
         vertexSide[flat].set(vertexSide[flat].kind, kind);
         useFragment(which == kSpecialLeaves ? kSpecialStand : kStand);
@@ -1620,6 +1741,24 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
       }
       bindMesh(m, skinned, false);
       counted.drawn += many[level];
+      if (m.stand && ready && addonStands()) {
+        addonDrawStands(m, n, 0, level);
+        standsDone();
+        if (slowly) giveWay(0);
+        continue;
+      }
+      if (rows) {
+        // Those that leave out the same dots go together.
+        const std::vector<Kept>& all = kept[level];
+        for (size_t from = 0, to; from < all.size(); from = to) {
+          for (to = from + 1; to < all.size() && (!slowly || all[to].way == all[from].way);) to++;
+          if (slowly) giveWay(all[from].way);
+          drawStands(m, rows + static_cast<u32>(from * sizeof(StandRow)), sizeof(StandRow), static_cast<int>(to - from), false);
+        }
+        standsDone();
+        if (slowly) giveWay(0);
+        continue;
+      }
       if (ready) {
         counted.triangles += static_cast<u32>(many[level]) * (m.count / 3), ordersSent += many[level];
         addonDraw(n, 0, level);
@@ -1725,13 +1864,21 @@ void drawShadow(const Scene& sc, int cascade, const Cascade& s, V3 eye) {
         const int want = leaves ? -1 : color;
         if ((leaves || holes) && bound != want) TyraPs3::bindTexture(0, leaves ? leafSheet : pictureOf(color), false, false), bound = want;
       }
+      const u32 rows = m.stand && !ready ? standRows(kept[level], nullptr) : 0;
+      const bool stands = rows || (m.stand && ready && addonStands());
       if (m.stand) {
-        useVertex(together ? kShadowStandMany : kShadowStand);
+        useVertex(together || stands ? kShadowStandMany : kShadowStand);
         const int color = d.surface >= 0 ? surfaces[d.surface].color : -1;
         useFragment(kHoles);
         TyraPs3::bindTexture(0, pictureOf(color), true, false), bound = color;
       }
       bindMesh(m, skinned, true);
+      if (stands) {
+        if (ready) addonDrawStands(m, n, cascade + 1, level);
+        else drawStands(m, rows, sizeof(StandRow), many, true);
+        standsDone();
+        continue;
+      }
       if (ready) {
         counted.triangles += static_cast<u32>(many) * (m.count / 3), ordersSent += many;
         addonDraw(n, cascade + 1, level);
@@ -2154,7 +2301,7 @@ void render(const Scene& sc) {
   const auto now3 = [&](int k) { return shadowSheet.memory && redraw[k] ? &suns[k] : nullptr; };
   const Eye* const eyes[4] = {&seen, now3(0), now3(1), now3(2)};
   stage("gathering things alike");
-  addonStart(eyes);
+  addonStart(sc, eyes);
 
   stage("waiting for the joints");
   // --- the sun's shadows

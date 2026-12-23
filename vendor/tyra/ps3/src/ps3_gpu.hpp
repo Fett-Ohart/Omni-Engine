@@ -83,6 +83,8 @@ inline u32 locationOf(u32 offset) {
 inline const char* volatile doingNow = "";
 /** Megabytes given out by room() and makeTexture() from each, and how much main
  * memory is held for it. */
+/** How many bytes a piece from room() has; 0: it isn't one. */
+u32 roomBytes(const void* p);
 void roomUsed(float* card, float* main, float* held = nullptr);
 
 #ifdef TYRA_XBOX360
