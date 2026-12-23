@@ -20,7 +20,7 @@ layout(location = 1) out vec3 vNormal;
 layout(location = 2) out vec2 vUV;
 layout(location = 3) out vec4 vColor;
 layout(location = 5) out vec3 vHair;  // Material::Fur: how far out this layer is (0..1), hairs to a width of the picture, how long they are here (0..1)
-layout(location = 4) out vec2 vRest;  // how high up the body, however it stands; how thin it is there
+layout(location = 4) out vec3 vRest;  // how high up the body, however it stands; how thin it is there; snow on it
 // One of the six sides of a lamp's box (src/pc_modern_lamp_shade.hpp).
 vec4 lampSide(int which, vec3 w) {
   vec3 d = w - all.lamp[which / 6].at.xyz;
@@ -78,16 +78,17 @@ void main() {
   }
   vWorld = w;
   vUV = aUV;
-  vRest = vec2(aPos.y, p.skin >= 0 ? 1.0 - aColor.a : 0.0);
+  vRest = vec3(aPos.y, p.skin >= 0 ? 1.0 - aColor.a : 0.0, 0.0);
   vColor = vec4((p.material == 10 ? vec3(1.0) : aColor.rgb) * iTint.rgb, iTint.a);  // a: see modern_fade.glsl
   if (p.skin >= 0 && p.more.z <= -1000.0) {
     // Dirt, joint by joint: four to a matrix, behind those of the skin.
     int from = p.skin + int(-p.more.z) - 1000;
-    vec3 dirt = vec3(0.0);
-    for (int k = 0; k < 4; k++) dirt += skins.joint[from + int(aJoints[k] >> 2)][aJoints[k] & 3u].xyz * aWeights[k];
+    vec4 dirt = vec4(0.0);
+    for (int k = 0; k < 4; k++) dirt += skins.joint[from + int(aJoints[k] >> 2)][aJoints[k] & 3u] * aWeights[k];
+    vRest.z = dirt.w;
     // A layer of hair needs vHair for itself, and has no colour of its own.
-    if (p.material == 10) vColor.rgb = dirt;
-    else vHair = dirt;
+    if (p.material == 10) vColor.rgb = dirt.xyz;
+    else vHair = dirt.xyz;
   }
   gl_Position = p.cascade >= 3 ? lampSide(p.cascade - 3, w) : (p.cascade >= 0 ? s.shadow[p.cascade] : s.viewProj) * vec4(w, 1.0);
 }
