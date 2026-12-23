@@ -104,6 +104,15 @@ target_include_directories(omni-360-wander PRIVATE ${PC_DIR}/src ${TYRAX_DIR}/ve
 target_link_libraries(omni-360-wander PRIVATE tyra_xbox360)
 x360_program(omni-360-wander "")
 
+# --- a program kept elsewhere, as on PC (TYRA_PC_APP, docs/pc-target.md): its
+# CMakeLists.txt is read here and links tyra_pc, which is the 360's engine, and
+# x360_program() makes its folder. ---
+set(TYRA_X360_APP "" CACHE PATH "A folder with a CMakeLists.txt to build against the engine")
+if(TYRA_X360_APP)
+  add_library(tyra_pc ALIAS tyra_xbox360)
+  add_subdirectory(${TYRA_X360_APP} ${CMAKE_BINARY_DIR}/app)
+endif()
+
 # --- a game the editor generated (as on PC and Xbox) ---
 # Build it in the editor (or with --build) first: that bakes bin/.
 set(TYRA_X360_GAME "" CACHE PATH "A TyraX project to build for the Xbox 360")

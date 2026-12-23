@@ -143,6 +143,10 @@ each: `WANDER_AT=0,6,0,0` (x, z, turn, tilt), `WANDER_HOUR=22`, `WANDER_SNOW=0.8
 `WANDER_WET=1`, `WANDER_DARK=8`, `WANDER_LOG=1`. The same variables and
 `TYRA_PC_SCREENSHOT` give the PC's picture (`tyra-pc-wander`) to hold beside it.
 
+A program kept elsewhere builds against the engine with
+`-DTYRA_X360_APP=<folder>`, as `TYRA_PC_APP` does on PC: its `CMakeLists.txt`
+links `tyra_pc` and calls `x360_program(<target> <files or "">)`.
+
 **Check xsdk's shader compiler before the program.** Two of its faults looked
 like ours: a purple sky and a night without stars. `setup.sh` applies the fixes
 (`xsdk-shader-lanes.patch`), and
