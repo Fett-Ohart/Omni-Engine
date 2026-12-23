@@ -12,7 +12,7 @@ layout(location = 0) in vec3 vWorld;
 layout(location = 1) in vec3 vNormal;
 layout(location = 2) in vec2 vUV;
 layout(location = 3) in vec4 vColor;
-layout(location = 4) in vec2 vRest;
+layout(location = 4) in vec3 vRest;
 layout(location = 5) in vec3 vHair;
 layout(location = 0) out vec4 outColor;
 // What outColor.a is where thin hair grows: modern_tone.frag looks for it.
@@ -588,6 +588,19 @@ void main() {
       }
       albedo *= 1.0 - 0.48 * wet;
       m = Stuff(mix(m.rough, 0.34, wet * 0.8), m.metal, m.sheen * (1.0 - wet), m.through);
+      // Snow: first a few flakes on what faces up, then a ragged cover that
+      // creeps over the edges. On fur it sits on the tips.
+      if (vRest.z > 0.004) {
+        float up = gl_FrontFacing ? normalize(vNormal).y : -1.0;
+        float clump = patchy(vUV * 26.0 + 5.0) * 0.55 + patchy(vUV * 90.0 + 1.0) * 0.45, grain = patchy(vUV * 260.0 + 7.0);  // about 0.2 to 0.8
+        float lies = smoothstep(0.0, 0.30, up + (clump - 0.5) * 1.5 + (grain - 0.5) * 0.35 - mix(1.02, -0.02, vRest.z)) * smoothstep(0.0, 0.05, vRest.z);
+        if (MATERIAL == 10) lies *= smoothstep(0.10, 0.55, vHair.x + 0.40 * vRest.z);
+        // Heaps and hollows, or it would look like paint.
+        albedo = mix(albedo, linear(kSnow * (0.72 + 0.34 * smoothstep(0.30, 0.65, clump) + 0.16 * (grain - 0.5))), lies * 0.96);
+        if (MATERIAL != 10) n = normalize(n + (vec3(clump, grain, patchy(vUV * 120.0 + 31.0)) - 0.5) * 0.7 * lies);
+        m = Stuff(mix(m.rough, 1.0, lies), m.metal * (1.0 - lies), m.sheen * (1.0 - lies), m.through * (1.0 - lies));
+        glow *= 1.0 - lies;
+      }
     } else if (p.skin >= 0 && p.more.z < 0.0) {
       float mud = floor(-p.more.z) * 0.01, wet = fract(-p.more.z), spot = patchy(vUV * 34.0 + 3.0), fine = patchy(vUV * 110.0 + 9.0);
       float up = vRest.x + (spot - 0.5) * 0.9 + (fine - 0.5) * 0.35;
