@@ -668,6 +668,12 @@ void freeRoom(void* memory) {
   blocks.erase(std::find_if(blocks.begin(), blocks.end(), [&b](const auto& o) { return o.get() == &b; }));
 }
 void trimRoom(void*, u32) {}  // nothing is asked for before its size is known
+u32 roomBytes(const void* memory) {
+  if (!memory) return 0;
+  const std::lock_guard<std::mutex> only(roomLock);
+  const auto it = pieces.find(static_cast<u32>(xsdk_gpu_address(static_cast<uint32_t*>(const_cast<void*>(memory)))));
+  return it == pieces.end() ? 0 : it->second.size;
+}
 void roomUsed(float* card, float* main, float* held) {
   *card = static_cast<float>(usedRoom) / kMegabyte, *main = 0;
   if (held) *held = 0;
