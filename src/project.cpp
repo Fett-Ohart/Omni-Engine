@@ -906,6 +906,8 @@ std::string objectJson(const SceneObject& o) {
                 "\", \"camPitch\": " + fmtFloat(o.playerCamPitch) +
                 ", \"camYaw\": " + fmtFloat(o.playerCamYaw) +
                 ", \"camRotate\": " + (o.playerCamYawRotate ? "true" : "false") +
+                // Only when set, so other projects resave byte for byte.
+                (o.playerUseFromBody ? ", \"useFromBody\": true" : "") +
                 " }" +
                 ", \"flashlight\": { \"enabled\": " +
                 (o.flashlightEnabled ? "true" : "false") + ", \"color\": " +
@@ -6527,6 +6529,8 @@ static void readObjectsArray(const json::Value& arr, std::vector<SceneObject>& o
                     o.playerFaceCamera = v->boolOr(false);
                 if (const auto* v = tp->find("runThreshold"))
                     o.playerRunThreshold = (float)v->numberOr(0.55);
+                if (const auto* v = tp->find("useFromBody"))
+                    o.playerUseFromBody = v->boolOr(false);
                 if (const auto* v = tp->find("camDist"))
                     o.playerCamDist = (float)v->numberOr(6.0);
                 if (const auto* v = tp->find("camHeight"))
@@ -9757,7 +9761,7 @@ uint64_t liveLinkRecipeHash(const SceneObject& o) {
     fnvMixF(h, o.playerCamShoulder), fnvMixF(h, o.playerTurnRate);
     fnvMix(h, (uint64_t)o.playerCamStyle);
     fnvMixF(h, o.playerCamPitch), fnvMixF(h, o.playerCamYaw);
-    fnvMix(h, o.playerCamYawRotate ? 1 : 0);
+    fnvMix(h, (o.playerCamYawRotate ? 1 : 0) | (o.playerUseFromBody ? 2 : 0));
     fnvMix(h, o.flashlightEnabled ? 1 : 0);
     fnvMix3(h, o.flashlightColor);
     fnvMixF(h, o.flashlightRange), fnvMixF(h, o.flashlightAngle);
