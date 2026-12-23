@@ -14,6 +14,9 @@ void main(float4 aFoot : POSITION,     // from the patch's middle; w: a number o
           uniform float4 uNear[3], uniform float4 uDrift, uniform float4 uEye,
           uniform float4 uSun, uniform float4 uSunColor, uniform float4 uTop, uniform float4 uHorizon,
           uniform float4 uKind,
+#ifdef LAMPS
+          uniform float4 uLamp[LAMPS], uniform float4 uLampColor[LAMPS],
+#endif
           out float4 oPos : POSITION, out float4 oWorld : TEXCOORD0, out float3 oNormal : TEXCOORD1,
           out float4 oColor : TEXCOORD3, out float4 oNear : TEXCOORD4, out float4 oDrift : TEXCOORD5,
           out float4 oAir : TEXCOORD6) {
@@ -50,4 +53,16 @@ void main(float4 aFoot : POSITION,     // from the patch's middle; w: a number o
   oNear = float4(dot(uNear[0], p), dot(uNear[1], p), dot(uNear[2], p), 1.0);
   oDrift = driftTo(w, uDrift);
   oAir = airTo(w, uEye.xyz, uSun.xyz, uSunColor.xyz, uTop, uHorizon.xyz, uKind);
+#ifdef LAMPS
+  // As in ps3_modern_vertex.cgh; what it adds to the blade goes with the air's own light.
+  float3 lit = float3(0.0, 0.0, 0.0), n = normalize(oNormal), own = oColor.xyz * oColor.xyz * (oColor.xyz * 0.32 + 0.68);
+  for (int i = 0; i < LAMPS; i++) {
+    float3 to = uLamp[i].xyz - w;
+    float d2 = dot(to, to);
+    float fade = saturate(1.0 - d2 * uLamp[i].w);
+    float face = max(dot(n, to) * rsqrt(d2 + 0.0001) * 0.7 + 0.3, 0.0);
+    lit += uLampColor[i].xyz * (fade * fade * face / (0.6 + d2 * 0.35));
+  }
+  oAir.xyz += own * lit * ((0.84 + 0.22 * top) * oAir.w);
+#endif
 }

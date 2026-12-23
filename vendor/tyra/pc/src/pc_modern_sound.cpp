@@ -48,7 +48,7 @@ void Mixer::speak(const std::string& who, Words words, const double* at, float l
   if (Voice* was = saying(who)) was->stops = true;
   Voice v;
   v.kind = &words_, v.who = who, v.words = std::move(words), v.loud = loud, v.wall = v.wallNow = wall, v.looked = clock_, v.asks = asks;
-#ifndef TYRA_PS3
+#if !defined(TYRA_PS3) && !defined(TYRA_XBOX360)
   v.take = v.words.get();
 #endif
   if (at) v.placed = true, std::copy(at, at + 3, v.at.begin());
@@ -221,7 +221,7 @@ void Mixer::echo(float in, float& left, float& right) {
   left = d[0] - d[2], right = d[1] - d[3];
 }
 
-#ifdef TYRA_PS3
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
 Take::Take(const std::vector<float>& sound) : in(std::make_shared<Inside>()) {
   auto all = std::make_shared<std::vector<int16_t>>(sound.size());
   std::transform(sound.begin(), sound.end(), all->begin(), [](float x) { return static_cast<int16_t>(std::clamp(x * 32768.0F, -32768.0F, 32767.0F)); });
@@ -337,7 +337,7 @@ void Mixer::render(float* out, int frames) {
     const float slow = std::min(1.0F, seconds * (v.key.empty() ? 30.0F : 5.0F));
     const float to[2] = {v.gain[0] + (a.left - v.gain[0]) * slow, v.gain[1] + (a.right - v.gain[1]) * slow};
     const float step[2] = {(to[0] - v.gain[0]) / static_cast<float>(frames), (to[1] - v.gain[1]) / static_cast<float>(frames)};
-#ifdef TYRA_PS3
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
     if (!v.words && !opened(v)) continue;  // it starts as soon as it is unpacked
     struct {
       const float* words;
@@ -361,7 +361,7 @@ void Mixer::render(float* out, int frames) {
     const bool inWorld = worldly(v.kind->group);
     float loudest = 0;
     const auto first = [&] {  // a long sound's beginning comes round after its end
-#ifdef TYRA_PS3
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
       if (s.flow) return static_cast<float>(s.flow->next[(s.flow->round + 1) * s.many % Flow::kRoom]) / 32768.0F;
 #endif
       return s[0];
@@ -370,7 +370,7 @@ void Mixer::render(float* out, int frames) {
       if (v.from >= size) {
         if (v.key.empty()) break;
         v.from -= size;
-#ifdef TYRA_PS3
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
         if (s.flow) s.flow->round++;
 #endif
       }

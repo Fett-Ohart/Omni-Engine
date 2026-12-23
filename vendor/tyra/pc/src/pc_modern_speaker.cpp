@@ -11,7 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 
-#ifndef TYRA_PS3  // its sound card is ps3_modern_speaker.cpp
+#if !defined(TYRA_PS3) && !defined(TYRA_XBOX360)  // theirs are ps3_modern_speaker.cpp and x360_modern_speaker.cpp
 #define MA_NO_DECODING  // all of these as pc_audio.cpp builds it
 #define MA_NO_ENCODING
 #define MA_NO_GENERATION
@@ -137,7 +137,7 @@ std::vector<int16_t> unpackOgg(const std::string& bytes) {
   return s;
 }
 
-#ifdef TYRA_PS3
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
 Take takeOf(std::string bytes) {
   Take t;
   int why = 0;

@@ -14,7 +14,7 @@ void bankPrograms(const Scene& sc) {
   if (banksTurned) {
     banking = now;
     constexpr VertexKind corners[][2] = {{kMesh, kBanksMesh}, {kMeshNight, kBanksMeshNight}, {kSkin, kBanksSkin}, {kSkinNight, kBanksSkinNight}, {kFurV, kBanksFur}, {kStandV, kBanksStand},
-                                         {kStandMany, kBanksStandMany}, {kGrassV, kBanksGrass}, {kHazeV, kBanksHaze}, {kSheetV, kBanksSheet},
+                                         {kStandMany, kBanksStandMany}, {kGrassV, kBanksGrass}, {kGrassNight, kBanksGrassNight}, {kHazeV, kBanksHaze}, {kSheetV, kBanksSheet},
 #ifdef TYRA_XBOX360
                                          {kMeshMany, kBanksMeshMany}, {kMeshNightMany, kBanksMeshNightMany},
 #endif

@@ -5621,7 +5621,9 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 38
-#define TYRAX_VERSION_PATCH 2
+#define TYRAX_VERSION_PATCH 3
+// 2.38.3 (Omni): the Modern path on PS3 and Xbox 360 - lamps light the grass and the
+// ground nearest to the eye; a Modern game's own mixer on Xbox 360. No format change.
 // 2.38.2 (Omni): the Modern path on PS3 and Xbox 360 gets fog in banks. No format change.
 // 2.38.1 (Omni): the Modern path on PS3 and Xbox 360 - water no longer mirrors
 // more than on PC. No format change.

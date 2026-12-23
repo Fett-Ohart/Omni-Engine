@@ -70,10 +70,12 @@ TYRA_PS3_PROGRAM(ps3_m_banks_fur_vpo)
 TYRA_PS3_PROGRAM(ps3_m_banks_stand_vpo)
 TYRA_PS3_PROGRAM(ps3_m_banks_stands_vpo)
 TYRA_PS3_PROGRAM(ps3_m_banks_grass_vpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_night_grass_vpo)
 TYRA_PS3_PROGRAM(ps3_m_banks_haze_vpo)
 TYRA_PS3_PROGRAM(ps3_m_banks_sheet_vpo)
 TYRA_PS3_PROGRAM(ps3_m_shadow_stands_vpo)
 TYRA_PS3_PROGRAM(ps3_m_grass_vpo)
+TYRA_PS3_PROGRAM(ps3_m_night_grass_vpo)
 TYRA_PS3_PROGRAM(ps3_m_sky_vpo)
 TYRA_PS3_PROGRAM(ps3_m_haze_vpo)
 TYRA_PS3_PROGRAM(ps3_m_sheet_vpo)
@@ -315,13 +317,13 @@ struct FragmentSide {
   void use() const { rsxLoadFragmentProgramLocation(gpu(), fp, offset, GCM_LOCATION_RSX); }
 };
 
-enum VertexKind { kMesh, kMeshNight, kSkin, kSkinNight, kFurV, kShadow, kShadowSkin, kStandV, kShadowStand, kGrassV, kSkyV, kStrangeV, kHazeV, kSheetV, kScreenV,
+enum VertexKind { kMesh, kMeshNight, kSkin, kSkinNight, kFurV, kShadow, kShadowSkin, kStandV, kShadowStand, kGrassV, kGrassNight, kSkyV, kStrangeV, kHazeV, kSheetV, kScreenV,
                   kStandMany, kShadowStandMany,  // many of one thing with one order
 #ifdef TYRA_XBOX360
                   kMeshMany, kMeshNightMany, kShadowMany,
 #endif
                   // With fog in banks (ps3_modern_banks.hpp).
-                  kBanksMesh, kBanksMeshNight, kBanksSkin, kBanksSkinNight, kBanksFur, kBanksStand, kBanksStandMany, kBanksGrass, kBanksHaze, kBanksSheet,
+                  kBanksMesh, kBanksMeshNight, kBanksSkin, kBanksSkinNight, kBanksFur, kBanksStand, kBanksStandMany, kBanksGrass, kBanksGrassNight, kBanksHaze, kBanksSheet,
 #ifdef TYRA_XBOX360
                   kBanksMeshMany, kBanksMeshNightMany,
 #endif
@@ -805,7 +807,7 @@ void prepare() {
 #ifdef TYRA_XBOX360  // what its other processors do (x360_jobs.cpp)
   TyraPs3::Spu::does(OmniSpu::kGrow, growJob), TyraPs3::Spu::does(OmniSpu::kPose, poseJob);
 #endif
-  const u8* v[] = {ps3_m_mesh_vpo, ps3_m_mesh_night_vpo, ps3_m_skin_vpo, ps3_m_skin_night_vpo, ps3_m_fur_vpo, ps3_m_shadow_vpo, ps3_m_shadow_skin_vpo, ps3_m_stand_vpo, ps3_m_shadow_stand_vpo, ps3_m_grass_vpo, ps3_m_sky_vpo, ps3_m_strange_vpo, ps3_m_haze_vpo, ps3_m_sheet_vpo, ps3_m_screen_vpo,
+  const u8* v[] = {ps3_m_mesh_vpo, ps3_m_mesh_night_vpo, ps3_m_skin_vpo, ps3_m_skin_night_vpo, ps3_m_fur_vpo, ps3_m_shadow_vpo, ps3_m_shadow_skin_vpo, ps3_m_stand_vpo, ps3_m_shadow_stand_vpo, ps3_m_grass_vpo, ps3_m_night_grass_vpo, ps3_m_sky_vpo, ps3_m_strange_vpo, ps3_m_haze_vpo, ps3_m_sheet_vpo, ps3_m_screen_vpo,
 #ifdef TYRA_XBOX360
                    x360_m_stand_many_vpo, x360_m_shadow_stand_many_vpo, x360_m_mesh_many_vpo, x360_m_mesh_night_many_vpo, x360_m_shadow_many_vpo,
 #else
@@ -817,7 +819,7 @@ void prepare() {
 #else
                    ps3_m_banks_stands_vpo,
 #endif
-                   ps3_m_banks_grass_vpo, ps3_m_banks_haze_vpo, ps3_m_banks_sheet_vpo,
+                   ps3_m_banks_grass_vpo, ps3_m_banks_night_grass_vpo, ps3_m_banks_haze_vpo, ps3_m_banks_sheet_vpo,
 #ifdef TYRA_XBOX360
                    x360_m_banks_mesh_many_vpo, x360_m_banks_mesh_night_many_vpo,
 #endif
@@ -2053,38 +2055,48 @@ void drawGrass(const Scene& sc, const Eye& eye) {
     putShorts(fine, kMost * 15, [&](size_t k) { return k / 15 * 7 + kOrder[k % 15]; });
     putShorts(plain, 65535, [](size_t k) { return k; });
   }
-  useVertex(kGrassV);
   useFragment(shut.empty() ? kGrassF : kSpecialGrass);
   meshNow = nullptr;
-  const VertexSide& v = vertexSide[kGrassV];
   // The chip reads a blade again for each of its corners, and the list of
   // corners again for each blade.
   rsxSetFrequencyDividerOperation(gpu(), 1 << GCM_VERTEX_ATTRIB_TEX1);
   for (GrassRing& r : grassRings) {
     if (!landChanged.empty()) tellPatches(r);
     tendRing(r, sc.player, sc.detail, anew ? 1 << 20 : 3, anew);
-    const float blade[4] = {OmniSpu::widestBlade(r.inner > 0, r.radius), grassLook.flat, 0, 0};
-    v.set(v.blade, blade);
-    const float player[4] = {sc.player[0], sc.player[1], sc.player[2], 1 / r.radius};
-    v.set(v.player, player);
-    const float half = r.step * static_cast<float>(r.cells) / 2;
-    for (const GrassPatch& p : r.patches) {
-      if (!p.blades || p.growing) continue;
-      const float x = static_cast<float>(p.x) * half * 2 + half, z = static_cast<float>(p.z) * half * 2 + half;
-      const float up = (p.high - p.low) / 2;
-      if (eye.cull && !within(eye.sides, {x, (p.high + p.low) / 2, z}, std::sqrt(half * half * 2 + up * up) + 1)) continue;
-      const float at[4] = {x, p.y, z, r.inner};
-      v.set(v.at, at);
-      const u32 each = p.full ? 7 : 3, wide = sizeof(GrassBlade);
-      bind(GCM_VERTEX_ATTRIB_POS, p.offset, wide, 4, kShorts, each);
-      bind(GCM_VERTEX_ATTRIB_TEX0, p.offset + 8, wide, 4, kShorts, each);
-      bind(GCM_VERTEX_ATTRIB_COLOR0, p.offset + 16, wide, 4, kBytes, each);
-      bind(GCM_VERTEX_ATTRIB_TEX2, p.offset + 20, wide, 4, kBytes, each);
-      bind(GCM_VERTEX_ATTRIB_NORMAL, p.offset + 24, wide, 4, kBytes, each);
-      bind(GCM_VERTEX_ATTRIB_TEX1, cornersAt + (p.full ? 0 : 7 * 16), 16, 4, kFloats, each);
-      const u32 corners = static_cast<u32>(p.blades) * (p.full ? 15 : 3);
-      rsxDrawIndexArray(gpu(), GCM_TYPE_TRIANGLES, TyraPs3::placeOf(p.full ? fineAt : plainAt), corners, GCM_INDEX_TYPE_16B, TyraPs3::locationOf(p.full ? fineAt : plainAt));
-      counted.blades += static_cast<size_t>(p.blades), counted.triangles += corners / 3;
+    // By night the patches that lamps reach have a program of their own.
+    for (const VertexKind kind : {kGrassV, kGrassNight}) {
+      const bool night = kind == kGrassNight;
+      if (night && (lampsNow.empty() || lampDusk <= 0)) continue;
+      useVertex(kind);
+      const VertexSide& v = vertexSide[kind];
+      const float blade[4] = {OmniSpu::widestBlade(r.inner > 0, r.radius), grassLook.flat, 0, 0};
+      v.set(v.blade, blade);
+      const float player[4] = {sc.player[0], sc.player[1], sc.player[2], 1 / r.radius};
+      v.set(v.player, player);
+      const float half = r.step * static_cast<float>(r.cells) / 2;
+      for (const GrassPatch& p : r.patches) {
+        if (!p.blades || p.growing) continue;
+        const float x = static_cast<float>(p.x) * half * 2 + half, z = static_cast<float>(p.z) * half * 2 + half;
+        const float up = (p.high - p.low) / 2;
+        const V3 middle{x, (p.high + p.low) / 2, z};
+        const float round = std::sqrt(half * half * 2 + up * up) + 1;
+        if (eye.cull && !within(eye.sides, middle, round)) continue;
+        const LampsOf lamps = lampDusk > 0 ? lampsFor(middle, round, false) : LampsOf{};
+        if (night != (lamps.lamp[0] != nullptr)) continue;
+        if (night) giveLamps(v, lamps);
+        const float at[4] = {x, p.y, z, r.inner};
+        v.set(v.at, at);
+        const u32 each = p.full ? 7 : 3, wide = sizeof(GrassBlade);
+        bind(GCM_VERTEX_ATTRIB_POS, p.offset, wide, 4, kShorts, each);
+        bind(GCM_VERTEX_ATTRIB_TEX0, p.offset + 8, wide, 4, kShorts, each);
+        bind(GCM_VERTEX_ATTRIB_COLOR0, p.offset + 16, wide, 4, kBytes, each);
+        bind(GCM_VERTEX_ATTRIB_TEX2, p.offset + 20, wide, 4, kBytes, each);
+        bind(GCM_VERTEX_ATTRIB_NORMAL, p.offset + 24, wide, 4, kBytes, each);
+        bind(GCM_VERTEX_ATTRIB_TEX1, cornersAt + (p.full ? 0 : 7 * 16), 16, 4, kFloats, each);
+        const u32 corners = static_cast<u32>(p.blades) * (p.full ? 15 : 3);
+        rsxDrawIndexArray(gpu(), GCM_TYPE_TRIANGLES, TyraPs3::placeOf(p.full ? fineAt : plainAt), corners, GCM_INDEX_TYPE_16B, TyraPs3::locationOf(p.full ? fineAt : plainAt));
+        counted.blades += static_cast<size_t>(p.blades), counted.triangles += corners / 3;
+      }
     }
   }
   landChanged.clear();
@@ -2353,6 +2365,12 @@ void render(const Scene& sc) {
       const float* c = k * 3 + 2 < sc.lampColors.size() ? &sc.lampColors[k * 3] : candle;
       lampsNow.push_back({{l[0], l[1], l[2], 1 / (reach * reach)}, {c[0], c[1], c[2], 0}});
     }
+  // Land reaches past more lamps than it can have (lampsFor), so those before
+  // the player's feet come first.
+  std::sort(lampsNow.begin(), lampsNow.end(), [&](const Lamp& a, const Lamp& b) {
+    const V3 p = sub({a.at[0], a.at[1], a.at[2]}, eye), q = sub({b.at[0], b.at[1], b.at[2]}, eye);
+    return dot(p, p) < dot(q, q);
+  });
   counted.lamps = static_cast<int>(lampsNow.size());
 
   Eye seen{sidesOf(viewProj), eye, sc.detail, sc.cull};

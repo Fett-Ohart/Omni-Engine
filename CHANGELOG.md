@@ -8,6 +8,14 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.38.3
+
+- **PS3 and Xbox 360: lanterns light the grass.** Blades of grass had no light from lamps and stood dark on lit ground by night. Now they shine as on PC. Grass that no lamp reaches costs what it did.
+- **PS3 and Xbox 360: the lamps nearest to you light the ground.** Ground and houses that many lamps reach can have eight of them; it was the first eight in the list, so with many lamps about the ground at one's feet could stay dark.
+- **Xbox 360: a Modern game's own mixer.** Sounds from places, with walls and echoes ([docs/modern-sound.md](docs/modern-sound.md)), play there too, beside the engine's own, and a Modern game can shake the controller.
+- **Xbox 360: far shapes made on the PC.** The program reads the files of `TYRA_PC_SIMPLER` from `simpler/` beside it, as on PS3, instead of working every shape out again. In a large game that took most of the time after loading and much of every picture after it.
+- **PS3 and Xbox 360: skies of another world cost the processor less.** Where whirls, pillars and rings stand is worked out once, not for every picture and mirror.
+
 ## 2.38.2
 
 - **PS3 and Xbox 360: fog in banks.** Fog drifts in banks with clear places between them there too (`Scene::banks`), in the same places as on PC, and lit windows and lanterns shine through it. Days without it cost what they did. `WANDER_LAMPS=0,0.35` with `WANDER_STORM=0,0,1,0` shows it.

@@ -143,6 +143,7 @@ that only touch the PS2 side are offered back upstream.
 | 137 | 2.38.0: Modern path on PS3: `Scene::storm`, `gap`, `flash` (`ps3_m_storm.fcg`), rings of rain on water, sea and wet land in programs of their own that are only in use while it rains (`ps3_m_rain_*.fcg`, `ps3_modern_rain.hpp`); the six pictures of `Scene::around` reach half a soft dot past their edges; `Card::Wisp` from plain noise as on PC | PS3 and Xbox 360 targets, wander sample |
 | 138 | 2.38.1: Modern path on PS3 and Xbox 360: water, sea, streams, mirrors and panes work out the way to the eye for every dot, not from the corners' distance, so they mirror as much as on PC; a river's edge is dimmer by night | PS3 and Xbox 360 targets |
 | 139 | 2.38.2: Modern path on PS3 and Xbox 360: `Scene::banks`: fog in banks and what shines through it, in programs of their own that are only in use while it is asked for (`ps3_m_banks_*`, `ps3_modern_banks.hpp`) | PS3 and Xbox 360 targets |
+| 140 | 2.38.3: Modern path on PS3 and Xbox 360: lamps light grass (`ps3_m_night_grass.vcg`, `ps3_m_banks_night_grass.vcg`), the eight lamps of a thing are the nearest to the eye, fantasy skies' shapes are placed once; Xbox 360: the Modern mixer and its speaker (`x360_modern_speaker.cpp`, `omni-360-test-sound`), ready-made far shapes from `simpler/` | PS3 and Xbox 360 targets, sound |
 
 ## Platform rule
 
