@@ -85,7 +85,7 @@ void main() {
   // The ground's own colour at the root, lighter to the tip.
   float flat_ = drawn();
   vec3 tint = grassTint(xz) * mix(0.90 + 0.22 * r3, 1.0, flat_ * 0.85);
-  vec3 tip = tint * vec3(1.32, 1.26, 1.10) + vec3(0.035, 0.03, 0.0) + meadow * vec3(0.05, 0.03, 0.0);
+  vec3 tip = tint * mix(vec3(1.32, 1.26, 1.10), vec3(1.12, 1.08, 1.0), s.natural.x) + (vec3(0.035, 0.03, 0.0) + meadow * vec3(0.05, 0.03, 0.0)) * (1.0 - s.natural.x);
   tip = mix(tip, tint * 1.10, flat_ * 0.7);
   vColor = vec4(mix(tint * mix(0.80, 0.96, flat_), tip * (1.0 + 0.14 * mix(wind, smoothstep(0.45, 0.55, wind), flat_)), up), mix(up, 0.7, flat_));
   vColor.rgb = mix(vColor.rgb, kSnow, under * mix(0.75, 0.25, up));

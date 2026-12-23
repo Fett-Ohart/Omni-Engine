@@ -59,6 +59,7 @@ layout(set = SCENE_SET, binding = 0, std140) uniform SceneBlock {
   vec4 leaves[3];  // colours of leaves; w of the first = how many trees have them
   vec4 mid;        // what the sky has half way up beside a plain mix; w = how wide the ring is
   vec4 sand;       // its colour, w = how far it has it
+  vec4 natural;    // Scene::natural, and what grass is multiplied by
 } s;
 // Drawing what a mirror shows, not what the eye sees.
 layout(constant_id = 0) const bool kMirrored = false;
@@ -161,7 +162,7 @@ vec3 grassTint(vec2 xz) {
   vec3 c = mix(kGrassDeep, kGrassBright, k);
   c *= mix(vec3(1.0), kSpringGrass, s.season.x);
   c = mix(c, kStraw * (0.75 + 0.55 * k), max(max(s.season.y * 0.70, s.season.z * 0.62), s.hulls.z * 0.42 * smoothstep(0.25, 0.75, mid + big * 0.4)));
-  return c;
+  return c * s.natural.yzw;
 }
 // Where a soaked field gives way under whoever walks there, 0..1: beside paths
 // first, and in patches. Only to be asked while there is mud.
@@ -378,7 +379,7 @@ vec3 air(vec3 c, vec3 w) {
   vec3 d = w - s.eye.xyz;
   float dist = length(d), clouds = s.sunColor.w;
   vec3 dir = d / max(dist, 0.001);
-  vec3 left = exp(-dist * vec3(0.00062, 0.00078, 0.00100) * (1.0 + 1.6 * clouds));
+  vec3 left = exp(-dist * vec3(0.00062, 0.00078, 0.00100) * (1.0 + 1.6 * clouds) * (1.0 - 0.60 * s.natural.x));
   vec3 low = sky(normalize(vec3(dir.x, 0.04, dir.z)));
   vec3 blue = mix(low, s.skyTop.rgb * 0.95 + low * 0.16, 0.80 * (1.0 - clouds) * s.world.z);
   c = c * left + blue * (1.0 - left);

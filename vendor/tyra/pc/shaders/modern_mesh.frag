@@ -120,6 +120,8 @@ vec3 terrain(vec3 w, inout vec3 n, float path, float bare) {
   return mix(c, dirt, way);
 }
 
+#include "modern_photo.glsl"
+
 // The normal picture's bumps, without tangents in the mesh: the directions the
 // picture runs in are worked out from how it changes across the screen.
 vec3 bumped(vec3 n, vec3 w, vec2 uv) {
@@ -331,7 +333,7 @@ void main() {
     float fade = 1.0 / (1.0 + distance(vWorld, s.eye.xyz) * 0.02);
     // Gusts run over it in patches: rough where one is, smoother beside it.
     float rough = s.mirrorMore.y * mix(1.0, 0.45 + 1.7 * gust(q), s.mirrorMore.w);
-    fade *= 0.16 * rough;
+    fade *= 0.16 * rough * mix(1.0, 0.42, s.natural.x);
     vec2 ring = rings(q);
     float away = distance(q, s.eye.xz), open = 0.0;
     vec2 high = vec2(0.0);
@@ -359,6 +361,8 @@ void main() {
     }
     // Water of another world: its own blue, clearer near the shore.
     if (s.deep.w > 0.0) body = mix(body, mix(s.deep.rgb * 2.6, s.deep.rgb, smoothstep(0.2, 2.6, depth)), s.deep.w);
+    // As in nature: dark and clear, with only a breath of that blue.
+    if (s.natural.x > 0.0) body = mix(body, mix(mix(vec3(0.045, 0.125, 0.115), vec3(0.008, 0.045, 0.055), smoothstep(0.2, 3.0, depth)), s.deep.rgb * mix(1.3, 0.7, smoothstep(0.3, 3.0, depth)), s.deep.w * 0.8), s.natural.x);
     body *= mix(0.05, 0.45, s.world.z) + 0.75 * shadow * min(s.sunColor.g * 0.5, 1.0);
     vec3 r = reflect(-view, n);
     r.y = abs(r.y);
@@ -378,7 +382,8 @@ void main() {
       // Clearer than real water, which shows little from above.
       f = 0.06 + 0.94 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 3.2);
     }
-    f *= 1.0 - 0.55 * s.deep.w;  // its own colour shows, whatever stands in the sky
+    f *= 1.0 - 0.55 * s.deep.w * (1.0 - s.natural.x);  // its own colour shows, whatever stands in the sky
+    f *= 1.0 - 0.42 * s.natural.x;
     if (s.glow.w > 0.0) {
       // What shines drifts below in threads and clouds, seen shifted by the
       // waves over it, and flares where rings and swimmers stir it.
@@ -406,6 +411,15 @@ void main() {
     else foam *= mix(0.30, 1.0, s.world.z);
     c = mix(c, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), foam * 0.75);
     float thick = clamp(0.35 + depth * 0.8 + foam, 0.0, 0.97);
+    if (s.natural.x > 0.0 && open <= 0.0) {
+      // One sees the ground through it, the less the longer the look goes
+      // through water; what the sky throws back lies over that.
+      float hides = 1.0 - exp(-depth * 0.62 / clamp(view.y, 0.22, 1.0)), wash = smoothstep(0.10, 0.01, depth + (patchy(q * 2.6 + flow * 0.5) - 0.5) * 0.10) * 0.30;
+      float all_ = 1.0 - (1.0 - hides) * (1.0 - f) * (1.0 - wash);
+      vec3 lit = body * hides * (1.0 - f) + seen * f + s.sunColor.rgb * pow(max(dot(r, s.sunDir.xyz), 0.0), 350.0) * 3.0 * shadow;
+      lit = mix(lit, vec3(0.85, 0.92, 0.92) * (mix(0.06, 0.45, s.world.z) + 0.7 * shadow * min(s.sunColor.g * 0.5, 1.0)), wash) / max(all_, 0.02);
+      c = mix(c, lit, s.natural.x), thick = mix(thick, all_, s.natural.x);
+    }
     outColor = vec4(air(c, vWorld) * thick, thick);
     return;
   }
@@ -430,7 +444,8 @@ void main() {
   if (MATERIAL == 1) {
     albedo = linear(terrain(vWorld, n, ground(vWorld.xz).z, ground(vWorld.xz).w));
   } else if (MATERIAL == 5) {
-    albedo = linear(terrain(vWorld, n, vColor.r, vColor.g));
+    if (p.more.w > 0.5) albedo = photoLand(vWorld, n, vColor.rgb, m);
+    else albedo = linear(terrain(vWorld, n, vColor.r, vColor.g));
   } else if (MATERIAL == 2) {
     vec2 card = floor(vUV);  // each has its own shade
     float leafy = 1.0;
@@ -441,7 +456,8 @@ void main() {
     } else {
       if (leafHole(vUV)) discard;
       // A surface with a normal picture is the far stand-in's, not the leaves'.
-      if (mod(p.tint.w, 2.0) > 0.5) albedo = linear(min(vColor.rgb, 1.0));
+      if (photographed()) albedo = linear(leafPhoto(vUV).rgb) * linear(min(vColor.rgb, 1.0));
+      else if (mod(p.tint.w, 2.0) > 0.5) albedo = linear(min(vColor.rgb, 1.0));
     }
     m.through = 0.45 * leafy;
     albedo *= mix(1.0, mix(0.85 + 0.3 * hash(card), 1.0, flat_ * 0.8), leafy);
