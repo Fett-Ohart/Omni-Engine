@@ -204,7 +204,7 @@ struct OtherSky {
   float water = 0.0F, deep[3] = {0.01F, 0.05F, 0.25F};    // how much water has this colour of its own
   float glow = 0.0F, glowing[3] = {0.1F, 0.6F, 1.0F};     // light that lives in the water, brighter where it is stirred
   float sandy = 0.0F, sand[3] = {0.80F, 0.50F, 0.50F};  // sand of another colour, 0..1 of the way
-  /** Leaves of three colours, by groves, with a green tree now and then. */
+  /** Leaves of three colours, by groves; leafy = how many trees have them, the rest stay green. */
   float leafy = 0.0F, leaves[3][3] = {{0.1F, 0.5F, 0.5F}, {0.4F, 0.15F, 0.4F}, {0.8F, 0.6F, 0.15F}};
 };
 

@@ -71,7 +71,7 @@ vec3 terrain(vec3 w, inout vec3 n, float path, float bare) {
   vec3 earth = paint(uRough, w.xz * 0.5, blend * 0.5);
   vec3 dirt = mix(vec3(0.47, 0.37, 0.24), vec3(0.60, 0.50, 0.35), small) * earth;
   vec3 sand = mix(vec3(0.64, 0.57, 0.41), vec3(0.74, 0.67, 0.50), small) * mix(earth, vec3(1.0), 0.5);
-  if (s.sand.w > 0.0) sand = mix(sand, s.sand.rgb * dot(sand, vec3(0.45, 0.50, 0.33)) / 0.80 * mix(1.0, 0.90 + 0.22 * big, 0.8), s.sand.w);
+  if (s.sand.w > 0.0) sand = mix(sand, s.sand.rgb * dot(sand, vec3(0.45, 0.50, 0.33)) / 0.80 * mix(1.0, 0.90 + 0.22 * big, 0.8), s.sand.w * (seaHere() && seaOut(w.xz) > 0.0 ? 1.0 : 0.25));  // the banks of rivers take little of it
   vec3 c = mix(grass, rock, steep);
   c = mix(c, vec3(0.86, 0.89, 0.93),
           smoothstep(88.0, 104.0, w.y + small * 14.0) * smoothstep(0.55, 0.75, n.y));
@@ -451,7 +451,7 @@ void main() {
       float grove = noise(vWorld.xz * 0.021 + 5.0), tree = noise(vWorld.xz * 0.085 + 31.0), pick = grove * 1.5 + (tree - 0.5) * 0.9 - 0.25;
       vec3 leaf = mix(mix(s.leaves[0].rgb, s.leaves[1].rgb, smoothstep(0.36, 0.42, pick)), s.leaves[2].rgb, smoothstep(0.62, 0.68, pick));
       leaf *= 0.88 + 0.24 * hash(card + 2.2);
-      albedo = mix(albedo, leaf * clamp(dot(albedo, vec3(0.25, 0.65, 0.10)) / 0.16, 0.55, 1.5), leafy * s.leaves[0].w * smoothstep(0.17, 0.21, tree));
+      albedo = mix(albedo, leaf * clamp(dot(albedo, vec3(0.25, 0.65, 0.10)) / 0.16, 0.55, 1.5), leafy * smoothstep(0.0, 0.04, tree - mix(0.80, 0.14, s.leaves[0].w)));
     }
     float year = max(s.season.y, s.season.z);
     if (year > 0.0) {

@@ -223,7 +223,7 @@ validation layers.
   clouds, pillars with a spreading head (`charged` lights those from within);
   `ring` = a planet's ring that stands still. `water` and `deep` give water a
   colour of its own under any sky, `glow` a light that lives in it and flares
-  where it is stirred. `leafy` colours leaves by groves, some staying green,
+  where it is stirred. `leafy` = how many trees have coloured leaves, by groves,
   and `sandy` the sand. Keep `sun` and `shade` near 1: strong ones hide what
   is ripe, what is burning and how a face looks.
 - **What is in front, first.** With `Scene::depthFirst` the things in view are

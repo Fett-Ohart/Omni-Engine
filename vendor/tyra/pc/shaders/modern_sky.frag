@@ -242,7 +242,7 @@ vec4 drift(vec3 d) {
     c = over(c, w.rgb, w.a * 0.95);
   }
   // Where the sky has clouds of its own kind, few of the usual ones.
-  float usual = max(1.0 - 1.9 * max(max(s.odd.x, s.odd.y), max(s.odd.z, s.ring.w * 0.45)), 0.0);
+  float usual = max(1.0 - 2.6 * max(max(s.odd.x, s.odd.y), max(s.odd.z, s.ring.w * 0.45)), 0.0);
   if (d.y > 0.01 && usual > 0.02) {
     vec2 u = d.xz / (d.y + 0.12) * 1.5 + s.eye.w * vec2(0.006, 0.003);
     float bent = 0.35 * fbm(u * 2.0);

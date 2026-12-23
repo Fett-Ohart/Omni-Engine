@@ -56,7 +56,7 @@ layout(set = SCENE_SET, binding = 0, std140) uniform SceneBlock {
   vec4 deep;       // the water's own colour, w = how much of it
   vec4 glow;       // light that lives in it, w = how bright
   vec4 charge;     // light inside the pillars, w = how much
-  vec4 leaves[3];  // colours of leaves; w of the first = how much they have them
+  vec4 leaves[3];  // colours of leaves; w of the first = how many trees have them
   vec4 mid;        // what the sky has half way up beside a plain mix
   vec4 sand;       // its colour, w = how far it has it
 } s;
