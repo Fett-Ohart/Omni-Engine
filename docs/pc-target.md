@@ -214,6 +214,18 @@ validation layers.
   has no fine lines, so in pictures more than 720 dots high it is drawn on
   fewer, down to half as many each way, and laid over the sky;
   `TYRA_PC_CLOUDS_FULL=1` draws it dot by dot, to compare.
+- **Skies of another world.** `Scene::other` (`OtherSky`), off at `part` 0 and
+  the picture is then as it was. Its colours are those of a fine afternoon;
+  night, dusk, rain and moonlight follow by themselves, and so do light, shade,
+  the far hills, fog and what water mirrors. `mid` is the sky half way up: far
+  apart colours, such as teal and gold, would meet in a grey. `veins` = bands
+  of a second colour; `spirals`, `plates`, `towers` = whirls, stacked flat
+  clouds, pillars with a spreading head (`charged` lights those from within);
+  `ring` = a planet's ring that stands still. `water` and `deep` give water a
+  colour of its own under any sky, `glow` a light that lives in it and flares
+  where it is stirred. `leafy` colours leaves by groves, some staying green,
+  and `sandy` the sand. Keep `sun` and `shade` near 1: strong ones hide what
+  is ripe, what is burning and how a face looks.
 - **What is in front, first.** With `Scene::depthFirst` the things in view are
   drawn into the depth before anything is coloured, so a dot is coloured once
   and not once for everything behind it: 1 = things without holes, which need
