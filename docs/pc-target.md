@@ -319,6 +319,12 @@ validation layers.
   mesh than the body and a `Draw::gone` of some 9 m. It throws no shadow, isn't
   shown in mirrors, lies flat when wet and is followed by `Scene::steady`. Seen
   in software drawing only, not timed on a card.
+  With `Surface::fine`, on this surface and on the skin's, the hairs are thin
+  and close together (2.3 mm apart) and end in points, for bodies whose coat
+  should look real and not painted. The corners then say how it lies (green and
+  blue) and hold one size for each patch of the picture (red). Such a coat gets
+  some of the sky's light from every side (`kCoat` in `modern_style.glsl`), so a
+  grey one isn't black in the shade, and no ink outline or shade in corners.
 - **Flat stand-ins for far trees.** `makeStandIn` (`pc_modern_stand.hpp`) draws
   a tree from eight sides while loading and gives a card of two triangles that
   turns to the eye, or to the sun for its shadow. Make it the last `Draw::lod`

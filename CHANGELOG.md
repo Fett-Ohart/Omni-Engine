@@ -10,6 +10,7 @@ under it as that release's notes, and the release's own page carries the date.
 
 ## 2.33.0
 
+- **Fur as fine as an animal's.** A Modern game on PC can give somebody thin, soft hair in place of painted locks (`Surface::fine`): it ends in points, keeps the coat's markings readable in the shade and gets no ink outline. Off unless a game asks for it.
 - **No stop after the start animation.** A Modern game can build its shaders while the animation plays (`warmUp`), so the first picture no longer stands still.
 - **Smoother or faster edges, while playing.** A Modern game can choose 1, 2, 4 or 8 samples for its edges and change that at any time (`Scene::edges`), without a pause while the shaders are built.
 - **No more lost sounds on PC.** A sound played from a script or a flow graph without a priority or a fixed channel was never heard on PC, because every voice looked busy. It plays now, as on PS2; a game may sound fuller than before.
