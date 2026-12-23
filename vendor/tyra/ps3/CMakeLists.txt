@@ -37,7 +37,8 @@ function(ps3_shaders out_list)
   set(_all)
   file(GLOB _shared ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.cgh ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_land.fcg
        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_leaves.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_grass.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_things.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_special.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_shiny.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_detail.fcg
-       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_sky.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_water.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_sea.fcg)
+       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_sky.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_water.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_sea.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_storm.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_glow.fcg
+       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ps3_m_window.fcg ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.vcg)
   foreach(_s ${ARGN})
     get_filename_component(_n ${_s} NAME_WE)
     get_filename_component(_e ${_s} EXT)

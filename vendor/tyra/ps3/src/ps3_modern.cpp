@@ -62,6 +62,16 @@ TYRA_PS3_PROGRAM(ps3_m_shadow_skin_vpo)
 TYRA_PS3_PROGRAM(ps3_m_stand_vpo)
 TYRA_PS3_PROGRAM(ps3_m_shadow_stand_vpo)
 TYRA_PS3_PROGRAM(ps3_m_stands_vpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_mesh_vpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_mesh_night_vpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_skin_vpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_skin_night_vpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_fur_vpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_stand_vpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_stands_vpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_grass_vpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_haze_vpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_sheet_vpo)
 TYRA_PS3_PROGRAM(ps3_m_shadow_stands_vpo)
 TYRA_PS3_PROGRAM(ps3_m_grass_vpo)
 TYRA_PS3_PROGRAM(ps3_m_sky_vpo)
@@ -97,6 +107,9 @@ TYRA_PS3_PROGRAM(ps3_m_sky_night_fpo)
 TYRA_PS3_PROGRAM(ps3_m_strange_vpo)
 #ifdef TYRA_XBOX360
 TYRA_PS3_PROGRAM(x360_m_mesh_many_vpo)
+TYRA_PS3_PROGRAM(x360_m_banks_mesh_many_vpo)
+TYRA_PS3_PROGRAM(x360_m_banks_mesh_night_many_vpo)
+TYRA_PS3_PROGRAM(x360_m_banks_stand_many_vpo)
 TYRA_PS3_PROGRAM(x360_m_mesh_night_many_vpo)
 TYRA_PS3_PROGRAM(x360_m_stand_many_vpo)
 TYRA_PS3_PROGRAM(x360_m_shadow_many_vpo)
@@ -114,6 +127,12 @@ TYRA_PS3_PROGRAM(ps3_m_none_fpo)
 TYRA_PS3_PROGRAM(ps3_m_haze_fpo)
 TYRA_PS3_PROGRAM(ps3_m_sheet_fpo)
 TYRA_PS3_PROGRAM(ps3_m_rain_water_fpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_sky_fpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_sky_day_fpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_sky_night_fpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_storm_fpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_glow_fpo)
+TYRA_PS3_PROGRAM(ps3_m_banks_window_fpo)
 TYRA_PS3_PROGRAM(ps3_m_rain_sea_fpo)
 TYRA_PS3_PROGRAM(ps3_m_rain_land_fpo)
 TYRA_PS3_PROGRAM(ps3_m_holes_fpo)
@@ -255,7 +274,7 @@ void sweep() {
 struct VertexSide {
   const rsxVertexProgram* vp = nullptr;
   void* code = nullptr;
-  int fur, mud, row, view, wind, kind, tint, eye, near, drift, sun, sunColor, top, horizon, joint, lamp, lampColor, at, player, blade, year;
+  int fur, mud, row, view, wind, kind, tint, eye, near, drift, sun, sunColor, top, horizon, joint, lamp, lampColor, at, player, blade, year, banks, bankSize, bankMuch;
   void load(const u8* vpo) {
     vp = reinterpret_cast<const rsxVertexProgram*>(vpo);
     u32 size = 0;
@@ -267,7 +286,7 @@ struct VertexSide {
     fur = find("uFur"), mud = find("uMud"), row = find("uRow[0]"), view = find("uView[0]"), wind = find("uWind"), kind = find("uKind"), tint = find("uTint");
     eye = find("uEye"), near = find("uNear[0]"), drift = find("uDrift"), sun = find("uSun"), sunColor = find("uSunColor");
     top = find("uTop"), horizon = find("uHorizon"), joint = find("uJoint[0]"), lamp = find("uLamp[0]"), lampColor = find("uLampColor[0]");
-    at = find("uAt"), player = find("uPlayer"), blade = find("uBlade"), year = find("uYear");
+    at = find("uAt"), player = find("uPlayer"), blade = find("uBlade"), year = find("uYear"), banks = find("uBanks"), bankSize = find("uBankSize"), bankMuch = find("uBankMuch");
   }
   void use() const { rsxLoadVertexProgram(gpu(), vp, code); }
   static void set(int where, const float* v, u32 many = 1) {
@@ -301,12 +320,17 @@ enum VertexKind { kMesh, kMeshNight, kSkin, kSkinNight, kFurV, kShadow, kShadowS
 #ifdef TYRA_XBOX360
                   kMeshMany, kMeshNightMany, kShadowMany,
 #endif
+                  // With fog in banks (ps3_modern_banks.hpp).
+                  kBanksMesh, kBanksMeshNight, kBanksSkin, kBanksSkinNight, kBanksFur, kBanksStand, kBanksStandMany, kBanksGrass, kBanksHaze, kBanksSheet,
+#ifdef TYRA_XBOX360
+                  kBanksMeshMany, kBanksMeshNightMany,
+#endif
                   kVertexKinds };
 // Things, people and plants have programs of their own, because each kind is
 // cel shaded in its own measure (Scene::cel).
 enum FragmentKind {
   kThings, kPeople, kWood, kAside, kShiny, kShinyPeople, kShinyWood, kDetail, kDetailPeople, kDetailWood, kSpecial, kSpecialPeople, kSpecialWood, kShinyRound, kShinyPeopleRound, kDetailRound, kDetailPeopleRound, kSpecialRound, kSpecialPeopleRound, kCoat, kWorn, kFurF, kFurFine, kLeaves, kSpecialLeaves, kStand, kSpecialStand, kLand, kSpecialLand, kGlow, kWindow, kWater, kSea, kStream, kClear, kMirror, kSky, kSkyDay, kSkyNight, kVeins, kRing, kPlanet, kWhirl, kPillar, kPlates, kStorm, kGrassF, kSpecialGrass, kLit,
-  kHazeF = kLit, kNone, kHoles, kLeafHoles, kScreenF, kCopy, kCorner, kRays, kBeams, kSoften, kSmall, kFinish, kFinishInk, kBlur, kSmear, kFlare, kHeat, kBounce, kEyes, kLight, kLampShade, kLampAir, kSharp, kEighth, kSheetF, kRainWater, kRainSea, kRainLand, kFragmentKinds
+  kHazeF = kLit, kNone, kHoles, kLeafHoles, kScreenF, kCopy, kCorner, kRays, kBeams, kSoften, kSmall, kFinish, kFinishInk, kBlur, kSmear, kFlare, kHeat, kBounce, kEyes, kLight, kLampShade, kLampAir, kSharp, kEighth, kSheetF, kRainWater, kRainSea, kRainLand, kBanksSky, kBanksSkyDay, kBanksSkyNight, kBanksStorm, kBanksGlow, kBanksWindow, kFragmentKinds
 };
 VertexSide vertexSide[kVertexKinds];
 FragmentSide fragmentSide[kFragmentKinds];
@@ -787,12 +811,23 @@ void prepare() {
 #else
                    ps3_m_stands_vpo, ps3_m_shadow_stands_vpo,
 #endif
+                   ps3_m_banks_mesh_vpo, ps3_m_banks_mesh_night_vpo, ps3_m_banks_skin_vpo, ps3_m_banks_skin_night_vpo, ps3_m_banks_fur_vpo, ps3_m_banks_stand_vpo,
+#ifdef TYRA_XBOX360
+                   x360_m_banks_stand_many_vpo,
+#else
+                   ps3_m_banks_stands_vpo,
+#endif
+                   ps3_m_banks_grass_vpo, ps3_m_banks_haze_vpo, ps3_m_banks_sheet_vpo,
+#ifdef TYRA_XBOX360
+                   x360_m_banks_mesh_many_vpo, x360_m_banks_mesh_night_many_vpo,
+#endif
   };
   for (int k = 0; k < kVertexKinds; k++) vertexSide[k].load(v[k]);
   const u8* f[] = {ps3_m_things_fpo, ps3_m_things_fpo, ps3_m_things_fpo, ps3_m_aside_fpo, ps3_m_shiny_fpo, ps3_m_shiny_fpo, ps3_m_shiny_fpo, ps3_m_detail_fpo, ps3_m_detail_fpo, ps3_m_detail_fpo, ps3_m_special_fpo, ps3_m_special_fpo, ps3_m_special_fpo, ps3_m_shiny_round_fpo, ps3_m_shiny_round_fpo, ps3_m_detail_round_fpo, ps3_m_detail_round_fpo, ps3_m_special_round_fpo, ps3_m_special_round_fpo, ps3_m_coat_fpo, ps3_m_worn_fpo, ps3_m_fur_fpo, ps3_m_fur_fine_fpo, ps3_m_leaves_fpo, ps3_m_special_leaves_fpo, ps3_m_stand_fpo, ps3_m_special_stand_fpo, ps3_m_land_fpo, ps3_m_special_land_fpo, ps3_m_glow_fpo, ps3_m_window_fpo,
                    ps3_m_water_fpo, ps3_m_sea_fpo, ps3_m_stream_fpo, ps3_m_clear_fpo, ps3_m_mirror_fpo, ps3_m_sky_fpo, ps3_m_sky_day_fpo, ps3_m_sky_night_fpo, ps3_m_veins_fpo, ps3_m_ring_fpo, ps3_m_planet_fpo, ps3_m_whirl_fpo, ps3_m_pillar_fpo, ps3_m_plates_fpo, ps3_m_storm_fpo, ps3_m_grass_fpo, ps3_m_special_grass_fpo, ps3_m_haze_fpo, ps3_m_none_fpo, ps3_m_holes_fpo, ps3_m_holes_fpo, ps3_m_screen_fpo,
                    ps3_m_copy_fpo, ps3_m_corner_fpo, ps3_m_rays_fpo, ps3_m_beams_fpo, ps3_m_soften_fpo, ps3_m_small_fpo, ps3_m_finish_fpo, ps3_m_finish_ink_fpo,
-                   ps3_m_blur_fpo, ps3_m_smear_fpo, ps3_m_flare_fpo, ps3_m_heat_fpo, ps3_m_bounce_fpo, ps3_m_eyes_fpo, ps3_m_light_fpo, ps3_m_lamp_shade_fpo, ps3_m_lamp_air_fpo, ps3_m_sharp_fpo, ps3_m_eighth_fpo, ps3_m_sheet_fpo, ps3_m_rain_water_fpo, ps3_m_rain_sea_fpo, ps3_m_rain_land_fpo};
+                   ps3_m_blur_fpo, ps3_m_smear_fpo, ps3_m_flare_fpo, ps3_m_heat_fpo, ps3_m_bounce_fpo, ps3_m_eyes_fpo, ps3_m_light_fpo, ps3_m_lamp_shade_fpo, ps3_m_lamp_air_fpo, ps3_m_sharp_fpo, ps3_m_eighth_fpo, ps3_m_sheet_fpo, ps3_m_rain_water_fpo, ps3_m_rain_sea_fpo, ps3_m_rain_land_fpo,
+                   ps3_m_banks_sky_fpo, ps3_m_banks_sky_day_fpo, ps3_m_banks_sky_night_fpo, ps3_m_banks_storm_fpo, ps3_m_banks_glow_fpo, ps3_m_banks_window_fpo};
   for (int k = 0; k < kFragmentKinds; k++) fragmentSide[k].load(f[k]);
 
   sheetsFor(TyraPs3::backBuffer().width, TyraPs3::backBuffer().height);
@@ -1432,7 +1467,7 @@ void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, std::
 // --------------------------------------------------------- telling the programs
 
 struct Told {
-  float view[16], near[12], eye[4], drift[4], sun[4], sunColor[4], top[4], horizon[4], wind[4], kind[4], player[4], year[4];
+  float view[16], near[12], eye[4], drift[4], sun[4], sunColor[4], top[4], horizon[4], wind[4], kind[4], player[4], year[4], banks[12];
 };
 Told told;
 const VertexSide* vertexNow = nullptr;
@@ -1445,7 +1480,7 @@ void useVertex(VertexKind which) {
   v.use();
   v.set(v.view, told.view, 4), v.set(v.near, told.near, 3), v.set(v.eye, told.eye), v.set(v.drift, told.drift);
   v.set(v.sun, told.sun), v.set(v.sunColor, told.sunColor), v.set(v.top, told.top), v.set(v.horizon, told.horizon);
-  v.set(v.wind, told.wind), v.set(v.kind, told.kind), v.set(v.player, told.player), v.set(v.year, told.year);
+  v.set(v.wind, told.wind), v.set(v.kind, told.kind), v.set(v.player, told.player), v.set(v.year, told.year), v.set(v.banks, told.banks), v.set(v.bankSize, told.banks + 4), v.set(v.bankMuch, told.banks + 8);
 }
 void useFragment(FragmentKind which) {
   if (fragmentNow == &fragmentSide[which]) return;
@@ -1920,6 +1955,7 @@ void drawShadow(const Scene& sc, int cascade, const Cascade& s, V3 eye) {
 #endif
 }
 
+#include "ps3_modern_banks.hpp"
 #include "ps3_modern_fur.hpp"
 #include "ps3_modern_haze.hpp"
 #include "ps3_modern_rain.hpp"
@@ -2157,6 +2193,7 @@ void render(const Scene& sc) {
     for (int c = 0; c < 3; c++) now.top[c] *= 1 + (kTop[c] - 1) * blue, now.horizon[c] *= 1 + (kLow[c] - 1) * blue, now.cloud[c] *= 1 + (kPuffs[c] - 1) * blue, now.light[c] *= 1 + 0.18F * blue;
   }
   rainPrograms(sc);
+  bankPrograms(sc);
   strangeSky(sc, now);
   const float h24 = std::fmod(std::fmod(sc.hour, 24.0F) + 24.0F, 24.0F);
   const bool isDay = h24 >= kSunrise && h24 <= kSunset;
@@ -2270,7 +2307,7 @@ void render(const Scene& sc) {
   lampDusk = dusk;
   markDark(sc, eye);
   static bool toldBefore = true;  // the first time, and once more when it ends
-  const bool tell = rainTurned || !shut.empty() || sc.wet > 0 || sc.snow > 0 || sc.mud > 0 || sc.parched > 0;
+  const bool tell = rainTurned || banksTurned || !shut.empty() || sc.wet > 0 || sc.snow > 0 || sc.mud > 0 || sc.parched > 0;
   if (tell || toldBefore) {
     toldBefore = tell;
     float ball[8][4] = {}, how[8] = {1, 1, 1, 1, 1, 1, 1, 1}, roof[4][4] = {}, more[4][4] = {};

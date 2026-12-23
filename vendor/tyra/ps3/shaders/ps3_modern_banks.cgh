@@ -1,0 +1,42 @@
+// TyraX PS3 target, the modern look: fog in banks (Scene::banks), after banked()
+// and through() in vendor/tyra/pc/shaders/modern_common.glsl; change both. Only
+// programs with BANKS have it (src/ps3_modern_banks.hpp).
+// Its numbers come from there too: on the Xbox 360 each one written here would
+// take the room of a constant, and bodies with many joints leave little.
+uniform float4 uBanks;     // xy: how far they have drifted, z: what a look counts, w: from where on
+uniform float4 uBankSize;  // cells a metre, the finer ones to one, and two for bankNoise()
+uniform float4 uBankMuch;  // the least there is, how much comes on top, how far one looks
+uniform float4 uBankSky;   // sky and what shines only. x: how much, y: fog at the eye's height, a metre
+// Worked out, not looked up: a vertex program can't look into a picture on PS3.
+float bankNoise(float2 q) {
+  float2 cell = floor(q), f = q - cell;
+  f = f * f * (1.0 + 2.0 * (1.0 - f));
+  float4 x = frac(float2(cell.x, cell.x + 1.0) * uBankSize.z).xyxy, y = frac(float2(cell.y, cell.y + 1.0) * uBankSize.z).xxyy;
+  float4 both = x * (y + uBankSize.w) + y * (x + uBankSize.w) + x * (x + uBankSize.w);
+  float4 h = frac((x + y + 2.0 * both) * (x + both));
+  float2 side = lerp(h.xz, h.yw, f.x);
+  return lerp(side.x, side.y, f.y);
+}
+float bankAt(float3 w, float water) {
+  float high = 2.0 * (w.y - water);
+  float2 q = (w.xz + float2(high, -high)) * uBankSize.x + uBanks.xy;
+#if defined(FUR) && !defined(XBOX360)  // the PS3 takes 512 steps at most, and fur is only near
+  return bankNoise(q) * 1.5 * uBanks.z;
+#else
+  return (bankNoise(q) + bankNoise(q * uBankSize.y + uBankSize.w) * 0.5) * uBanks.z;
+#endif
+}
+/** How many times as thick as even fog it is on the way to there: three looks find the banks. */
+float banked(float3 eye, float water, float3 dir, float dist) {
+  float3 far = dir * min(dist, uBankMuch.z), near = far * uBankSize.z;
+  float n = saturate(bankAt(eye + near, water) + bankAt(eye + near * 2.0 * 2.0, water) + bankAt(eye + far, water) - uBanks.w);
+  return uBankMuch.x + uBankMuch.y * n * n * (1.0 + 2.0 * (1.0 - n));
+}
+/** What the sky is behind the fog (after the end of main() in modern_sky.frag). */
+float3 skyInFog(float3 c, float3 d, float3 eye, float water, float3 veil, float3 sun, float3 sunColor) {
+  float thick = uBankSky.y * min(36.0 / max(d.y, 0.0001), 4000.0) * banked(eye, water, d, 1400.0);
+  veil = lerp(veil, dot(veil, float3(0.30, 0.59, 0.11)).xxx, 0.55) + sunColor * (0.10 * pow(max(dot(d, sun), 0.0), 6.0));
+  return lerp(c, veil, (1.0 - exp2(-1.443 * thick)) * (1.0 - 0.35 * uBankSky.x * smoothstep(0.10, 0.45, d.y)));
+}
+/** What shines still shows through fog, as a soft light: how much of it comes on top. */
+float through(float left, float dist) { return 0.55 * uBankSky.x * (1.0 - left) * exp2(-dist * 0.00577); }
