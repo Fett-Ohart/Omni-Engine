@@ -221,6 +221,11 @@ struct Scene {
    * stays the same. Worth it where much stands behind much, or where colouring
    * is dear (many lamps): it costs every triangle in view a second time. */
   int depthFirst = 0;
+  /** How many samples smooth the edges of each dot: 1 = none, 2, 4 or 8, as far
+   * as the card can; 0 = leave it (4 at the start). It can change at any time:
+   * the shaders for it are built on the side, and the picture goes on with the
+   * old number until they are there. Stats::edges says what is used. */
+  int edges = 0;
   /** Caves and rooms: balls daylight doesn't get into, softly at the edge, and
    * where lamps shine by day too. x, y, z, reach, how dark 0..1; the nearest 16
    * within 150 m count. Empty costs nothing. */
@@ -369,6 +374,7 @@ struct Stats {
   float betweenMs = 0.0F;  // the made-up picture (Scene::between), in cardMs too
   float scale = 1.0F;
   int width = 0, height = 0;    // size the 3D was drawn at
+  int edges = 0;                // samples a dot, Scene::edges
   size_t triangles = 0, blades = 0;  // sent to the card, shadows included
   int drawn = 0, skipped = 0;   // things in the main view
   int lamps = 0;        // shining in this picture

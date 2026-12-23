@@ -356,6 +356,8 @@ int whiteTex = -1;
 VkDescriptorSet landPaint;
 VkDescriptorSet paintSet(const Surface& p);
 int msaa = 4;
+bool edgesTold = false;  // TYRA_PC_MSAA says it, and Scene::edges doesn't count
+VkSampleCountFlags samplesThere = VK_SAMPLE_COUNT_1_BIT;
 bool standardCorners = false;  // the samples of a dot lie where Vulkan says they usually do
 
 Img makeImg(uint32_t w, uint32_t h, uint32_t mips, uint32_t layers,
@@ -873,6 +875,8 @@ struct Recipe {
   bool ways = false;      // where things went, for what is seen of them
   bool unseen = false;    // only the depth is kept
   VkPipelineLayout layout = VK_NULL_HANDLE;
+  int samples = 1;        // of a dot's edges; begin() fills it in
+  bool smooth() const { return into == SceneTarget && !mirrored && !ways; }
 };
 
 VkPipeline build(const Recipe& r) {
@@ -945,9 +949,7 @@ VkPipeline build(const Recipe& r) {
   }
   VkPipelineMultisampleStateCreateInfo ms{
       VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-  ms.rasterizationSamples = r.into == Recipe::SceneTarget && !r.mirrored && !r.ways
-                                ? static_cast<VkSampleCountFlagBits>(msaa)
-                                : VK_SAMPLE_COUNT_1_BIT;
+  ms.rasterizationSamples = static_cast<VkSampleCountFlagBits>(r.samples);
   VkPipelineDepthStencilStateCreateInfo ds{
       VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
   ds.depthTestEnable =
@@ -1046,6 +1048,22 @@ void settle() {
   shaderCache.keep();
   finishBegin();
 }
+// How many samples a dot's edges get when so many are asked for: what this
+// card can do, and no more than that.
+int samplesFor(int asked) {
+  for (int n = 8; n > 1; n /= 2)
+    if (n <= asked && samplesThere & static_cast<VkSampleCountFlags>(n)) return n;
+  return 1;
+}
+// Everything whose edges are smoothed, and the same again for another number
+// of samples: built on the other cores while the game goes on with the old.
+struct Smoothed {
+  VkPipeline* used;
+  Recipe recipe;
+  std::future<VkPipeline> next{};
+};
+std::vector<Smoothed> smoothed;
+int nextSamples = 0;  // 0 = nothing is being built
 void begin(bool quietly);
 void prepare() {
   if (!ready) begin(false);
@@ -1067,10 +1085,9 @@ void begin(bool quietly) {
   VkPhysicalDeviceFeatures features;
   vkGetPhysicalDeviceProperties(physicalDevice(), &props);
   vkGetPhysicalDeviceFeatures(physicalDevice(), &features);
-  if (const char* v = std::getenv("TYRA_PC_MSAA")) msaa = std::atoi(v);
-  const VkSampleCountFlags can = props.limits.framebufferColorSampleCounts &
-                                 props.limits.framebufferDepthSampleCounts;
-  if ((msaa != 2 && msaa != 4 && msaa != 8) || !(can & msaa)) msaa = 1;
+  samplesThere = props.limits.framebufferColorSampleCounts & props.limits.framebufferDepthSampleCounts;
+  if (const char* v = std::getenv("TYRA_PC_MSAA")) msaa = std::atoi(v), edgesTold = true;
+  msaa = samplesFor(msaa);
   standardCorners = props.limits.standardSampleLocations;
 
   pool = makePool();
@@ -1202,6 +1219,7 @@ void begin(bool quietly) {
   // On every core at once: this is most of the start.
   const auto make = [&](VkPipeline& to, Recipe r) {
     r.layout = layout;
+    if (r.smooth()) r.samples = msaa, smoothed.push_back({&to, r});
     making.push_back(std::async(std::launch::async, [&to, r, quietly] {
       stepBack(quietly);
       to = build(r);
@@ -1283,6 +1301,28 @@ void begin(bool quietly) {
   make(pScreen, {shader(modern_screen_vert), shader(modern_screen_frag), false,
        false, true, VK_CULL_MODE_NONE, Recipe::FrameTarget, true});
   layout = keep;
+}
+
+// Scene::edges. True once everything uses the new number.
+bool changeEdges(int asked) {
+  if (nextSamples == 0) {
+    if (edgesTold || asked <= 0) return false;
+    const int to = samplesFor(asked);
+    if (to == msaa) return false;
+    nextSamples = to;
+    for (Smoothed& s : smoothed) {
+      s.recipe.samples = to;
+      s.next = std::async(std::launch::async, [r = s.recipe] { return stepBack(true), build(r); });
+    }
+    return false;
+  }
+  for (const Smoothed& s : smoothed)
+    if (s.next.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+  vkDeviceWaitIdle(device());
+  for (Smoothed& s : smoothed) vkDestroyPipeline(device(), std::exchange(*s.used, s.next.get()), nullptr);
+  msaa = std::exchange(nextSamples, 0);
+  shaderCache.keep();
+  return true;
 }
 
 // What needs the card and nothing of it before the first picture.
@@ -2636,6 +2676,7 @@ void render(const Scene& sc) {
   if (early == 0) drawEverythingOnce(sc);
   if (early < 4) Tyra::Platform::Pc::doing(early == 0 ? "sending the world to the card" : "drawing the first pictures"), early++;
   if (!sceneSetsReady) setGround(1, 1.0F, {0, 0, 0, 0});
+  if (changeEdges(sc.edges)) width = height = 0;  // sizeTargets() makes the pictures anew
   VkCommandBuffer cmd = outsidePass();
   const int slot = frameSlot();
   sizeTargets();
@@ -2668,7 +2709,7 @@ void render(const Scene& sc) {
   if (scale > 0.97F) scale = 1.0F;
   const int drawW = std::max(static_cast<int>(static_cast<float>(width) * scale), 16);
   const int drawH = std::max(static_cast<int>(static_cast<float>(height) * scale), 16);
-  counted.scale = scale, counted.width = drawW, counted.height = drawH;
+  counted.scale = scale, counted.width = drawW, counted.height = drawH, counted.edges = msaa;
 
   // --- this frame's constants
   SceneBlock b{};

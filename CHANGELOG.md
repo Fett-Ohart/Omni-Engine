@@ -11,6 +11,7 @@ under it as that release's notes, and the release's own page carries the date.
 ## 2.33.0
 
 - **No stop after the start animation.** A Modern game can build its shaders while the animation plays (`warmUp`), so the first picture no longer stands still.
+- **Smoother or faster edges, while playing.** A Modern game can choose 1, 2, 4 or 8 samples for its edges and change that at any time (`Scene::edges`), without a pause while the shaders are built.
 
 ## 2.31.0
 

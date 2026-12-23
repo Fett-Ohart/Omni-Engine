@@ -379,6 +379,10 @@ validation layers.
 - **A start without a stop.** `warmUp()` builds the shaders and paints the
   land's textures on the other cores while a logo or start animation plays; otherwise the first picture stands
   still for it (0.2 s, and 0.7 s the very first time, on a Ryzen 7 5800X3D).
+- **Smooth edges.** `Scene::edges` = samples a dot: 1 (none), 2, 4 (the usual)
+  or 8, or fewer where the card can't. It may change while the game runs; the
+  old number stays until the new shaders are built on the other cores.
+  `TYRA_PC_MSAA` in the environment wins, for tests.
 - **Leaves that would hide the player.** `Scene::clearView` = metres round the
   player's middle that are kept clear (1.1 fits a person, 0 = off, the
   default): leaves between the eye and the player, and those right before the
