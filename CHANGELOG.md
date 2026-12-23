@@ -17,6 +17,7 @@ under it as that release's notes, and the release's own page carries the date.
 - **Weather with weight.** In a Modern game on PC heavy rain brings a dark, torn ceiling of clouds with light breaking through (`Scene::storm`, `Scene::gap`), rings on water and puddles (`Scene::rain`), fog in banks that things glow through (`Scene::banks`) and lightning that lights the clouds from inside (`Scene::flash`). In natural land stones get wet in patches and snow lies in caps. Off unless a game asks for it.
 - **No more white patch over far water.** In a Modern game on PC with smoothed edges, a single dot at the far rim of a river could shine without limit and white out a part of the picture.
 - **Snow melts to the last bit.** In a Modern game on PC the last patches of snow shrink away as `Scene::snow` goes to 0, and the first ones grow from nothing. Before, about a tenth of the ground stayed white until the very end and then changed at once.
+- **PS3: fire, lightning and mist.** Moving pictures on cards (`Card::Sheet`), bolts of light (`Card::Beam`) and veils that drift with the wind (`Card::Wisp`) show on PS3 too; before, they were left out. The walking sample shows all three with `WANDER_CARDS=1`.
 
 ## 2.36.2
 

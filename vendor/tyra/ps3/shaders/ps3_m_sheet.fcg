@@ -1,0 +1,15 @@
+// TyraX PS3 target, the modern look (ps3_modern.cgh): one dot of a moving picture,
+// after sheet() in vendor/tyra/pc/shaders/modern_mesh.glsl. how: the part of the
+// next frame, how much a shining one hides, lit or not, recoloured or not.
+#include "ps3_modern.cgh"
+void main(float4 uv : TEXCOORD0, float4 color : TEXCOORD1, float4 air : TEXCOORD2, float4 how : TEXCOORD3,
+          uniform sampler2D uTex : TEXUNIT0, out float4 o : COLOR) {
+  float4 t = lerp(tex2D(uTex, uv.xy), tex2D(uTex, uv.zw), how.x);
+  float opacity = abs(color.w), g2 = t.y * t.y, strong = max(t.x, max(t.y, t.z)) * t.w;
+  // Recoloured: whitest where the green is strongest, where fire is hottest. The
+  // PC has 0.7 to 1.3 of that white from night to day, this 1.
+  float3 c = lerp(linear_(t.xyz) * color.xyz, (color.xyz * (0.35 * t.x + 0.9 * t.y) + g2 * g2 * t.y) * t.x, how.w);
+  float covers = lerp(how.y * smoothstep(0.02, 0.75, strong), t.w, how.z);
+  // Shining, the picture's edge fades by its own alpha; lit, by what it covers.
+  o = float4(kept(c * air.w + air.xyz) * (t.w * opacity), covers * opacity);
+}

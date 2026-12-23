@@ -222,6 +222,7 @@ class Wander : public Tyra::Game {
       M::add(d);
     }
     for (const M::Draw& q : scenery) M::add(q);
+    if (std::getenv("WANDER_CARDS")) cards(y);
     if (std::getenv("WANDER_BALLS")) {  // polished, brushed and dull: what lies round shows in them
       static int ball = -1;
       if (ball < 0) {
@@ -362,6 +363,59 @@ class Wander : public Tyra::Game {
   double readFrom = 0;
   int readFrames = 0;
   float readFps = 0;
+
+  /** WANDER_CARDS=1: a fire out of a moving picture, the same one blue, embers
+   * lit by the sun, a bolt of lightning and two veils of mist (M::Card). */
+  void cards(float y) {
+    static const int cards = M::makeInstances({}), flames = [] {
+      constexpr int kAcross = 8, kDown = 4, kSide = 128;
+      std::vector<unsigned char> dots(static_cast<size_t>(kAcross * kDown * kSide * kSide) * 4, 255);
+      for (int k = 0; k < kAcross * kDown; k++)
+        for (int j = 0; j < kSide; j++)
+          for (int i = 0; i < kSide; i++) {
+            const float t = static_cast<float>(k) / (kAcross * kDown) * 6.28319F, v = 1 - (static_cast<float>(j) + 0.5F) / kSide;
+            const float u = (static_cast<float>(i) + 0.5F) / kSide * 2 - 1 + 0.16F * v * std::sin(v * 7 - t * 2) + 0.07F * v * std::sin(v * 17 - t * 3);
+            const float wide = 0.62F * std::sqrt(std::min(v * 6, 1.0F)) * std::pow(1 - v, 0.7F) * (1 + 0.2F * std::sin(t + v * 5));
+            const float hot = std::clamp((1 - std::fabs(u) / std::max(wide, 0.001F)) * 1.6F, 0.0F, 1.0F) * std::min(v * 12, 1.0F);
+            unsigned char* q = &dots[(static_cast<size_t>(k / kAcross * kSide + j) * kAcross * kSide + static_cast<size_t>(k % kAcross * kSide + i)) * 4];
+            q[0] = static_cast<unsigned char>(255 * std::min(hot * 1.8F, 1.0F)), q[1] = static_cast<unsigned char>(235 * hot * hot), q[2] = static_cast<unsigned char>(130 * hot * hot * hot * hot);
+          }
+      return M::makeTexture(kAcross * kSide, kDown * kSide, dots.data());
+    }();
+    const V3 right{-std::cos(camYaw), 0, std::sin(camYaw)}, ahead{std::sin(camYaw), 0, std::cos(camYaw)};
+    const auto put = [&](M::Card c, float aside, float high, float away, float wide, float tall) {
+      const V3 at{x + right.x * aside + ahead.x * away, y + high, z + right.z * aside + ahead.z * away};
+      const float a[3] = {at.x, at.y, at.z}, r[3] = {right.x * wide, 0, right.z * wide}, u[3] = {0, tall, 0};
+      for (int k = 0; k < 3; k++) c.at[k] = a[k], c.right[k] = r[k], c.up[k] = u[k];
+      return M::card(c);
+    };
+    std::vector<M::Instance> all;  // the furthest first
+    M::Card veil, bolt, fire;
+    veil.look = M::Card::Wisp, veil.opacity = 0.8F;
+    for (int k = 0; k < 2; k++) veil.seed = 0.3F + 0.4F * static_cast<float>(k), all.push_back(put(veil, 1.5F - 3 * static_cast<float>(k), 1.0F + static_cast<float>(k), 6, 2.6F, 0.8F));
+    bolt.look = M::Card::Beam, bolt.shining = true, bolt.color[0] = 0.55F, bolt.color[1] = 0.70F;
+    const float way[6] = {0, 0.25F, -0.1F, 0.3F, 0.05F, 0.2F};
+    for (int k = 0; k < 5; k++) {
+      M::Card c = bolt;
+      const float lean = (way[k + 1] - way[k]) / 2, thin = 0.16F;
+      const V3 at{x + right.x * (2.6F + way[k] + lean) + ahead.x * 5, y + 0.35F + 0.7F * static_cast<float>(k), z + right.z * (2.6F + way[k] + lean) + ahead.z * 5};
+      const float a[3] = {at.x, at.y, at.z}, r[3] = {right.x * thin, -lean / 0.4F * thin, right.z * thin}, u[3] = {right.x * lean, 0.4F, right.z * lean};
+      for (int q = 0; q < 3; q++) c.at[q] = a[q], c.right[q] = r[q], c.up[q] = u[q];
+      all.push_back(M::card(c));
+    }
+    fire.look = M::Card::Sheet, fire.across = 8, fire.down = 4, fire.shining = true;
+    fire.frame = std::fmod(time * 16, 32.0F);
+    all.push_back(put(fire, -1.2F, 0.7F, 3, 0.5F, 0.75F));
+    fire.recoloured = true, fire.color[0] = 0.25F, fire.color[1] = 0.45F;
+    all.push_back(put(fire, 0.1F, 0.7F, 3, 0.5F, 0.75F));
+    fire.recoloured = fire.shining = false, fire.color[0] = fire.color[1] = 1;
+    all.push_back(put(fire, 1.4F, 0.7F, 3, 0.5F, 0.75F));
+    M::setInstances(cards, all);
+    static const int card = M::makeCard();
+    M::Draw d;
+    d.mesh = card, d.instances = cards, d.texture = flames, d.material = M::Material::Haze, d.shadow = false;
+    M::add(d);
+  }
 
   void showReadout(double now) {
     readFrames++;

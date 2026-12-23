@@ -207,7 +207,8 @@ moons, panes and bottles (`Material::Clear`), mirrors, doorways and what still
 water shows (`Scene::mirrors`), leaves that make way for the player (one by one), simpler shapes further away, soft
 shade in corners, sun rays, beams, glow, outlines, places without daylight,
 snow, wet ground and moss, old flagstones on paths, soft cards
-(`Material::Haze`: smoke, sparks, drops, prints, leaves), grading, text and
+(`Material::Haze`: smoke, sparks, drops, prints, leaves, moving pictures of
+fire or splashes, bolts of lightning, veils of mist), grading, text and
 flat pictures, windows that are glass by day (`Surface::room`), blur, the sun in
 the lens, hot air and smear (`Scene::blur`, `flare`, `hot`, `heat`, `motion`),
 light that comes back from lit things and eyes that get used to the light
@@ -265,9 +266,14 @@ What is done another way than on the PC, because the graphics chip is of 2005:
   are drawn on joints. A shape with more than 60 joints, such as a large flag,
   is drawn in parts (`takeApart`): the chip has room for no more at once.
 - `Material::Haze`: the PC thinks up every dot of a soft card in every picture.
-  Here the nine kinds are painted once into one sheet, puffs in eight versions
-  and flames in eight steps, and the main processor turns and lights each card
-  as a whole (`ps3_modern_haze.hpp`). The sun's shadows don't fall on them.
+  Here the kinds are painted once into one sheet, puffs in eight versions,
+  flames in eight steps and veils (`Card::Wisp`) in four, and the main processor
+  turns and lights each card as a whole (`ps3_modern_haze.hpp`). The sun's
+  shadows don't fall on them. A `Card::Beam` is laid down twice, its colour and
+  its white middle. A `Card::Sheet` shows its own picture with a program of its
+  own (`ps3_m_sheet`), two frames of it mixed; one order draws all that follow
+  one another out of the same picture. Pack a large one beforehand
+  (`makePacked`, DXT1 or DXT5): 4096 x 4096 dots are 11 MB then, not 85.
 - Mirrors, doorways and water (`ps3_modern_mirror.hpp`): the PC's own code
   chooses which get a picture. What lies in front of a mirror isn't drawn
   because the surface takes the place of the near edge of the view; the PC's
