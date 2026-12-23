@@ -391,12 +391,29 @@ struct CardVertex {
   u8 color[4];
 };
 static_assert(sizeof(CardVertex) == 28);
+// The same in whole numbers of 16 bits: most shapes are small enough that a step
+// of them can't be seen, and shapes are what fills the memory.
+struct SmallVertex {
+  s16 at[4];  // the fourth is of no use
+  u32 normal;
+  s16 uv[2];
+  u8 color[4];
+};
+static_assert(sizeof(SmallVertex) == 20);
+/** The shortest step, a half of a half and so on, that reaches `far` in 16 bits. */
+float stepFor(float far) {
+  int power = 0;
+  std::frexp(std::max(far, 0.0001F) / 32000, &power);
+  return std::ldexp(1.0F, std::max(power, -24));
+}
 struct Mesh {
   void *vertices = nullptr, *indices = nullptr, *skin = nullptr;
   void* orders = nullptr;  // what draws it once, to be called
   u32 ordersAt = 0;
   u32 vertexOffset = 0, indexOffset = 0, skinOffset = 0, count = 0;
   bool wide = false;  // 32-bit indices
+  bool small = false;  // SmallVertex
+  float box[8] = {0, 0, 0, 1, 1, 0, 0, 0};  // what the vertex programs call uBox and uSheet
   V3 centre{0, 0, 0}, half{0, 0, 0};
   float radius = 0;
   bool flat = false;  // all of it faces one way, so it can be a mirror
@@ -416,6 +433,41 @@ std::vector<Mesh> meshes;
 std::vector<int> freeMeshes;
 
 std::vector<std::pair<V3, V3>> partsOf(const Mesh& m, const std::vector<Vertex>& v, const std::vector<uint32_t>& corners);  // pc_modern_mirror.hpp
+void writeOrders(Mesh& m) {
+  // Its orders, written with the kit's own calls into a place that stays.
+  const u32 words = 32 + m.count / 256 + m.count / 256 / 2047;
+  if ((m.orders = cardMemory(words * 4, &m.ordersAt, true)) && TyraPs3::locationOf(m.ordersAt) != GCM_LOCATION_RSX) {
+    gcmContextData own = *gpu();
+    own.begin = own.current = static_cast<u32*>(m.orders), own.end = own.begin + words;
+    m.ordersAt = TyraPs3::placeOf(m.ordersAt);
+    rsxDrawIndexArray(&own, GCM_TYPE_TRIANGLES, TyraPs3::placeOf(m.indexOffset), m.count, m.wide ? GCM_INDEX_TYPE_32B : GCM_INDEX_TYPE_16B, TyraPs3::locationOf(m.indexOffset));
+    rsxSetReturnCommand(&own);
+  } else {
+    letGo(m.orders), m.orders = nullptr;
+  }
+}
+// A large shape may bring the same corner many times, as trees made of leaves
+// do. `first`: each different one, as its place in v; `now`: which of those each
+// corner is. False, and both empty: hardly any.
+bool alikeCorners(const std::vector<Vertex>& v, std::vector<u32>& first, std::vector<u32>& now) {
+  size_t slots = 1;
+  while (slots < v.size() * 3 / 2) slots *= 2;
+  std::vector<u32> table(slots, ~0U);
+  now.resize(v.size());
+  for (size_t k = 0; k < v.size(); k++) {
+    u32 words[sizeof(Vertex) / 4], h = 2166136261U;
+    static_assert(sizeof(Vertex) % 4 == 0);
+    std::memcpy(words, &v[k], sizeof(words));
+    for (u32 w : words) h = (h ^ w) * 16777619U, h ^= h >> 15;
+    size_t at = h & (slots - 1);
+    while (table[at] != ~0U && std::memcmp(&v[first[table[at]]], &v[k], sizeof(Vertex)) != 0) at = (at + 1) & (slots - 1);
+    if (table[at] == ~0U) table[at] = static_cast<u32>(first.size()), first.push_back(static_cast<u32>(k));
+    now[k] = table[at];
+  }
+  if (first.size() < v.size() - v.size() / 10) return true;
+  first = {}, now = {};
+  return false;
+}
 Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   Mesh m;
   if (v.empty() || i.empty()) return m;
@@ -436,10 +488,24 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   m.facing = {v[0].normal[0], v[0].normal[1], v[0].normal[2]}, m.flat = true;
   for (const Vertex& q : v) m.flat = m.flat && dot(m.facing, {q.normal[0], q.normal[1], q.normal[2]}) > 0.9999F * dot(m.facing, m.facing);
   if (m.flat && m.facing.y > 0.99F && m.half.y < 0.01F && m.radius > 4) m.parts = partsOf(m, v, i);
-  m.wide = v.size() > 65535;
+  std::vector<u32> first, now;
+  const bool fewer = v.size() >= 16384 && alikeCorners(v, first, now);
+  const size_t corners = fewer ? first.size() : v.size();
+  const auto corner = [&](size_t k) -> const Vertex& { return v[fewer ? first[k] : k]; };
+  const auto index = [&](size_t k) { return fewer ? now[i[k]] : i[k]; };
+  m.wide = corners > 65535;
   // As makeStandIn() makes them, and nothing else: a table top is four corners too.
   m.stand = v.size() == 4 && v[0].uv[0] == -1 && v[1].uv[0] == -2 && v[2].uv[0] == -2 && v[3].uv[0] == -1;
-  auto* to = static_cast<CardVertex*>(cardMemory(static_cast<u32>(v.size() * sizeof(CardVertex)), &m.vertexOffset));
+#ifndef TYRA_XBOX360
+  float sheet = 0;
+  for (const Vertex& q : v) sheet = std::max({sheet, std::fabs(q.uv[0]), std::fabs(q.uv[1])});
+  // Half a millimetre at most, and a quarter of a dot of a picture 1024 wide.
+  const float step = stepFor(std::max({m.half.x, m.half.y, m.half.z}) + 0.001F), across = stepFor(sheet);
+  m.small = !m.stand && step <= 1.0F / 1024 && across <= 1.0F / 2048;
+  // The middle lies on a step too, so that the edges of neighbours still meet.
+  if (m.small) m.box[0] = std::round(m.centre.x / step) * step, m.box[1] = std::round(m.centre.y / step) * step, m.box[2] = std::round(m.centre.z / step) * step, m.box[3] = step, m.box[4] = across;
+#endif
+  auto* to = static_cast<u8*>(cardMemory(static_cast<u32>(corners * (m.small ? sizeof(SmallVertex) : sizeof(CardVertex))), &m.vertexOffset));
   void* ix = cardMemory(static_cast<u32>(i.size() * (m.wide ? 4 : 2)), &m.indexOffset);
   if (!to || !ix) {
     if (to) TyraPs3::freeRoom(to);
@@ -447,7 +513,8 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
     return m;
   }
   m.vertices = to, m.indices = ix, m.count = static_cast<u32>(i.size());
-  for (const Vertex& q : v) {
+  for (size_t at = 0; at < corners; at++) {
+    const Vertex& q = corner(at);
     CardVertex c;
     std::memcpy(c.at, q.pos, 12);
     const auto part = [&](int k, float most) { return static_cast<u32>(static_cast<s32>(std::lround(std::clamp(q.normal[k], -1.0F, 1.0F) * most))); };
@@ -458,28 +525,29 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
 #endif
     c.uv[0] = q.uv[0], c.uv[1] = q.uv[1];
     std::memcpy(c.color, q.color, 4);
-    *to++ = c;
+    if (!m.small) {
+      std::memcpy(to, &c, sizeof c), to += sizeof c;
+      continue;
+    }
+    const auto whole = [](float x) { return static_cast<s16>(static_cast<s32>(x + (x < 0 ? -0.5F : 0.5F))); };
+    SmallVertex n{};
+    for (int k = 0; k < 3; k++) n.at[k] = whole((q.pos[k] - m.box[k]) / m.box[3]);
+    n.normal = c.normal, n.uv[0] = whole(q.uv[0] / m.box[4]), n.uv[1] = whole(q.uv[1] / m.box[4]);
+    std::memcpy(n.color, q.color, 4);
+    std::memcpy(to, &n, sizeof n), to += sizeof n;
   }
-  // Its orders, written with the kit's own calls into a place that stays.
-  const u32 words = 32 + m.count / 256 + m.count / 256 / 2047;
-  if ((m.orders = cardMemory(words * 4, &m.ordersAt, true)) && TyraPs3::locationOf(m.ordersAt) != GCM_LOCATION_RSX) {
-    gcmContextData own = *gpu();
-    own.begin = own.current = static_cast<u32*>(m.orders), own.end = own.begin + words;
-    m.ordersAt = TyraPs3::placeOf(m.ordersAt);
-    rsxDrawIndexArray(&own, GCM_TYPE_TRIANGLES, TyraPs3::placeOf(m.indexOffset), m.count, m.wide ? GCM_INDEX_TYPE_32B : GCM_INDEX_TYPE_16B, TyraPs3::locationOf(m.indexOffset));
-    rsxSetReturnCommand(&own);
-  } else {
-    letGo(m.orders), m.orders = nullptr;
-  }
-  if (m.wide) std::memcpy(ix, i.data(), i.size() * 4);
+  writeOrders(m);
+  if (m.wide)
+    for (size_t k = 0; k < i.size(); k++) static_cast<u32*>(ix)[k] = index(k);
   else
-    putShorts(ix, i.size(), [&i](size_t k) { return i[k]; });
-  if (stiff && !skinned) m.stiff = static_cast<u32>(v.size());
+    putShorts(ix, i.size(), index);
+  if (stiff && !skinned) m.stiff = static_cast<u32>(corners);
   if (skinned) {
-    auto* s = static_cast<u8*>(cardMemory(static_cast<u32>(v.size() * 8), &m.skinOffset));
+    auto* s = static_cast<u8*>(cardMemory(static_cast<u32>(corners * 8), &m.skinOffset));
     m.skin = s;
     if (s)
-      for (const Vertex& q : v) {
+      for (size_t at = 0; at < corners; at++) {
+        const Vertex& q = corner(at);
         // A joint without weight may be any number, also one past the last the
         // chip has room for: what it reads there times 0 is not always 0.
         for (int k = 0; k < 4; k++) s[k] = q.weights[k] ? q.joints[k] : 0, s[k + 4] = q.weights[k];
@@ -489,6 +557,40 @@ Mesh upload(const std::vector<Vertex>& v, const std::vector<uint32_t>& i) {
   return m;
 }
 void dropMesh(Mesh& m) { letGo(m.vertices), letGo(m.indices), letGo(m.skin), letGo(m.orders), m = {}; }
+#ifndef TYRA_XBOX360
+/** While a game loads, shapes often find the chip's memory full and stay in main
+ * memory. Once there is room again they move over, some with each picture. What
+ * can't yet moves up to earlier blocks of main memory, so that the last ones empty
+ * and the program gets them back. */
+void moveHome(float frameMs) {
+  constexpr u32 kLooks = 256;
+  // A megabyte for each sixtieth of a second that a picture takes.
+  const u32 most = static_cast<u32>(std::clamp(frameMs / 16.7F, 1.0F, 6.0F) * 1048576);
+  static size_t next = 0;
+  u32 moved = 0;
+  const auto move = [&](void*& memory, u32& offset) {
+    if (!memory || TyraPs3::locationOf(offset) == GCM_LOCATION_RSX) return false;
+    u32 at = 0;
+    void* to = TyraPs3::betterRoom(memory, &at);
+    if (!to) to = TyraPs3::betterRoom(memory, &at, true);
+    if (!to) return false;
+    moved += TyraPs3::roomBytes(to), letGo(memory), memory = to, offset = at;
+    return true;
+  };
+  for (u32 k = 0; k < kLooks && k < meshes.size() && moved < most; k++) {
+    next = (next + 1) % meshes.size();
+    Mesh& m = meshes[next];
+    move(m.vertices, m.vertexOffset), move(m.skin, m.skinOffset);
+    if (move(m.indices, m.indexOffset)) letGo(m.orders), m.orders = nullptr, writeOrders(m);
+    else if (m.orders) {
+      u32 at = m.ordersAt | 0x80000000U;
+      if (void* to = TyraPs3::betterRoom(m.orders, &at, true)) letGo(m.orders), m.orders = to, m.ordersAt = TyraPs3::placeOf(at);
+    }
+  }
+}
+#else
+void moveHome(float) {}
+#endif
 
 // Lists that an SPU may fetch start on a line of theirs.
 template <class T>
@@ -1494,22 +1596,31 @@ void useFragment(FragmentKind which) {
 void bind(int attribute, u32 offset, u32 stride, u32 size, u32 type, u32 each = 0) {
   rsxBindVertexArrayAttrib(gpu(), attribute, static_cast<u16>(each), TyraPs3::placeOf(offset), stride, size, type, TyraPs3::locationOf(offset));
 }
-constexpr u32 kShorts = 1, kFloats = GCM_VERTEX_DATA_TYPE_F32, kBytes = 4, kThree = 6;  // 6: three signed parts of one number
+constexpr u32 kShorts = 1, kFloats = GCM_VERTEX_DATA_TYPE_F32, kBytes = 4, kWhole = 5, kThree = 6;  // 6: three signed parts of one number
 constexpr int kAll[] = {GCM_VERTEX_ATTRIB_POS, GCM_VERTEX_ATTRIB_NORMAL, GCM_VERTEX_ATTRIB_COLOR0, GCM_VERTEX_ATTRIB_TEX0, GCM_VERTEX_ATTRIB_TEX1, GCM_VERTEX_ATTRIB_TEX2};
 
+constexpr int kBoxAt = 250;  // C250 and C251 in ps3_modern_vertex.cgh
 constexpr int kRowAttribute = GCM_VERTEX_ATTRIB_TEX1;  // and the three after it: drawStands()
 
 const Mesh* meshNow = nullptr;
+constexpr float kAsTheyAre[8] = {0, 0, 0, 1, 1, 0, 0, 0};
+/** How the corners' numbers are to be read. It stays from program to program. */
+void tellBox(const float* box) {
+#ifndef TYRA_XBOX360
+  VertexSide::set(kBoxAt, box, 2);
+#endif
+}
 void bindMesh(const Mesh& m, bool skinned, bool shadow) {
   if (meshNow == &m) return;
   meshNow = &m;
-  constexpr u32 wide = sizeof(CardVertex);
-  bind(GCM_VERTEX_ATTRIB_POS, m.vertexOffset, wide, 3, kFloats);
-  bind(GCM_VERTEX_ATTRIB_TEX0, m.vertexOffset + 16, wide, 2, kFloats);
+  tellBox(m.box);
+  const u32 wide = m.small ? sizeof(SmallVertex) : sizeof(CardVertex);
+  bind(GCM_VERTEX_ATTRIB_POS, m.vertexOffset, wide, m.small ? 4 : 3, m.small ? kWhole : kFloats);
+  bind(GCM_VERTEX_ATTRIB_TEX0, m.vertexOffset + (m.small ? 12 : 16), wide, 2, m.small ? kWhole : kFloats);
   if (shadow) TyraPs3::unbind(GCM_VERTEX_ATTRIB_NORMAL), TyraPs3::unbind(GCM_VERTEX_ATTRIB_COLOR0);
   else {
-    bind(GCM_VERTEX_ATTRIB_NORMAL, m.vertexOffset + 12, wide, 1, kThree);
-    bind(GCM_VERTEX_ATTRIB_COLOR0, m.vertexOffset + 24, wide, 4, kBytes);
+    bind(GCM_VERTEX_ATTRIB_NORMAL, m.vertexOffset + (m.small ? 8 : 12), wide, 1, kThree);
+    bind(GCM_VERTEX_ATTRIB_COLOR0, m.vertexOffset + (m.small ? 16 : 24), wide, 4, kBytes);
   }
   if (skinned) {
     bind(GCM_VERTEX_ATTRIB_TEX1, m.skinOffset, 8, 4, kBytes);
@@ -1534,7 +1645,8 @@ void drawStands(const Mesh& m, u32 rows, u32 wide, int many, bool shadow) {
   constexpr u32 corners = 4;
   if (meshNow) {
     meshNow = nullptr;
-    constexpr u32 step = sizeof(CardVertex);
+    constexpr u32 step = sizeof(CardVertex);  // makeStandIn()'s are never small
+    tellBox(m.box);
     bind(GCM_VERTEX_ATTRIB_POS, m.vertexOffset, step, 3, kFloats, corners);
     bind(GCM_VERTEX_ATTRIB_TEX0, m.vertexOffset + 16, step, 2, kFloats, corners);
     if (!shadow) {
@@ -1679,7 +1791,7 @@ constexpr VertexKind kMeshMany = kMesh, kMeshNightMany = kMeshNight, kShadowMany
 void drawAtOnce(const VertexSide&, const Mesh&, const std::vector<Kept>&, const float*, bool, bool) {}
 #endif
 
-bool inMirror = false;  // the add-on's lists are for the picture itself
+bool inMirror = false;  // a mirror's picture, or one of what lies round
 bool inRound = false;   // one of the pictures of all that lies round (Scene::around)
 bool roundCounts();
 u32 roundAsked = 0;  // the last picture with something in it that shows what lies round
@@ -1714,10 +1826,11 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
     if ((d.material == Material::Water || sheer(d.material)) != water || d.material == Material::Fur || d.material == Material::Haze || d.mesh < 0 || d.instances < 0 || (inRound && !d.around)) continue;
     const Mesh& whole = meshes[d.mesh];
     if (!whole.count) continue;
-    const bool night = lampsReach(n), ready = !inMirror && addonHas(n, 0);
+    const int view = inRound ? -1 : viewNow;
+    const bool night = lampsReach(n), ready = addonHas(n, view);
     int many[4];
     if (!ready && !(viewNow >= 0 && !inRound && addonKept(viewNow, n, kept))) choose(d, whole, -1, eye, kept, counted);
-    for (int k = 0; k < 4; k++) many[k] = ready ? addonMany(n, 0, k) : static_cast<int>(kept[k].size());
+    for (int k = 0; k < 4; k++) many[k] = ready ? addonMany(n, view, k) : static_cast<int>(kept[k].size());
     if (!many[0] && !many[1] && !many[2] && !many[3]) continue;
     const bool skinned = d.skin >= 0 && whole.skin, together = atOnce(d, whole);
     const Surface own = d.surface >= 0 ? surfaces[d.surface] : [&] {
@@ -1803,7 +1916,7 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
       bindMesh(m, skinned, false);
       counted.drawn += many[level];
       if (m.stand && ready && addonStands()) {
-        addonDrawStands(m, n, 0, level);
+        addonDrawStands(m, n, view, level);
         standsDone();
         if (slowly) giveWay(0);
         continue;
@@ -1822,7 +1935,7 @@ void drawThings(const Scene& sc, const Eye& eye, bool water) {
       }
       if (ready) {
         counted.triangles += static_cast<u32>(many[level]) * (m.count / 3), ordersSent += many[level];
-        addonDraw(n, 0, level);
+        addonDraw(n, view, level);
         continue;
       }
       if (together) {
@@ -2177,7 +2290,7 @@ void render(const Scene& sc) {
   gcmContextData* g = gpu();
   pictureNumber++;
   stage("starting a picture");
-  sweep();
+  sweep(), moveHome(counted.frameMs);
   counted = Stats{}, stageTriangles = 0;
   // The 3D is drawn into the upper left part of the picture when it is to be
   // smaller (Sharp Enough); finish() spreads it out.

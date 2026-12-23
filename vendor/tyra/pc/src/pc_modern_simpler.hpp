@@ -106,11 +106,11 @@ inline bool simpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i
   }
   if (outI.empty() || outI.size() * 4 > i.size() * 3) return false;
   std::vector<uint32_t> at(v.size(), ~0U);
-  outV.clear();
-  for (uint32_t& k : outI) {
-    if (at[k] == ~0U) at[k] = static_cast<uint32_t>(outV.size()), outV.push_back(v[k]);
-    k = at[k];
-  }
+  uint32_t many = 0;
+  for (const uint32_t k : outI)
+    if (at[k] == ~0U) at[k] = many++;
+  outV.resize(many);  // at once: a list that grows needs three times its room
+  for (uint32_t& k : outI) outV[at[k]] = v[k], k = at[k];
   return true;
 #else
   (void)v, (void)i, (void)part, (void)most, (void)outV, (void)outI;
