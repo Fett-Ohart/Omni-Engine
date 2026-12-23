@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.36.3
+
+- **PS3: far trees are all there again.** 2.36.2 read the places of far trees' flat stand-ins from the graphics chip's own memory instead of main memory: many were missing, and now and then coloured noise filled the sky. Speeds measured with 2.36.2 leave out what those trees cost. Only the Modern look on PS3 was affected.
+
 ## 2.36.2
 
 - **PS3: far trees in one go.** All flat stand-ins of far trees that look alike are drawn with one order instead of one each; the mirrors of a village by day went from 6,000 orders to 900 with the same picture.

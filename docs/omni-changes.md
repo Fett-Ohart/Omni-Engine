@@ -132,6 +132,7 @@ that only touch the PS2 side are offered back upstream.
 | 124 | 2.36.0: what 116, 118, 120 and 122 brought, and: `Scene::airy` (haze, mist on low land), a picture drawn smaller is read no further than its last dot (`lastOf()` in `modern_tone.frag`), and *Use from the body* on a third-person Player (`useFromBodyCode()` in `templates.cpp`; off generates the same code as before) | PC target, Editor (generated games, only when switched on) |
 | 121 | 2.36.1: Xbox 360: many copies of a thing with one order, grass and joints on the other processors, no dark picture with `Scene::adjust`; also on PS3: only land that changed grows anew | Xbox 360 target |
 | 127 | 2.36.2: Modern path on PS3: far trees in one go (`drawStands`, `ps3_m_stands`), room for grass rounded up to what an SPU writes, a table top is no stand-in, much let go of at once is freed at once, `TYRA_PS3_MEMORY=1`. For PC and Xbox 360 too: letters lie on the smallest page that holds them (`fontPage` in `pc_modern_screen.hpp`), same picture | PS3 target, Modern path |
+| 129 | 2.36.3: Modern path on PS3: `drawStands` reads far trees' places from main memory, where `stream()` puts them; before, many trees were missing or drawn as noise | PS3 target, Modern path |
 
 ## Platform rule
 
