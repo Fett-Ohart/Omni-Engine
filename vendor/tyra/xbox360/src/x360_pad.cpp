@@ -12,6 +12,7 @@
 #include <tamtypes.h>
 #include <libpad.h>
 
+#include "pc_internal.hpp"
 #include "xsdk/kernel.h"
 
 namespace {
@@ -111,3 +112,17 @@ unsigned char padRead(int port, int, struct padButtonStatus* s) {
 }
 
 }  // extern "C"
+
+// Shaking that a game asks for with every picture (pc_internal.hpp). A motor
+// goes on until it is told otherwise, so only changes are sent.
+namespace Tyra::Platform::Pc {
+void shake(float heavy, float light, int pad) {
+  static uint16_t said[2][2] = {};
+  if (pad < 0 || pad > 1) return;
+  const auto part = [](float v) { return static_cast<uint16_t>((v < 0 ? 0.0F : v > 1 ? 1.0F : v) * 65535); };
+  const INPUT_VIBRATION now = {part(heavy), part(light)};
+  if (now.left_motor_speed == said[pad][0] && now.right_motor_speed == said[pad][1]) return;
+  if (XamInputSetState(pad, 0, &now) != ERROR_SUCCESS) return;  // nobody there: tried again
+  said[pad][0] = now.left_motor_speed, said[pad][1] = now.right_motor_speed;
+}
+}  // namespace Tyra::Platform::Pc

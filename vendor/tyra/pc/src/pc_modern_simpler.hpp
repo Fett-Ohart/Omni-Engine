@@ -36,7 +36,8 @@ namespace Modern {
 // get, and a few of its places to the next eighth of a metre. The odd number: a PS3 works
 // places out a hair differently, and round ones must not lie on the edge of two.
 // Now and then one does all the same: each file is there a second time under a
-// name without the places, and that one is tried next.
+// name without the places, and that one is tried next. The PS3 and the 360 read
+// them from `simpler/` beside the program.
 inline std::string simplerFile(const std::vector<Vertex>& v, const std::vector<uint32_t>& i, float part, float most, bool places = true) {
   uint32_t h = 2166136261U;
   const auto add = [&h](uint32_t k) { h = (h ^ k) * 16777619U, h ^= h >> 15; };
@@ -76,12 +77,12 @@ inline bool simpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i
                     std::vector<Vertex>& outV, std::vector<uint32_t>& outI) {
 #ifdef TYRA_PC_SIMPLER
   if (i.size() < 192) return false;
-#ifdef TYRA_PS3
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
   if (!readSimpler("simpler" + simplerFile(v, i, part, most), v.size(), i.size(), outI) && !readSimpler("simpler" + simplerFile(v, i, part, most, false), v.size(), i.size(), outI))
 #endif
   {
-#ifdef TYRA_PS3
-    std::printf("TyraX PS3: no simpler%s: working out a shape of %d triangles here\n", simplerFile(v, i, part, most).c_str(), static_cast<int>(i.size() / 3));
+#if defined(TYRA_PS3) || defined(TYRA_XBOX360)
+    std::printf("TyraX console: no simpler%s: working out a shape of %d triangles here\n", simplerFile(v, i, part, most).c_str(), static_cast<int>(i.size() / 3));
 #endif
     // What else has to stay in place besides the corners, and how much it matters.
     constexpr size_t kMore = 8;
@@ -98,7 +99,7 @@ inline bool simpler(const std::vector<Vertex>& v, const std::vector<uint32_t>& i
     outI.resize(i.size());
     outI.resize(meshopt_simplifyWithAttributes(outI.data(), i.data(), i.size(), v[0].pos, v.size(), sizeof(Vertex), more.data(), kMore * 4, matters, kMore,
                                                nullptr, want, most, how, nullptr));
-#ifndef TYRA_PS3
+#if !defined(TYRA_PS3) && !defined(TYRA_XBOX360)
     static const char* const folder = std::getenv("TYRA_PC_SIMPLER");
     if (folder) keepSimpler(folder + simplerFile(v, i, part, most), outI), keepSimpler(folder + simplerFile(v, i, part, most, false), outI);
 #endif
