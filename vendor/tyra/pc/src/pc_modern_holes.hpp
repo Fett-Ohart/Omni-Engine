@@ -21,8 +21,12 @@ namespace Modern {
 constexpr int kHoleUnder = 110;
 
 inline bool holesIn(const unsigned char* rgba, size_t dots) {
-  for (size_t k = 0; k < dots; k++)
-    if (rgba[k * 4 + 3] < kHoleUnder) return true;
+  // A stretch at a time without asking in between: many times as fast.
+  for (size_t from = 0; from < dots; from += 1024) {
+    unsigned holes = 0;
+    for (size_t k = from; k < std::min(from + 1024, dots); k++) holes += rgba[k * 4 + 3] < kHoleUnder;
+    if (holes) return true;
+  }
   return false;
 }
 

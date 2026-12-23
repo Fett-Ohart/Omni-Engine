@@ -11,8 +11,9 @@ under it as that release's notes, and the release's own page carries the date.
 ## 2.37.0
 
 - **The shorter shaders stay in use.** Dust on the land no longer counts as wet weather, so an ordinary dry day has them too; weather that has all but faded counts as gone; and when the weather turns, only a few are built at a time (a quarter of the processor's threads, four at most).
-- **Sun shadows beyond a doorway.** What one sees through a doorway to another place (`Draw::through`) in a Modern game on PC has shadows of its own there; before, everything stood in full sun until one walked through. That is for the doorway that fills most of the screen; `Scene::throughShadows` turns it off.
+- **Sun shadows beyond a doorway.** What one sees through a doorway to another place (`Draw::through`) in a Modern game on PC has shadows of its own there; before, everything stood in full sun until one walked through. That is for the doorway that fills most of the screen.
 - **Weather with weight.** In a Modern game on PC heavy rain brings a dark, torn ceiling of clouds with light breaking through (`Scene::storm`, `Scene::gap`), rings on water and puddles (`Scene::rain`), fog in banks that things glow through (`Scene::banks`) and lightning that lights the clouds from inside (`Scene::flash`). In natural land stones get wet in patches and snow lies in caps. Off unless a game asks for it.
+- **No more white patch over far water.** In a Modern game on PC with smoothed edges, a single dot at the far rim of a river could shine without limit and white out a part of the picture.
 
 ## 2.36.2
 

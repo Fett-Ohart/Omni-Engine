@@ -547,6 +547,7 @@ void leave(const Span& s) {
 }
 
 // Room in ordinary memory for data on its way to the card.
+Crew& crew();
 std::pair<VkBuffer, VkDeviceSize> onWay(const void* data, VkDeviceSize size) {
   Waiting* w = nullptr;
   for (Waiting& q : waiting)
@@ -558,7 +559,11 @@ std::pair<VkBuffer, VkDeviceSize> onWay(const void* data, VkDeviceSize size) {
     w->buf = hostBuf(w->size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
   }
   const VkDeviceSize at = w->used;
-  std::memcpy(static_cast<char*>(w->buf.map) + at, data, size);
+  char* const to = static_cast<char*>(w->buf.map) + at;
+  // A big picture is 64 MB: too long for one alone while somebody plays.
+  constexpr size_t kPart = 1u << 20;
+  if (size < 8 * kPart) std::memcpy(to, data, size);
+  else crew().work((size + kPart - 1) / kPart, 1, [&](size_t k) { std::memcpy(to + k * kPart, static_cast<const char*>(data) + k * kPart, std::min<size_t>(kPart, size - k * kPart)); });
   w->used = (at + size + 15) / 16 * 16;
   w->used = std::min(w->used, w->size);
   w->until = pictureNo;
@@ -1710,9 +1715,14 @@ struct Choice {
   size_t total = 0;
   int hidden = 0;
 };
+int withoutNow = 0;  // Scene::without
 void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, Choice& to_) {
   for (auto& k : to_.kept) k.clear();
   to_.total = 0, to_.hidden = 0;
+  if (withoutNow & 3 && cascade < 0) {
+    const bool land = d.material == Material::Terrain || d.material == Material::Land;
+    if (land ? withoutNow & 1 : withoutNow & 2 && d.material == Material::Plain && d.skin < 0) return;
+  }
   const Group& group = groups[d.instances];
   const auto& all = group.list;
   const bool seeThrough = d.material == Material::Water || d.material == Material::Haze || sheer(d.material);
@@ -2996,6 +3006,7 @@ void render(const Scene& sc) {
   const V3 sun = unit({disc.x, std::max(disc.y, 0.16F), disc.z});
   const float aspect = static_cast<float>(width) / static_cast<float>(height);
   const float tanY = std::tan(sc.fovY * 0.5F);
+  withoutNow = sc.without;
   hairNow = {static_cast<float>(drawH) / (2 * tanY), static_cast<float>(drawW) * static_cast<float>(drawH), sc.hairs * 1e6F};
   const float nearAt = 0.1F;
   M4 proj;  // reversed depth, no far edge
@@ -3170,7 +3181,7 @@ void render(const Scene& sc) {
       std::copy(h.wide, h.wide + 8, to[4]), std::copy(h.rim, h.rim + 8, to[6]);
     }
   }
-  const DoorShade beyond = sc.throughShadows ? shadeDoor(forward, sun, nearAt, tanY, aspect, sunMoved, every) : DoorShade{};
+  const DoorShade beyond = sc.without & 4 ? DoorShade{} : shadeDoor(forward, sun, nearAt, tanY, aspect, sunMoved, every);
   set4(b.mirrorMore, -1, std::clamp(sc.waves, 0.0F, 3.0F), static_cast<float>(mirrorMips - 1), std::clamp(std::hypot(sc.wind[0], sc.wind[1]) * 1.4F - 0.14F, 0.0F, 1.0F));
   for (size_t k = 0; k < mirrorViews.size(); k++) {
     SceneBlock m = b;
