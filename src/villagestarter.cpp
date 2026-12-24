@@ -76,6 +76,14 @@ struct Dice {
 std::string makeVillageProject(const std::string& name, const std::string& parentDir, const std::string& pieces) {
     TerrainConfig t;
     t.width = t.depth = kSize;
+    // Looked at before anything is made: a folder left half done would refuse
+    // the next try.
+    for (const char* need : {"house-small", "house-medium", "house-large", "bridge", "dock", "lamp-post", "fence", "barrel",
+                             "tree-green", "tree-dark", "tree-autumn", "rock", "bush"}) {
+        std::error_code none;
+        if (!fs::exists(fs::path(pieces) / (std::string(need) + ".obj"), none))
+            return std::string("No ") + need + ".obj in " + pieces + " (make the pieces with tyra-pc-makepieces)";
+    }
     Project p;
     if (std::string e = project::create(p, name, parentDir, t, "empty", 1.0f); !e.empty()) return e;
 
@@ -84,13 +92,11 @@ std::string makeVillageProject(const std::string& name, const std::string& paren
     const fs::path models = res / "models" / "village";
     std::error_code ec;
     fs::create_directories(models, ec);
-    int found = 0;
     for (const auto& f : fs::directory_iterator(pieces, ec)) {
         fs::copy_file(f.path(), models / f.path().filename(), fs::copy_options::overwrite_existing, ec);
         if (ec) return "Could not copy " + f.path().string();
-        found += f.path().extension() == ".obj";
     }
-    if (!found) return "No village pieces in " + pieces + " (make them with tyra-pc-makepieces)";
+    if (ec) return "Could not read " + pieces;
     fs::create_directories(res / "ground", ec);
     const struct {
         const char* name;

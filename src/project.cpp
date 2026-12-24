@@ -26,6 +26,7 @@
 #include "menustyle.hpp"
 #include "objparser.hpp"
 #include "platform.hpp"
+#include "safefile.hpp"
 #include "roadbridge.hpp"  // a bridge road's elevation for the crossing planner
 #include "roaddetail.hpp"  // the road details atlas, written on demand
 #include "roadtex.hpp"  // the road materials a new project is seeded with
@@ -388,10 +389,7 @@ static std::string writeFile(const fs::path& path, const std::string& content) {
         identical = current.str() == content;
     }
     if (!identical) {
-        std::ofstream f(path, std::ios::binary);
-        if (!f) return "Cannot write file: " + path.string();
-        f << content;
-        f.close();
+        if (!safefile::write(path, content)) return "Cannot write file: " + path.string();
     }
     // A generated shell script has to be runnable, and the file mode is not
     // something the templates can express. Harmless on Windows, where the

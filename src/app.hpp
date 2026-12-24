@@ -1687,7 +1687,7 @@ private:
     // OS file drop. (x, y) = where it landed in ImGui screen coords (the GLFW
     // cursor, or a --ui-script `drop` target); negative = unknown.
     void handleFileDrop(int count, const char** paths, float x = -1.0f, float y = -1.0f);
-    void saveProject();
+    bool saveProject();  // false: something could not be written (already said)
 
     // Editing model: mutate project_ freely, then commitChange() once per
     // logical action - it pushes an undo snapshot and marks the project dirty.
@@ -1726,7 +1726,7 @@ private:
     // state that IS stored in the .tyra but has no undo meaning - window
     // layouts, debugger breakpoints - marks dirty directly with setDirty().
     void commitChange();
-    void saveAll(const char* status);
+    bool saveAll(const char* status);  // false: not everything was written, still unsaved
     void applySnapshot(const SceneSnapshot& s);
     void undo();
     void redo();

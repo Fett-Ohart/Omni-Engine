@@ -125,7 +125,8 @@ TextureBuilderData* PngLoader::load(const char* fullPath) {
              ((u32)h[o + 3] << 24);
     };
     const u32 dataSize = rd32(16), clutSize = rd32(20);
-    if (32u + dataSize + clutSize <= fileData.size()) {
+    const u32 room = (u32)fileData.size() - 32u;
+    if (dataSize <= room && clutSize <= room - dataSize) {
       auto* r = new TextureBuilderData();
       r->name = filename;
       r->bpp = static_cast<TextureBpp>(h[5]);

@@ -7,6 +7,7 @@
 #include <sstream>
 
 #include <map>
+#include <mutex>
 
 #include <stb_image.h>        // implementation lives in app.cpp
 #include <stb_image_write.h>  // implementation lives in menubake.cpp
@@ -216,6 +217,9 @@ bool meanOf(const std::string& abs, float out[3]) {
         float mean[3] = {1, 1, 1};
         bool ok = false;
     };
+    // The build runs on a thread of its own and asks for the same colours.
+    static std::mutex guard;
+    const std::lock_guard<std::mutex> hold(guard);
     static std::map<std::string, Entry> cache;
     Entry& e = cache[abs];
     const long long w = static_cast<long long>(when.time_since_epoch().count());

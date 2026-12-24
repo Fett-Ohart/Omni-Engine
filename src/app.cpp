@@ -6507,7 +6507,8 @@ void App::drawProjectWindow() {
     ImGui::End();
 }
 
-void App::saveProject() {
+bool App::saveProject() {
+    bool saved = true;
     // The .tyra file carries the editor-side state and window layout too.
     project_.selectedObject = selectedObject_;
     project_.gizmoOp = gizmoOp_;
@@ -6523,25 +6524,31 @@ void App::saveProject() {
     // instead of clobbering it.
     captureActiveLayout();
     if (auto err = project::save(project_); !err.empty())
-        platform::errorBox("Save Project", err);
+        platform::errorBox("Save Project", err), saved = false;
     // Terrain heightmaps live in separate <scene>.heights files (not the .tyra)
     // and, like the rest of the model, are persisted only on demand. They are
     // kept in memory (and in undo snapshots) during editing.
     if (auto err = project::saveHeights(project_); !err.empty())
-        platform::errorBox("Save Terrain", err);
+        platform::errorBox("Save Terrain", err), saved = false;
     // Terrain splatmaps (paint weights) live in <scene>.splat sidecars, same
     // deal as the heightmaps.
     if (auto err = project::saveSplat(project_); !err.empty())
-        platform::errorBox("Save Terrain", err);
+        platform::errorBox("Save Terrain", err), saved = false;
+    return saved;
 }
 
-void App::saveAll(const char* status) {
-    saveProject();
+bool App::saveAll(const char* status) {
+    // What could not be written stays marked as unsaved: closing asks again.
+    if (!saveProject()) {
+        statusMessage_ = "Not saved";
+        return false;
+    }
     if (auto err = project::saveHistory(project_, history_); !err.empty())
         platform::errorBox("Save History", err);
     markEditsSaved();
     setDirty(false);
     statusMessage_ = status;
+    return true;
 }
 
 // --- Window layouts ---------------------------------------------------------
@@ -7953,9 +7960,11 @@ void App::drawDiscardModal() {
         const float bw = ImGui::CalcTextSize("Don't Save").x +
                          ImGui::GetStyle().FramePadding.x * 2.0f;
         if (ImGui::Button("Save", ImVec2(bw, 0))) {
-            saveAll("Saved");
-            ImGui::CloseCurrentPopup();
-            performPendingAction();
+            // A save that failed keeps the project open, and the question too.
+            if (saveAll("Saved")) {
+                ImGui::CloseCurrentPopup();
+                performPendingAction();
+            }
         }
         ImGui::SameLine();
         if (ImGui::Button("Don't Save", ImVec2(bw, 0))) {
@@ -9520,6 +9529,7 @@ void App::attachProject() {
     }
 
     modern_.loadLook(project_.dir);
+    lanesScene_ = -1;  // the lanes shown belong to the project before
 
     // Emulator path and PS2 IP are machine-global editor settings (editor.ini),
     // not project data - the .tyra neither carries nor reads them. Feed the
@@ -23627,7 +23637,6 @@ void App::refreshCharacterPose() {
 // tiny whole person.
 struct App::CharIconJob {
     std::string key;
-    std::future<void> done;
     bool ok = false;
     std::vector<std::vector<float>> tris;
     struct Tex {
@@ -23638,6 +23647,9 @@ struct App::CharIconJob {
     std::vector<bool> cutout;
     float center[3] = {0, 0, 0};
     float minY = 0.0f, radius = 1.0f;
+    // Last, so it goes first: its end waits for the thread that still fills
+    // everything above.
+    std::future<void> done;
 };
 
 void App::buildCharIcon(CharIconJob& j) {
@@ -23992,10 +24004,22 @@ void App::drawCharacterGeneratorWindow() {
         const fs::path root(project_.dir);
         const fs::path rel = fs::relative(file, root, ec);
         if (!ec && !rel.empty() && rel.native()[0] != '.') return rel.generic_string();
-        const fs::path dst = root / "res" / "models" / "characters" / "custom" /
+        fs::path dst = root / "res" / "models" / "characters" / "custom" /
                              fs::path(file).filename();
         fs::create_directories(dst.parent_path(), ec);
-        fs::copy_file(file, dst, fs::copy_options::overwrite_existing, ec);
+        // Another pack's "hair.glb" must not take the place of the one a
+        // character already wears.
+        const auto bytes = [](const fs::path& p) {
+            std::ifstream in(p, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), {});
+        };
+        if (fs::exists(dst, ec)) {
+            const std::string fresh = bytes(file);
+            const std::string stem = dst.stem().string(), ext = dst.extension().string();
+            for (int n = 2; fs::exists(dst, ec) && bytes(dst) != fresh; ++n)
+                dst.replace_filename(stem + "-" + std::to_string(n) + ext);
+        }
+        if (!fs::exists(dst, ec)) fs::copy_file(file, dst, ec);
         if (ec) {
             statusMessage_ = "Could not copy " + file + ": " + ec.message();
             return file;
@@ -25366,7 +25390,22 @@ void App::mocapBakeClip() {
     }
     model.clips = std::move(existing);
 
-    if (!gltfwrite::writeGlbFile(full, model, "TyraX Mocap", err)) {
+    // A .fbx stays as it is: the clips go into a .glb beside it.
+    std::string out = full;
+    const std::filesystem::path was(mocapModel_);
+    std::string ext = was.extension().string();
+    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+    if (ext != ".glb") {
+        std::filesystem::path to = was;
+        to.replace_extension(".glb");
+        std::error_code ec;
+        for (int n = 2; std::filesystem::exists(std::filesystem::path(project_.dir) / to, ec); ++n)
+            to.replace_filename(was.stem().string() + "-" + std::to_string(n) + ".glb");
+        mocapModel_ = to.generic_string();
+        out = (std::filesystem::path(project_.dir) / to).string();
+    }
+    if (!gltfwrite::writeGlbFile(out, model, "TyraX Mocap", err)) {
+        mocapModel_ = was.string();
         mocapNote_ = "could not write the model: " + err;
         return;
     }
@@ -25621,11 +25660,21 @@ void App::mocapStopRecording() {
     // session and died with it. Writing it here means a take decodes to exactly
     // what was on screen while it was recorded.
     const bool calib = mocapHaveCalib_ && mocapCalibRot_.size() == sk.joints.size() * 4;
-    if (!mocap::writeTake((dir / (name + ".tmocap")).string(), sk.joints, sk.parents,
-                          sk.restPos.data(),
-                          calib ? mocapCalibRot_.data() : sk.restRot.data(), mocapRecTimes_,
-                          mocapRecRot_, mocapRecHips_, mocapRecRoot_, err)) {
-        mocapNote_ = "take: " + err;
+    const auto write = [&](const fs::path& to) {
+        return mocap::writeTake(to.string(), sk.joints, sk.parents, sk.restPos.data(),
+                                calib ? mocapCalibRot_.data() : sk.restRot.data(), mocapRecTimes_,
+                                mocapRecRot_, mocapRecHips_, mocapRecRoot_, err);
+    };
+    if (!write(dir / (name + ".tmocap"))) {
+        // Nobody performs the same thing twice: try the computer's own
+        // folder for passing files before letting go of it.
+        const std::string why = err;
+        fs::remove(dir / (name + ".tmocap"), ec);
+        fs::path rescue = fs::temp_directory_path(ec);
+        for (int n = 1; n == 1 || fs::exists(rescue, ec); ++n)
+            rescue = fs::temp_directory_path(ec) / (name + "-rescued-" + std::to_string(n) + ".tmocap");
+        mocapNote_ = "take: " + why;
+        if (write(rescue)) mocapNote_ += " - it is safe in " + rescue.string() + ", move it from there";
     } else {
         mocapLastTakePath_ = (dir / (name + ".tmocap")).string();
         mocapNote_ = std::string(calib ? "wrote a CALIBRATED " : "wrote an UNCALIBRATED ") +
@@ -25693,9 +25742,11 @@ void App::drawMocapWindow() {
             const std::string file = pickPath(PickKind::ObjModel);
             if (!file.empty()) {
                 std::string err;
-                if (!mocap::load(file, mocapSource_, err)) {
+                glbparser::Skel take;  // the open one stays if this one is damaged
+                if (!mocap::load(file, take, err)) {
                     mocapNote_ = err;
                 } else {
+                    mocapSource_ = std::move(take);
                     mocapTake_ = file;
                     mocapRebind();
                     mocapPlaying_ = true;

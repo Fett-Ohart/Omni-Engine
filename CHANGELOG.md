@@ -8,6 +8,12 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.41.11
+
+- **A save that fails no longer costs you work.** Every project file, animated splash and character model is written beside the old one first and takes its place only when it is whole, so a full disk leaves the last good version. When you close a project and saving fails, the editor keeps it open and asks again; before, it closed all the same.
+- **Repaired in the editor:** a recorded performance in which somebody turned round lost its turning when opened; baking clips onto an `.fbx` wrote over it (now a `.glb` is made beside it); a recording that can't be saved goes to the computer's temporary folder instead of being lost; a second animated splash, or hair and clothes for characters, no longer take the place of an earlier file of the same name; renaming a conversation keeps the people and events that use it; `{{use}}` in a conversation stays a button; damaged animation files are turned away instead of crashing; the crowd's own colors also work with fewer than 16 of them.
+- **Repaired in games:** a damaged texture or loading pack is turned away instead of stopping the game; a walking character's knee no longer turns toward the middle of the world when its leg is stretched and nothing told it where to point; `Math::asin` on PlayStation 2 gave the cosine.
+
 ## 2.41.10
 
 - **Games for PC no longer keep a processor core busy for nothing.** A helper inside every PC game looked for work without a pause, thousands of times a second. It now looks a hundred times a second. Two Classic games ran at the same speed as before and used less than half of the processor time. Build your game again to get it; nothing changes on PS2, Xbox, PS3 and Xbox 360.

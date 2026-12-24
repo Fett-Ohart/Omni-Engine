@@ -302,6 +302,7 @@ bool writeTake(const std::string& path, const std::vector<std::string>& jointNam
         for (size_t i = 0; i < n; ++i)
             putTrs(f, restPos + i * 3, &rot[(fr * n + i) * 4]);
     }
+    f.close();  // the last bytes may only fail here
     if (!f) {
         error = "could not write " + path;
         return false;
@@ -423,6 +424,8 @@ bool load(const std::string& path, glbparser::Skel& out, std::string& error) {
     // rebased this way; the rotation was not, and the two have to agree.
     float headingBase[4] = {0, 0, 0, 1};
     bool haveHeadingBase = false;
+    // The hips joint on its own and the heading, for the check further down.
+    std::vector<float> hipsOwn, facing;
 
     for (uint32_t frame = 0; frame < frameCount; ++frame) {
         const float t = r.f32();
@@ -468,9 +471,19 @@ bool load(const std::string& path, glbparser::Skel& out, std::string& error) {
             // a performer who walks a circle is retargeted as one marching on
             // the spot. Everything below the hips inherits it for free.
             if ((int)i == hips) {
+                hipsOwn.insert(hipsOwn.end(), q, q + 4);
+                facing.insert(facing.end(), rootQ, rootQ + 4);
                 float world[4];
                 quatMul(rootQ, q, world);
                 std::memcpy(q, world, sizeof(world));
+            }
+            // A turn read back from a matrix can come out with every sign
+            // flipped; blending two such keys would go the long way round.
+            const std::vector<float>& had = rot[i].values;
+            if (had.size() >= 4) {
+                const float* last = &had[had.size() - 4];
+                if (last[0] * q[0] + last[1] * q[1] + last[2] * q[2] + last[3] * q[3] < 0.0f)
+                    for (float& c : q) c = -c;
             }
             rot[i].times.push_back(t);
             rot[i].values.insert(rot[i].values.end(), {q[0], q[1], q[2], q[3]});
@@ -524,11 +537,12 @@ bool load(const std::string& path, glbparser::Skel& out, std::string& error) {
     // it - so `worst` was always 0, the detection never fired, and the repair
     // wrote into husks that nothing would ever read. The whole block was dead.
     if (hips >= 0 && hips < (int)rot.size()) {
-        const glbparser::SkelChannel& ch = rot[hips];
+        // The joint as the file has it: in `rot` the heading is already on it,
+        // and a performer who turned round is no fault.
         float worst = 0.0f;
-        for (size_t k = 4; k + 3 < ch.values.size(); k += 4) {
+        for (size_t k = 4; k + 3 < hipsOwn.size(); k += 4) {
             float d = 0.0f;
-            for (int c = 0; c < 4; ++c) d += ch.values[k + c] * ch.values[c];
+            for (int c = 0; c < 4; ++c) d += hipsOwn[k + c] * hipsOwn[c];
             d = std::fabs(d);
             if (d > 1.0f) d = 1.0f;
             worst = std::max(worst, 2.0f * std::acos(d) * 57.2957795f);
@@ -537,15 +551,19 @@ bool load(const std::string& path, glbparser::Skel& out, std::string& error) {
             // Repairable, and exactly so. ARKit holds this joint at its REST
             // value for the whole of any take, so whatever else is in the
             // channel is the heading that a buggy writer folded in - and the
-            // anchor slot, which is untouched, still has it. Putting the rest
-            // value back therefore removes the duplicate without guessing:
-            // there is exactly one thing the channel is allowed to contain.
+            // anchor slot, which is untouched, still has it. The heading on top
+            // of the rest value therefore removes the duplicate without
+            // guessing: nothing else is allowed in the channel.
             //
             // Repairing rather than refusing, because the alternative is asking
             // somebody to perform a take again for a defect in the recorder.
             glbparser::SkelChannel& ch2 = rot[hips];
-            for (size_t k = 0; k + 3 < ch2.values.size(); k += 4)
-                std::memcpy(&ch2.values[k], out.nodes[hips].r, 4 * sizeof(float));
+            for (size_t k = 0; k + 3 < ch2.values.size(); k += 4) {
+                float* q = &ch2.values[k];
+                quatMul(&facing[k], out.nodes[hips].r, q);
+                if (k && q[0] * q[-4] + q[1] * q[-3] + q[2] * q[-2] + q[3] * q[-1] < 0.0f)
+                    for (int c = 0; c < 4; ++c) q[c] = -q[c];
+            }
             char buf[224];
             std::snprintf(buf, sizeof(buf),
                           "hips_joint rotated %.0f degrees in this take, which ARKit never "

@@ -285,6 +285,7 @@ PackSlot g_packs[kMaxPacks];
     return false;
   const uint32_t count = rd32(8);
   uint32_t o = 12;
+  if (count > (p.size - 12) / 10) return false;  // more than would fit
   p.files.reserve(count);
   for (uint32_t i = 0; i < count; ++i) {
     if (o + 10 > p.size) return false;

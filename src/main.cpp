@@ -1018,6 +1018,7 @@ static int drawRoadFromCli(int argc, char** argv) {
         std::fprintf(stderr, "error: %s\n", err.c_str());
         return 1;
     }
+    if (refuseUnmigrated(p)) return 1;  // it saves the project
     int si = -1;
     {
         const std::string want = argv[3];

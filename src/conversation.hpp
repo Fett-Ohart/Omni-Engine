@@ -118,7 +118,7 @@ std::vector<Problem> check(const Project& p, const Conversation& c);
 
 // Renames a conversation everywhere it is named: itself, objects, prefabs and
 // flow nodes.
-void rename(Project& p, const std::string& from, const std::string& to);
+void rename(Project& p, const std::string from, const std::string& to);
 // The {name} references inside a text.
 std::string renameInText(std::string text, const std::string& from, const std::string& to);
 

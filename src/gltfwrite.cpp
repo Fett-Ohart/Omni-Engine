@@ -3,8 +3,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <vector>
+
+#include "safefile.hpp"
 
 namespace gltfwrite {
 
@@ -341,13 +342,8 @@ std::string writeGlb(const glbparser::Skel& skel, const std::string& generator) 
 bool writeGlbFile(const std::string& path, const glbparser::Skel& skel,
                   const std::string& generator, std::string& error) {
     const std::string bytes = writeGlb(skel, generator);
-    std::ofstream f(path, std::ios::binary);
-    if (!f) {
-        error = "Could not write " + path;
-        return false;
-    }
-    f.write(bytes.data(), (std::streamsize)bytes.size());
-    if (!f) {
+    // The model being replaced is often the only copy of its other clips.
+    if (!safefile::write(path, bytes)) {
         error = "Could not write " + path;
         return false;
     }

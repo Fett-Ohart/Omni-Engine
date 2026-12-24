@@ -29,7 +29,11 @@ std::string trim(const std::string& s) {
 
 std::string numText(float v) {
     char b[32];
-    std::snprintf(b, sizeof(b), "%g", v);
+    // As short as it can be and still read back as the same number.
+    for (int digits = 6; digits <= 9; ++digits) {
+        std::snprintf(b, sizeof(b), "%.*g", digits, v);
+        if (std::strtof(b, nullptr) == v) break;
+    }
     return b;
 }
 
@@ -293,6 +297,7 @@ std::string fromText(const std::string& text, Conversation& out) {
             part.steps.push_back(std::move(st));
             continue;
         }
+        if (s.empty()) return bad("there is nothing after the condition");
         if (s[0] == '>') {
             st.text = trim(s.substr(1));
         } else {
@@ -411,12 +416,15 @@ std::vector<Problem> check(const Project& p, const Conversation& c) {
 
 std::string renameInText(std::string s, const std::string& from, const std::string& to) {
     const std::string a = "{" + from + "}", b = "{" + to + "}";
-    for (size_t at = 0; (at = s.find(a, at)) != std::string::npos; at += b.size())
-        s.replace(at, a.size(), b);
+    for (size_t at = 0; (at = s.find(a, at)) != std::string::npos;) {
+        const size_t end = at + a.size();
+        if (at && s[at - 1] == '{' && end < s.size() && s[end] == '}') at = end;  // {{use}} is a button, not a value
+        else s.replace(at, a.size(), b), at += b.size();
+    }
     return s;
 }
 
-void rename(Project& p, const std::string& from, const std::string& to) {
+void rename(Project& p, const std::string from, const std::string& to) {
     auto object = [&](SceneObject& o) {
         if (o.conversation == from) o.conversation = to;
         for (FlowNode& n : o.flowGraph.nodes) {
@@ -448,20 +456,35 @@ bool Player::holds(const Cond& c) const {
 }
 
 std::string Player::expand(const Project& p, const std::string& text) const {
-    std::string s = plainText(text);
+    // Once through the words as written, as the game does: what a value puts in
+    // is never read again, and {{use}} is a button.
+    const std::string s = plainText(text);
+    std::map<std::string, std::string> with;
+    for (const SaveTextValue& t : p.saveTexts) with[t.name] = t.value;
     for (const auto& [name, v] : values) {
-        char b[32];
+        char b[64];
         std::snprintf(b, sizeof(b), v == (float)(int)v ? "%.0f" : "%.1f", v);
-        const std::string token = "{" + name + "}";
-        for (size_t at = 0; (at = s.find(token, at)) != std::string::npos;)
-            s.replace(at, token.size(), b);
+        with[name] = b;
     }
-    for (const SaveTextValue& t : p.saveTexts) {
-        const std::string token = "{" + t.name + "}";
-        for (size_t at = 0; (at = s.find(token, at)) != std::string::npos; at += t.value.size())
-            s.replace(at, token.size(), t.value);
+    std::string out;
+    for (size_t at = 0; at < s.size();) {
+        if (s.compare(at, 2, "{{") == 0) {
+            if (const size_t end = s.find("}}", at + 2); end != std::string::npos) {
+                out.append(s, at, end + 2 - at), at = end + 2;
+                continue;
+            }
+        }
+        if (s[at] == '{') {
+            const size_t end = s.find('}', at);
+            const auto it = end == std::string::npos ? with.end() : with.find(s.substr(at + 1, end - at - 1));
+            if (it != with.end()) {
+                out += it->second, at = end + 1;
+                continue;
+            }
+        }
+        out += s[at++];
     }
-    return s;
+    return out;
 }
 
 void Player::advance(const Project& p, const Conversation& c) {
