@@ -5621,7 +5621,10 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 41
-#define TYRAX_VERSION_PATCH 10
+#define TYRAX_VERSION_PATCH 11
+// 2.41.11 (Omni): repairs from a review of the whole code: files replaced only when
+// the new one is whole (src/safefile.hpp), a failed save keeps the project open and
+// unsaved, a take that turns keeps its heading, imports of the same name. PATCH.
 // 2.41.4 (Omni): a shape of the Modern path that finds no memory on PS3 frees what
 // waits to be freed and tries again. Engine only, PATCH.
 // 2.41.3 (Omni): the Modern path on PS3 and Xbox 360 takes a body's joints over in one

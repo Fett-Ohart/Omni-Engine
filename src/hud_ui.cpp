@@ -8924,7 +8924,14 @@ void App::drawLoadingScreenWindow() {
             stem.pop_back();
         if (stem.empty()) stem = "splash";
         stem = sanitizeAssetName(stem);
-        const std::string rel = "res/hud/" + stem + ".tflip";
+        std::string rel = "res/hud/" + stem + ".tflip";
+        // Baking a splash anew replaces its own file; a new one never takes
+        // the file of another that happens to be called the same.
+        if (rel != s.animPath) {
+            std::error_code ec;
+            for (int n = 2; std::filesystem::exists(std::filesystem::path(project_.dir) / rel, ec); ++n)
+                rel = "res/hud/" + stem + "-" + std::to_string(n) + ".tflip";
+        }
         flipbook::Info info;
         const std::string err = flipbook::bake(
             frames, fps, (std::filesystem::path(project_.dir) / rel).string(), &info);

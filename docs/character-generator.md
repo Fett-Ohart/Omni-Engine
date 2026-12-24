@@ -1109,7 +1109,10 @@ calibration lived in the session and died with it.
 **Record** writes a `.tmocap`, and only from the live source - a file is already
 a take. It buffers the **source** frames rather than the retargeted pose,
 because a take is reusable on any character and a baked pose is not; the result
-imports through *Import clips...* like anything else. 
+imports through *Import clips...* like anything else. When the project folder
+cannot be written, the take goes to the computer's temporary folder and the
+window says where. **Add as a clip** writes into the character's own `.glb`; an
+`.fbx` is left alone and the clips go into a `.glb` beside it. 
 
 ### What the wire carries
 

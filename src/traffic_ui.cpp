@@ -113,13 +113,13 @@ void App::drawTrafficSettings(TrafficSettings& t) {
              "it is held 20 units inside the road stream radius.");
     ImGui::DragFloat("Density", &t.density, 0.05f, 0.1f, 20.0f, "%.2f cars / 100 units of lane");
     ImGui::DragFloat("Lane speed", &t.speed, 0.1f, 2.0f, 40.0f, "%.1f units/s");
-    ImGui::DragFloat("Green", &t.green, 0.1f, 2.0f, 120.0f, "%.1f s");
+    ImGui::DragFloat("Green", &t.green, 0.1f, 2.0f, 120.0f, "%.1f s", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(scaled(70.0f));
-    ImGui::DragFloat("Amber", &t.amber, 0.1f, 1.0f, 10.0f, "%.1f s");
+    ImGui::DragFloat("Amber", &t.amber, 0.1f, 1.0f, 10.0f, "%.1f s", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(scaled(70.0f));
-    ImGui::DragFloat("All red", &t.allRed, 0.1f, 0.0f, 10.0f, "%.1f s");
+    ImGui::DragFloat("All red", &t.allRed, 0.1f, 0.0f, 10.0f, "%.1f s", ImGuiSliderFlags_AlwaysClamp);
     prefHelp("One phase of the traffic lights: green, amber, then all red while\n"
              "the junction clears. At a four-way node the two directions take\n"
              "turns; at a T each arm takes its turn (three phases).");

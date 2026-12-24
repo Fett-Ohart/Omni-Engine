@@ -12,6 +12,7 @@
 #include <stb_image.h>
 
 #include "pngquant.hpp"
+#include "safefile.hpp"
 
 namespace flipbook {
 
@@ -106,7 +107,7 @@ std::vector<std::string> sequenceFrom(const std::string& anyFrame) {
     if (d == stem.size()) return {anyFrame};
     const std::string prefix = stem.substr(0, d);
     const size_t digits = stem.size() - d;
-    std::vector<std::pair<long, std::string>> found;
+    std::vector<std::pair<std::string, std::string>> found;  // equally long numbers sort as text
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(p.parent_path().empty() ? fs::path(".") : p.parent_path(), ec)) {
         if (!e.is_regular_file(ec)) continue;
@@ -116,7 +117,7 @@ std::vector<std::string> sequenceFrom(const std::string& anyFrame) {
         const std::string num = s.substr(prefix.size());
         if (!std::all_of(num.begin(), num.end(), [](char c) { return std::isdigit((unsigned char)c); }))
             continue;
-        found.emplace_back(std::stol(num), e.path().string());
+        found.emplace_back(num, e.path().string());
     }
     std::sort(found.begin(), found.end());
     std::vector<std::string> out;
@@ -128,7 +129,7 @@ std::string bake(const std::vector<std::string>& frames, float fps, const std::s
                  Info* info) {
     if (frames.empty()) return "no frames";
     if (frames.size() > 65535) return "too many frames (65535 at most)";
-    if (fps < 1.0f || fps > 60.0f) return "fps must be 1..60";
+    if (!(fps >= 1.0f && fps <= 60.0f)) return "fps must be 1..60";
 
     // Load every frame, resized to the texture size.
     int sw = 0, sh = 0, tw = 0, th = 0;
@@ -230,8 +231,7 @@ std::string bake(const std::vector<std::string>& frames, float fps, const std::s
 
     std::error_code ec;
     fs::create_directories(fs::path(outPath).parent_path(), ec);
-    std::ofstream o(outPath, std::ios::binary);
-    if (!o.write((const char*)file.data(), (std::streamsize)file.size()))
+    if (!safefile::write(outPath, file.data(), file.size()))
         return "could not write " + outPath;
     if (info) {
         info->width = tw;
@@ -269,7 +269,8 @@ bool decodeRGBA(const std::string& path, int frame, std::vector<unsigned char>& 
     info.frames = (int)rd16(d.data() + 10);
     info.fps = rd16(d.data() + 12) / 100.0f;
     const unsigned pal = rd32(d.data() + 16), table = rd32(d.data() + 20);
-    if (info.frames < 1 || pal + 1024 > d.size() || table + 8ull * info.frames > d.size()) return false;
+    if (info.frames < 1 || info.width < 1 || info.width > 512 || info.height < 1 || info.height > 512 ||
+        pal + 1024ull > d.size() || table + 8ull * info.frames > d.size()) return false;
     if (frame < 0 || frame >= info.frames) frame = info.frames - 1;
     std::vector<unsigned char> cur((size_t)info.width * info.height, 0);
     for (int f = 0; f <= frame; ++f) {

@@ -1023,7 +1023,9 @@ void SkelInstance::applyPoseAdjust() {
     straightBias = (straightBias - 0.90F) / 0.08F;
     if (straightBias < 0.0F) straightBias = 0.0F;
     if (straightBias > 1.0F) straightBias = 1.0F;
-    hintWeight += (1.0F - hintWeight) * straightBias * 0.92F;
+    // Only for a caller that gave a hint: without one there is no pole there.
+    if (hintWeight > 0.0F)
+      hintWeight += (1.0F - hintWeight) * straightBias * 0.92F;
     if (hintWeight > 0.0F) {
       const F3 hint = {leg.bendHint.x, leg.bendHint.y, leg.bendHint.z};
       const F3 hintDelta = sub(hint, hip);

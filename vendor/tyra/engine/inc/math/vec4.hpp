@@ -394,7 +394,10 @@ inline void Vec4::operator*=(const Vec4& v) {
 inline Vec4 Vec4::operator*(const float& v) const {
   return Vec4(x * v, y * v, z * v, w);
 }
-inline void Vec4::operator*=(const float& v) { x *= v; y *= v; z *= v; }
+inline void Vec4::operator*=(const float& v) {
+  const float by = v;  // v may be one of our own parts
+  x *= by; y *= by; z *= by;
+}
 inline Vec4 Vec4::operator/(const float& v) const {
   const float q = 1.0F / v;
   return Vec4(x * q, y * q, z * q, w);
@@ -464,8 +467,9 @@ inline float Vec4::distanceTo(const Vec4& v) const {
 
 inline void Vec4::setLerp(Vec4* output, const Vec4& v1, const Vec4& v2,
                           const float& interp) {
+  const float t = interp;  // may be a part of the output
   for (int i = 0; i < 4; i++)
-    output->xyzw[i] = v1.xyzw[i] + (v2.xyzw[i] - v1.xyzw[i]) * interp;
+    output->xyzw[i] = v1.xyzw[i] + (v2.xyzw[i] - v1.xyzw[i]) * t;
 }
 
 #endif

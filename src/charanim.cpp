@@ -339,8 +339,12 @@ void sampleChannel(const glbparser::SkelChannel& ch, float time, float* out, int
     const size_t lo = hi - 1;
     const float t0 = ch.times[lo], t1 = ch.times[hi];
     const float f = t1 > t0 ? (time - t0) / (t1 - t0) : 0.0f;
-    for (int c = 0; c < comps; ++c)
-        out[c] = ch.values[lo * comps + c] * (1.0f - f) + ch.values[hi * comps + c] * f;
+    const float* a = &ch.values[lo * comps];
+    const float* b = &ch.values[hi * comps];
+    // A turn and its negative are the same turn: blend towards the near one,
+    // or a limb swings most of the way round between two keys.
+    const float side = comps == 4 && a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0f ? -1.0f : 1.0f;
+    for (int c = 0; c < comps; ++c) out[c] = a[c] * (1.0f - f) + b[c] * side * f;
     if (comps == 4) {
         const float len =
             std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
@@ -623,6 +627,8 @@ void groundFeet(const LiveRetarget::State& st, Frame& f, float t) {
     float dt = 1.0f / 30.0f;
     if (t >= 0.0f && st.lastTime >= 0.0f) {
         const float raw = t - st.lastTime;
+        if (raw < -1e-4f)  // back to the start: the old footprints are not for now
+            for (LiveRetarget::State::Foot& foot : st.foot) foot = {};
         // A clock that jumps backwards, or stalls, must not divide anything.
         dt = raw > 1e-4f && raw < 0.5f ? raw : 1.0f / 30.0f;
     }

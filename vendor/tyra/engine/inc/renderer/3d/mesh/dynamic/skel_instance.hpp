@@ -42,7 +42,7 @@ struct SkelIkLeg {
   // Optional model-space pole target.  The solver blends the authored bend
   // direction toward it instead of letting a nearly straight leg choose an
   // unstable side at touchdown.
-  Vec4 bendHint;
+  Vec4 bendHint = Vec4(0.0F, 0.0F, 0.0F, 0.0F);
   float bendHintWeight = 0.0F;
 };
 
@@ -52,7 +52,7 @@ struct SkelIkLeg {
 struct SkelPoseAdjust {
   s32 pelvis = -1;
   float pelvisY = 0.0F;
-  Vec4 pelvisOffset;
+  Vec4 pelvisOffset = Vec4(0.0F, 0.0F, 0.0F, 0.0F);
   // Model-space pitch/roll applied to the pelvis subtree before the analytic
   // legs solve.  Re-solving the legs afterwards keeps planted feet planted.
   s32 body = -1;

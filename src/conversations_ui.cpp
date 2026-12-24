@@ -745,10 +745,11 @@ void App::drawConversationsWindow() {
             if (ui::PrimaryButton("Try it")) {
                 // Fresh from the project the first time, then remembering, the
                 // way talking to somebody twice does.
-                for (const facts::Fact& f : project_.facts)
-                    if (!f.isComputed() && !f.isPosition()) talkTry_.values.emplace(f.name, f.value);
+                // A saved value wins over a fact of the same name, as in the game.
                 for (const SaveValue& v : project_.saveValues)
                     talkTry_.values.emplace(v.name, v.value);
+                for (const facts::Fact& f : project_.facts)
+                    if (!f.isComputed() && !f.isPosition()) talkTry_.values.emplace(f.name, f.value);
                 talkTry_.log.clear();
                 talkTry_.start(project_, c);
             }

@@ -680,12 +680,14 @@ std::string bake(const Project& p,
             if (base.empty() || var.empty() || bw != vw || bh != vh) {
                 log("[editor] crowd palette: " + e.path().filename().string() +
                     " does not match its base - skipped");
+                fs::remove(palDst, ec);  // the last one belongs to another picture
                 continue;
             }
             std::vector<unsigned char> idx, pal;
             std::string err;
             if (!pngquant::quantizeIndices(base.data(), bw, bh, colors, idx, pal, err)) {
                 log("[editor] crowd palette: " + relRes + ": " + err);
+                fs::remove(palDst, ec);
                 continue;
             }
             const size_t entries = pal.size() / 4;
@@ -696,7 +698,8 @@ std::string bake(const Project& p,
                 for (int ch = 0; ch < 3; ++ch) sum[c * 3 + ch] += var[i * 4 + ch];
                 ++count[c];
             }
-            std::vector<unsigned char> out(entries * 4);
+            // The game takes no palette under 16 colours.
+            std::vector<unsigned char> out(std::max<size_t>(entries, 16) * 4, 0);
             for (size_t c = 0; c < entries; ++c) {
                 for (int ch = 0; ch < 3; ++ch)
                     out[c * 4 + ch] = count[c] ? (unsigned char)std::lround(
@@ -707,6 +710,12 @@ std::string bake(const Project& p,
             fs::create_directories(palDst.parent_path(), ec);
             std::ofstream f(palDst, std::ios::binary | std::ios::trunc);
             f.write((const char*)out.data(), (std::streamsize)out.size());
+            f.close();
+            if (!f) {
+                log("[editor] crowd palette: could not write " + palDst.string());
+                fs::remove(palDst, ec);
+                continue;
+            }
             ++fitted;
         }
         if (fitted)

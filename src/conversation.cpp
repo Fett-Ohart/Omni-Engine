@@ -29,7 +29,11 @@ std::string trim(const std::string& s) {
 
 std::string numText(float v) {
     char b[32];
-    std::snprintf(b, sizeof(b), "%g", v);
+    // As short as it can be and still read back as the same number.
+    for (int digits = 6; digits <= 9; ++digits) {
+        std::snprintf(b, sizeof(b), "%.*g", digits, v);
+        if (std::strtof(b, nullptr) == v) break;
+    }
     return b;
 }
 
@@ -293,6 +297,7 @@ std::string fromText(const std::string& text, Conversation& out) {
             part.steps.push_back(std::move(st));
             continue;
         }
+        if (s.empty()) return bad("there is nothing after the condition");
         if (s[0] == '>') {
             st.text = trim(s.substr(1));
         } else {
@@ -411,12 +416,14 @@ std::vector<Problem> check(const Project& p, const Conversation& c) {
 
 std::string renameInText(std::string s, const std::string& from, const std::string& to) {
     const std::string a = "{" + from + "}", b = "{" + to + "}";
-    for (size_t at = 0; (at = s.find(a, at)) != std::string::npos; at += b.size())
-        s.replace(at, a.size(), b);
+    for (size_t at = 0; (at = s.find(a, at)) != std::string::npos;) {
+        if (at && s[at - 1] == '{') at += a.size();  // {{use}} is a button, not a value
+        else s.replace(at, a.size(), b), at += b.size();
+    }
     return s;
 }
 
-void rename(Project& p, const std::string& from, const std::string& to) {
+void rename(Project& p, const std::string from, const std::string& to) {
     auto object = [&](SceneObject& o) {
         if (o.conversation == from) o.conversation = to;
         for (FlowNode& n : o.flowGraph.nodes) {
@@ -449,17 +456,21 @@ bool Player::holds(const Cond& c) const {
 
 std::string Player::expand(const Project& p, const std::string& text) const {
     std::string s = plainText(text);
+    const auto put = [&](const std::string& token, const std::string& with) {
+        for (size_t at = 0; (at = s.find(token, at)) != std::string::npos;) {
+            if (at && s[at - 1] == '{') at += token.size();  // {{use}} is a button
+            else s.replace(at, token.size(), with), at += with.size();
+        }
+    };
     for (const auto& [name, v] : values) {
         char b[32];
         std::snprintf(b, sizeof(b), v == (float)(int)v ? "%.0f" : "%.1f", v);
         const std::string token = "{" + name + "}";
-        for (size_t at = 0; (at = s.find(token, at)) != std::string::npos;)
-            s.replace(at, token.size(), b);
+        put(token, b);
     }
     for (const SaveTextValue& t : p.saveTexts) {
         const std::string token = "{" + t.name + "}";
-        for (size_t at = 0; (at = s.find(token, at)) != std::string::npos; at += t.value.size())
-            s.replace(at, token.size(), t.value);
+        put(token, t.value);
     }
     return s;
 }

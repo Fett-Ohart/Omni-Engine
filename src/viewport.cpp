@@ -10709,8 +10709,11 @@ void Viewport::updateClothPreviews(const std::vector<SceneObject>& objects) {
         // live frame every step, so dragging a curtain across the scene drags
         // the rail and the fabric swings behind it, exactly as it does in the
         // game when a script moves the object.
+        // The object's own id is in it: after a delete the next cloth moves
+        // into this place in the list and must not take over its folds.
+        const float who = (float)(std::hash<std::string>{}(o.id) & 0xFFFFFF);
         const float sig[12] = {(float)p.cols, (float)p.rows, (float)o.clothPin,
-                               p.restX,       p.restY,       0, 0, 0, 0, 0, 0, 0};
+                               p.restX,       p.restY,       who, 0, 0, 0, 0, 0, 0};
         bool relay = !cp.haveSig || (int)cp.state.pos.size() != cloth::particleCount(p);
         for (int i = 0; i < 12 && !relay; ++i) relay = cp.sig[i] != sig[i];
         if (relay) {
