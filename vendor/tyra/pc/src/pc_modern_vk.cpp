@@ -1814,8 +1814,12 @@ void choose(const Draw& d, const Mesh& whole, int cascade, const Eye& eye, Choic
     // next one's share of the dots grows, and this one's shrinks to match.
     float shown = 1, next = 0;
     if (gone > 0) shown = std::min(1.0F, (1 - far / (gone * size)) / eye.fade);
-    if (shown >= 1 && level < 3 && d.lod[level].mesh >= 0)
-      next = std::clamp(1 - (1 - far / (d.lod[level].from * size)) / eye.fade, 0.0F, 1.0F);
+    if (shown >= 1 && level < 3 && d.lod[level].mesh >= 0) {
+      // Two changes closer together than the stretch: the second one starts
+      // where the first ends, or a share of it would come and go at once.
+      const float from = std::max(d.lod[level].from, 1e-4F), room = level ? 1 - d.lod[level - 1].from / from : 1.0F;
+      next = std::clamp(1 - (1 - far / (from * size)) / std::max(std::min(eye.fade, room), 1e-4F), 0.0F, 1.0F);
+    }
     // Nobody sees a shadow's fine detail beyond the first few metres, nor
     // that of a body's.
     const auto drawn = [&](int k) { return (cascade > 0 || (cascade == 0 && whole.balls >= 0)) && k < 3 && d.lod[k].mesh >= 0 ? k + 1 : k; };

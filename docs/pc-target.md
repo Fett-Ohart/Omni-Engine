@@ -180,6 +180,9 @@ validation layers.
   the patch. Both count for a thing of size
   1, more for bigger ones. Over the last fifth of a distance (`Scene::fade`)
   both are drawn, each in its own share of the dots, so nothing pops.
+  Levels closer together than that fade in turn: the second starts where the
+  first ends. Parts of one thing (leaves, trunk) change together only when their
+  meshes have the same bounds; two points no triangle uses can widen them.
   `Stats::steps` is the card's time for each step of a picture; the last,
   `steps[6]`, is smoothing the edges (all of the picture, whatever is in it).
   With `Scene::depthFirst` the grass comes between finding out what is in front
