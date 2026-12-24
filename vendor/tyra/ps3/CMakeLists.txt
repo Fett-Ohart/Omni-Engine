@@ -18,6 +18,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
   add_compile_options(-O2)
 endif()
+# GCC 13.2 for the PS3 leaves out stores to a list in a loop, such as
+# `for (int b : {0, 1, 2})` inside another loop, when the list shares its place
+# on the stack with something else. Each its own place, and nothing is lost
+# (docs/ps3-target.md, "A list in a loop that is never written").
+add_compile_options(-fstack-reuse=none)
 
 set(TYRA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 set(TYRAX_DIR ${TYRA_DIR}/../..)
