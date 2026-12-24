@@ -176,6 +176,19 @@ stand-in that touches no window, graphics card or thread library is reused.
   that keeps its last save as `.old` could save twice and never again.
   `renameHere` in `src/ps3_early.c` removes the file in the way first, as C
   programs expect. For a moment only the new file is there, under its old name.
+- **A list in a loop that is never written.** GCC 13.2 for the PS3 can leave
+  out the stores that fill a list such as `for (int b : {0, 1, 2})` inside
+  another loop, once the list shares its place on the stack with some other
+  passing value. The loop then runs over whatever lay there. In our game a body
+  that went limp had a joint number of 0x3e7e6556, and the program ended the
+  moment the hero fell. The PC compiler made no such mistake with the same code.
+  `CMakeLists.txt` builds everything with `-fstack-reuse=none`, which gives each
+  value a place of its own; the cost is a little more stack. Keep that flag in
+  builds of your own.
+- **"Access violation executing location" in RPCS3 is often a wrong read.** An
+  address past 4 GB lands in the emulator's own table of programs, which it
+  reports as a jump, at half the address (less 4 GB). Look at the registers for
+  a number that makes twice the reported address before looking for a bad jump.
 - **`printf` knows no `%zu`.** The kit's C library is older than it, and what
   follows is read from the wrong place. `engine.cmake` wraps `printf` and its
   relatives so that `z`, `t` and `j` work.

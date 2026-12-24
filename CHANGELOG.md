@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.41.9
+
+- **Fixed: a PS3 game could stop with a crash** (tried in an emulator only). The tool that turns C++ into a PS3 program left out some steps in rare cases. Every PS3 program is built with a setting now that stops this. Build your game again to get it; nothing changes on PC, PS2, Xbox and Xbox 360.
+
 ## 2.41.8
 
 - **Fixed: far things could vanish in one step** (Modern on PC). Things that change to a simpler version with the distance fade from one to the next. If the next change came soon after, part of the first fade was cut off, and a tree far away jumped. Now each fade ends before the next one starts.

@@ -155,6 +155,7 @@ that only touch the PS2 side are offered back upstream.
 | 157 | 2.41.6: Modern path on PC: the clouds' picture is never drawn wider than it is (`driftWide`); NVIDIA's driver lost the card over it | Modern path on PC |
 | 158 | 2.41.7: Modern path on PC: passes into pictures of light say so (`Recipe::bright`; their last value had landed in `left`), so their pipelines have the picture's format | Modern path on PC |
 | 159 | 2.41.8: Modern path on PC: when two levels of a `Draw` lie closer together than `Eye`'s `fade`, the second fade starts where the first ends (`choose()` in `pc_modern_vk.cpp`), so no share of a level is cut off | Modern path on PC |
+| 160 | 2.41.9: PS3 programs are built with `-fstack-reuse=none`: GCC 13.2 left out stores to a list in a loop that shared its stack slot (docs/ps3-target.md) | PS3 |
 
 ## Platform rule
 
