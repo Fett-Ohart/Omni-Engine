@@ -25393,7 +25393,9 @@ void App::mocapBakeClip() {
     // A .fbx stays as it is: the clips go into a .glb beside it.
     std::string out = full;
     const std::filesystem::path was(mocapModel_);
-    if (std::string ext = was.extension().string(); ext != ".glb" && ext != ".GLB") {
+    std::string ext = was.extension().string();
+    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+    if (ext != ".glb") {
         std::filesystem::path to = was;
         to.replace_extension(".glb");
         std::error_code ec;

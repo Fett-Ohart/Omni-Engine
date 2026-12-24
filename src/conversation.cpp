@@ -417,7 +417,8 @@ std::vector<Problem> check(const Project& p, const Conversation& c) {
 std::string renameInText(std::string s, const std::string& from, const std::string& to) {
     const std::string a = "{" + from + "}", b = "{" + to + "}";
     for (size_t at = 0; (at = s.find(a, at)) != std::string::npos;) {
-        if (at && s[at - 1] == '{') at += a.size();  // {{use}} is a button, not a value
+        const size_t end = at + a.size();
+        if (at && s[at - 1] == '{' && end < s.size() && s[end] == '}') at = end;  // {{use}} is a button, not a value
         else s.replace(at, a.size(), b), at += b.size();
     }
     return s;
@@ -455,24 +456,35 @@ bool Player::holds(const Cond& c) const {
 }
 
 std::string Player::expand(const Project& p, const std::string& text) const {
-    std::string s = plainText(text);
-    const auto put = [&](const std::string& token, const std::string& with) {
-        for (size_t at = 0; (at = s.find(token, at)) != std::string::npos;) {
-            if (at && s[at - 1] == '{') at += token.size();  // {{use}} is a button
-            else s.replace(at, token.size(), with), at += with.size();
-        }
-    };
+    // Once through the words as written, as the game does: what a value puts in
+    // is never read again, and {{use}} is a button.
+    const std::string s = plainText(text);
+    std::map<std::string, std::string> with;
+    for (const SaveTextValue& t : p.saveTexts) with[t.name] = t.value;
     for (const auto& [name, v] : values) {
-        char b[32];
+        char b[64];
         std::snprintf(b, sizeof(b), v == (float)(int)v ? "%.0f" : "%.1f", v);
-        const std::string token = "{" + name + "}";
-        put(token, b);
+        with[name] = b;
     }
-    for (const SaveTextValue& t : p.saveTexts) {
-        const std::string token = "{" + t.name + "}";
-        put(token, t.value);
+    std::string out;
+    for (size_t at = 0; at < s.size();) {
+        if (s.compare(at, 2, "{{") == 0) {
+            if (const size_t end = s.find("}}", at + 2); end != std::string::npos) {
+                out.append(s, at, end + 2 - at), at = end + 2;
+                continue;
+            }
+        }
+        if (s[at] == '{') {
+            const size_t end = s.find('}', at);
+            const auto it = end == std::string::npos ? with.end() : with.find(s.substr(at + 1, end - at - 1));
+            if (it != with.end()) {
+                out += it->second, at = end + 1;
+                continue;
+            }
+        }
+        out += s[at++];
     }
-    return s;
+    return out;
 }
 
 void Player::advance(const Project& p, const Conversation& c) {

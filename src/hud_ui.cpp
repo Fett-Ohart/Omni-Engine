@@ -8927,7 +8927,12 @@ void App::drawLoadingScreenWindow() {
         std::string rel = "res/hud/" + stem + ".tflip";
         // Baking a splash anew replaces its own file; a new one never takes
         // the file of another that happens to be called the same.
-        if (rel != s.animPath) {
+        const std::string own = "res/hud/" + stem + "-";  // its own may be a numbered one
+        const std::string& was = s.animPath;
+        if (was.size() > own.size() + 6 && was.compare(0, own.size(), own) == 0 &&
+            was.find_first_not_of("0123456789", own.size()) == was.size() - 6) {
+            rel = was;
+        } else if (rel != was) {
             std::error_code ec;
             for (int n = 2; std::filesystem::exists(std::filesystem::path(project_.dir) / rel, ec); ++n)
                 rel = "res/hud/" + stem + "-" + std::to_string(n) + ".tflip";

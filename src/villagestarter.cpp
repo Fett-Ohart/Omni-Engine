@@ -96,6 +96,7 @@ std::string makeVillageProject(const std::string& name, const std::string& paren
         fs::copy_file(f.path(), models / f.path().filename(), fs::copy_options::overwrite_existing, ec);
         if (ec) return "Could not copy " + f.path().string();
     }
+    if (ec) return "Could not read " + pieces;
     fs::create_directories(res / "ground", ec);
     const struct {
         const char* name;

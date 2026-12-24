@@ -3,10 +3,12 @@
 // neighbour first ("<name>.saving"), and only a neighbour that was written and
 // closed without an error takes the old file's place. A full disk or a crash
 // halfway therefore leaves the last good version, never half of the new one.
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 
 namespace safefile {
 
@@ -27,17 +29,21 @@ inline bool write(const std::filesystem::path& target, const void* bytes, std::s
         f.close();
         return !f.fail();
     };
+    fs::remove(fresh, ec);  // a leftover, or a link that leads somewhere else
     if (!put(fresh)) {
         fs::remove(fresh, ec);
         return false;
     }
     const fs::file_status old = fs::status(to, ec);
     if (fs::exists(old)) fs::permissions(fresh, old.permissions(), ec);
-    fs::rename(fresh, to, ec);
-    if (!ec) return true;
-    // Windows refuses while another program has the old file open for reading.
-    // The bytes are known to fit on the disk by now, so write them straight in,
-    // and keep the neighbour if even that fails.
+    // Windows refuses while another program has the old file open for reading,
+    // mostly for a moment. After that the bytes go straight in; the neighbour
+    // stays, whole, if even that fails.
+    for (int tries = 0; tries < 8; ++tries) {
+        fs::rename(fresh, to, ec);
+        if (!ec) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    }
     if (!put(to)) return false;
     fs::remove(fresh, ec);
     return true;
