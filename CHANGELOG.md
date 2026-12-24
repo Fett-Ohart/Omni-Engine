@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.41.7
+
+- **Fixed: glow, corner shade and Sharp Enough's memory of earlier pictures** (Modern on PC) were set up for a simpler kind of picture than they are kept in, which a graphics card may take any way it likes. The cards we tried drew them right all the same.
+
 ## 2.41.6
 
 - **Fixed: a crash on NVIDIA cards.** With Sharp Enough choosing the size by itself, a Modern game on PC could stop with "the graphics card stopped working on a picture" on screens lower than about 1440 dots, 1080p among them. At some sizes the clouds were drawn one dot wider than their picture. AMD cards didn't mind.

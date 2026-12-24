@@ -1334,20 +1334,20 @@ void begin(bool quietly) {
        Recipe::PictureTarget});
   layout = airLayout;
   make(pCorner, {fullV, shader(modern_corner_frag), false, false, false,
-       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
+       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, 0, true});
   make(pAir, {fullV, shader(modern_air_frag), false, false, false,
-       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
+       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, 0, true});
   layout = toneLayout;
   make(pBounce, {fullV, shader(modern_bounce_frag), false, false, false,
-       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
+       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, 0, true});
   make(pGlow, {fullV, shader(modern_glow_frag), false, false, false,
-       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
+       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, 0, true});
   make(pSoften, {fullV, shader(modern_soften_frag), false, false, false,
        VK_CULL_MODE_NONE, Recipe::PictureTarget});
   make(pUpscale, {fullV, shader(modern_upscale_frag), false, false, false,
        VK_CULL_MODE_NONE, Recipe::PictureTarget});
   make(pSteady, {fullV, shader(modern_steady_frag), false, false, false,
-       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, true});
+       VK_CULL_MODE_NONE, Recipe::PictureTarget, false, false, -1, 0, true});
   layout = betweenPipe;
   make(pBetween, {fullV, shader(modern_between_frag), false, false, false,
        VK_CULL_MODE_NONE, Recipe::PictureTarget});
