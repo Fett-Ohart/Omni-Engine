@@ -1457,6 +1457,7 @@ void finishBegin() {
 // Clouds have no fine lines: from 720 dots high on, they are drawn on fewer,
 // down to half as many each way.
 int driftHigh(int h) { return std::max({h / 2, std::min(h, 720), 1}); }
+int driftWide(int w, int h) { return std::max(w * driftHigh(h) / h, 1); }
 
 void sizeTargets() {
   int w, h;
@@ -1505,7 +1506,7 @@ void sizeTargets() {
   bindImage(pairSet, 0, groundSampler, soft.view, kReadColor);
   for (const VkDescriptorSet s : finishSet) bindImage(s, 1, groundSampler, bounced.view, kReadColor), bindImage(s, 3, pointSampler, airy.view, kReadColor), bindImage(s, 4, groundSampler, glowed.view, kReadColor);
   bindImage(pairSet, 1, pointSampler, flatDepth.view, kReadDepth);
-  drifting = makeImg(static_cast<uint32_t>(std::max(w * driftHigh(h) / h, 1)), static_cast<uint32_t>(driftHigh(h)), 1, 1, VK_SAMPLE_COUNT_1_BIT, kHdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+  drifting = makeImg(static_cast<uint32_t>(driftWide(w, h)), static_cast<uint32_t>(driftHigh(h)), 1, 1, VK_SAMPLE_COUNT_1_BIT, kHdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
   bindImage(driftSet, 0, groundSampler, drifting.view, kReadColor);
   hdrMips = kBloomMips;
   while (hdrMips > 1 && (std::min(w, h) >> (hdrMips - 1)) < 1) hdrMips--;
@@ -3409,7 +3410,9 @@ void render(const Scene& sc) {
   mark(cmd);
 
   // --- the clouds
-  const int driftH = driftHigh(drawH), driftW = std::max(drawW * driftH / drawH, 1);
+  // A size whose height was rounded down is a little wider than the whole, and
+  // its clouds would be a dot wider than their picture: NVIDIA's cards stop there.
+  const int driftH = driftHigh(drawH), driftW = std::min(driftWide(drawW, drawH), driftWide(width, height));
   static const bool whole = std::getenv("TYRA_PC_CLOUDS_FULL") != nullptr;
   const bool apart = driftH < drawH && !whole;
   if (apart) {
@@ -3497,7 +3500,7 @@ void render(const Scene& sc) {
   plain();
   mark(cmd);
   if (apart) {
-    const int allH = driftHigh(height), allW = std::max(width * allH / height, 1);
+    const int allH = driftHigh(height), allW = driftWide(width, height);
     const auto wide = static_cast<float>(allW), high = static_cast<float>(allH);
     const Push from{-1, -1, 2, 0, {static_cast<float>(driftW) / wide, static_cast<float>(driftH) / high, (static_cast<float>(driftW) - 0.52F) / wide, (static_cast<float>(driftH) - 0.52F) / high}, {}, {}};  // 0.52: lastOf() in modern_tone.frag
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &driftSet, 0, nullptr);

@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.41.6
+
+- **Fixed: a crash on NVIDIA cards.** With Sharp Enough choosing the size by itself, a Modern game on PC could stop with "the graphics card stopped working on a picture" on screens lower than about 1440 dots, 1080p among them. At some sizes the clouds were drawn one dot wider than their picture. AMD cards didn't mind.
+
 ## 2.41.4
 
 - **PS3: shapes no longer stay away when memory is short for a moment.** After a jump to another place, what was let go of still waits for the graphics chip while the new shapes come. A shape that found no room then was missing for good. Now the engine frees what waits and tries again, and makes do with a smaller piece of main memory when that is all there is.
