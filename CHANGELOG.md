@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.41.10
+
+- **Games for PC no longer keep a processor core busy for nothing.** A helper inside every PC game looked for work without a pause, thousands of times a second. It now looks a hundred times a second. Two Classic games ran at the same speed as before and used less than half of the processor time. Build your game again to get it; nothing changes on PS2, Xbox, PS3 and Xbox 360.
+
 ## 2.41.9
 
 - **Fixed: a PS3 game could stop with a crash** (tried in an emulator only). The tool that turns C++ into a PS3 program left out some steps in rare cases. Every PS3 program is built with a setting now that stops this. Build your game again to get it; nothing changes on PC, PS2, Xbox and Xbox 360.

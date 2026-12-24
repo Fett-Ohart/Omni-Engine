@@ -17,6 +17,7 @@
 #endif
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <thread>
@@ -43,8 +44,11 @@ const Region kRegions[] = {
 // A stand-in DMA controller. The engine starts a transfer by setting STR
 // (bit 8) in a channel's CHCR and waits for the hardware to clear it. On PC
 // nothing reads those transfers (the PC draws through the platform hooks), so
-// every transfer is finished the moment it starts: this thread clears STR on
-// all ten channels and keeps their D_STAT completion bits raised.
+// every transfer is finished the moment it starts: Vif1Queue::start never sets
+// STR, and ps2sdk_stubs' dma_channel_wait returns at once. This thread is only
+// the safety net for code that writes the registers itself: it clears STR on all
+// ten channels and keeps their D_STAT completion bits raised. A look every 10 ms
+// will do: one without a pause kept a whole processor core busy.
 constexpr uintptr_t kChcr[] = {0x10008000u, 0x10009000u, 0x1000A000u,
                                0x1000B000u, 0x1000B400u, 0x1000C000u,
                                0x1000C400u, 0x1000C800u, 0x1000D000u,
@@ -60,12 +64,9 @@ void startDmaController() {
       }
       *reinterpret_cast<volatile uint32_t*>(kDStat) |= 0x3FFu;
 #if defined(NXDK)
-      // The Xbox has one core: a thread that only yields would take half of
-      // it. VIF1 chains finish as they start (Vif1Queue::start), so this is
-      // only a safety net there.
       Sleep(10);
 #else
-      std::this_thread::yield();
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
 #endif
     }
   }).detach();
