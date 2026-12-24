@@ -152,6 +152,7 @@ that only touch the PS2 side are offered back upstream.
 | 148 | 2.41.2: PS3: the graphics chip's memory is taken whole and shared out by the engine, with the list of what is free in main memory instead of the kit's own inside graphics memory (`room()`, `cardRoom()`, `Block` in `ps3_gpu.cpp`); a render target that changes its size gives its memory back; `findReflections()` comes before the shadows (hook `addonTold()`) | PS3 target |
 | 152 | 2.41.3: `Modern::addSkin()` on PS3 and Xbox 360 makes room for all joints of a body at once instead of asking for each number | PS3 + Xbox 360 targets |
 | 155 | 2.41.4: Modern path on PS3 and Xbox 360: `cardMemory()` frees what waits in `gone` and tries again before a shape stays without room; PS3: `fromMain()` borrows 1 MB where 2 MB in a row can't be had | PS3 + Xbox 360 targets |
+| 157 | 2.41.6: Modern path on PC: the clouds' picture is never drawn wider than it is (`driftWide`); NVIDIA's driver lost the card over it | Modern path on PC |
 
 ## Platform rule
 
