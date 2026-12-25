@@ -27,6 +27,8 @@ as the engine — is in [`LICENSE`](LICENSE), with the summary notice in
 | [Eagle Lake](https://fonts.google.com/specimen/Eagle+Lake) | Regular | SIL OFL 1.1 | **Yes** — `resources/boot-logo/source/fonts`, unmodified, embedded in the editor for its opening |
 | [Geist](https://github.com/vercel/geist-font) | `v1.7.2` (Geist, Geist SemiBold, Geist Mono, Geist Mono SemiBold) | SIL OFL 1.1 | **Yes** — `resources/fonts`, unmodified; the Geist Mono faces are embedded in the editor; Geist Mono SemiBold is also the games' default font, shipped as baked glyph images; Geist and Geist SemiBold are also embedded in the modern PC build for its on-screen text |
 | [Dear ImGui](https://github.com/ocornut/imgui) | `b334d19b` (docking), patched | MIT | **Yes** — `vendor/imgui-tyrax`, the compiled subset, modified (see its `TYRAX-PATCHES.md`) |
+| "Hash without Sine" by David Hoskins (shadertoy.com/view/4djSRW) | a few lines | MIT, text below | **Yes** — in the Modern look: `modern_common.glsl`, `modern_mesh.glsl`, `pc_modern_gust.hpp`, `ps3/spu/grass.h`, `ps3_m_window.fcg` |
+| [FreeBSD msun](https://github.com/freebsd/freebsd-src/tree/main/lib/msun), numbers for sine and cosine | a few lines | Sun's notice, below | **Yes** — `vendor/tyra/xbox360/src/x360_math.cpp`, for the consoles |
 | [GLFW](https://www.glfw.org/) | `7b6aead9` (3.4) | zlib/libpng | No — fetched |
 | [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) | `dc25afb9` | MIT | No — fetched |
 | [imnodes](https://github.com/Nelarius/imnodes) | `eb36902c` | MIT | No — fetched |
@@ -743,3 +745,42 @@ Models by [Quaternius](https://quaternius.com). The unchanged source FBX was
 copied from `examples/foot-ik-stairs` on branch
 `claude/foot-ik-animations-feature-e56306`; that example records the pack's
 CC0 license. The GI example uses its Idle_Loop and Walk_Loop animations.
+
+## Hash without Sine
+
+A few lines in the Modern look that scatter grass, waves and clouds.
+
+```text
+Copyright (c) 2014 David Hoskins
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## FreeBSD msun
+
+The numbers behind sine and cosine on PS3 and Xbox 360.
+
+```text
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+```
