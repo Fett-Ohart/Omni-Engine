@@ -158,6 +158,7 @@ that only touch the PS2 side are offered back upstream.
 | 160 | 2.41.9: PS3 programs are built with `-fstack-reuse=none`: GCC 13.2 left out stores to a list in a loop that shared its stack slot (docs/ps3-target.md) | PS3 |
 | 161 | 2.41.10: PC: the stand-in DMA thread (`pc_hw_shadow.cpp`) sleeps 10 ms between looks, as on the Xbox, and no longer keeps a core busy | PC |
 | 162 | 2.41.11: repairs from a review: a TTEX or room pack with impossible sizes is refused (`png_loader.cpp`, `disc_map.cpp`); `SkelPoseAdjust::pelvisOffset` and `SkelIkLeg::bendHint` start at 0 and a leg without a hint is not bent toward one (`skel_instance.cpp`); `Math::asin` on the EE was a copy of `cos`; portable `Vec4` may take a factor from itself | PS2 on purpose, all others |
+| 165 | 2.41.12: PC (OpenGL and Vulkan) and Xbox draw each run of a strip bag as its own strip; every Xbox render target switch puts plain z back in place of pbkit's w-buffer; Xbox waits for the GPU before it rewinds the push buffer (`reservePush`); a compacted skin overlay takes the moved corners of an NV2A-skinned part (`compactSkinOverlay`); a skin overlay taken off and put back is built and pinned again (`syncSkinOverlays`) | PC and Xbox targets; the overlay fix is in generated code on every target |
 
 ## Platform rule
 
