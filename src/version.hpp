@@ -5621,7 +5621,11 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 41
-#define TYRAX_VERSION_PATCH 11
+#define TYRAX_VERSION_PATCH 12
+// 2.41.12 (Omni): PC and Xbox draw each run of a strip bag as its own strip; Xbox
+// render targets keep plain z instead of pbkit's w-buffer, the push buffer waits for
+// the GPU before it rewinds and dirt follows a skinned character; a skin overlay
+// taken off and put back draws again. PATCH.
 // 2.41.11 (Omni): repairs from a review of the whole code: files replaced only when
 // the new one is whole (src/safefile.hpp), a failed save keeps the project open and
 // unsaved, a take that turns keeps its heading, imports of the same name. PATCH.

@@ -8,6 +8,14 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.41.12
+
+- **Stray bars and lines are gone on PC and the original Xbox.** Shapes sent as several triangle strips were drawn as one, which stretched a triangle from the end of each strip to the start of the next, across windows and walls. PS2 games never had it.
+- **The original Xbox shows near surfaces correctly.** Depth was kept in whole units, so whatever lay within one unit could be drawn in the wrong order: stripes of ground in floors, dark patches on characters, missing edges on walls and doors. Seen in the xemu emulator, not on a console.
+- **The original Xbox no longer stops in heavy scenes.** When the graphics chip was more than a tenth of a second behind, the game wrote over drawing commands it had not read yet. In xemu on a slow computer that ended the emulator.
+- **Dirt and wounds stay on a moving character on the original Xbox.** They were drawn where the character stands without its animation, so a wound could float beside the neck.
+- **Dirt, wounds and water on a character come back** when a script takes the overlay off and later puts the same one on again.
+
 ## 2.41.11
 
 - **A save that fails no longer costs you work.** Every project file, animated splash and character model is written beside the old one first and takes its place only when it is whole, so a full disk leaves the last good version. When you close a project and saving fails, the editor keeps it open and asks again; before, it closed all the same.

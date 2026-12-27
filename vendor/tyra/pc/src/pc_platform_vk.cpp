@@ -1774,7 +1774,10 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   setState(cmd, bag->stripped, zType != PipelineZTest_AllPass,
            zType != PipelineZTest_TestOnly, maskState(bag),
            (addFix ? addFix : subFix) / 128.0F);
-  vkCmdDraw(cmd, bag->count, 1, 0, 0);
+  // Each run of packageSize is a strip of its own, as in pc_platform.cpp.
+  const u32 run = bag->stripped && bag->packageSize ? bag->packageSize : bag->count;
+  for (u32 at = 0; at < bag->count; at += run)
+    vkCmdDraw(cmd, std::min<u32>(run, bag->count - at), 1, at, 0);
 }
 
 void forgetTexture(const Texture* texture) {

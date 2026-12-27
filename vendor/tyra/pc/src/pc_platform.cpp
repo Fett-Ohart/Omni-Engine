@@ -895,8 +895,12 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   } else {
     glDisable(GL_BLEND);
   }
-  glDrawArrays(bag->stripped ? GL_TRIANGLE_STRIP : GL_TRIANGLES, 0,
-               static_cast<GLsizei>(bag->count));
+  // A strip bag is chopped into runs of packageSize, each a strip of its own
+  // (stapip_bag.hpp): drawn as one, a triangle appears across every seam.
+  const u32 run = bag->stripped && bag->packageSize ? bag->packageSize : bag->count;
+  for (u32 at = 0; at < bag->count; at += run)
+    glDrawArrays(bag->stripped ? GL_TRIANGLE_STRIP : GL_TRIANGLES, static_cast<GLint>(at),
+                 static_cast<GLsizei>(std::min<u32>(run, bag->count - at)));
 }
 
 namespace {

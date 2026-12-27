@@ -182,6 +182,9 @@ every vertex, every frame. On Xbox the NV2A does it in `xbox_skin.vp`:
   constant slot 32 and the lighting to `c[81]..c[95]`, and runs the program
   (loaded at instruction 40, after the lit one). A pass that cannot use the
   program (an unlit draw) skins the positions on the CPU from the same rows.
+  A copy of some of the array's corners has another address, so whoever makes
+  one takes them moved (`XboxSkin::find` + `skinPositions`), as
+  `compactSkinOverlay` does for grime and damage.
 - Limits: 48 joints per part (constant memory); a part with more, and every
   part with `-DTYRA_XBOX_CPU_LIGHTING=ON`, is skinned on the CPU as before.
   Code that reads a GPU-skinned part's vertices on the CPU sees the bind
@@ -503,7 +506,8 @@ Each of these cost a debugging session; the fix is in the tree.
 | PDCLib `printf` has no `%f` | `%f`/`%e`/`%g` print nothing and leave the double on the argument list, so every later argument is read from the wrong place (the debug HUD showed `FPS /`) | `tools/xbox/setup.sh` splices a float formatter (`tools/xbox/pdclib_float.c`) into PDCLib's `_PDCLIB_print.c`: 17 significant digits, later digits print as 0 |
 | nxdk's `strtod`/`strtof`/`strtold` are `assert(0)` stubs | reading any float from text (`stream >> float`, `std::stof`, `atof`) reboots the console: the roads example stopped on its loading screen | `xbox/src/xbox_strtod.cpp` (decimal parser, no hex floats); `setup.sh` marks nxdk's stubs weak so it wins at link time |
 | pbGL vertex arrays | the pointer's low 26 bits go to the GPU as a physical address (heap memory reads garbage); stride 0 is passed through as 0; even fixed it drew nothing in xemu | each draw is an NV2A inline array (`NV097_INLINE_ARRAY`) written straight into the push buffer between pbGL's `glBegin`/`glEnd` (`drawInline` in `xbox_platform.cpp`) |
-| pbkit's push buffer: 512 KB, rewound only at the swap | pbGL's immediate mode spends ~17 words a vertex, so past ~7,700 vertices a frame it ran off the end (texture-feeds is 13,600) | 4 MB buffer (`pb_size` before `pbgl_init`), inline arrays at 6 words a textured vertex, and a draw that would not fit rewinds first (`pb_reset` waits for the GPU) |
+| pbkit's push buffer: 512 KB, rewound only at the swap | pbGL's immediate mode spends ~17 words a vertex, so past ~7,700 vertices a frame it ran off the end (texture-feeds is 13,600) | 4 MB buffer (`pb_size` before `pbgl_init`), inline arrays at 6 words a textured vertex, and a draw that would not fit rewinds first |
+| `pb_reset` | stops waiting for the GPU after 100 ms and returns: with the GPU further behind, new words land on ones it still has to read (xemu ends with "Reserved pb command" or "Dma value is out of range") | `reservePush` waits for `pb_busy` to clear first, as pbGL's swap does; do that before any `pb_reset` |
 | Opening the sound device from a second `std::thread` | the game never got past a black screen (every run in xemu, 2.23.0 and 2.24.0); the log stops after "video up" | `audsrv_init` in `pc_audio.cpp` opens it on the calling thread under `TYRA_XBOX`; only PC uses `startSound()` |
 | `pbgl_init` returns 0 on success | treating it as a bool exits on success | checked as an error code |
 | SDL's Xbox joystick driver | turns the analog face buttons into on/off; `SDL_Init` can stall in USB set-up | `xbox_pad.cpp` reads the XID report itself; USB starts on a background thread |
@@ -521,7 +525,7 @@ Each of these cost a debugging session; the fix is in the tree.
 | pbGL `glStencilFunc` | stores the reference but never sends `STENCIL_FUNC_REF`: every stencil test compared against 0 | the mask code pushes `NV097_SET_STENCIL_FUNC_REF` itself |
 | A CLEAR_SURFACE of the stencil | clears all eight bits, whatever the stencil write mask | partial clears (the mask bit, the count bits) are a full-viewport quad with only the stencil written |
 | pbGL `glBlendColor` | converts each float to a byte without clamping: 1.0078 (GS FIX 129) wrapped to 1/255 | the constant is clamped to 1.0; FIX above 128 scales the vertex colour |
-| `pb_target_surface` (copied from pbkit's `set_draw_buffer`) | sets `CONTROL0` bit 16: the surface is w-buffered, so the depth it stores is not the z a lookup computes (the torch map shadowed everything) | the torch map pushes `CONTROL0` without the w-buffer bit after switching |
+| `pb_target_surface` (copied from pbkit's `set_draw_buffer`) | and pbkit's own target calls set `CONTROL0` bit 16: the surface is w-buffered, so depth is the distance in whole units. The torch map shadowed everything, floors showed stripes of the ground below, faces showed through heads | `targetSurface`, `targetBackSurface`, `targetBackBuffer` and `targetExtraBuffer` push `CONTROL0` without that bit after every switch; never call pbkit's directly |
 | `SHADOW_COMPARE_FUNC` values | nxdk's `nv_regs.h` names 3 GEQUAL; xemu reads the GL order (NEVER 0, LESS 1, EQUAL 2, LEQUAL 3, GREATER 4, NOTEQUAL 5, GEQUAL 6, ALWAYS 7) | 6 = lit where the stored depth is at least the pixel's |
 | A depth texture on the 2D stage program | xemu compares the texel with 0, not with r/q | unit 1 uses stage program 2 (PROJECT3D), which compares with r/q |
 | Swizzled depth textures (`SZ_DEPTH_X8_Y24_FIXED`) | xemu logs "unimplemented texture color format" and the game hangs | the map is linear (`LU_IMAGE_DEPTH_X8_Y24_FIXED`) |

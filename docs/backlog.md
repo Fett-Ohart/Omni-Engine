@@ -79,8 +79,8 @@ diff:
   PS2, PC and PS3. Projected pools
   on vertex-program-lit
   and bumped bags divide per vertex (coarse on big triangles).
-- Lit spheres in texture-feeds show light stripes on Xbox (a second pass
-  fighting the first in depth?), not on PC.
+- Lit spheres in texture-feeds showed light stripes on Xbox, not on PC.
+  Probably the w-buffering fixed 2026-12-27; look again.
 - Lit bags are lit by an NV2A vertex program (2026-12-21,
   `vendor/tyra/xbox/shaders/xbox_lit.vp`), and skinned parts by
   `xbox_skin.vp` (2026-12-21). Left: parts over 48 joints split by joint
@@ -98,13 +98,15 @@ diff:
 - Bump mapping from `.nrm.png` twins under spot/point lights (2026-12-21).
   Left: projected pools (a gobo flashlight) and lit bags are not bumped; a
   floor bumped by a generated twin is a few percent darker than the PS2.
-- Skinned characters with dark triangle patches in a large test scene
-  (not in the character-generator example); not yet looked into.
 - Live reflections (`@sky`) read a room cube map on Xbox, mirror-true on
   floors (2026-12-21). Left: one probe per view, 128 px faces, the sky dome
   stays out of it, and the unused PS2 sphere-map pass still runs. A box
   floor in the reflections example shows depth-like stripes on Xbox with or
-  without a reflection; not yet looked into.
+  without a reflection. Probably the w-buffering fixed 2026-12-27; look
+  again.
+- PS3 and Xbox 360 still draw a strip bag as one strip (`ps3_platform.cpp`,
+  `x360_platform.cpp`): a stray triangle at every seam. PC and Xbox cut at
+  `packageSize` since 2.41.12; do the same there and look at it on both.
 - The cube example's runtime procedural rooms do not appear on Xbox (only
   the floor draws); not yet looked into.
 - Shared with PS2/PC: per-platform button prompts. The hard-drive install

@@ -128,7 +128,7 @@ std::vector<unsigned char> bumpLight;  // per-vertex tangent light + falloff
 // the swap): pbGL's immediate mode spends ~17 words a vertex, so a scene
 // past ~7,700 vertices ran off its end. Draws now go as inline arrays (6
 // words a textured vertex) into a 4 MB buffer, and a draw that would not fit
-// first rewinds it (pb_reset waits for the GPU to catch up). ---
+// first waits for the GPU and rewinds it (reservePush). ---
 constexpr DWORD kPushBytes = 4 * 1024 * 1024;
 constexpr size_t kPushSlack = 64 * 1024 / 4;  // words kept free for state
 uint32_t* pushHead = nullptr;                // where the buffer starts
@@ -231,14 +231,44 @@ void endPendingTexture() {
   glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+// Every pbkit call that moves the drawing turns on w-buffering (CONTROL0 bit
+// 16). Depth is then the distance in whole units: whatever lies within one unit
+// is drawn in the wrong order (a floor's ground showing through in stripes, a
+// face through the back of a head). These put plain z back, as pbGL sets it.
+void plainDepth() {
+  uint32_t* p = pb_begin();
+  p = pb_push1(p, NV097_SET_CONTROL0,
+               NV097_SET_CONTROL0_STENCIL_WRITE_ENABLE |
+                   NV097_SET_CONTROL0_TEXTURE_PERSPECTIVE_ENABLE);
+  pb_end(p);
+}
+void targetSurface(DWORD color, DWORD depth, DWORD width, DWORD height,
+                   DWORD colorPitch, DWORD depthPitch, DWORD rows, DWORD mode) {
+  pb_target_surface(color, depth, width, height, colorPitch, depthPitch, rows,
+                    mode);
+  plainDepth();
+}
+void targetBackSurface() {
+  pb_target_back_surface();
+  plainDepth();
+}
+void targetBackBuffer() {
+  pb_target_back_buffer();
+  plainDepth();
+}
+void targetExtraBuffer(int index) {
+  pb_target_extra_buffer(index);
+  plainDepth();
+}
+
 // Draw into the frame: the anti-aliased surface, or pbkit's back buffer.
 void targetFrame() {
   if (aa.color) {
-    pb_target_surface(reinterpret_cast<DWORD>(aa.color),
-                      reinterpret_cast<DWORD>(aa.depth), kWidth, kHeight,
-                      aa.pitch, aa.pitch, kHeight * aa.scaleY, aa.mode);
+    targetSurface(reinterpret_cast<DWORD>(aa.color),
+                  reinterpret_cast<DWORD>(aa.depth), kWidth, kHeight,
+                  aa.pitch, aa.pitch, kHeight * aa.scaleY, aa.mode);
   } else {
-    pb_target_back_buffer();
+    targetBackBuffer();
   }
 }
 
@@ -276,6 +306,11 @@ void reservePush(size_t words) {
   if (!pushHead) pushHead = p;
   if (static_cast<size_t>(p - pushHead) + words + kPushSlack >
       kPushBytes / 4) {
+    // pb_reset stops waiting after 100 ms. A GPU further behind than that
+    // still reads the words about to be written over, and takes them for
+    // commands: so let it finish first, as pbGL's swap does.
+    while (pb_busy()) {
+    }
     pb_reset();
     frameRewinds++;
   }
@@ -297,13 +332,41 @@ uint32_t* pushProbeCube(uint32_t* p);
 void endProbeCube();
 bool pendingCube = false;  // the next inline draw samples the room probe
 
+// A strip bag is chopped into runs of packageSize, each a strip of its own
+// (stapip_bag.hpp): sent as one, a triangle appears across every seam. The run
+// of the bag being drawn, 0 = all one strip or a list.
+u32 stripRun = 0;
+struct StripRunScope {
+  explicit StripRunScope(u32 run) { stripRun = run; }
+  ~StripRunScope() { stripRun = 0; }
+};
+
+// The push-buffer words the seams cost, for reservePush.
+size_t seamWords(u32 n) {
+  return stripRun ? (static_cast<size_t>(n) / stripRun + 1) * 6 : 0;
+}
+
+// The vertices of the slice at `first`: up to `most`, never across a seam.
+u32 sliceAt(u32 first, u32 most, u32 n) {
+  u32 count = std::min(most, n - first);
+  if (stripRun) count = std::min(count, stripRun - first % stripRun);
+  return count;
+}
+
+// Ends the strip and begins the next where the slice at `first` starts a run.
+uint32_t* pushSeam(uint32_t* p, GLenum prim, u32 first) {
+  if (!stripRun || first == 0 || first % stripRun != 0) return p;
+  p = pb_push1(p, NV097_SET_BEGIN_END, NV097_SET_BEGIN_END_OP_END);
+  return pb_push1(p, NV097_SET_BEGIN_END, prim + 1);
+}
+
 void drawInline(GLenum prim, u32 n, const Vec4* pos,
                 const unsigned char* rgba, const float* uv,
                 const float* fog = nullptr, DWORD uvSize = 2) {
   if (!fog) pendingFog.on = false;
   const DWORD words = 4 + (uv ? uvSize : 0) + (fog ? 1 : 0);
   // The data plus one method header per 2040-word slice.
-  reservePush(static_cast<size_t>(n) * words + n * words / 2040 + 64);
+  reservePush(static_cast<size_t>(n) * words + n * words / 2040 + seamWords(n) + 64);
   // pbGL's state (textures, blending, depth) as glBegin would send it, then
   // the whole draw in one push-buffer span: every pb_end kicks the GPU's
   // DMA, a register write that costs far more than the words it covers.
@@ -325,8 +388,9 @@ void drawInline(GLenum prim, u32 n, const Vec4* pos,
                  uv ? uvSize : 0, uv ? stride : 0);
   p = pb_push1(p, NV097_SET_BEGIN_END, prim + 1);  // GL prim + 1, as pbGL
   const u32 perSlice = 2040 / words;
-  for (u32 first = 0; first < n; first += perSlice) {
-    const u32 count = std::min(perSlice, n - first);
+  for (u32 first = 0, count = 0; first < n; first += count) {
+    count = sliceAt(first, perSlice, n);
+    p = pushSeam(p, prim, first);
     pb_push(p++, NV2A_SUPPRESS_COMMAND_INCREMENT(NV097_INLINE_ARRAY),
             count * words);
     for (u32 i = first; i < first + count; i++) {
@@ -461,7 +525,7 @@ void drawInlineBump(GLenum prim, u32 n, const Vec4* pos,
                     const float* uv, const float* fog) {
   if (!fog) pendingFog.on = false;
   const DWORD words = 9 + (fog ? 1 : 0);
-  reservePush(static_cast<size_t>(n) * words + n * words / 2040 + 128);
+  reservePush(static_cast<size_t>(n) * words + n * words / 2040 + seamWords(n) + 128);
   pbgl_state_flush();
   const DWORD stride = words * 4;
   constexpr DWORD kAttrSpecular = 4, kAttrTex1 = 10;
@@ -489,8 +553,9 @@ void drawInlineBump(GLenum prim, u32 n, const Vec4* pos,
            (static_cast<uint32_t>(c[0]) << 16) |
            (static_cast<uint32_t>(c[3]) << 24);
   };
-  for (u32 first = 0; first < n; first += perSlice) {
-    const u32 count = std::min(perSlice, n - first);
+  for (u32 first = 0, count = 0; first < n; first += count) {
+    count = sliceAt(first, perSlice, n);
+    p = pushSeam(p, prim, first);
     pb_push(p++, NV2A_SUPPRESS_COMMAND_INCREMENT(NV097_INLINE_ARRAY),
             count * words);
     for (u32 i = first; i < first + count; i++) {
@@ -579,7 +644,7 @@ uint32_t* pushConstants(uint32_t* p, DWORD slot, const float* c, DWORD n);
 void drawInlineLit(GLenum prim, u32 n, const Vec4* pos, const Vec4* nrm,
                    const float* uv, const float* c) {
   const DWORD words = uv ? 8 : 6;
-  reservePush(static_cast<size_t>(n) * words + n * words / 2040 + 160);
+  reservePush(static_cast<size_t>(n) * words + n * words / 2040 + seamWords(n) + 160);
   pbgl_state_flush();  // textures, blending, depth: what glBegin would send
   const DWORD stride = words * 4;
   uint32_t* p = pb_begin();
@@ -605,8 +670,9 @@ void drawInlineLit(GLenum prim, u32 n, const Vec4* pos, const Vec4* nrm,
   p = pushConstants(p, 96, c, kLitConstants);
   p = pb_push1(p, NV097_SET_BEGIN_END, prim + 1);  // GL prim + 1, as pbGL
   const u32 perSlice = 2040 / words;
-  for (u32 first = 0; first < n; first += perSlice) {
-    const u32 count = std::min(perSlice, n - first);
+  for (u32 first = 0, count = 0; first < n; first += count) {
+    count = sliceAt(first, perSlice, n);
+    p = pushSeam(p, prim, first);
     pb_push(p++, NV2A_SUPPRESS_COMMAND_INCREMENT(NV097_INLINE_ARRAY),
             count * words);
     for (u32 i = first; i < first + count; i++) {
@@ -655,7 +721,7 @@ uint32_t* pushConstants(uint32_t* p, DWORD slot, const float* c, DWORD n) {
 void drawInlineSkin(GLenum prim, u32 n, const XboxSkin::DrawPart& part,
                     const float* uv, const float* c) {
   const DWORD words = uv ? 14 : 12;
-  reservePush(static_cast<size_t>(n) * words + n * words / 2040 +
+  reservePush(static_cast<size_t>(n) * words + n * words / 2040 + seamWords(n) +
               part.joints * 12 + 220);
   pbgl_state_flush();
   const DWORD stride = words * 4;
@@ -682,8 +748,9 @@ void drawInlineSkin(GLenum prim, u32 n, const XboxSkin::DrawPart& part,
   p = pushConstants(p, kSkinLitSlot, c, kLitConstants);
   p = pb_push1(p, NV097_SET_BEGIN_END, prim + 1);
   const u32 perSlice = 2040 / words;
-  for (u32 first = 0; first < n; first += perSlice) {
-    const u32 count = std::min(perSlice, n - first);
+  for (u32 first = 0, count = 0; first < n; first += count) {
+    count = sliceAt(first, perSlice, n);
+    p = pushSeam(p, prim, first);
     pb_push(p++, NV2A_SUPPRESS_COMMAND_INCREMENT(NV097_INLINE_ARRAY),
             count * words);
     for (u32 i = first; i < first + count; i++) {
@@ -841,7 +908,7 @@ void probeStartFrame(const Color& clear) {
 }
 
 void probeTarget() {
-  pb_target_surface(reinterpret_cast<DWORD>(probe.color),
+  targetSurface(reinterpret_cast<DWORD>(probe.color),
                     reinterpret_cast<DWORD>(probe.depth), kProbeSize,
                     kProbeSize, kProbePitch, kProbePitch, kProbeSize, 0);
   // As beginTarget: pbGL counts viewport rows from the bottom, so this is
@@ -857,7 +924,7 @@ void probeBack() {
   if (aa.color) {
     targetFrame();
   } else {
-    pb_target_back_surface();  // the colour and pbkit's own depth again
+    targetBackSurface();  // the colour and pbkit's own depth again
   }
   frameWindow();
   if (maskGate) glEnable(GL_STENCIL_TEST);
@@ -1120,17 +1187,10 @@ void torchClip(const float* o, const float* d, float tanHalf, float nearZ,
 }
 
 void torchTarget() {
-  pb_target_surface(reinterpret_cast<DWORD>(torch.color),
+  targetSurface(reinterpret_cast<DWORD>(torch.color),
                     reinterpret_cast<DWORD>(torch.depth[torch.write]),
                     kTorchSize, kTorchSize, kTorchPitch, kTorchPitch,
                     kTorchSize, 0);
-  // pb_target_surface (like pbkit's set_draw_buffer) turns on w-buffering
-  // (CONTROL0 bit 16); the map wants plain z, the depth the lookup computes.
-  uint32_t* p = pb_begin();
-  p = pb_push1(p, NV097_SET_CONTROL0,
-               NV097_SET_CONTROL0_STENCIL_WRITE_ENABLE |
-                   NV097_SET_CONTROL0_TEXTURE_PERSPECTIVE_ENABLE);
-  pb_end(p);
   glViewport(0, kHeight - kTorchSize, kTorchSize, kTorchSize);
   glScissor(0, kHeight - kTorchSize, kTorchSize, kTorchSize);
   glEnable(GL_SCISSOR_TEST);
@@ -1141,7 +1201,7 @@ void torchBack() {
   if (aa.color) {
     targetFrame();
   } else {
-    pb_target_back_surface();
+    targetBackSurface();
   }
   frameWindow();
   if (stencilOn) glEnable(GL_STENCIL_TEST);
@@ -1244,14 +1304,14 @@ bool torchSees(const Vec4* pos, u32 n, const float* m) {
 // go: one surface switch a frame (each switch costs, in xemu above all).
 struct TorchCast {
   GLenum prim;
-  u32 first, n;
+  u32 first, n, run;
   float m[16];
 };
 std::vector<TorchCast> torchCasts;
 std::vector<Vec4> torchVerts;
 
 void torchCaster(GLenum prim, u32 n, const Vec4* pos, const float* m) {
-  TorchCast c{prim, static_cast<u32>(torchVerts.size()), n, {}};
+  TorchCast c{prim, static_cast<u32>(torchVerts.size()), n, stripRun, {}};
   std::memcpy(c.m, m, sizeof(c.m));
   torchVerts.insert(torchVerts.end(), pos, pos + n);
   torchCasts.push_back(c);
@@ -1283,6 +1343,7 @@ void torchFlush() {
       if (white.size() < static_cast<size_t>(c.n) * 4)
         white.assign(static_cast<size_t>(c.n) * 4, 255);
       glLoadMatrixf(c.m);
+      const StripRunScope runs(c.run);
       drawInline(c.prim, c.n, torchVerts.data() + c.first, white.data(),
                  nullptr);
     }
@@ -1423,7 +1484,7 @@ void drawInlineTorch(GLenum prim, u32 n, const Vec4* pos,
                      const float* look, const float* fog) {
   if (!fog) pendingFog.on = false;
   const DWORD words = 4 + 4 + 4 + (fog ? 1 : 0);
-  reservePush(static_cast<size_t>(n) * words + n * words / 2040 + 160);
+  reservePush(static_cast<size_t>(n) * words + n * words / 2040 + seamWords(n) + 160);
   pbgl_state_flush();
   const DWORD stride = words * 4;
   constexpr DWORD kAttrTex1 = 10;
@@ -1443,8 +1504,9 @@ void drawInlineTorch(GLenum prim, u32 n, const Vec4* pos,
                  stride);
   p = pb_push1(p, NV097_SET_BEGIN_END, prim + 1);
   const u32 perSlice = 2040 / words;
-  for (u32 first = 0; first < n; first += perSlice) {
-    const u32 count = std::min(perSlice, n - first);
+  for (u32 first = 0, count = 0; first < n; first += count) {
+    count = sliceAt(first, perSlice, n);
+    p = pushSeam(p, prim, first);
     pb_push(p++, NV2A_SUPPRESS_COMMAND_INCREMENT(NV097_INLINE_ARRAY),
             count * words);
     for (u32 i = first; i < first + count; i++) {
@@ -1566,8 +1628,8 @@ void beginTarget(Texture* target, unsigned int address,
   targetSize = size;
   // With anti-aliasing the frame has its own depth buffer: the target takes
   // pbkit's (screen-sized, the layout the extra buffer's rows match).
-  if (aa.color) pb_target_back_surface();
-  pb_target_extra_buffer(0);
+  if (aa.color) targetBackSurface();
+  targetExtraBuffer(0);
   // pbGL counts viewport rows from the bottom (GL style): this puts the
   // square in the surface's first rows, where endTarget copies from.
   glViewport(0, kHeight - size, size, size);
@@ -1913,7 +1975,7 @@ void startAa(bool hd) {
 // pixel samples the exact middle of its samples (2x2 or 2x1), where the
 // bilinear filter weighs them all the same.
 void resolveAa() {
-  pb_target_back_surface();
+  targetBackSurface();
   glViewport(0, 0, kWidth, kHeight);
   glDisable(GL_SCISSOR_TEST);
   glMatrixMode(GL_PROJECTION);
@@ -1993,7 +2055,7 @@ void postOrtho(int w, int h) {
 }
 
 void postTargetLow(int i) {
-  pb_target_surface(reinterpret_cast<DWORD>(post.low[i]),
+  targetSurface(reinterpret_cast<DWORD>(post.low[i]),
                     reinterpret_cast<DWORD>(post.depth), post.w, post.h,
                     post.pitch, post.pitch, post.h, 0);
   glViewport(0, kHeight - post.h, post.w, post.h);
@@ -2253,7 +2315,7 @@ void postHeatHaze(RendererCore* core, const RendererCorePostFx& fx) {
     float y1 = std::min(H, ceilPx(cy + ry));
     if (x1 - x0 < 4.0F || y1 - y0 < 4.0F) continue;
     // Copy the box (the frame stays readable: it is the copy that wobbles).
-    pb_target_surface(reinterpret_cast<DWORD>(hazeBuf.color),
+    targetSurface(reinterpret_cast<DWORD>(hazeBuf.color),
                       reinterpret_cast<DWORD>(hazeBuf.depth), kWidth, kHeight,
                       hazeBuf.pitch, hazeBuf.pitch, kHeight, 0);
     glViewport(0, 0, kWidth, kHeight);
@@ -2482,7 +2544,8 @@ static void buildBumpLight(const float* s, bool strip, u32 n, const Vec4* pos,
   float T[3] = {1, 0, 0}, B[3] = {0, 1, 0}, N[3] = {0, 0, 1};
   int frameTri = -1;
   for (u32 i = 0; i < n; i++) {
-    const int tri = strip ? static_cast<int>(std::min(i, n >= 3 ? n - 3 : 0))
+    const u32 end = stripRun ? std::min(n, i - i % stripRun + stripRun) : n;
+    const int tri = strip ? static_cast<int>(std::min(i, end >= 3 ? end - 3 : 0))
                           : static_cast<int>(i / 3) * 3;
     if (tri != frameTri && static_cast<u32>(tri) + 2 < n) {
       float p0[3], p1[3], p2[3];
@@ -2558,6 +2621,7 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
   pendingDxt = nullptr;
   if (!bag || bag->count == 0 || !bag->vertices) return;
   const u32 n = bag->count;
+  const StripRunScope runs(bag->stripped && bag->packageSize < n ? bag->packageSize : 0);
   const auto& settings = core->getSettings();
   if (targetSize > 0 && probe.frame) {
     // A render target's camera, kept for the room probe (RoomProbe::aim).
@@ -2805,7 +2869,8 @@ void drawStaticBag(RendererCore* core, const StaPipBag* bag,
       // "Rounded normals" (the PS2's matcap trick for flat faces) would
       // bend a flat mirror: where the given normal leans over 25 degrees
       // off the vertex's triangle, the triangle's own normal is used.
-      const u32 t0 = strip ? (i < 2 ? 0 : i - 2) : i - i % 3;
+      const u32 t0 = strip ? i - std::min<u32>(stripRun ? i % stripRun : i, 2)
+                           : i - i % 3;
       if (t0 + 2 < n) {
         const Vec4& a = positions[t0];
         const Vec4& b = positions[t0 + 1];
