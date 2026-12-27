@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/img/omni-opening.gif" alt="Omni's opening: glowing paw prints walk in, a paw with runes on its toes is stamped inside a ring with the words Rune Paw Games, then the ring closes in to become the O of OMNI with a green, an orange and a blue dot. Below it: A Rune Paw Games Engine. Small credit line: Based on TyraX by doctorspider42 and Tyra by h4570." width="100%">
+  <img src="docs/img/omni-opening.gif" alt="Glowing paw prints walk in, a paw with runes on its toes is stamped inside a rune ring with the words Rune Paw Games, then the words change to: A Rune Paw Games Engine, Omni. Small credit line: Based on TyraX by doctorspider42 and Tyra by h4570." width="100%">
 </p>
 
 <h1 align="center">Omni Engine</h1>
