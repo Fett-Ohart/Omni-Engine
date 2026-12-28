@@ -14,7 +14,7 @@ under it as that release's notes, and the release's own page carries the date.
 - **The original Xbox shows near surfaces correctly.** Depth was kept in whole units, so whatever lay within one unit could be drawn in the wrong order: stripes of ground in floors, dark patches on characters, missing edges on walls and doors. Seen in the xemu emulator, not on a console.
 - **The original Xbox no longer stops in heavy scenes.** When the graphics chip was more than a tenth of a second behind, the game wrote over drawing commands it had not read yet. In xemu on a slow computer that ended the emulator.
 - **Dirt and wounds stay on a moving character on the original Xbox.** They were drawn where the character stands without its animation, so a wound could float beside the neck.
-- **PS2 games no longer freeze after a light goes out or moves away.** It happened when something the light had shone on reached the edge of the picture again: the drawing commands kept for it still counted on the light, so the PS2 read data as a command. Tested with a small program on a computer, not on a console.
+- **PS2 games no longer freeze after a light goes out or moves away.** It happened when something the light had shone on reached the edge of the picture again: the drawing commands kept for it still counted on the light, so the PS2 read data as a command. In the PCSX2 emulator a small test game stopped within two seconds before the repair, and ran on after it. Not tried on a console.
 - **Dirt, wounds and water on a character come back** when a script takes the overlay off and later puts the same one on again.
 
 ## 2.41.11
