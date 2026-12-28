@@ -160,6 +160,7 @@ that only touch the PS2 side are offered back upstream.
 | 162 | 2.41.11: repairs from a review: a TTEX or room pack with impossible sizes is refused (`png_loader.cpp`, `disc_map.cpp`); `SkelPoseAdjust::pelvisOffset` and `SkelIkLeg::bendHint` start at 0 and a leg without a hint is not bent toward one (`skel_instance.cpp`); `Math::asin` on the EE was a copy of `cos`; portable `Vec4` may take a factor from itself | PS2 on purpose, all others |
 | 165 | 2.41.12: PC (OpenGL and Vulkan) and Xbox draw each run of a strip bag as its own strip; every Xbox render target switch puts plain z back in place of pbkit's w-buffer; Xbox waits for the GPU before it rewinds the push buffer (`reservePush`); a compacted skin overlay takes the moved corners of an NV2A-skinned part (`compactSkinOverlay`); a skin overlay taken off and put back is built and pinned again (`syncSkinOverlays`) | PC and Xbox targets; the overlay fix is in generated code on every target |
 | 166 | 2.41.12: PS2: `crossEmit` takes the place of the clip block's REF from the stamp instead of the crossing record, so a bag that lost its light no longer hangs VIF1 when it next crosses the edge of the view (`stapip_qbuffer_renderer.cpp`) | PS2 |
+| 167 | 2.41.12: Xbox: `drawSprite` reserves room in the push buffer too (`reservePush`), so a page of text after a heavy scene can't run past its end | Xbox |
 
 ## Platform rule
 

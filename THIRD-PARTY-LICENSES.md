@@ -27,7 +27,7 @@ as the engine — is in [`LICENSE`](LICENSE), with the summary notice in
 | [Eagle Lake](https://fonts.google.com/specimen/Eagle+Lake) | Regular | SIL OFL 1.1 | **Yes** — `resources/boot-logo/source/fonts`, unmodified, embedded in the editor for its opening |
 | [Geist](https://github.com/vercel/geist-font) | `v1.7.2` (Geist, Geist SemiBold, Geist Mono, Geist Mono SemiBold) | SIL OFL 1.1 | **Yes** — `resources/fonts`, unmodified; the Geist Mono faces are embedded in the editor; Geist Mono SemiBold is also the games' default font, shipped as baked glyph images; Geist and Geist SemiBold are also embedded in the modern PC build for its on-screen text |
 | [Dear ImGui](https://github.com/ocornut/imgui) | `b334d19b` (docking), patched | MIT | **Yes** — `vendor/imgui-tyrax`, the compiled subset, modified (see its `TYRAX-PATCHES.md`) |
-| "Hash without Sine" by David Hoskins (shadertoy.com/view/4djSRW) | a few lines | MIT, text below | **Yes** — in the Modern look: `modern_common.glsl`, `modern_mesh.glsl`, `pc_modern_gust.hpp`, `ps3/spu/grass.h`, `ps3_m_window.fcg` |
+| "Hash without Sine" by David Hoskins (shadertoy.com/view/4djSRW) | a few lines | MIT, text below | **Yes** — in the Modern look: `modern_common.glsl`, `modern_mesh.glsl`, `pc_modern_gust.hpp`, `ps3/spu/grass.h`, `ps3_m_window.fcg`, `ps3_modern_banks.cgh`, `ps3_modern_banks.hpp` |
 | [FreeBSD msun](https://github.com/freebsd/freebsd-src/tree/main/lib/msun), numbers for sine and cosine | a few lines | Sun's notice, below | **Yes** — `vendor/tyra/xbox360/src/x360_math.cpp`, for the consoles |
 | [GLFW](https://www.glfw.org/) | `7b6aead9` (3.4) | zlib/libpng | No — fetched |
 | [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) | `dc25afb9` | MIT | No — fetched |

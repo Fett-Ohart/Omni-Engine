@@ -3235,6 +3235,9 @@ void postFx(RendererCore* core, const RendererCorePostFx& fx, int passes) {
 void drawSprite(RendererCore* core, const Sprite& sprite, Texture* texture) {
   Vif1Queue::beforeForeignWork();  // the 3D recorded before it goes first
   maskIdle();
+  // Text is a sprite a letter, some 115 words each through pbGL: a page of it
+  // after the last 3D draw is more than kPushSlack holds.
+  reservePush(512);
   const auto& settings = core->getSettings();
   const float texW = static_cast<float>(texture->getWidth());
   const float texH = static_cast<float>(texture->getHeight());
