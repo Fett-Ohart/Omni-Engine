@@ -5243,7 +5243,13 @@ __attribute__((noinline)) int StaPipQBufferRenderer::crossEmit(
   const u8* masks = F.masks + cr.off;
   const u32 n = cr.n;
   const u32 hq = static_cast<u32>(s->qw) - 1;  // the head without the REF
-  const u32 ins = xr.ins;
+  // Where the clip REF goes, read from the stamp as it is now, never xr.ins: a
+  // light that reached this bag or left it since the record was made moved the
+  // options by the four quadwords of the spot block. After a light left, the REF
+  // landed inside a later block and VIF1 ran into garbage (the game hung).
+  const u32 ins = s->singleAt != 0 ? s->singleAt : s->optAt;
+  if (ins <= s->mvpAt || ins >= hq || (s->spotActive && s->spotAt >= ins))
+    return 0;
   const u32 need = crossNeed(routes, n);
   qword_t clipRef;
   clipRef.dw[0] = static_cast<u64>(clipBlockVifQw[xr.cb] & 0xFFFFU) |
