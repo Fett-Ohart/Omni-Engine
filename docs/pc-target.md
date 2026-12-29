@@ -147,7 +147,7 @@ validation layers.
   starts at the size that fits there. It only ever starts smaller; going up
   follows the usual rules, and a first visit goes as before. Rooms that are all
   loaded round 0, 0, 0, or lie closer together, need a name: set `Scene::place`,
-  and it goes by that alone. It keeps the last 128 places, until the game ends or the
+  and it goes by that alone. It keeps the 128 places visited last, until the game ends or the
   window's size or `Scene::edges` changes. It needs the card's own clock, doesn't
   shorten loading, and can't help where the 3D is at `leastScale` already.
   `TYRA_PC_PACE="places=0"` switches it off, to compare. PC only: on PS3 a game

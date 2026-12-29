@@ -171,6 +171,7 @@ class Pace {
    * place seen for the first time is met as before. */
   void lookFrom(float x, float y, float z, const std::string& name, double now) {
     if (places <= 0) return void(here = -1);
+    if (!std::isfinite(x + y + z)) return;
     const float went = std::hypot(x - eye[0], y - eye[1], z - eye[2]);
     eye[0] = x, eye[1] = y, eye[2] = z;
     if (here >= 0 && name == spots[static_cast<size_t>(here)].name && (!name.empty() || went < leap)) return;
@@ -183,24 +184,27 @@ class Pace {
       if (off < best) best = off, here = static_cast<int>(k);
     }
     // What was seen of the last place says nothing about this one.
-    weighed.clear(), looked = 0, stale = window, calmSince = -1, raisedAt = -1e9, probeScale = -1;
+    weighed.clear(), looked = 0, stale = window;
     if (here < 0) {
-      if (spots.size() >= kPlaces) spots.erase(spots.begin());  // the oldest
+      if (spots.size() >= kPlaces) spots.erase(spots.begin());
       spots.push_back({name, {x, y, z}});
       here = static_cast<int>(spots.size()) - 1;
       return;
     }
-    const Place& p = spots[static_cast<size_t>(here)];
+    // The one visited last goes to the end, so that the oldest visit is dropped.
+    std::rotate(spots.begin() + here, spots.begin() + here + 1, spots.end());
+    here = static_cast<int>(spots.size()) - 1;
+    const Place& p = spots.back();
     if (p.full <= 0) return;
-    usual = p.full;
+    if (braces.empty()) usual = p.full;  // else what was announced would seem usual
     if (p.full <= budget * dropAt) return;
     const float room = budget * raiseAt - p.still;
     const float to = std::clamp(room <= 0 ? 0 : down(std::sqrt(room / std::max(p.full - p.still, 0.001F))), least, most);
-    if (to < target - 0.001F) snap(to, now), why = "place", recoverTo = 0;
+    if (to < target - 0.001F) snap(to, now), why = "place", recoverTo = 0, raisedAt = -1e9, probeScale = -1;
   }
   /** Forgets every place: their times were for another window or other settings. */
   void forgetPlaces() { spots.clear(), here = -1; }
-  /** This place's time at full size, as last measured; 0 = not known yet. */
+  /** This place's time at full size, an estimate from its last visit; 0 = not known yet. */
   float placeMs() const { return here < 0 ? 0 : spots[static_cast<size_t>(here)].full; }
 
   /** What it learned for each reason, a line each, to keep between sessions:

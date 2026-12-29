@@ -2831,7 +2831,7 @@ std::string paceWords() {
   std::string s = t;
   const auto why = pace.reasons();
   for (size_t k = 0; k < why.size(); k++) s += (k ? ", " : "; heads-up: ") + why[k];
-  if (pace.placeMs() > 0) std::snprintf(t, sizeof t, "; this place at full size: %.1f ms", pace.placeMs()), s += t;
+  if (pace.placeMs() > 0) std::snprintf(t, sizeof t, "; this place at full size: about %.1f ms", pace.placeMs()), s += t;
   return s;
 }
 

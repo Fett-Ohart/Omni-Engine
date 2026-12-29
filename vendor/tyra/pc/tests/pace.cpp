@@ -320,6 +320,35 @@ int main() {
     s.g.lookFrom(500, 0, 0, "", s.t), s.g.snap(1, s.t), s.g.lookFrom(0, 0, 0, "", s.t);
     check(same(s.g.scale, 1), "and starts at full size", s.g.scale);
   }
+  {  // A heads-up held on arriving, its guess too low: it still goes up again.
+    float ends[2];
+    for (int keeps = 0; keeps < 2; keeps++) {
+      Game s(9);
+      s.g.places = static_cast<float>(keeps), s.g.remember("4 door");
+      s.g.lookFrom(0, 0, 0, "", s.t), s.run(4), s.g.lookFrom(500, 0, 0, "", s.t), s.card = 20, s.run(6);
+      s.g.lookFrom(0, 0, 0, "", s.t), s.card = 9, s.run(8);
+      s.g.brace("door", -1, -1, s.t), s.run(0.3);
+      s.g.lookFrom(500, 0, 0, "", s.t), s.card = 20, s.run(40), ends[keeps] = s.g.scale;
+    }
+    check(ends[1] >= ends[0] - 0.051F, "a heads-up into a known place still finds its size", ends[1]);
+  }
+  {  // Quick cuts, and a flight of 30 m a picture, between light places.
+    Game s(24);
+    s.run(6), s.card = 9;
+    for (int k = 0; k < 16; k++) s.g.lookFrom(k % 2 ? 500 : 0, 0, 0, "", s.t), s.run(0.5);
+    check(same(s.g.scale, 1), "quick cuts don't keep it small", s.g.scale);
+    s.card = 24, s.run(6), s.card = 9;
+    for (int k = 0; k < 480; k++) s.g.lookFrom(static_cast<float>(k) * 30, 0, 0, "", s.t), s.run(1.01 / 60);
+    check(same(s.g.scale, 1), "nor does a fast flight", s.g.scale);
+  }
+  {  // The place visited longest ago is the one forgotten; a broken eye does nothing.
+    Game s(24);
+    s.g.lookFrom(0, 0, 0, "hub", s.t), s.run(4);
+    for (int k = 0; k < 300; k++) s.g.lookFrom(0, 0, 0, std::to_string(k), s.t), s.g.lookFrom(0, 0, 0, "hub", s.t);
+    check(s.g.placeMs() > 20, "a place visited again and again is kept", s.g.placeMs());
+    for (int k = 0; k < 300; k++) s.g.lookFrom(NAN, 0, 0, "hub", s.t);
+    check(s.g.placeMs() > 20, "through a broken eye too", s.g.placeMs());
+  }
   {  // What a storm costs isn't the place's.
     Game s(9);
     s.g.lookFrom(0, 0, 0, "", s.t);
