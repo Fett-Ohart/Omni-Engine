@@ -125,7 +125,9 @@ were filmed here from their PC builds.
 When a scene suddenly gets heavy, a Modern game draws its 3D a little smaller for
 a moment, so the game stays smooth. Menus and text stay sharp. It started as our
 free [Godot plugin](https://github.com/Fett-Ohart/Sharp-Enough), and since 2.28.0
-it is part of Omni ([how it works](docs/pc-target.md)).
+it is part of Omni ([how it works](docs/pc-target.md)). It remembers how heavy a
+place was, so it is ready when you come back; before other heavy moments, such as
+a storm, the game's code can give it a heads-up.
 
 <p align="center">
   <img src="docs/img/show-sharp-enough.png" alt="Late frames in a 20 second run with four sudden heavy moments, on a Radeon RX 6800 at 4K and 120 Hz. Built into Omni: 723 with Sharp Enough off, 2 with it on, 0 with a heads-up. The plugin in Godot 4.8: 745 off, 97 on, 55 with a heads-up." width="100%">

@@ -140,6 +140,18 @@ validation layers.
   up again step by step (never above one you gave). For each reason it learns how many times the usual work it brings, so
   it holds at any size and on any card; keep that with `bracesLearned()` and
   `learnBraces()` (lines from before 2.28 are ignored and learned anew).
+  **Coming back to a place** needs no call from the game. When the eye leaps more
+  than 25 m in one picture (a door, a jump on the map), Sharp Enough takes that
+  as arriving somewhere. It measures what a place costs in the first seconds
+  after arriving, and when the eye arrives within 12 m of an old spot again, it
+  starts at the size that fits there. It only ever starts smaller; going up
+  follows the usual rules, and a first visit goes as before. Rooms that are all
+  loaded round 0, 0, 0, or lie closer together, need a name: set `Scene::place`,
+  and it goes by that alone. It keeps the last 128 places, until the game ends or the
+  window's size or `Scene::edges` changes. It needs the card's own clock, doesn't
+  shorten loading, and can't help where the 3D is at `leastScale` already.
+  `TYRA_PC_PACE="places=0"` switches it off, to compare. PC only: on PS3 a game
+  still gives its own heads-ups.
   When smaller isn't enough, the far shadows are drawn seldomer and simpler.
   `M::paceWords()` is a line for a readout. To try other settings:
   `TYRA_PC_PACE="raiseAt=0.9 window=8"` or `M::tunePace`. Tests: `cmake --build

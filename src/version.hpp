@@ -5621,7 +5621,9 @@
 // District's open road on a PS2.
 #define TYRAX_VERSION_MAJOR 2
 #define TYRAX_VERSION_MINOR 41
-#define TYRAX_VERSION_PATCH 12
+#define TYRAX_VERSION_PATCH 13
+// 2.41.13 (Omni): Sharp Enough keeps what each place cost (Pace::lookFrom,
+// Scene::place) and starts there at the size that fits. Modern on PC only.
 // 2.41.12 (Omni): PC and Xbox draw each run of a strip bag as its own strip; Xbox
 // render targets keep plain z instead of pbkit's w-buffer, the push buffer waits for
 // the GPU before it rewinds and dirt follows a skinned character; a skin overlay

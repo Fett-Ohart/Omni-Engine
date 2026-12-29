@@ -161,6 +161,7 @@ that only touch the PS2 side are offered back upstream.
 | 165 | 2.41.12: PC (OpenGL and Vulkan) and Xbox draw each run of a strip bag as its own strip; every Xbox render target switch puts plain z back in place of pbkit's w-buffer; Xbox waits for the GPU before it rewinds the push buffer (`reservePush`); a compacted skin overlay takes the moved corners of an NV2A-skinned part (`compactSkinOverlay`); a skin overlay taken off and put back is built and pinned again (`syncSkinOverlays`) | PC and Xbox targets; the overlay fix is in generated code on every target |
 | 166 | 2.41.12: PS2: `crossEmit` takes the place of the clip block's REF from the stamp instead of the crossing record, so a bag that lost its light no longer hangs VIF1 when it next crosses the edge of the view (`stapip_qbuffer_renderer.cpp`) | PS2 |
 | 167 | 2.41.12: Xbox: `drawSprite` reserves room in the push buffer too (`reservePush`), so a page of text after a heavy scene can't run past its end | Xbox |
+| 168 | 2.41.13: Modern path: Sharp Enough gives itself a heads-up on coming back to a heavy place (`Pace::lookFrom()` in `pc_modern_pace.hpp`, called by `sizeFor()`); `Scene::place` names places that share coordinates | PC target |
 
 ## Platform rule
 

@@ -8,6 +8,10 @@ history.
 A heading names the version only: the release workflow publishes the section
 under it as that release's notes, and the release's own page carries the date.
 
+## 2.41.13
+
+- **Sharp Enough remembers heavy places** (Modern on PC, in games that let it choose the size). Until now nothing gave it a heads-up unless the game's own code did. Now it keeps how heavy each place was on the last visit, and when you come back through a door or a jump it starts at a size that fits, instead of finding it again through slow pictures. So coming back to a heavy place gets smooth a little sooner. A first visit, light places and loading times are as before. Places that share the same coordinates need a name: `Scene::place`.
+
 ## 2.41.12
 
 - **Stray bars and lines are gone on PC and the original Xbox.** Shapes sent as several triangle strips were drawn as one, which stretched a triangle from the end of each strip to the start of the next, across windows and walls. PS2 games never had it.

@@ -7,7 +7,8 @@
 # MIT license. What differs here: a new size costs the engine nothing, so it
 # acts within a few pictures; it dares a step up to see whether that fits; and a
 # heads-up learns how much more work it brings, not how small it once got, so
-# that it holds on any card, at any size.
+# that it holds on any card, at any size. It also gives itself one: it keeps how
+# heavy each place was, and coming back it starts at the size that fits there.
 #
 # It knows nothing of graphics: it is told how long pictures took (sample) and
 # says how large the next one should be drawn (evaluate). Tested by itself in
@@ -55,12 +56,15 @@ class Pace {
   float expects = 1.6F;       // a heads-up nobody knows yet: this much more work
   float braceMore = 1.1F;     // and a little to spare on what is known
   bool learnFixed = true;     // learn the part of the time that size can't change
+  float places = 1.0F;        // 0 = doesn't keep how heavy each place was
+  float leap = 25.0F;         // so many metres in one picture: somewhere else now
+  float nearby = 12.0F;       // arriving this close to an old spot is coming back
 
   enum class Limit { Unknown, None, Card, Processor };
   float scale = 1.0F, target = 1.0F, fixedMs = 0.0F;
   Limit limit = Limit::Unknown;
   bool strained = false;  // smaller won't do: the engine should save elsewhere
-  std::string why;  // of the last change: "load", "headroom" or "brace"
+  std::string why;  // of the last change: "load", "headroom", "brace" or "place"
 
   /** Settings by name, "raiseAt=0.9 window=8", to try them without building. */
   void set(const std::string& words) {
@@ -71,7 +75,7 @@ class Pace {
       const float v = std::strtof(w.c_str() + cut + 1, nullptr);
       const std::map<std::string, float*> parts = {{"dropAt", &dropAt}, {"raiseAt", &raiseAt}, {"dareAt", &dareAt}, {"slowEnd", &slowEnd}, {"raiseWait", &raiseWait}, {"dareWait", &dareWait},
                                                    {"glide", &glide}, {"glideDown", &glideDown}, {"glideUp", &glideUp}, {"glideBraced", &glideBraced}, {"urgentAt", &urgentAt},
-                                                   {"quickBack", &quickBack}, {"expects", &expects}, {"braceMore", &braceMore}, {"mostDown", &mostDown}};
+                                                   {"quickBack", &quickBack}, {"expects", &expects}, {"braceMore", &braceMore}, {"mostDown", &mostDown}, {"places", &places}, {"leap", &leap}, {"nearby", &nearby}};
       const std::string name = w.substr(0, cut);
       if (const auto p = parts.find(name); p != parts.end()) *p->second = v;
       if (name == "window") window = std::max(4, static_cast<int>(v));
@@ -82,6 +86,8 @@ class Pace {
   /** One picture's times in milliseconds; 0 = not known. `now` in seconds.
    * `sureMs`: the part of the card's time that size surely can't change. */
   void sample(float frameMs, float cardMs, float processorMs, double now, float sureMs = 0) {
+    if (stale > 0) stale--;
+    else if (looked < kLooks) looked++;
     if (gliding()) return;
     if (unsettled > 0) return void(unsettled--);
     (void)now;
@@ -97,6 +103,7 @@ class Pace {
       if (braces.empty()) usual = usual <= 0 ? full : usual + (full - usual) * 0.2F;
       for (auto& [token, b] : braces) b.peak = std::max(b.peak, full);
     }
+    if (cardMs > 0) weigh(predict(cardMs, scale, 1));
     if (probeScale > 0 && card.size() >= static_cast<size_t>(window)) {
       learnFixedPart(probeScale, probeLoad, scale, at(card, 0.5F, true));
       probeScale = -1;
@@ -157,6 +164,45 @@ class Pace {
     return r;
   }
 
+  /** Where the eye is, once a picture before evaluate(). A leap is an arrival,
+   * and so is another `name`; within one name nothing else is. Coming back to a
+   * place that was too heavy for full size, it starts at the size that fits. Only
+   * ever smaller: what is lighter than it was goes up by the usual rules, and a
+   * place seen for the first time is met as before. */
+  void lookFrom(float x, float y, float z, const std::string& name, double now) {
+    if (places <= 0) return void(here = -1);
+    const float went = std::hypot(x - eye[0], y - eye[1], z - eye[2]);
+    eye[0] = x, eye[1] = y, eye[2] = z;
+    if (here >= 0 && name == spots[static_cast<size_t>(here)].name && (!name.empty() || went < leap)) return;
+    here = -1;
+    float best = nearby;
+    for (size_t k = 0; k < spots.size(); k++) {
+      const Place& p = spots[k];
+      if (p.name != name) continue;
+      const float off = name.empty() ? std::hypot(x - p.at[0], y - p.at[1], z - p.at[2]) : 0;
+      if (off < best) best = off, here = static_cast<int>(k);
+    }
+    // What was seen of the last place says nothing about this one.
+    weighed.clear(), looked = 0, stale = window, calmSince = -1, raisedAt = -1e9, probeScale = -1;
+    if (here < 0) {
+      if (spots.size() >= kPlaces) spots.erase(spots.begin());  // the oldest
+      spots.push_back({name, {x, y, z}});
+      here = static_cast<int>(spots.size()) - 1;
+      return;
+    }
+    const Place& p = spots[static_cast<size_t>(here)];
+    if (p.full <= 0) return;
+    usual = p.full;
+    if (p.full <= budget * dropAt) return;
+    const float room = budget * raiseAt - p.still;
+    const float to = std::clamp(room <= 0 ? 0 : down(std::sqrt(room / std::max(p.full - p.still, 0.001F))), least, most);
+    if (to < target - 0.001F) snap(to, now), why = "place", recoverTo = 0;
+  }
+  /** Forgets every place: their times were for another window or other settings. */
+  void forgetPlaces() { spots.clear(), here = -1; }
+  /** This place's time at full size, as last measured; 0 = not known yet. */
+  float placeMs() const { return here < 0 ? 0 : spots[static_cast<size_t>(here)].full; }
+
   /** What it learned for each reason, a line each, to keep between sessions:
    * how many times the usual work it brought. */
   std::string remembered() const {
@@ -210,6 +256,18 @@ class Pace {
     double until = 0;
     bool guessed = false;  // the cap is this class's own idea, so it may correct it
   };
+  struct Place {
+    std::string name;
+    float at[3] = {0, 0, 0};    // where one arrived
+    float full = 0, still = 0;  // the card's time at full size, and what of it size can't change
+  };
+  static constexpr size_t kPlaces = 128;
+  static constexpr size_t kWeighFrom = 20, kWeighTo = 120;  // pictures at one size
+  static constexpr int kLooks = 600;  // so many pictures after arriving it stops
+  std::vector<Place> spots;
+  std::map<int, std::vector<float>> weighed;  // by size, in steps
+  float eye[3] = {0, 0, 0};
+  int here = -1, looked = 0, stale = 0;  // `stale`: times that may still be the last place's
   std::vector<float> frame, card, processor;
   std::map<int, Brace> braces;
   std::map<std::string, float> learned;
@@ -220,6 +278,23 @@ class Pace {
   float sure = 0;
   bool urgent = false;
 
+  // How heavy this place is, from its first seconds: that is what the next
+  // arrival meets, however far one walks afterwards. The largest sizes that
+  // were held for a while count: from a small one, work that doesn't shrink with the
+  // size makes a light place look heavy.
+  void weigh(float full) {
+    if (here < 0 || stale > 0 || looked >= kLooks || braced()) return;
+    std::vector<float>& same = weighed[static_cast<int>(std::lround(scale / step))];
+    if (same.size() < kWeighTo) same.push_back(full);
+    std::vector<float> all;
+    for (auto w = weighed.rbegin(); w != weighed.rend() && all.size() < kWeighFrom; ++w) {
+      if (w->second.size() >= kWeighFrom) all.clear();
+      all.insert(all.end(), w->second.begin(), w->second.end());
+    }
+    if (all.size() < kWeighFrom) return;
+    Place& p = spots[static_cast<size_t>(here)];
+    p.full = at(all, slowEnd), p.still = fixed(p.full);
+  }
   void push(std::vector<float>& to, float v) {
     to.push_back(v);
     if (to.size() > static_cast<size_t>(window)) to.erase(to.begin(), to.end() - window);
