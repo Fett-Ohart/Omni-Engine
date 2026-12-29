@@ -2792,7 +2792,7 @@ double seconds() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 // The size for this picture (Sharp Enough, pc_modern_pace.hpp).
-float sizeFor(const Scene& sc) {
+float sizeFor(const Scene& sc, int width, int height) {
   static double last = -1;
   const double now = seconds();
   const float frame = last < 0 ? 0 : static_cast<float>((now - last) * 1000);
@@ -2806,6 +2806,10 @@ float sizeFor(const Scene& sc) {
   // Times from a window nobody sees mean nothing.
   if (glfwGetWindowAttrib(Tyra::Platform::Pc::window(), GLFW_ICONIFIED)) pace.forget(now);
   else if (frame > 0) pace.sample(frame, shown.cardMs, shown.processorMs, now, shown.steps[0]);
+  // Another window or other edges: what the places cost doesn't hold any more.
+  static int was[3] = {0, 0, 0};
+  if (was[0] != width || was[1] != height || was[2] != sc.edges) pace.forgetPlaces(), was[0] = width, was[1] = height, was[2] = sc.edges;
+  pace.lookFrom(sc.eye[0], sc.eye[1], sc.eye[2], sc.place, now);
   return pace.evaluate(now);
 }
 }  // namespace
@@ -2827,6 +2831,7 @@ std::string paceWords() {
   std::string s = t;
   const auto why = pace.reasons();
   for (size_t k = 0; k < why.size(); k++) s += (k ? ", " : "; heads-up: ") + why[k];
+  if (pace.placeMs() > 0) std::snprintf(t, sizeof t, "; this place at full size: about %.1f ms", pace.placeMs()), s += t;
   return s;
 }
 
@@ -2951,7 +2956,7 @@ void render(const Scene& sc) {
       vkCmdWriteTimestamp2(to, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, clock_, slot * kMarks + marks++);
   };
   mark(cmd);
-  float scale = sizeFor(sc);
+  float scale = sizeFor(sc, width, height);
   scale = std::clamp(scale, 0.25F, 1.0F);
   if (scale > 0.97F) scale = 1.0F;
   const int drawW = std::max(static_cast<int>(static_cast<float>(width) * scale), 16);

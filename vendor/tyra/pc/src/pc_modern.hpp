@@ -323,6 +323,10 @@ struct Scene {
   float renderScale = 1.0F;
   float targetMs = 0.0F;  // time a picture may take; 0 = by Pc::frameRate()
   float leastScale = 0.75F, leastBraced = 0.65F;  // every day, in a heads-up
+  /** The place's name, for Sharp Enough: another name is another place. Only
+   * needed where places lie less than 25 m apart or share their coordinates
+   * (rooms loaded round 0, 0, 0); empty = it goes by the eye's leaps. PC only. */
+  std::string place;
   float detail = 1.0F;  // multiplies every lod and gone distance
   /** The two far sun shadow maps are drawn anew every so many pictures, by
    * turns: 0 = every second one, seldomer while the card is short of time. */
@@ -608,6 +612,9 @@ void label(const std::string& text, float x, float y, float size);
  *   const int token = M::brace("storm");
  *   ...
  *   M::release(token);
+ *
+ * Coming back to a place needs no call: it keeps how heavy each one was on the
+ * last visit and starts there at the size that fits (Scene::place).
  *
  * It learns how low each reason needs to go. `most` caps the size by hand,
  * `seconds` ends it by itself. Keep what it learned with the game's settings:
